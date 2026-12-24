@@ -411,15 +411,13 @@ export function createWorldBaseV4Runtime(opts = {}) {
 
       const newCat = (s.categories || []).find((c) => c.id === ent.catId);
       const newCatName = newCat ? newCat.name : '';
-      if (patch.lod) {
-        const nextL0 = patch.lod.l0 !== undefined ? String(patch.lod.l0 || '').trim() : ent.lod.l0;
-        const nextL1 = patch.lod.l1 !== undefined ? String(patch.lod.l1 || '').trim() : ent.lod.l1;
-        ent.lod = {
-          ...ent.lod,
-          l0: (!nextL0 || nextL0 === oldAutoL0) ? autoMakeL0(ent.name, newCatName, ent.canon.summary) : nextL0,
-          l1: (!nextL1 || nextL1 === oldAutoL1) ? autoMakeL1(ent.canon.summary) : nextL1,
-        };
-      }
+      const rawL0 = patch.lod && patch.lod.l0 !== undefined ? String(patch.lod.l0 || '').trim() : ent.lod.l0;
+      const rawL1 = patch.lod && patch.lod.l1 !== undefined ? String(patch.lod.l1 || '').trim() : ent.lod.l1;
+      ent.lod = {
+        ...ent.lod,
+        l0: (!rawL0 || rawL0 === oldAutoL0) ? autoMakeL0(ent.name, newCatName, ent.canon.summary) : rawL0,
+        l1: (!rawL1 || rawL1 === oldAutoL1) ? autoMakeL1(ent.canon.summary) : rawL1,
+      };
       if (patch.state && typeof patch.state === 'object') {
         const nextState = { ...ent.state };
         if (patch.state.locationText !== undefined) nextState.locationText = patch.state.locationText;
@@ -721,11 +719,14 @@ export function createWorldBaseV4Runtime(opts = {}) {
         selectorResult = sel.selectorResult;
         selectorFallback = sel.fallback;
       }
+      const c = host.getContext() || {};
+      const activeSpeakerNames = [c.name1, c.name2].filter(Boolean);
       return runSchedulePipeline(state, chat, {
         simulatedUserInput,
         budget: budgetOptsFromPrefs(),
         selectorResult,
         selectorFallback,
+        activeSpeakerNames,
       });
     },
     toggleEntityPin(id) {
@@ -757,9 +758,14 @@ export function createWorldBaseV4Runtime(opts = {}) {
     commitWorkshop(approvedOps) {
       if (editingTemplateId) {
         const res = commitWorkshopPreview(getActiveState(), { v: 4, patches: {}, patchOrder: [], audit: [] }, approvedOps);
-        commitActiveState(res.state, `工坊写入 ${approvedOps.length} 项提案`);
+        const saved = commitActiveState(res.state, `工坊写入 ${approvedOps.length} 项提案`);
+        if (!saved) return false;
         toast(`已写入模板（${approvedOps.length} 项提案）`, 'info');
-        return;
+        return true;
+      }
+      if (!host.isChatReady()) {
+        toast('当前尚未打开聊天；如需提前搭建设定，请前往「模板库」进入模板编辑模式', 'warn', 4200);
+        return false;
       }
       const res = commitWorkshopPreview(store.loadState(), store.loadOps(), approvedOps);
       store.saveState(res.state, { immediate: true });
@@ -767,6 +773,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       reinjectCurrent({ state: res.state });
       toast(`已采纳 ${approvedOps.length} 项提案`, 'info');
       refreshHud();
+      return true;
     },
     addGoal({ kind, text }) {
       const s = getActiveState();
@@ -812,7 +819,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
         const cur = getActiveState();
         const res = commitWorkshopPreview(cur, { v: 4, patches: {}, patchOrder: [], audit: [] }, preview.ops || [], '开局 AI 建库');
         if (preview.scene) {
-          res.state.scene = { ...res.state.scene, ...preview.scene };
+          res.state = applyScenePatch(res.state, preview.scene, { floorIndex: -1 });
         }
         commitActiveState(res.state, '开局 AI 建库写入模板');
         toast('已写入当前编辑模板', 'info');
@@ -822,7 +829,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       store.pushSnapshot('开局 AI 建库前备份', cur, { immediate: true });
       const res = commitWorkshopPreview(cur, store.loadOps(), preview.ops || [], '开局 AI 建库');
       if (preview.scene) {
-        res.state.scene = { ...res.state.scene, ...preview.scene };
+        res.state = applyScenePatch(res.state, preview.scene, { floorIndex: -1 });
       }
       writeTplUsed(null);
       commitManualState(res.state, '开局 AI 建库完成');

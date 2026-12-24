@@ -301,7 +301,9 @@ export function allocateLodBudget(
           targetLod: entry.targetLod,
           finalLod: lod,
           tokens: costs[lod],
-          reason: downgraded ? `downgraded_${entry.targetLod}_to_${lod}` : (entry.pinned ? 'pinned' : (entry.inScene ? 'in_scene' : 'budget_fit')),
+          reason: downgraded
+            ? `downgraded_${entry.targetLod}_to_${lod}`
+            : (entry.pinned ? 'pinned' : (entry.inScene ? 'in_scene' : (entry.breakdown && entry.breakdown.protagonist > 0 ? 'protagonist' : 'budget_fit'))),
           breakdown: { ...entry.breakdown },
           matchedTerms: [...(entry.matchedTerms || [])],
         };
@@ -446,6 +448,74 @@ export function allocateLodBudget(
       used.threads += st.cost;
       selectedThreads.push(st.th);
       overflow = Math.max(0, totalBudget - totalUsedNow());
+    }
+  }
+
+  // 5d. 空闲预算富余时自动升档（避免开局或低负载回合把角色压成只有名字的 L0 名片，丢失人设与关系）
+  if (overflow > 0) {
+    const scoreById = (id) => {
+      const e = scoredEntitiesMap.get(id);
+      return e ? e.total : 0;
+    };
+    const catRank = (ent) => {
+      if (!ent) return 2;
+      if (ent.catId === 'cat_rules' || ent.catId === 'cat_char') return 0;
+      if (ent.catId === 'cat_faction' || ent.catId === 'cat_item') return 1;
+      return 2;
+    };
+    const promoteL0 = selectedEntities.L0.slice().sort((a, b) => {
+      const ra = catRank(a);
+      const rb = catRank(b);
+      if (ra !== rb) return ra - rb;
+      return scoreById(b.id) - scoreById(a.id);
+    });
+    for (const ent of promoteL0) {
+      if (overflow <= 0) break;
+      const entry = scoredEntitiesMap.get(ent.id);
+      if (!entry || entry.droppedBySelector) continue;
+      const costL0 = estimateTokens(fns.renderEntity(ent, 'L0'));
+      const costL1 = estimateTokens(fns.renderEntity(ent, 'L1'));
+      const delta = costL1 - costL0;
+      if (delta <= overflow) {
+        selectedEntities.L0 = selectedEntities.L0.filter((e) => e.id !== ent.id);
+        used.index -= costL0;
+        used.archive += costL1;
+        selectedEntities.L1.push(ent);
+        overflow = Math.max(0, totalBudget - totalUsedNow());
+        const rec = decisionById.get(ent.id);
+        if (rec) {
+          rec.finalLod = 'L1';
+          rec.tokens = costL1;
+          rec.reason = 'idle_budget_upgrade_L1';
+        }
+      }
+    }
+    const promoteL1 = selectedEntities.L1.slice().sort((a, b) => {
+      const ra = catRank(a);
+      const rb = catRank(b);
+      if (ra !== rb) return ra - rb;
+      return scoreById(b.id) - scoreById(a.id);
+    });
+    for (const ent of promoteL1) {
+      if (overflow <= 0) break;
+      const entry = scoredEntitiesMap.get(ent.id);
+      if (!entry || entry.droppedBySelector) continue;
+      if (catRank(ent) > 1 && entry.total <= 0 && overflow <= totalBudget * 0.25) continue;
+      const costL1 = estimateTokens(fns.renderEntity(ent, 'L1'));
+      const costL2 = estimateTokens(fns.renderEntity(ent, 'L2'));
+      const delta = costL2 - costL1;
+      if (delta <= overflow) {
+        selectedEntities.L1 = selectedEntities.L1.filter((e) => e.id !== ent.id);
+        used.archive += delta;
+        selectedEntities.L2.push(ent);
+        overflow = Math.max(0, totalBudget - totalUsedNow());
+        const rec = decisionById.get(ent.id);
+        if (rec) {
+          rec.finalLod = 'L2';
+          rec.tokens = costL2;
+          rec.reason = 'idle_budget_upgrade_L2';
+        }
+      }
     }
   }
 

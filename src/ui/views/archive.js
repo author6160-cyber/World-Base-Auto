@@ -234,7 +234,7 @@ function renderRelationSection(state, selected, role) {
       <span class="wb4-row" style="gap:6px;min-width:0;">
         ${r.visibility === 'secret' ? '<span>🤫</span>' : ''}
         ${targetNode}
-        <span class="wb4-sub" style="margin-top:0;">（${escapeHtml(lbl)}）</span>
+        <span class="wb4-sub" style="margin-top:0;">（${escapeHtml(lbl)}${r.note ? ` · ${escapeHtml(r.note)}` : ''}）</span>
       </span>
       <span class="wb4-row" style="gap:4px;flex:0 0 auto;">
         <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="arch:edit_rel" data-id="${escapeHtml(r.id)}" data-self="${escapeHtml(selected.id)}">编辑</button>

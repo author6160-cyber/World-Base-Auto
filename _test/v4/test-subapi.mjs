@@ -27,6 +27,8 @@ import { createExtractionManager, FLOOR_STATUS, isOpeningGreetingTurn } from '..
 import {
   archiveChronicleEvents,
   commitWorkshopPreview,
+  formatWorkshopOpPreview,
+  normalizeWorkshopOps,
   runOnboardingDecompose,
   runWorkshopInstruction,
   shouldAutoArchiveChronicle,
@@ -533,6 +535,117 @@ await test('7. v4.2: opening greeting (floor 0 / first_message / no user turn) b
   assert.equal(manualRes.ok, true);
   assert.equal(calls, 1);
   assert.equal(store.loadState().entities.ent_lin.state.statusText, '开场已提取');
+});
+
+await test('8. v4.3.3: workshop preserves canonAppend over overwrite, rejects dangling relations, and formats readable previews', async () => {
+  const s = createEmptyState();
+  s.entities.ent_my1ja1na1yet0 = createEntity({
+    id: 'ent_my1ja1na1yet0',
+    catId: 'cat_char',
+    name: '林洋',
+    summary: '冷静敏锐的普通高中生，平时低调谨慎。',
+  });
+
+  const rawOps = [
+    {
+      op: 'entity_patch_canon',
+      target: 'ent_my1ja1na1yet0',
+      canonSummary: '林洋拥有无限制催眠能力',
+      canonAppend: '新增特殊能力：无限制催眠。',
+      reason: '给林洋增加无限制催眠能力',
+    },
+    {
+      op: 'relation_upsert',
+      from: '不存在的能力名',
+      to: 'ent_my1ja1na1yet0',
+      labelAB: '归属',
+      labelBA: '拥有',
+      group: '归属',
+    },
+    {
+      op: 'entity_patch_state',
+      target: 'ent_my1ja1na1yet0',
+      patch: { statusText: '刚获得催眠能力', fields: { specialAbility: '无限制催眠' } },
+    },
+  ];
+
+  const norm = normalizeWorkshopOps(s, rawOps, []);
+  assert.equal(norm.ops.length, 2, 'dangling relation must be rejected');
+  assert.equal(norm.rejectedOps.length, 1);
+  assert.equal(norm.ops[0].canonSummary, undefined, 'canonSummary must be dropped when canonAppend is also present');
+  assert.equal(norm.ops[0].canonAppend, '新增特殊能力：无限制催眠。');
+
+  const d0 = formatWorkshopOpPreview(s, norm.ops[0]);
+  assert.equal(d0.title, '林洋', 'preview title must resolve ID to entity name');
+  assert.ok(d0.detail.includes('追加设定：新增特殊能力：无限制催眠。'));
+  assert.ok(!d0.detail.includes('{') && !d0.detail.includes('ent_my1ja1na1yet0'));
+  assert.equal(d0.defaultChecked, true);
+
+  const dState = formatWorkshopOpPreview(s, norm.ops[1]);
+  assert.equal(dState.title, '林洋');
+  assert.ok(dState.detail.includes('刚获得催眠能力'));
+  assert.ok(!dState.detail.includes('{"op"'));
+
+  const dOverwrite = formatWorkshopOpPreview(s, {
+    op: 'entity_patch_canon',
+    target: 'ent_my1ja1na1yet0',
+    canonSummary: '彻底重写的新设定',
+  });
+  assert.equal(dOverwrite.isOverwrite, true);
+  assert.equal(dOverwrite.defaultChecked, false, 'destructive overwrite must default unchecked');
+  assert.ok(dOverwrite.detail.includes('原设定：') && dOverwrite.detail.includes('将替换为：'));
+
+  // 8b. 追加型指令且模型只给了 canonSummary → 自动转成 canonAppend；多余世界规则与指向它的关系同步过滤
+  const normAdd = normalizeWorkshopOps(s, [
+    {
+      op: 'entity_patch_canon',
+      target: '林洋',
+      canonSummary: '拥有无限制催眠能力',
+      reason: '追加能力',
+    },
+    {
+      op: 'entity_create',
+      cat: '世界规则',
+      name: '无限制催眠',
+      summary: '催眠他人不受限制',
+    },
+    {
+      op: 'relation_upsert',
+      from: '无限制催眠',
+      to: '林洋',
+      labelAB: '归属',
+      labelBA: '拥有',
+      group: '归属',
+    },
+  ], [], { instruction: '给林洋增加一个无限制催眠的能力' });
+  assert.equal(normAdd.ops.length, 1, 'redundant rule and relation to it must be filtered');
+  assert.equal(normAdd.rejectedOps.length, 2);
+  assert.equal(normAdd.ops[0].canonSummary, undefined, 'additive canonSummary-only must convert to canonAppend');
+  assert.equal(normAdd.ops[0].canonAppend, '拥有无限制催眠能力');
+
+  // 8c. 历史条目也禁止作为关系端点
+  s.entities.ent_hist = createEntity({ id: 'ent_hist', catId: 'cat_history', name: '旧日灾变', summary: '十年前的灾难' });
+  const normHist = normalizeWorkshopOps(s, [
+    {
+      op: 'relation_upsert',
+      from: '林洋',
+      to: '旧日灾变',
+      labelAB: '经历者',
+      labelBA: '事件',
+      group: '社会',
+    },
+  ], [], { instruction: '关联历史事件' });
+  assert.equal(normHist.ops.length, 0);
+  assert.equal(normHist.rejectedOps.length, 1);
+
+  // 8d. 中文状态字段标签映射
+  s.stateFieldsSchema = [{ key: 'mood', label: '情绪' }];
+  const dStateLabel = formatWorkshopOpPreview(s, {
+    op: 'entity_patch_state',
+    target: '林洋',
+    patch: { fields: { mood: '警觉' } },
+  });
+  assert.ok(dStateLabel.detail.includes('情绪：警觉'));
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

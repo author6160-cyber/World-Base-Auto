@@ -164,15 +164,32 @@ export function buildWorkshopMessages(state, instruction, scopeEntityIds = []) {
   const scoped = Array.isArray(scopeEntityIds) && scopeEntityIds.length
     ? scopeEntityIds.map((id) => state && state.entities && state.entities[id]).filter(Boolean)
     : [];
+  const allEntities = Object.values((state && state.entities) || {}).slice(0, 50);
+  const summaryLines = allEntities.map((e) => {
+    const cat = (state && Array.isArray(state.categories) ? state.categories : []).find((c) => c.id === e.catId);
+    const catLabel = cat ? cat.name : '其他';
+    const sum = String((e.canon && e.canon.summary) || '').replace(/\s+/g, ' ').slice(0, 120);
+    return `- ${e.id} [${catLabel}] ${e.name}${sum ? `：${sum}` : ''}`;
+  });
   const scopeText = scoped.length
     ? `重点参考以下条目全文：\n${scoped.map((e) => `### ${e.id} ${e.name}\n核心: ${e.canon.summary}\n状态: ${e.state.statusText || '无'}`).join('\n\n')}`
-    : buildCompactCatalog(state, 50);
+    : (summaryLines.length ? `已有实体目录（含基础设定摘要）：\n${summaryLines.join('\n')}` : buildCompactCatalog(state, 50));
 
   return [
     {
       role: 'system',
       content: [
         '你是「世界基底 · AI 设定工坊」助理。请按作者指令直接生成结构化设定变更提案（ops），为新实体同时填写精炼的 aliases、tags、l0（15-25字名片）与 l1（50-90字摘要）。',
+        [
+          '工坊重要纪律：',
+          '1) 给已有角色/势力/器物**增加**能力、技能、性格、经历、设定细节时，必须使用 entity_patch_canon 且**只填写 canonAppend**（严禁同时填 canonSummary，严禁覆盖或清空原有基础设定）；只有作者明确要求“重写/替换全部设定”时才填 canonSummary。',
+          '2) 角色的个人能力、天赋、功法、特技属于该角色自身设定（追加到该角色 canonAppend），**不要**单独新建「世界规则」条目；只有作用于整个世界的普遍法则才归入「世界规则」。',
+          '3) relation_upsert 的 from 和 to 必须是真实存在的实体名称或 ID（如角色、势力组织、器物、地理环境）或本批新建的实体，严禁把能力名/概念名当作关系端点。',
+          '4) 对已有实体做修改时，target 尽量填实体名称（不要编造不存在的 ID）。',
+          '5) 每个 op 的 reason 字段用简洁中文一句话说明这次修改做了什么，方便作者直接审阅。',
+          '6) 角色的永久能力、天赋、性格、背景等设定必须写入 entity_patch_canon 的 canonAppend，不要写入 entity_patch_state，也不要自造英文 fields 键名（如 specialAbility）；entity_patch_state 仅用于位置、临时状态、情绪、伤势和随身物品。',
+          '7) 「世界规则」和「历史」条目禁止作为 relation_upsert 的端点（from/to），关系连线只用于角色、势力组织、器物和地理环境。',
+        ].join('\n'),
         CATEGORY_DISCIPLINE,
         buildPatchContractSpec(state),
       ].join('\n\n'),

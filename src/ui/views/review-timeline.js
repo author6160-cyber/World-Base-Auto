@@ -2,15 +2,32 @@
  * 世界基底（自动）v4.0 · 视图⑤：待审队列 Diff & 逐楼层时光机
  * ============================================================ */
 import { getOpLabel, getRiskLabel } from '../../core/constants.js';
-import { escapeHtml, formatTimeShort, renderDiffHtml } from '../dom.js';
+import { formatWorkshopOpPreview } from '../../subapi/workshop.js';
+import { escapeHtml, formatTimeShort, renderDiffHtml, truncate } from '../dom.js';
+
+function formatDiffObject(val) {
+  if (val == null) return '';
+  if (typeof val === 'string') return val;
+  if (typeof val === 'object' && !Array.isArray(val)) {
+    const parts = [];
+    if (val.cat) parts.push(`分类：${val.cat}`);
+    if (val.name) parts.push(`名称：${val.name}`);
+    if (val.summary) parts.push(`设定：${val.summary}`);
+    if (val.statusText) parts.push(`状态：${val.statusText}`);
+    if (val.locationText) parts.push(`位置：${val.locationText}`);
+    if (val.labelAB || val.labelBA) parts.push(`关系：${val.labelAB || ''}${val.labelBA && val.labelBA !== val.labelAB ? ` / ${val.labelBA}` : ''}`);
+    if (parts.length) return parts.join('\n');
+  }
+  return JSON.stringify(val, null, 2);
+}
 
 function diffPreviewForPending(p) {
   if (!p.previewDiff) return '';
   if (typeof p.previewDiff.before === 'string' || typeof p.previewDiff.after === 'string') {
     return renderDiffHtml(p.previewDiff.before || '', p.previewDiff.after || '');
   }
-  const before = p.previewDiff.before != null ? JSON.stringify(p.previewDiff.before, null, 2) : '';
-  const after = p.previewDiff.after != null ? JSON.stringify(p.previewDiff.after, null, 2) : '';
+  const before = formatDiffObject(p.previewDiff.before);
+  const after = formatDiffObject(p.previewDiff.after);
   if (before || after) return renderDiffHtml(before, after);
   return '';
 }
@@ -73,11 +90,14 @@ export function render(viewCtx) {
         const patch = patches[fk];
         if (!patch) return '';
         const ops = Array.isArray(patch.ops) ? patch.ops : [];
-        const opRows = ops.map((op, idx) => `
+        const opRows = ops.map((op, idx) => {
+          const disp = formatWorkshopOpPreview(state, op, null);
+          return `
           <div class="wb4-row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--wb4-border);">
-            <span class="wb4-sub"><span class="wb4-badge">${escapeHtml(getOpLabel(op.op))}</span> ${escapeHtml(op.target || op.title || op.name || op.from || '')}</span>
+            <span class="wb4-sub"><span class="wb4-badge">${escapeHtml(getOpLabel(op.op))}</span> <strong>${escapeHtml(disp.title || '')}</strong>${disp.detail ? ` — ${escapeHtml(truncate(disp.detail, 80))}` : ''}</span>
             <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="review:undo_op" data-fk="${escapeHtml(fk)}" data-idx="${idx}">撤销</button>
-          </div>`).join('');
+          </div>`;
+        }).join('');
         return `<div class="wb4-card">
           <div class="wb4-card-head">
             <div class="wb4-card-info">

@@ -4,9 +4,16 @@
  * 全部复用 primary 主力槽，支持拒答自动重试 1 次。
  * 预览函数绝不修改传入 state，经人工确认后由 commit 函数落库。
  * ============================================================ */
-import { LIMITS } from '../core/constants.js';
+import { LIMITS, OP_TYPES } from '../core/constants.js';
 import { applyOpToState, markManualBasis } from '../core/event-sourcing.js';
-import { createChronicleChapter, deterministicId, normalizeState } from '../core/schema.js';
+import {
+  createChronicleChapter,
+  deterministicId,
+  isRuleCategory,
+  normalizeState,
+  resolveCategoryByIdOrName,
+  resolveEntityRef,
+} from '../core/schema.js';
 import { classifyOpGovernance, extractJsonPayload, validateSubApiExtraction } from '../core/validator.js';
 import { normalizeSubApiConfig } from './client.js';
 import {
@@ -14,6 +21,313 @@ import {
   buildInitWorldMessages,
   buildWorkshopMessages,
 } from './prompts.js';
+
+function resolveDisplayName(state, idOrName) {
+  const raw = String(idOrName || '').trim();
+  if (!raw) return '';
+  if (raw === '__USER__') return '玩家';
+  if (state && state.entities && state.entities[raw]) {
+    return state.entities[raw].name;
+  }
+  const ref = resolveEntityRef(state, raw);
+  if (ref && ref.entity) return ref.entity.name;
+  return raw;
+}
+
+function resolveCatDisplayName(state, catIdOrName) {
+  const cat = resolveCategoryByIdOrName(state, catIdOrName);
+  if (cat) return cat.name;
+  return String(catIdOrName || '').trim();
+}
+
+export function normalizeWorkshopOps(state, rawOps = [], existingRejected = [], opts = {}) {
+  const ops = [];
+  const rejectedOps = Array.isArray(existingRejected) ? existingRejected.slice() : [];
+  const rawList = Array.isArray(rawOps) ? rawOps : [];
+  const instr = String((opts && opts.instruction) || '').trim();
+  const isAdditiveInstr = /(?:增加|添加|补充|新增|赋予|加上|加一个|加一条|加个|获得)/.test(instr)
+    && !/(?:重写|替换|覆盖|改写全部|推翻|清空|重构)/.test(instr);
+  const asksForRule = /(?:世界规则|规则|法则|定律|铁律|世界观)/.test(instr);
+
+  const createdEntities = new Map(); // nameLower -> resolvedCatId
+  let hasCharPatch = false;
+
+  for (const raw of rawList) {
+    if (!raw || typeof raw !== 'object') continue;
+    if (raw.op === OP_TYPES.ENTITY_CREATE && raw.name) {
+      const cat = resolveCategoryByIdOrName(state, raw.catId || raw.cat || '其他');
+      createdEntities.set(String(raw.name).trim().toLowerCase(), cat ? cat.id : 'cat_other');
+    } else if (raw.op === OP_TYPES.ENTITY_PATCH_CANON || raw.op === OP_TYPES.ENTITY_PATCH_STATE) {
+      const ref = resolveEntityRef(state, raw.target);
+      if (ref && ref.entity && ref.entity.catId === 'cat_char') {
+        hasCharPatch = true;
+      }
+    }
+  }
+
+  const resolveEndpointCatId = (idOrName) => {
+    const key = String(idOrName || '').trim();
+    if (!key) return null;
+    if (key === '__USER__') return 'cat_char';
+    const ref = resolveEntityRef(state, key);
+    if (ref && ref.entity) return ref.entity.catId || 'cat_other';
+    const createdCat = createdEntities.get(key.toLowerCase());
+    if (createdCat) return createdCat;
+    return null;
+  };
+
+  // 先处理实体创建/过滤（使被过滤掉的多余世界规则同步从 createdEntities 中移除）
+  const skippedCreateIndices = new Set();
+  for (let i = 0; i < rawList.length; i++) {
+    const orig = rawList[i];
+    if (!orig || typeof orig !== 'object' || orig.op !== OP_TYPES.ENTITY_CREATE) continue;
+    const cat = resolveCategoryByIdOrName(state, orig.catId || orig.cat || '其他');
+    const isRule = !!(cat && isRuleCategory(state, cat.id));
+    if (isRule && !asksForRule && hasCharPatch) {
+      skippedCreateIndices.add(i);
+      if (orig.name) createdEntities.delete(String(orig.name).trim().toLowerCase());
+      rejectedOps.push({
+        index: i,
+        raw: orig,
+        error: '角色的个人能力/设定已写入角色条目，自动过滤多余的「世界规则」条目',
+      });
+    }
+  }
+
+  const canResolve = (idOrName) => {
+    const key = String(idOrName || '').trim();
+    if (!key) return false;
+    if (key === '__USER__') return true;
+    if (createdEntities.has(key.toLowerCase())) return true;
+    const ref = resolveEntityRef(state, key);
+    return !!(ref && ref.entity) || (ref && ref.status === 'ambiguous');
+  };
+
+  for (let i = 0; i < rawList.length; i++) {
+    if (skippedCreateIndices.has(i)) continue;
+    const orig = rawList[i];
+    if (!orig || typeof orig !== 'object') continue;
+    const op = { ...orig };
+
+    if (op.op === OP_TYPES.ENTITY_PATCH_CANON) {
+      const ref = resolveEntityRef(state, op.target);
+      const ent = ref && ref.entity;
+      if (!ent && !(ref && ref.status === 'ambiguous') && !createdEntities.has(String(op.target || '').trim().toLowerCase())) {
+        rejectedOps.push({ index: i, raw: orig, error: `未找到目标条目「${op.target}」` });
+        continue;
+      }
+      if (ent) {
+        const oldSummary = String((ent.canon && ent.canon.summary) || '').trim();
+        if (oldSummary) {
+          // 模型同时给出 canonSummary 与 canonAppend 时，优先保留 canonAppend，避免覆盖清空原有人设
+          if (op.canonSummary && op.canonAppend) {
+            delete op.canonSummary;
+          } else if (op.canonSummary && !op.canonAppend && isAdditiveInstr && !String(op.canonSummary).includes(oldSummary)) {
+            op.canonAppend = op.canonSummary;
+            delete op.canonSummary;
+          }
+        }
+        if (ent.name) op.target = ent.id;
+      }
+    } else if (op.op === OP_TYPES.ENTITY_PATCH_STATE || op.op === OP_TYPES.ALIAS_ADD || op.op === OP_TYPES.ENTITY_DELETE) {
+      const ref = resolveEntityRef(state, op.target);
+      const ent = ref && ref.entity;
+      if (!ent && !(ref && ref.status === 'ambiguous') && !createdEntities.has(String(op.target || '').trim().toLowerCase())) {
+        rejectedOps.push({ index: i, raw: orig, error: `未找到目标条目「${op.target}」` });
+        continue;
+      }
+      if (ent && ent.name) {
+        op.target = ent.id;
+      }
+    } else if (op.op === OP_TYPES.RELATION_UPSERT || op.op === OP_TYPES.RELATION_DELETE) {
+      if (op.op === OP_TYPES.RELATION_UPSERT || (op.from && op.to)) {
+        if (!canResolve(op.from) || !canResolve(op.to)) {
+          rejectedOps.push({ index: i, raw: orig, error: `关系端点不存在：${op.from} ↔ ${op.to}` });
+          continue;
+        }
+        const fromRef = resolveEntityRef(state, op.from);
+        const toRef = resolveEntityRef(state, op.to);
+        if (fromRef && fromRef.entity && toRef && toRef.entity && fromRef.entity.id === toRef.entity.id) {
+          rejectedOps.push({ index: i, raw: orig, error: `关系两端不能为同一条目：${fromRef.entity.name}` });
+          continue;
+        }
+        if (op.op === OP_TYPES.RELATION_UPSERT) {
+          const fromCatId = resolveEndpointCatId(op.from);
+          const toCatId = resolveEndpointCatId(op.to);
+          const isDisallowedCat = (cid) => cid === 'cat_rules' || cid === 'cat_history' || (cid && isRuleCategory(state, cid));
+          if (isDisallowedCat(fromCatId) || isDisallowedCat(toCatId)) {
+            rejectedOps.push({ index: i, raw: orig, error: '世界规则/历史条目不应建立关系连线' });
+            continue;
+          }
+        }
+      }
+    }
+
+    ops.push(op);
+  }
+
+  return { ops, rejectedOps };
+}
+
+export function formatWorkshopOpPreview(state, op, governance = null) {
+  if (!op || typeof op !== 'object') {
+    return { title: '未知变更', detail: '', isOverwrite: false, defaultChecked: false };
+  }
+  const reason = op.reason ? String(op.reason).trim() : '';
+
+  switch (op.op) {
+    case OP_TYPES.ENTITY_CREATE: {
+      const catName = resolveCatDisplayName(state, op.catId || op.cat || '其他');
+      const sum = String(op.summary || op.l1 || op.l0 || '').trim();
+      const isRule = catName === '世界规则';
+      return {
+        title: `${op.name || '未命名'}${catName ? `（${catName}）` : ''}`,
+        detail: sum || reason || '新建条目',
+        isOverwrite: false,
+        defaultChecked: !isRule,
+      };
+    }
+    case OP_TYPES.ENTITY_PATCH_CANON: {
+      const entName = resolveDisplayName(state, op.target);
+      const ref = resolveEntityRef(state, op.target);
+      const ent = ref && ref.entity;
+      if (op.canonAppend && !op.canonSummary) {
+        return {
+          title: entName,
+          detail: `追加设定：${String(op.canonAppend).trim()}`,
+          isOverwrite: false,
+          defaultChecked: true,
+        };
+      }
+      if (op.canonSummary) {
+        const oldSum = ent && ent.canon && ent.canon.summary ? String(ent.canon.summary).trim() : '';
+        const willOverwrite = oldSum.length > 0 && op.canonSummary !== oldSum;
+        const shortOld = oldSum.length > 40 ? `${oldSum.slice(0, 40)}…` : oldSum;
+        const shortNew = String(op.canonSummary).trim();
+        return {
+          title: entName,
+          detail: willOverwrite
+            ? `原设定：${shortOld} → 将替换为：${shortNew}`
+            : `设定为：${shortNew}`,
+          isOverwrite: willOverwrite,
+          defaultChecked: !willOverwrite,
+        };
+      }
+      return {
+        title: entName,
+        detail: reason || (op.l1 ? `更新概要：${op.l1}` : (op.l0 ? `更新名片：${op.l0}` : '更新基础设定')),
+        isOverwrite: false,
+        defaultChecked: true,
+      };
+    }
+    case OP_TYPES.ENTITY_PATCH_STATE: {
+      const entName = resolveDisplayName(state, op.target);
+      const p = op.patch || {};
+      const parts = [];
+      const fieldLabels = {};
+      for (const fd of (state && Array.isArray(state.stateFieldsSchema) ? state.stateFieldsSchema : [])) {
+        if (fd && fd.key) fieldLabels[fd.key] = fd.label || fd.key;
+      }
+      if (p.locationText) parts.push(`位置→${p.locationText}`);
+      if (p.statusText) parts.push(`状态→${p.statusText}`);
+      if (p.fields && typeof p.fields === 'object') {
+        const fText = Object.entries(p.fields)
+          .filter(([, v]) => v !== '' && v != null)
+          .map(([k, v]) => `${fieldLabels[k] || k}：${v}`)
+          .join('，');
+        if (fText) parts.push(fText);
+      }
+      if (Array.isArray(p.inventoryAdd) && p.inventoryAdd.length) {
+        parts.push(`获得：${p.inventoryAdd.join('、')}`);
+      }
+      if (Array.isArray(p.inventoryRemove) && p.inventoryRemove.length) {
+        parts.push(`移除：${p.inventoryRemove.join('、')}`);
+      }
+      if (Array.isArray(p.inventorySet) && p.inventorySet.length) {
+        parts.push(`持物：${p.inventorySet.join('、')}`);
+      }
+      return {
+        title: entName,
+        detail: parts.join('；') || reason || '更新当前状态',
+        isOverwrite: false,
+        defaultChecked: true,
+      };
+    }
+    case OP_TYPES.ENTITY_DELETE: {
+      const entName = resolveDisplayName(state, op.target);
+      return {
+        title: entName,
+        detail: reason ? `将删除此条目（${reason}）` : '将删除此条目及其关联关系',
+        isOverwrite: true,
+        defaultChecked: false,
+      };
+    }
+    case OP_TYPES.RELATION_UPSERT: {
+      const fromName = resolveDisplayName(state, op.from);
+      const toName = resolveDisplayName(state, op.to);
+      const desc = op.labelBA && op.labelBA !== op.labelAB
+        ? `${fromName}是${toName}的${op.labelAB}，${toName}是${fromName}的${op.labelBA}`
+        : `${fromName}与${toName}：${op.labelAB || '关系'}`;
+      const groupPart = op.group ? `（${op.group}）` : '';
+      const notePart = op.note ? ` · ${op.note}` : '';
+      return {
+        title: `${fromName} ↔ ${toName}`,
+        detail: `${desc}${groupPart}${notePart}`,
+        isOverwrite: false,
+        defaultChecked: true,
+      };
+    }
+    case OP_TYPES.RELATION_DELETE: {
+      const fromName = resolveDisplayName(state, op.from);
+      const toName = resolveDisplayName(state, op.to);
+      return {
+        title: fromName && toName ? `${fromName} ↔ ${toName}` : '解除关系',
+        detail: reason || '移除这段关系记录',
+        isOverwrite: true,
+        defaultChecked: false,
+      };
+    }
+    case OP_TYPES.CHRONICLE_APPEND:
+      return {
+        title: op.title || '新增往事记录',
+        detail: String(op.detail || '').trim(),
+        isOverwrite: false,
+        defaultChecked: true,
+      };
+    case OP_TYPES.THREAD_UPSERT: {
+      const kindLabels = { foreshadow: '伏笔', clue: '线索', quest: '任务', mystery: '谜团' };
+      return {
+        title: `${op.title || '线索'}${op.kind ? `（${kindLabels[op.kind] || op.kind}）` : ''}`,
+        detail: String(op.progressNote || op.detail || '').trim() || '更新线索进度',
+        isOverwrite: false,
+        defaultChecked: true,
+      };
+    }
+    case OP_TYPES.GOAL_PROGRESS:
+      return {
+        title: op.goalText || '设定方向进度',
+        detail: `${op.done ? '标为已完成' : '更新进度'}${op.note ? `：${op.note}` : ''}`,
+        isOverwrite: false,
+        defaultChecked: true,
+      };
+    case OP_TYPES.ALIAS_ADD: {
+      const entName = resolveDisplayName(state, op.target);
+      return {
+        title: entName,
+        detail: `补充别名：${(op.aliases || []).join('、')}`,
+        isOverwrite: false,
+        defaultChecked: true,
+      };
+    }
+    default:
+      return {
+        title: resolveDisplayName(state, op.name || op.target || op.title || ''),
+        detail: reason || (governance && governance.note) || '变更提案',
+        isOverwrite: false,
+        defaultChecked: !(governance && governance.decision === 'pending'),
+      };
+  }
+}
 
 async function callPrimaryWithRetry(client, config, messages, { signal = null } = {}) {
   const cfg = normalizeSubApiConfig(config);
@@ -59,14 +373,19 @@ export async function runWorkshopInstruction({
     return { ok: false, ops: [], rejectedOps: [], previews: [], refusal: null, error: `JSON 解析失败：${ex.error}` };
   }
   const val = validateSubApiExtraction(ex.data);
-  const previews = val.ops.map((op) => ({
-    op,
-    governance: classifyOpGovernance(state, op),
-  }));
+  const normalized = normalizeWorkshopOps(state, val.ops, val.rejectedOps, { instruction: text });
+  const previews = normalized.ops.map((op) => {
+    const governance = classifyOpGovernance(state, op);
+    return {
+      op,
+      governance,
+      display: formatWorkshopOpPreview(state, op, governance),
+    };
+  });
   return {
     ok: true,
-    ops: val.ops,
-    rejectedOps: val.rejectedOps,
+    ops: normalized.ops,
+    rejectedOps: normalized.rejectedOps,
     previews,
     refusal: null,
     error: null,

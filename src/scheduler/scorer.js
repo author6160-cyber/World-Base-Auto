@@ -16,7 +16,8 @@ export const DEFAULT_SCORER_CONFIG = Object.freeze({
   scanRounds: 6,
   sceneScore: 85,
   userMentionScore: 75,
-  aiMentionScore: 50,
+  protagonistScore: 72,
+  aiMentionScore: 65,
   mentionDecay: 0.65,
   prewarmScore: 45,
   heatDecayBase: 28,
@@ -24,7 +25,7 @@ export const DEFAULT_SCORER_CONFIG = Object.freeze({
   heatWindowRounds: 6,
   overridePinScore: 10000,
   forcePresentScore: 120,
-  l2Threshold: 70,
+  l2Threshold: 60,
   l1Threshold: 30,
 });
 
@@ -202,6 +203,11 @@ export function scoreEntities(state, chatMessages = [], opts = {}) {
   const presentSet = new Set(state && state.scene && Array.isArray(state.scene.presentEntityIds) ? state.scene.presentEntityIds : []);
   const locationId = state && state.scene ? state.scene.locationId : null;
   const prewarmSet = buildPrewarmIdSet(state);
+  const activeSpeakerSet = new Set(
+    (Array.isArray(opts.activeSpeakerNames) ? opts.activeSpeakerNames : [])
+      .map((s) => String(s || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
 
   const { messages, curRound, latestUserIdx, latestAiIdx } = buildScanMessages(
     chatMessages,
@@ -241,6 +247,10 @@ export function scoreEntities(state, chatMessages = [], opts = {}) {
       ? cfg.sceneScore
       : 0;
 
+    const isProtagonist = !isForceAbsent && activeSpeakerSet.size > 0 && ent.catId === 'cat_char'
+      && [ent.name, ...(ent.aliases || [])].some((n) => activeSpeakerSet.has(String(n || '').trim().toLowerCase()));
+    const protagonist = isProtagonist ? (cfg.protagonistScore || 0) : 0;
+
     const terms = [ent.name, ...(ent.aliases || []), ...(ent.tags || [])];
     const mentionRes = bestTermMention(messages, terms, latestUserIdx, latestAiIdx, cfg);
     const prewarm = prewarmSet.has(ent.id) ? cfg.prewarmScore : 0;
@@ -251,10 +261,11 @@ export function scoreEntities(state, chatMessages = [], opts = {}) {
     );
     const decay = roundHeatDecay(chatMessages, curRound, lastHeatFloor, cfg);
 
-    const total = Number((override + scene + mentionRes.score + prewarm + decay).toFixed(2));
+    const total = Number((override + scene + protagonist + mentionRes.score + prewarm + decay).toFixed(2));
     const breakdown = {
       override,
       scene,
+      protagonist,
       mention: mentionRes.score,
       prewarm,
       graph: 0,

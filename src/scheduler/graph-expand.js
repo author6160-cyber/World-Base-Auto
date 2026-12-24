@@ -161,6 +161,7 @@ export function expandGraphScores(state, scoresMap, config = {}) {
     entry.total = Number((
       entry.breakdown.override +
       entry.breakdown.scene +
+      (entry.breakdown.protagonist || 0) +
       entry.breakdown.mention +
       entry.breakdown.prewarm +
       entry.breakdown.graph +
@@ -175,6 +176,7 @@ export function expandGraphScores(state, scoresMap, config = {}) {
     const preGraph =
       entry.breakdown.override +
       entry.breakdown.scene +
+      (entry.breakdown.protagonist || 0) +
       entry.breakdown.mention +
       entry.breakdown.prewarm +
       entry.breakdown.decay;

@@ -7,10 +7,12 @@
  * 所有 setExtensionPrompt 严格传 scan=false，杜绝世界书递归干扰。
  * ============================================================ */
 import { SLOTS } from '../core/constants.js';
+import { isRuleCategory } from '../core/schema.js';
 import { allocateLodBudget, estimateTokens, mergeSelectorOverrides } from './budget-lod.js';
 import { expandGraphScores } from './graph-expand.js';
 import {
   formatEntityL0,
+  formatEntityL2,
   formatSceneNow,
   renderRulesTopSlot,
   renderSlotsPayload,
@@ -84,6 +86,7 @@ export function runSchedulePipeline(state, chatMessages = [], opts = {}) {
     config: opts.scorerConfig,
     simulatedUserInput: opts.simulatedUserInput,
     directorOverrides: opts.directorOverrides,
+    activeSpeakerNames: opts.activeSpeakerNames,
   });
 
   const graphRes = expandGraphScores(state, scoreRes.scoresMap, {
@@ -108,9 +111,12 @@ export function runSchedulePipeline(state, chatMessages = [], opts = {}) {
   const alwaysOnEntities = scoreRes.alwaysOnIds
     .map((id) => state && state.entities && state.entities[id])
     .filter(Boolean);
+  const alwaysOnRules = alwaysOnEntities.filter((e) => isRuleCategory(state, e.catId));
+  const alwaysOnChars = alwaysOnEntities.filter((e) => !isRuleCategory(state, e.catId));
 
-  const rulesTokens = estimateTokens(renderRulesTopSlot(state, alwaysOnEntities));
-  const sceneTokens = estimateTokens(formatSceneNow(state));
+  const rulesTokens = estimateTokens(renderRulesTopSlot(state, alwaysOnRules));
+  const alwaysOnCharTokens = alwaysOnChars.reduce((sum, e) => sum + estimateTokens(formatEntityL2(state, e)), 0);
+  const sceneTokens = estimateTokens(formatSceneNow(state)) + alwaysOnCharTokens;
 
   const allocation = allocateLodBudget(
     state,
@@ -149,8 +155,11 @@ export function runSchedulePipeline(state, chatMessages = [], opts = {}) {
 }
 
 export function applyInjectionToHost(host, state, chatMessages = [], opts = {}) {
-  const result = runSchedulePipeline(state, chatMessages, opts);
   const c = host && typeof host.getContext === 'function' ? host.getContext() : null;
+  const activeSpeakerNames = opts.activeSpeakerNames !== undefined
+    ? opts.activeSpeakerNames
+    : (c ? [c.name1, c.name2].filter(Boolean) : []);
+  const result = runSchedulePipeline(state, chatMessages, { ...opts, activeSpeakerNames });
   if (!c || typeof c.setExtensionPrompt !== 'function') {
     return { ...result, injected: false };
   }

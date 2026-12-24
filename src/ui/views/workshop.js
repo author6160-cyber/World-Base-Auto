@@ -2,6 +2,7 @@
  * 世界基底（自动）v4.0 · 视图⑦：AI 设定工坊、渐进设定方向与开局拆解
  * ============================================================ */
 import { GENRE_PRESETS, getOpLabel, getRiskLabel } from '../../core/constants.js';
+import { formatWorkshopOpPreview } from '../../subapi/workshop.js';
 import { escapeHtml, truncate } from '../dom.js';
 
 export function render(viewCtx) {
@@ -10,20 +11,35 @@ export function render(viewCtx) {
   const onbPreview = uiState.onboardingPreview || null;
   const goals = Object.values((state && state.goals) || {});
 
+  const rejectedCount = wsPreview && Array.isArray(wsPreview.rejectedOps) ? wsPreview.rejectedOps.length : 0;
+  const rejectedHint = rejectedCount > 0
+    ? `<div class="wb4-sub" style="margin-bottom:6px;color:var(--wb4-warn);">已自动过滤 ${rejectedCount} 项无效提案（如目标条目或关系端点不存在）。</div>`
+    : '';
+
   const wsPreviewHtml = wsPreview && Array.isArray(wsPreview.previews)
     ? `<div style="margin-top:10px;">
         <div class="wb4-row" style="justify-content:space-between;margin-bottom:6px;">
           <strong>预览变更提案（${wsPreview.previews.length} 项）</strong>
           <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="ws:commit">采纳勾选提案</button>
         </div>
-        ${wsPreview.previews.map((p, idx) => `
+        ${rejectedHint}
+        ${wsPreview.previews.map((p, idx) => {
+          const disp = p.display || formatWorkshopOpPreview(state, p.op, p.governance);
+          const isWarn = p.governance && p.governance.decision === 'pending' && disp.isOverwrite;
+          const badgeText = p.governance && p.governance.decision === 'pending'
+            ? (p.op.op === 'entity_patch_canon' && !disp.isOverwrite ? '追加设定' : getRiskLabel(p.governance.riskReason))
+            : '安全';
+          const badgeCls = isWarn ? 'wb4-badge-warn' : (p.governance && p.governance.decision === 'pending' ? 'wb4-badge-info' : 'wb4-badge-accent');
+          const checkedAttr = disp.defaultChecked !== false ? 'checked' : '';
+          return `
           <label class="wb4-list-item wb4-row" style="align-items:flex-start;gap:8px;">
-            <input type="checkbox" data-ws-pick="${idx}" checked />
+            <input type="checkbox" data-ws-pick="${idx}" ${checkedAttr} />
             <div style="flex:1 1 auto;">
-              <div class="wb4-row"><span class="wb4-badge">${escapeHtml(getOpLabel(p.op.op))}</span> <strong>${escapeHtml(p.op.name || p.op.target || p.op.title || '')}</strong> <span class="wb4-badge ${p.governance.decision === 'pending' ? 'wb4-badge-warn' : 'wb4-badge-accent'}">${p.governance.decision === 'pending' ? escapeHtml(getRiskLabel(p.governance.riskReason)) : '安全'}</span></div>
-              <div class="wb4-sub">${escapeHtml(truncate(p.op.summary || p.op.detail || JSON.stringify(p.op), 140))}</div>
+              <div class="wb4-row"><span class="wb4-badge">${escapeHtml(getOpLabel(p.op.op))}</span> <strong>${escapeHtml(disp.title)}</strong> <span class="wb4-badge ${badgeCls}">${escapeHtml(badgeText)}</span></div>
+              <div class="wb4-sub">${escapeHtml(truncate(disp.detail, 180))}</div>
             </div>
-          </label>`).join('')}
+          </label>`;
+        }).join('')}
       </div>`
     : '';
 
@@ -33,7 +49,10 @@ export function render(viewCtx) {
           <strong>拆解结果（${onbPreview.ops.length} 项）</strong>
           <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="ws:onb_commit">一键建库开玩</button>
         </div>
-        ${onbPreview.ops.slice(0, 20).map((op) => `<div class="wb4-sub">· ${escapeHtml(getOpLabel(op.op))}：${escapeHtml(op.name || op.title || op.from || '')}</div>`).join('')}
+        ${onbPreview.ops.slice(0, 20).map((op) => {
+          const disp = formatWorkshopOpPreview(state, op, null);
+          return `<div class="wb4-sub">· ${escapeHtml(getOpLabel(op.op))}：${escapeHtml(disp.title)}${disp.detail ? ` — ${escapeHtml(truncate(disp.detail, 60))}` : ''}</div>`;
+        }).join('')}
       </div>`
     : '';
 
@@ -67,7 +86,7 @@ export function render(viewCtx) {
       </div>
       <textarea class="wb4-textarea" data-ws="instruction" placeholder="例：给城南医院补 2 名风格鲜明的外科医生，接入现有势力关系并生成简介…">${escapeHtml(uiState.workshopInstruction || '')}</textarea>
       <div class="wb4-row" style="margin-top:8px;justify-content:flex-end;">
-        <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="ws:run">生成变更预览</button>
+        <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="ws:run" ${uiState.workshopBusy ? 'disabled' : ''}>${uiState.workshopBusy ? '生成中…' : '生成变更预览'}</button>
       </div>
       ${wsPreviewHtml}
     </div>
@@ -88,7 +107,7 @@ export function render(viewCtx) {
         <textarea class="wb4-textarea" data-onb="raw" placeholder="粘贴大段设定文本，或点击下方读取当前角色卡描述…">${escapeHtml(uiState.onboardingRaw || '')}</textarea>
         <div class="wb4-row" style="margin-top:8px;justify-content:space-between;">
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:onb_pull_card">读取当前角色卡</button>
-          <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="ws:onb_run">自动拆解预览</button>
+          <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="ws:onb_run" ${uiState.onboardingBusy ? 'disabled' : ''}>${uiState.onboardingBusy ? '拆解中…' : '自动拆解预览'}</button>
         </div>
         ${onbHtml}
       </div>
@@ -98,12 +117,23 @@ export function render(viewCtx) {
 export async function handleAction(action, el, viewCtx) {
   const { actions, modal, uiState, panelEl } = viewCtx;
   if (action === 'ws:run') {
+    if (uiState.workshopBusy) return true;
     const inp = panelEl && panelEl.querySelector('[data-ws="instruction"]');
     const instruction = inp ? inp.value.trim() : '';
     uiState.workshopInstruction = instruction;
-    const res = await actions.runWorkshop(instruction);
-    if (res && res.ok) uiState.workshopPreview = res;
+    if (!instruction) {
+      if (modal && typeof modal.toast === 'function') modal.toast('请先输入要生成的设定指令', 'warn');
+      return true;
+    }
+    uiState.workshopBusy = true;
     viewCtx.rerender();
+    try {
+      const res = await actions.runWorkshop(instruction);
+      if (res && res.ok) uiState.workshopPreview = res;
+    } finally {
+      uiState.workshopBusy = false;
+      viewCtx.rerender();
+    }
     return true;
   }
   if (action === 'ws:commit') {
@@ -116,9 +146,15 @@ export async function handleAction(action, el, viewCtx) {
         if (pv.previews[idx]) approved.push(pv.previews[idx].op);
       }
     }
-    actions.commitWorkshop(approved);
-    uiState.workshopPreview = null;
-    uiState.workshopInstruction = '';
+    if (!approved.length) {
+      if (modal && typeof modal.toast === 'function') modal.toast('请至少勾选 1 项提案', 'warn');
+      return true;
+    }
+    const ok = actions.commitWorkshop(approved);
+    if (ok !== false) {
+      uiState.workshopPreview = null;
+      uiState.workshopInstruction = '';
+    }
     viewCtx.rerender();
     return true;
   }
@@ -149,13 +185,24 @@ export async function handleAction(action, el, viewCtx) {
     return true;
   }
   if (action === 'ws:onb_run') {
+    if (uiState.onboardingBusy) return true;
     const rawEl = panelEl && panelEl.querySelector('[data-onb="raw"]');
     const genreEl = panelEl && panelEl.querySelector('[data-onb="genre"]');
     const raw = rawEl ? rawEl.value.trim() : '';
     uiState.onboardingRaw = raw;
-    const res = await actions.runOnboarding(raw, genreEl ? genreEl.value : 'general');
-    if (res && res.ok) uiState.onboardingPreview = res;
+    if (!raw) {
+      if (modal && typeof modal.toast === 'function') modal.toast('请先粘贴设定文本或读取当前角色卡', 'warn');
+      return true;
+    }
+    uiState.onboardingBusy = true;
     viewCtx.rerender();
+    try {
+      const res = await actions.runOnboarding(raw, genreEl ? genreEl.value : 'general');
+      if (res && res.ok) uiState.onboardingPreview = res;
+    } finally {
+      uiState.onboardingBusy = false;
+      viewCtx.rerender();
+    }
     return true;
   }
   if (action === 'ws:onb_commit') {

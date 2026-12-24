@@ -8,15 +8,18 @@
  *   - wb4_director_d0 : IN_CHAT d0  一次性最高权重（导演指令）
  * ============================================================ */
 import { SLOTS, TAGS, USER_TOKEN } from '../core/constants.js';
+import { isRuleCategory } from '../core/schema.js';
 import { renderDirectorBlock, renderGodBlock } from '../director/director.js';
 
 export const BUILTIN_CORE_RULE_PROMPT = [
   '<world_base_rules>',
   '以下世界档案、实时状态、编年史与线索由系统维护并按需注入，是你演绎当前世界的唯一事实依据：',
-  '1. 严格遵循 <scene_now> 的时间、地点与在场名单，以及各实体的实时状态（位置、伤势、情绪、持物），不得凭空瞬移或重置状态。',
-  '2. <world_index> 中的名片表示世界内已存在的设定，避免起冲突新名；<chronicle> 中的往事默认已经发生。',
-  '3. 若出现 <secret_boundaries>，必须严格遵守知情者范围，严禁让不知情角色说破、暗示或表现得提前知晓秘密。',
-  '4. 设定演变由后台系统自动维护，你只需专注高质量正文演绎，无需在正文末尾附加任何设定更新、摘要或元数据区块。',
+  '1. 基底即事实：`<world_entities>` 与 `<world_laws>` 中的角色性格、身份、能力、外貌、背景、关系、势力、器物与规则都是一向如此的既有事实，必须严格照此演绎。',
+  '2. 设定优先于既有剧情：作者新增或修改设定后立即成立并视为「一直如此」，不解释来历、不惊讶追问；与新设定相悖的旧表现按另有隐情或误会重新解释，绝不沿用旧状态。',
+  '3. 严守场景与状态：严格遵循 `<scene_now>` 的时间、地点与在场名单，以及各实体的实时状态（位置、伤势、情绪、持物），不得凭空瞬移或重置状态。',
+  '4. 读准关系与秘密边界：准确按双方称谓演绎关系，不可反读；若出现 `<secret_boundaries>`，必须严格遵守知情者范围，严禁让不知情角色说破、暗示或表现得提前知晓秘密（保密管嘴不管手）。',
+  '5. 是底色不是结局：设定决定世界的本来面貌与人物基础，角色如何回应由其性格、立场与处境自然推出，不强行顺从。',
+  '6. 名录与编年史由后台系统自动维护：`<world_index>` 表示世界内已存在的设定，避免起冲突新名；`<chronicle>` 中的往事默认已经发生。你只需专注高质量正文演绎，无需在正文末尾附加任何设定更新、摘要或元数据区块。',
   '</world_base_rules>',
 ].join('\n');
 
@@ -105,13 +108,13 @@ export function formatEntityL2(state, ent) {
     ? `（别名: ${ent.aliases.filter((a) => a !== ent.name).slice(0, 8).join('、')}）`
     : '';
   const cleanAlias = aliasPart === '（别名: ）' ? '' : aliasPart;
-  const lines = [`[L2 完整] ${cat}｜${ent.name}${cleanAlias}`];
+  const lines = [`【${cat}】${ent.name}${cleanAlias}`];
   if (ent.canon && ent.canon.summary) {
     lines.push(`  核心: ${ent.canon.summary}`);
   }
   const stLine = formatStateLine(state, ent);
   if (stLine) lines.push(`  状态: ${stLine}`);
-  const relLine = formatEntityRelations(state, ent, 8);
+  const relLine = formatEntityRelations(state, ent, 24);
   if (relLine) lines.push(`  关系: ${relLine}`);
   return lines.join('\n');
 }
@@ -119,15 +122,15 @@ export function formatEntityL2(state, ent) {
 export function formatEntityL1(state, ent) {
   if (!ent) return '';
   const cat = catNameOf(state, ent.catId);
-  const lines = [`[L1 摘要] ${cat}｜${ent.name}`];
+  const lines = [`【${cat}·概要】${ent.name}`];
   if (ent.lod && ent.lod.l1) {
     lines.push(`  概要: ${ent.lod.l1}`);
   } else if (ent.canon && ent.canon.summary) {
-    lines.push(`  概要: ${ent.canon.summary.slice(0, 90)}`);
+    lines.push(`  概要: ${ent.canon.summary.slice(0, 180)}`);
   }
   const stLine = formatStateLine(state, ent);
   if (stLine) lines.push(`  状态: ${stLine}`);
-  const relLine = formatEntityRelations(state, ent, 2);
+  const relLine = formatEntityRelations(state, ent, 8);
   if (relLine) lines.push(`  关系: ${relLine}`);
   return lines.join('\n');
 }
@@ -208,7 +211,7 @@ function formatKnownLine(state, knownBy, labelText, presentEntityIds) {
   return `- [仅知情: ${knownLabel}] ${labelText}${unawarePart}`;
 }
 
-export function collectSecretBoundaries(state, allocation, presentEntityIds = []) {
+export function collectSecretBoundaries(state, allocation, presentEntityIds = [], extraEntities = []) {
   const lines = [];
   const seen = new Set();
   const pushUnique = (line) => {
@@ -220,12 +223,14 @@ export function collectSecretBoundaries(state, allocation, presentEntityIds = []
   const selEntities = [
     ...((allocation && allocation.selectedEntities && allocation.selectedEntities.L2) || []),
     ...((allocation && allocation.selectedEntities && allocation.selectedEntities.L1) || []),
+    ...(Array.isArray(extraEntities) ? extraEntities : []),
   ];
-  const selEntitySet = new Set(selEntities.map((e) => e.id));
+  const selEntitySet = new Set(selEntities.map((e) => e && e.id).filter(Boolean));
   const presentSet = new Set(presentEntityIds || []);
 
   // 1. 实体自身秘密与 canon.secrets
   for (const ent of selEntities) {
+    if (!ent) continue;
     if (ent.visibility === 'secret') {
       pushUnique(formatKnownLine(state, ent.knownBy, `${ent.name} 的存在/核心身份`, presentEntityIds));
     }
@@ -275,7 +280,7 @@ export function renderRulesTopSlot(state, alwaysOnEntities = []) {
 
   const parts = [BUILTIN_CORE_RULE_PROMPT];
   const ruleLines = alwaysOnEntities
-    .filter((ent) => ent && ent.canon && ent.canon.summary)
+    .filter((ent) => ent && isRuleCategory(state, ent.catId) && ent.canon && ent.canon.summary)
     .map((ent) => `- [${ent.name}] ${ent.canon.summary}`);
   if (ruleLines.length) {
     parts.push(`<world_laws>\n${ruleLines.join('\n')}\n</world_laws>`);
@@ -288,14 +293,16 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
   const alwaysOnEntities = Array.isArray(opts.alwaysOnEntities)
     ? opts.alwaysOnEntities
     : Object.values((state && state.entities) || {}).filter((e) => e.flags && e.flags.enabled && e.flags.alwaysOn && e.flags.muteMode === 'none');
+  const alwaysOnRules = alwaysOnEntities.filter((e) => e && isRuleCategory(state, e.catId));
+  const alwaysOnChars = alwaysOnEntities.filter((e) => e && !isRuleCategory(state, e.catId));
 
   const presentIds = (state && state.scene && Array.isArray(state.scene.presentEntityIds))
     ? state.scene.presentEntityIds
     : [];
   const presentSet = new Set(presentIds);
 
-  // 1. wb4_rules_top（高度稳定，利好 Prompt Cache）
-  const rulesTop = renderRulesTopSlot(state, alwaysOnEntities);
+  // 1. wb4_rules_top（高度稳定，利好 Prompt Cache；仅放常驻规则）
+  const rulesTop = renderRulesTopSlot(state, alwaysOnRules);
 
   // 2. wb4_canon_mid（低频变化：章节归档 + 非在场 L1 + L0 名录）
   const midParts = [];
@@ -310,26 +317,37 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
   }
   const l0List = (allocation && allocation.selectedEntities && allocation.selectedEntities.L0) || [];
   if (l0List.length) {
-    midParts.push(`<${TAGS.INDEX}>\n[L0 已知存在] ${l0List.map((e) => formatEntityL0(state, e)).join(' | ')}\n</${TAGS.INDEX}>`);
+    midParts.push(`<${TAGS.INDEX}>\n已知存在：${l0List.map((e) => formatEntityL0(state, e)).join(' | ')}\n</${TAGS.INDEX}>`);
   }
   const canonMid = midParts.join('\n\n');
 
-  // 3. wb4_scene_d1（每轮动态：贴近对话末尾）
+  // 3. wb4_scene_d1（每轮动态：贴近对话末尾，常驻非规则条目在此带完整人设、状态与全部关系）
   const d1Parts = [];
   const sceneBlock = formatSceneNow(state);
   if (sceneBlock) d1Parts.push(sceneBlock);
 
-  const activeEntities = [
-    ...((allocation && allocation.selectedEntities && allocation.selectedEntities.L2) || []).map((e) => formatEntityL2(state, e)),
-    ...((allocation && allocation.selectedEntities && allocation.selectedEntities.L1) || [])
-      .filter((e) => presentSet.has(e.id))
-      .map((e) => formatEntityL1(state, e)),
-  ].filter(Boolean);
-  if (activeEntities.length) {
-    d1Parts.push(`<${TAGS.ENTITIES}>\n${activeEntities.join('\n\n')}\n</${TAGS.ENTITIES}>`);
+  const l2Ids = new Set();
+  const activeEntities = [];
+  for (const e of alwaysOnChars) {
+    if (!e || l2Ids.has(e.id)) continue;
+    l2Ids.add(e.id);
+    activeEntities.push(formatEntityL2(state, e));
+  }
+  for (const e of ((allocation && allocation.selectedEntities && allocation.selectedEntities.L2) || [])) {
+    if (!e || l2Ids.has(e.id)) continue;
+    l2Ids.add(e.id);
+    activeEntities.push(formatEntityL2(state, e));
+  }
+  for (const e of ((allocation && allocation.selectedEntities && allocation.selectedEntities.L1) || [])) {
+    if (!e || !presentSet.has(e.id) || l2Ids.has(e.id)) continue;
+    activeEntities.push(formatEntityL1(state, e));
+  }
+  if (activeEntities.filter(Boolean).length) {
+    const closeAnchor = '【最高铁律】以下档案中的角色人设、能力、实时状态与关系均为既成事实，优先于此前聊天惯性；如有新增或修改，立即按新设定自然演绎。';
+    d1Parts.push(`<${TAGS.ENTITIES}>\n${closeAnchor}\n\n${activeEntities.filter(Boolean).join('\n\n')}\n</${TAGS.ENTITIES}>`);
   }
 
-  const secretLines = collectSecretBoundaries(state, allocation, presentIds);
+  const secretLines = collectSecretBoundaries(state, allocation, presentIds, alwaysOnChars);
   if (secretLines.length) {
     d1Parts.push(`<${TAGS.SECRETS}>\n信息差红线（严禁向不知情角色泄露或暗示以下秘密）：\n${secretLines.join('\n')}\n</${TAGS.SECRETS}>`);
   }
@@ -376,10 +394,10 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
   const cacheFriendlyRatio = totalTokens > 0 ? Number((cacheStableTokens / totalTokens).toFixed(3)) : 0;
 
   const fullPreviewText = [
-    rulesTop && `=== [${SLOTS.RULES_TOP} · IN_PROMPT d0] ===\n${rulesTop}`,
-    canonMid && `=== [${SLOTS.CANON_MID} · BEFORE_PROMPT d0] ===\n${canonMid}`,
-    sceneD1 && `=== [${SLOTS.SCENE_D1} · IN_CHAT d1] ===\n${sceneD1}`,
-    directorD0 && `=== [${SLOTS.DIRECTOR_D0} · IN_CHAT d0] ===\n${directorD0}`,
+    rulesTop && `=== 【基础遵守规则与世界法则（顶部常驻）】 ===\n${rulesTop}`,
+    canonMid && `=== 【背景档案与名录（前段背景）】 ===\n${canonMid}`,
+    sceneD1 && `=== 【当前场景、核心档案与关系（紧贴对话末尾）】 ===\n${sceneD1}`,
+    directorD0 && `=== 【导演单轮指令（最高优先级）】 ===\n${directorD0}`,
   ].filter(Boolean).join('\n\n');
 
   return {

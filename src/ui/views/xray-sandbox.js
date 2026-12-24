@@ -21,8 +21,12 @@ function explainReason(reason) {
   if (!r) return '';
   if (r.includes('in_scene')) return '当前在场';
   if (r.includes('pinned')) return '已设为始终详细';
+  if (r.includes('protagonist')) return '当前聊天主角';
+  if (r.includes('idle_budget_upgrade_L2')) return '篇幅充裕自动带入详情';
+  if (r.includes('idle_budget_upgrade_L1')) return '篇幅充裕自动带入摘要';
   if (r.includes('always')) return '设为始终带入';
   if (r.includes('downgraded')) return '受篇幅上限自动精简';
+  if (r.includes('budget_fit')) return '按关联度入选';
   if (r.includes('budget')) return '超出篇幅上限未带入';
   if (r.includes('selector_drop')) return 'AI 判定本轮无关';
   if (r.includes('selector_promote')) return 'AI 推荐详细带入';
@@ -61,6 +65,7 @@ export function render(viewCtx) {
           <td>${escapeHtml(d.score)}</td>
           <td>
             <span class="wb4-badge">场:${escapeHtml(bd.scene || 0)}</span>
+            ${bd.protagonist > 0 ? `<span class="wb4-badge">主:${escapeHtml(bd.protagonist)}</span>` : ''}
             <span class="wb4-badge">提:${escapeHtml(bd.mention || 0)}</span>
             <span class="wb4-badge">图:${escapeHtml(bd.graph || 0)}</span>
             <span class="wb4-badge">预:${escapeHtml(bd.prewarm || 0)}</span>

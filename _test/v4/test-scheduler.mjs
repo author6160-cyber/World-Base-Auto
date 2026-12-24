@@ -381,4 +381,100 @@ test('11. end-to-end 东北纺织厂1998 + X-Ray simulatedUserInput + L0 directo
   assert.ok(estimateTokens(dir.text) <= 800);
 });
 
+test('12. v4.3.3: alwaysOn character injects full L2 + all relations + secrets in IN_CHAT d1; idle budget upgrades unmentioned characters', () => {
+  const s = createEmptyState();
+  const lin = createEntity({
+    id: 'ent_lin',
+    catId: 'cat_char',
+    name: '林洋',
+    summary: '冷静敏锐的私家侦探，擅长心理分析。',
+    state: { statusText: '警觉', locationText: '事务所' },
+    canon: {
+      summary: '冷静敏锐的私家侦探，擅长心理分析。',
+      secrets: [{ text: '暗中保存着失踪案底片', knownBy: ['ent_lin'] }],
+    },
+    flags: { alwaysOn: true },
+  });
+  s.entities[lin.id] = lin;
+  // 创建 10 条关系，确认 L2 不再在 8 条处截断
+  for (let i = 1; i <= 10; i++) {
+    const npc = createEntity({ id: `ent_npc_${i}`, catId: 'cat_char', name: `联系人${i}`, summary: `角色${i}背景设定` });
+    s.entities[npc.id] = npc;
+    const rel = createRelation({ fromId: lin.id, toId: npc.id, labelAB: '熟人', labelBA: '委托人' });
+    s.relations[rel.id] = rel;
+  }
+
+  const res = runSchedulePipeline(s, [], { budget: { preset: 'balanced' } });
+  const rulesTop = res.slots[SLOTS.RULES_TOP];
+  const sceneD1 = res.slots[SLOTS.SCENE_D1];
+
+  // 非规则类的常驻角色不得被剥离到 wb4_rules_top（会丢失状态、关系和秘密）
+  assert.ok(!rulesTop.includes('林洋'), 'alwaysOn character must NOT be stripped into <world_laws>');
+  assert.ok(sceneD1.includes('冷静敏锐的私家侦探'), 'alwaysOn character persona must be in IN_CHAT d1');
+  assert.ok(sceneD1.includes('警觉'), 'alwaysOn character state must be in IN_CHAT d1');
+  assert.ok(sceneD1.includes('联系人10'), 'L2 relations must not truncate at 8');
+  assert.ok(sceneD1.includes('<secret_boundaries>') && sceneD1.includes('失踪案底片'), 'alwaysOn character secrets must be in <secret_boundaries>');
+
+  // 普通未提及角色在预算富余时应自动升档为 L2，而不是只剩 L0 裸名
+  const s2 = createEmptyState();
+  s2.entities.e_a = createEntity({ id: 'e_a', catId: 'cat_char', name: '苏晚', summary: '性格外冷内热的法医，对旧案十分执着。' });
+  s2.entities.e_b = createEntity({ id: 'e_b', catId: 'cat_char', name: '周明', summary: '老刑警，苏晚的师父。' });
+  const r = createRelation({ fromId: 'e_a', toId: 'e_b', labelAB: '徒弟', labelBA: '师父' });
+  s2.relations[r.id] = r;
+
+  const res2 = runSchedulePipeline(s2, [], { budget: { preset: 'balanced' } });
+  const suDec = res2.trace.decisions.find((d) => d.entityId === 'e_a');
+  assert.equal(suDec.finalLod, 'L2', 'unmentioned character should auto-upgrade to L2 when budget is ample');
+  assert.ok(res2.slots[SLOTS.SCENE_D1].includes('性格外冷内热的法医'));
+  assert.ok(res2.slots[SLOTS.SCENE_D1].includes('师父'));
+});
+
+test('13. v4.3.3: protagonist speaker retention, AI mention L2 threshold, v3.2 adherence laws & clean preview text', () => {
+  const s = createEmptyState();
+  s.entities.e_lin = createEntity({
+    id: 'e_lin',
+    catId: 'cat_char',
+    name: '林洋',
+    summary: '主角设定：冷静沉着的调查员。'.repeat(6),
+  });
+  for (let i = 1; i <= 12; i++) {
+    s.entities[`e_npc_${i}`] = createEntity({
+      id: `e_npc_${i}`,
+      catId: 'cat_char',
+      name: `路人${i}`,
+      summary: `无关路人${i}的冗长背景描述。`.repeat(10),
+    });
+  }
+  s.entities.e_ai_ref = createEntity({
+    id: 'e_ai_ref',
+    catId: 'cat_char',
+    name: '沈砚',
+    summary: '神秘的古书修复师，掌握关键线索。',
+  });
+
+  const chat = [
+    { is_user: false, mes: '沈砚在电话里留下一句暗号。' },
+    { is_user: true, mes: '我推门走进房间。' },
+  ];
+  const scored = scoreEntities(s, chat, { activeSpeakerNames: ['林洋'] }).scoresMap;
+  assert.equal(scored.get('e_lin').breakdown.protagonist, DEFAULT_SCORER_CONFIG.protagonistScore);
+  assert.equal(scored.get('e_lin').targetLod, 'L2');
+  assert.equal(scored.get('e_ai_ref').breakdown.mention, DEFAULT_SCORER_CONFIG.aiMentionScore);
+  assert.equal(scored.get('e_ai_ref').targetLod, 'L2', 'AI-only mention must hit L2 threshold');
+
+  const res = runSchedulePipeline(s, chat, {
+    activeSpeakerNames: ['林洋'],
+    budget: { totalTokens: 1200 },
+  });
+  const linDec = res.trace.decisions.find((d) => d.entityId === 'e_lin');
+  assert.equal(linDec.finalLod, 'L2', 'protagonist must keep L2 even under tight budget with large cast');
+  assert.equal(linDec.reason, 'protagonist');
+  assert.ok(BUILTIN_CORE_RULE_PROMPT.includes('基底即事实'));
+  assert.ok(BUILTIN_CORE_RULE_PROMPT.includes('设定优先于既有剧情'));
+  assert.ok(res.slots[SLOTS.SCENE_D1].includes('【最高铁律】'));
+  for (const jargon of ['IN_CHAT d1', 'IN_CHAT d0', 'IN_PROMPT', 'BEFORE_PROMPT', '[L2 完整]', '[L1 摘要]', '[L0 已知存在]']) {
+    assert.ok(!res.trace.fullPreviewText.includes(jargon), `fullPreviewText must NOT leak jargon: ${jargon}`);
+  }
+});
+
 console.log(`ALL PASSED (${passed} tests)`);

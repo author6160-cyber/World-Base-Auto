@@ -119,7 +119,7 @@ export function autoMakeL1(canonSummary) {
     .filter(Boolean)
     .join('；');
   if (!clean) return '';
-  return clean.length > 90 ? clean.slice(0, 89) + '…' : clean;
+  return clean.length > 180 ? clean.slice(0, 179) + '…' : clean;
 }
 
 export function createDefaultDirectorState() {
