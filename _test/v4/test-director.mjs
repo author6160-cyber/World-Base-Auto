@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import {
+  createDefaultDirectorState,
+  getActiveSceneOverrides,
+  isDirectorUsed,
+  isOneShotAlive,
+  pruneExpiredOneShots,
+  renderDirectorBlock,
+  renderGodBlock,
+  setDirectorNote,
+  setGodMode,
+  setSceneOverride,
+} from '../../src/director/director.js';
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed += 1;
+  console.log(`  ✓ ${name}`);
+}
+
+console.log('=== [v4] test-director.mjs ===');
+
+test('oneShotAlive lifecycle: pre-gen, placeholder AI, landed reply retry, swipe/regen, next user expiration', () => {
+  // 当前 2 条 AI 回复（aiDepth=2），用户刚设置导演指令并发送新消息（末尾 user）
+  const chatPreGen = [
+    { is_user: false, mes: 'ai0' },
+    { is_user: true, mes: 'u1' },
+    { is_user: false, mes: 'ai1' },
+    { is_user: true, mes: 'u2' },
+  ];
+  let ds = setDirectorNote(createDefaultDirectorState(), '老周当面说出钥匙下落', chatPreGen);
+  assert.equal(ds.note.at, 2);
+  assert.equal(isOneShotAlive(ds.note.at, chatPreGen), true);
+  assert.equal(isDirectorUsed(ds, chatPreGen), false);
+  const block = renderDirectorBlock(ds, chatPreGen);
+  assert.ok(block.includes('<director_note>'));
+  assert.ok(block.includes('双方都有来有往'));
+  assert.ok(block.includes('老周当面说出钥匙下落'));
+
+  // 生成中占位 AI / 回复落地（aiDepth=3，末尾是 AI） -> 仍然存活！不删！
+  const chatLanded = [...chatPreGen, { is_user: false, mes: 'ai2' }];
+  assert.equal(isOneShotAlive(ds.note.at, chatLanded), true);
+  assert.equal(isDirectorUsed(ds, chatLanded), true);
+  assert.ok(renderDirectorBlock(ds, chatLanded).includes('老周当面说出钥匙下落'));
+  ds = pruneExpiredOneShots(ds, chatLanded);
+  assert.ok(ds.note, 'must NOT prune landed reply while regen window is open');
+
+  // 用户发出下一条新消息（aiDepth=3，末尾变 user） -> 彻底过期并清理
+  const chatNextUser = [...chatLanded, { is_user: true, mes: 'u3' }];
+  assert.equal(isOneShotAlive(ds.note.at, chatNextUser), false);
+  assert.equal(renderDirectorBlock(ds, chatNextUser), '');
+  ds = pruneExpiredOneShots(ds, chatNextUser);
+  assert.equal(ds.note, null);
+});
+
+test('god mode & exact 2-turn <god_mode_off> decay', () => {
+  const c0 = [{ is_user: true, mes: 'u0' }];
+  let ds = setGodMode(createDefaultDirectorState(), true, c0);
+  assert.ok(renderGodBlock(ds, c0).includes('<god_mode>'));
+
+  // 第 2 条 AI 后关闭上帝模式（offFrom = 2）
+  const c2 = [
+    { is_user: false, mes: 'a0' },
+    { is_user: false, mes: 'a1' },
+  ];
+  ds = setGodMode(ds, false, c2);
+  assert.equal(ds.godMode.offFrom, 2);
+  assert.ok(renderGodBlock(ds, c2).includes('<god_mode_off>')); // passed=0
+
+  const c3 = [...c2, { is_user: false, mes: 'a2' }];
+  assert.ok(renderGodBlock(ds, c3).includes('<god_mode_off>')); // passed=1
+
+  const c4 = [...c3, { is_user: false, mes: 'a3' }];
+  assert.equal(renderGodBlock(ds, c4), '', 'god_mode_off must expire after 2 turns'); // passed=2
+  ds = pruneExpiredOneShots(ds, c4);
+  assert.equal(ds.godMode.offFrom, -1);
+});
+
+test('one-shot scene overrides & master enabled=false zero output', () => {
+  const c1 = [{ is_user: false, mes: 'a0' }, { is_user: true, mes: 'u1' }];
+  let ds = setSceneOverride(createDefaultDirectorState(), {
+    forcePresentIds: ['ent_lin'],
+    pinNextIds: ['ent_key'],
+    muteNextIds: ['ent_noise'],
+  }, c1);
+  ds = setDirectorNote(ds, '让林晚推门进来', c1);
+  ds = setGodMode(ds, true, c1);
+
+  const ov = getActiveSceneOverrides(ds, c1);
+  assert.deepEqual(ov.forcePresentIds, ['ent_lin']);
+  assert.deepEqual(ov.pinNextIds, ['ent_key']);
+  assert.deepEqual(ov.muteNextIds, ['ent_noise']);
+
+  // 总开关关闭时必须 0 输出
+  ds.enabled = false;
+  assert.equal(renderDirectorBlock(ds, c1), '');
+  assert.equal(renderGodBlock(ds, c1), '');
+  assert.equal(getActiveSceneOverrides(ds, c1), null);
+
+  // 开启后到下一轮用户发言自动过期
+  ds.enabled = true;
+  const cNext = [...c1, { is_user: false, mes: 'a1' }, { is_user: true, mes: 'u2' }];
+  assert.equal(getActiveSceneOverrides(ds, cNext), null);
+  ds = pruneExpiredOneShots(ds, cNext);
+  assert.deepEqual(ds.sceneOverrides.forcePresentIds, []);
+});
+
+console.log(`ALL PASSED (${passed} tests)`);

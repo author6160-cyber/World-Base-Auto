@@ -1,0 +1,348 @@
+import assert from 'node:assert/strict';
+import {
+  WB4_VERSION,
+  SCHEMA_VERSION,
+  KEYS,
+  LEGACY_KEYS,
+  SLOTS,
+  DOM,
+  DEFAULT_CATEGORIES,
+  GENRE_PRESETS,
+  BUDGET_PRESETS,
+  OP_TYPES,
+  HIGH_RISK_REASONS,
+} from '../../src/core/constants.js';
+import {
+  createEmptyState,
+  createEntity,
+  createRelation,
+  deterministicId,
+  floorKeyOf,
+  normalizeState,
+  resolveEntityRef,
+  stableHash,
+} from '../../src/core/schema.js';
+import {
+  classifyOpGovernance,
+  extractJsonPayload,
+  v,
+  validateOp,
+  validateSelectorResponse,
+  validateSubApiExtraction,
+} from '../../src/core/validator.js';
+import { createHostAdapter, createStore } from '../../src/core/store.js';
+
+let passed = 0;
+async function test(name, fn) {
+  await fn();
+  passed += 1;
+  console.log(`  ✓ ${name}`);
+}
+
+console.log('=== [v4] test-core.mjs ===');
+
+await test('constants: eight-surface wb4_* isolation & 6 genre presets', () => {
+  assert.equal(SCHEMA_VERSION, 4);
+  assert.ok(WB4_VERSION.startsWith('4.'));
+  for (const val of Object.values(KEYS)) {
+    assert.ok(val.startsWith('wb4_') || val === 'world_base_v4', `unexpected key: ${val}`);
+    assert.ok(!val.includes('sjda') && !val.includes('tsxt') && !val.includes('stat_data'));
+  }
+  for (const val of Object.values(LEGACY_KEYS)) {
+    assert.ok(val.startsWith('sjda_') || val.startsWith('tsxt_'));
+  }
+  for (const val of Object.values(SLOTS)) {
+    assert.ok(val.startsWith('wb4_'));
+  }
+  assert.ok(DOM.PANEL_ID.startsWith('wb4-'));
+  assert.equal(DEFAULT_CATEGORIES.length, 7);
+  assert.equal(DEFAULT_CATEGORIES[0].isRuleCategory, true);
+  assert.equal(GENRE_PRESETS.length, 6);
+  assert.equal(BUDGET_PRESETS.compact.totalTokens, 2000);
+  assert.equal(BUDGET_PRESETS.balanced.totalTokens, 4000);
+  assert.equal(BUDGET_PRESETS.deep.totalTokens, 6000);
+  assert.equal(Object.keys(OP_TYPES).length, 10);
+});
+
+await test('schema: deterministic IDs, index-free floorKeyOf, normalization immutability', () => {
+  assert.equal(deterministicId('ent', 'cat_char|老周'), deterministicId('ent', 'cat_char|老周'));
+  assert.notEqual(deterministicId('ent', 'cat_char|老周'), deterministicId('ent', 'cat_char|林晚'));
+
+  const m1 = { mes: '你好世界', swipe_id: 0 };
+  const m2 = { mes: '你好世界', swipe_id: 1 };
+  const m3 = { mes: '你好世界！', swipe_id: 0 };
+  assert.equal(floorKeyOf(m1), floorKeyOf({ mes: '你好世界', swipe_id: 0 }));
+  assert.notEqual(floorKeyOf(m1), floorKeyOf(m2));
+  assert.notEqual(floorKeyOf(m1), floorKeyOf(m3));
+
+  const raw = {
+    genrePreset: 'mystery',
+    entities: {
+      e1: {
+        name: '老周',
+        catId: 'cat_char',
+        canon: { summary: '原港务局[[调度]]，左腿微跛。' },
+        aliases: ['周瘸子', '周瘸子', '老周头'],
+      },
+    },
+  };
+  const snap = JSON.stringify(raw);
+  const norm = normalizeState(raw);
+  assert.equal(JSON.stringify(raw), snap, 'normalizeState must not mutate input');
+  assert.equal(norm.genrePreset, 'mystery');
+  assert.equal(norm.entities.e1.canon.summary, '原港务局调度，左腿微跛。');
+  assert.deepEqual(norm.entities.e1.aliases, ['周瘸子', '老周头']);
+  assert.ok(norm.entities.e1.lod.l0.includes('老周'));
+  assert.ok(norm.entities.e1.lod.l1.includes('原港务局'));
+  assert.equal(stableHash({ b: 2, a: 1 }), stableHash({ a: 1, b: 2 }));
+});
+
+await test('schema: resolveEntityRef exact / alias / case-insensitive / category disambig / ambiguous', () => {
+  const s = createEmptyState();
+  const a1 = createEntity({ id: 'e_zhou_1', catId: 'cat_char', name: '老周', aliases: ['Zhou', '周叔'] });
+  const a2 = createEntity({ id: 'e_dup_1', catId: 'cat_char', name: '影子', aliases: ['Shadow'] });
+  const a3 = createEntity({ id: 'e_dup_2', catId: 'cat_faction', name: '影子', aliases: ['Shadow'] });
+  s.entities[a1.id] = a1;
+  s.entities[a2.id] = a2;
+  s.entities[a3.id] = a3;
+
+  assert.equal(resolveEntityRef(s, 'e_zhou_1').status, 'exact');
+  assert.equal(resolveEntityRef(s, '老周').entity.id, 'e_zhou_1');
+  assert.equal(resolveEntityRef(s, 'zhou').status, 'alias');
+  assert.equal(resolveEntityRef(s, '周叔').entity.id, 'e_zhou_1');
+  assert.equal(resolveEntityRef(s, '影子').status, 'ambiguous');
+  assert.equal(resolveEntityRef(s, '影子', 'cat_faction').entity.id, 'e_dup_2');
+  assert.equal(resolveEntityRef(s, 'shadow').status, 'ambiguous');
+  assert.equal(resolveEntityRef(s, '不存在').status, 'not_found');
+});
+
+await test('validator: Zod-style primitives & extractJsonPayload with <think>, fences, trailing commas', () => {
+  assert.equal(v.string({ min: 2 }).parse('a').ok, false);
+  assert.equal(v.number({ min: 0, max: 10 }).parse(12).ok, false);
+  assert.equal(v.enumOf(['a', 'b']).parse('c').ok, false);
+
+  const messy = `<think>先分析一下这一轮发生了什么 {伪JSON}</think>
+  \`\`\`json
+  {
+    "scene": { "locationName": "旧码头", "presentNames": ["老周",], },
+    "ops": [
+      { "op": "entity_patch_state", "target": "老周", "patch": { "statusText": "右臂擦伤", }, },
+    ],
+  }
+  \`\`\``;
+  const ex = extractJsonPayload(messy);
+  assert.equal(ex.ok, true, ex.error || '');
+  assert.equal(ex.data.scene.locationName, '旧码头');
+  assert.equal(ex.data.ops.length, 1);
+
+  assert.equal(extractJsonPayload('抱歉，我无法处理该请求。').ok, false);
+  assert.equal(extractJsonPayload('').ok, false);
+});
+
+await test('validator: partial fault isolation in validateSubApiExtraction & selector validation', () => {
+  const res = validateSubApiExtraction({
+    scene: { locationName: '茶楼', presentNames: ['陈浩'] },
+    ops: [
+      { op: 'entity_patch_state', target: '老周', patch: { statusText: '冷静' } },
+      { op: 'unknown_hack', target: '老周' },
+      { op: 'entity_patch_canon', target: '老周' }, // missing canon field
+      { op: 'chronicle_append', title: '接头', detail: '双方交换暗号。' },
+      { op: 'alias_add', target: '老周', aliases: [] },
+    ],
+    predictedNextIds: ['陈浩', 'old_dock'],
+    conflicts: [{ target: '老周', desc: '伤势不一致', suggestion: '以最新楼层为准' }],
+    questions: [{ target: '陈浩', question: '他是否已知底单下落？' }],
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.ops.length, 2);
+  assert.equal(res.rejectedOps.length, 3);
+  assert.equal(res.conflicts.length, 1);
+  assert.equal(res.questions.length, 1);
+
+  assert.equal(validateOp({ op: 'relation_delete' }).ok, false);
+  assert.equal(validateSelectorResponse({ l2: ['e1'], l1: ['e2'], drop: ['e3'] }).ok, true);
+});
+
+await test('validator: full governance matrix (auto vs pending)', () => {
+  const s = createEmptyState();
+  const zhou = createEntity({ id: 'e_zhou', catId: 'cat_char', name: '老周', summary: '港务局老调度' });
+  const lin = createEntity({ id: 'e_lin', catId: 'cat_char', name: '林晚', summary: '记者', flags: { locked: true } });
+  const rule = createEntity({ id: 'e_rule', catId: 'cat_rules', name: '午夜禁行', summary: '零点后不可出港' });
+  const dup1 = createEntity({ id: 'e_d1', catId: 'cat_char', name: '阿明' });
+  const dup2 = createEntity({ id: 'e_d2', catId: 'cat_char', name: '阿明' });
+  s.entities[zhou.id] = zhou;
+  s.entities[lin.id] = lin;
+  s.entities[rule.id] = rule;
+  s.entities[dup1.id] = dup1;
+  s.entities[dup2.id] = dup2;
+  const rel = createRelation({ fromId: zhou.id, toId: lin.id, labelAB: '旧识', labelBA: '旧识' });
+  s.relations[rel.id] = rel;
+
+  // Low risk -> auto
+  assert.equal(classifyOpGovernance(s, { op: 'entity_patch_state', target: '老周', patch: { statusText: '警觉' } }).decision, 'auto');
+  assert.equal(classifyOpGovernance(s, { op: 'entity_create', cat: '人物', name: '新配角', summary: '码头工人' }).decision, 'auto');
+  assert.equal(classifyOpGovernance(s, { op: 'chronicle_append', title: '事件', detail: '发生冲突' }).decision, 'auto');
+  assert.equal(classifyOpGovernance(s, { op: 'alias_add', target: '老周', aliases: ['周老头'] }).decision, 'auto');
+  assert.equal(classifyOpGovernance(s, { op: 'relation_upsert', from: '老周', to: '新配角', labelAB: '同事' }).decision, 'auto');
+  // Same label, note-only update -> auto
+  assert.equal(classifyOpGovernance(s, { op: 'relation_upsert', from: '老周', to: '林晚', labelAB: '旧识', labelBA: '旧识', note: '重逢' }).decision, 'auto');
+
+  // High risk -> pending
+  const gDel = classifyOpGovernance(s, { op: 'entity_delete', target: '老周' });
+  assert.equal(gDel.decision, 'pending');
+  assert.equal(gDel.riskReason, HIGH_RISK_REASONS.DELETE);
+
+  const gRelDel = classifyOpGovernance(s, { op: 'relation_delete', relId: rel.id });
+  assert.equal(gRelDel.decision, 'pending');
+  assert.equal(gRelDel.riskReason, HIGH_RISK_REASONS.DELETE);
+
+  const gLock = classifyOpGovernance(s, { op: 'entity_patch_state', target: '林晚', patch: { statusText: '受伤' } });
+  assert.equal(gLock.decision, 'pending');
+  assert.equal(gLock.riskReason, HIGH_RISK_REASONS.LOCKED);
+
+  const gRuleCreate = classifyOpGovernance(s, { op: 'entity_create', cat: '世界规则', name: '新铁律', summary: '禁言' });
+  assert.equal(gRuleCreate.decision, 'pending');
+  assert.equal(gRuleCreate.riskReason, HIGH_RISK_REASONS.WORLD_RULE);
+
+  const gRuleEdit = classifyOpGovernance(s, { op: 'entity_patch_canon', target: '午夜禁行', canonAppend: '例外除外' });
+  assert.equal(gRuleEdit.decision, 'pending');
+  assert.equal(gRuleEdit.riskReason, HIGH_RISK_REASONS.WORLD_RULE);
+
+  const gCanon = classifyOpGovernance(s, { op: 'entity_patch_canon', target: '老周', canonAppend: '曾为水手' });
+  assert.equal(gCanon.decision, 'pending');
+  assert.equal(gCanon.riskReason, HIGH_RISK_REASONS.CORE_CANON_REWRITE);
+  assert.ok(gCanon.previewDiff.before.includes('港务局'));
+  assert.ok(gCanon.previewDiff.after.includes('曾为水手'));
+
+  const gRelMajor = classifyOpGovernance(s, { op: 'relation_upsert', from: '老周', to: '林晚', labelAB: '仇敌', labelBA: '仇敌' });
+  assert.equal(gRelMajor.decision, 'pending');
+  assert.equal(gRelMajor.riskReason, HIGH_RISK_REASONS.MAJOR_REL_CHANGE);
+
+  const gAmb = classifyOpGovernance(s, { op: 'entity_patch_state', target: '阿明', patch: { statusText: '奔跑' } });
+  assert.equal(gAmb.decision, 'pending');
+  assert.equal(gAmb.riskReason, HIGH_RISK_REASONS.AMBIGUOUS_TARGET);
+  assert.equal(gAmb.candidates.length, 2);
+});
+
+await test('store: live chatMetadata ref swap, unready guard, group chat saveMetadata-only', () => {
+  let chat_metadata = {};
+  let chatId = '';
+  const saved = [];
+  const fakeST = {
+    getContext: () => ({
+      chatMetadata: chat_metadata,
+      chatId,
+      getCurrentChatId: () => chatId,
+      selected_group: 'group_alpha',
+      // 故意不提供 saveChat（模拟群聊场景，必须走 saveMetadata）
+      saveMetadata() {
+        saved.push(JSON.parse(JSON.stringify(chat_metadata)));
+      },
+      updateChatMetadata(next) {
+        chat_metadata = next;
+      },
+    }),
+  };
+  const host = createHostAdapter(() => fakeST);
+  const store = createStore(host, { autosaveDelay: 40 });
+
+  // chatId 未就绪 -> 拒绝写入
+  const s0 = createEmptyState();
+  assert.equal(store.saveState(s0, { immediate: true }), false);
+  assert.equal(saved.length, 0);
+
+  // 就绪后写入并模拟 ST 换对象引用
+  chatId = 'chat_01';
+  s0.scene.locationName = '初始茶楼';
+  assert.equal(store.saveState(s0, { immediate: true }), true);
+  assert.equal(saved.length, 1);
+
+  const newMetaRef = {
+    [KEYS.CHAT_STATE]: JSON.stringify({ ...store.loadState(), scene: { locationName: '替换后码头' } }),
+  };
+  fakeST.getContext().updateChatMetadata(newMetaRef);
+  assert.equal(store.loadState().scene.locationName, '替换后码头');
+
+  // 反证：如果缓存了旧引用，读到的必然是旧茶楼
+  const staleCached = (() => {
+    const frozen = fakeST.getContext();
+    return () => frozen;
+  })();
+  fakeST.getContext().updateChatMetadata({
+    [KEYS.CHAT_STATE]: JSON.stringify({ ...store.loadState(), scene: { locationName: '第三次切换' } }),
+  });
+  assert.equal(store.loadState().scene.locationName, '第三次切换');
+  assert.notEqual(
+    JSON.parse(staleCached().chatMetadata[KEYS.CHAT_STATE]).scene.locationName,
+    '第三次切换',
+    'counter-evidence: cached context stays stale'
+  );
+
+  store.teardown();
+});
+
+await test('store: debounced coalescing, pagehide flush, teardown listener cleanup, reversible snapshot', async () => {
+  const chat_metadata = {};
+  const saved = [];
+  const winListeners = new Map();
+  const docListeners = new Map();
+  const fakeWin = {
+    addEventListener(ev, cb) { winListeners.set(ev, [...(winListeners.get(ev) || []), cb]); },
+    removeEventListener(ev, cb) { winListeners.set(ev, (winListeners.get(ev) || []).filter((x) => x !== cb)); },
+    document: {
+      visibilityState: 'hidden',
+      addEventListener(ev, cb) { docListeners.set(ev, [...(docListeners.get(ev) || []), cb]); },
+      removeEventListener(ev, cb) { docListeners.set(ev, (docListeners.get(ev) || []).filter((x) => x !== cb)); },
+    },
+  };
+  const fakeST = {
+    getContext: () => ({
+      chatMetadata: chat_metadata,
+      chatId: 'c1',
+      getCurrentChatId: () => 'c1',
+      saveMetadata() { saved.push(JSON.parse(JSON.stringify(chat_metadata))); },
+    }),
+  };
+
+  const store = createStore(createHostAdapter(() => fakeST), { autosaveDelay: 60 });
+  const unbind = store.bindLifecycleFlush(fakeWin);
+
+  // 高频连写 5 次应合并为 1 次落盘
+  const st = createEmptyState();
+  for (let i = 0; i < 5; i++) {
+    st.scene.atmosphere = `局面${i}`;
+    store.saveState(st);
+  }
+  assert.equal(saved.length, 0, 'should queue before debounce fires');
+  await new Promise((r) => setTimeout(r, 95));
+  assert.equal(saved.length, 1, '5 writes should coalesce into 1 save');
+
+  // pagehide 立即结清
+  st.scene.atmosphere = '离开前';
+  store.saveState(st);
+  assert.equal(saved.length, 1);
+  for (const cb of winListeners.get('pagehide') || []) cb();
+  assert.equal(saved.length, 2, 'pagehide must flush immediately');
+
+  // 快照还原可逆
+  const sA = createEmptyState();
+  sA.scene.locationName = '状态A';
+  const snapA = store.pushSnapshot('备份A', sA, { immediate: true });
+  const sB = createEmptyState();
+  sB.scene.locationName = '状态B';
+  store.saveState(sB, { immediate: true });
+  const restored = store.restoreSnapshot(snapA.id, sB);
+  assert.equal(restored.ok, true);
+  assert.equal(restored.state.scene.locationName, '状态A');
+  assert.equal(restored.backupSnapshot.state.scene.locationName, '状态B');
+  const reverted = store.restoreSnapshot(restored.backupSnapshot.id, restored.state);
+  assert.equal(reverted.state.scene.locationName, '状态B');
+
+  // teardown 清理全部监听
+  unbind();
+  assert.equal((winListeners.get('beforeunload') || []).length, 0);
+  assert.equal((winListeners.get('pagehide') || []).length, 0);
+  assert.equal((docListeners.get('visibilitychange') || []).length, 0);
+});
+
+console.log(`ALL PASSED (${passed} tests)`);
