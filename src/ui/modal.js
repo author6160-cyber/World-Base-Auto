@@ -12,6 +12,7 @@ import {
   USER_OPTION_LABEL,
   escapeHtml,
   formatParticipantName,
+  formatRelationPerspective,
   parseKnownByInput,
   truncate,
 } from './dom.js';
@@ -213,8 +214,8 @@ export function createModalController(hostRoot, doc) {
           return {
             fromId: '__SELF__',
             toId: targetId,
-            labelAB: ab || ba || '盟友',
-            labelBA: ba || ab || '盟友',
+            labelAB: (ab || ba) ? ab : '盟友',
+            labelBA: (ab || ba) ? ba : '盟友',
             group: group || '组织',
             visibility: secret ? 'secret' : 'public',
           };
@@ -222,8 +223,8 @@ export function createModalController(hostRoot, doc) {
         return {
           fromId: targetId,
           toId: '__SELF__',
-          labelAB: ab || ba || '成员',
-          labelBA: ba || ab || '所属势力',
+          labelAB: ab || '成员',
+          labelBA: ba || '所属势力',
           group: group || '归属',
           visibility: secret ? 'secret' : 'public',
         };
@@ -236,9 +237,8 @@ export function createModalController(hostRoot, doc) {
           return;
         }
         listEl.innerHTML = draftRelations.map((r, idx) => {
-          const otherId = r.fromId === '__SELF__' ? r.toId : r.fromId;
+          const { otherId, summary: lbl } = formatRelationPerspective(r, '__SELF__');
           const otherName = formatParticipantName(state, otherId);
-          const lbl = r.fromId === '__SELF__' ? (r.labelAB || r.labelBA) : (r.labelBA || r.labelAB);
           const sec = r.visibility === 'secret' ? '🤫 ' : '';
           return `<span class="wb4-ne-rel-pill">
             <span>${sec}${escapeHtml(otherName)}（${escapeHtml(lbl)}）</span>
@@ -321,8 +321,14 @@ export function createModalController(hostRoot, doc) {
                   </select>
                   <div class="wb4-chip-row">${chipsHtml}</div>
                   <div class="wb4-grid-2" style="margin-top:6px;">
-                    <input type="text" class="wb4-input" data-wb4-ne="relAb" placeholder="新角色是TA的（如 朋友 / 徒弟）" />
-                    <input type="text" class="wb4-input" data-wb4-ne="relBa" placeholder="TA是新角色的（如 朋友 / 师父）" />
+                    <div class="wb4-field" style="margin-bottom:0;">
+                      <label>新角色是TA的</label>
+                      <input type="text" class="wb4-input" data-wb4-ne="relAb" placeholder="如 儿子 / 朋友 / 徒弟" />
+                    </div>
+                    <div class="wb4-field" style="margin-bottom:0;">
+                      <label>TA是新角色的</label>
+                      <input type="text" class="wb4-input" data-wb4-ne="relBa" placeholder="如 父亲 / 朋友 / 师父" />
+                    </div>
                   </div>
                   <div class="wb4-row" style="justify-content:space-between;margin-top:6px;">
                     <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-wb4-ne="relSecret" />🤫 仅部分人知晓</label>
@@ -455,8 +461,8 @@ export function createModalController(hostRoot, doc) {
                   draftRelations.push({
                     fromId: '__SELF__',
                     toId: targetId,
-                    labelAB: ab || ba,
-                    labelBA: ba || ab,
+                    labelAB: ab,
+                    labelBA: ba,
                     group: currentRelGroup || '社会',
                     visibility: isSecret ? 'secret' : 'public',
                   });
@@ -508,8 +514,8 @@ export function createModalController(hostRoot, doc) {
                 rels.push({
                   fromId: '__SELF__',
                   toId: targetId,
-                  labelAB: ab || ba,
-                  labelBA: ba || ab,
+                  labelAB: ab,
+                  labelBA: ba,
                   group: currentRelGroup || '社会',
                   visibility: secChk && secChk.checked ? 'secret' : 'public',
                 });
@@ -536,7 +542,7 @@ export function createModalController(hostRoot, doc) {
                   fromId: '__SELF__',
                   toId: ownerId,
                   labelAB: note || '归属',
-                  labelBA: note || '持有',
+                  labelBA: '持有',
                   group: '归属',
                   visibility: secChk && secChk.checked ? 'secret' : 'public',
                 });

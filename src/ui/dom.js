@@ -225,3 +225,23 @@ export const FACTION_REL_PRESETS = Object.freeze([
 ]);
 
 export const ITEM_OWNER_PRESETS = Object.freeze(['持有', '佩剑', '贴身信物', '镇派之宝', '秘密收藏']);
+
+export function formatRelationPerspective(rel, selfId) {
+  if (!rel || typeof rel !== 'object') {
+    return { otherId: '', otherRole: '', selfRole: '', summary: '' };
+  }
+  const isFrom = rel.fromId === selfId;
+  const otherId = isFrom ? rel.toId : rel.fromId;
+  const selfRole = String(isFrom ? (rel.labelAB || '') : (rel.labelBA || '')).trim();
+  const otherRole = String(isFrom ? (rel.labelBA || '') : (rel.labelAB || '')).trim();
+
+  let summary = '';
+  if (otherRole && selfRole) {
+    summary = otherRole === selfRole ? otherRole : `${otherRole} · 本方：${selfRole}`;
+  } else if (otherRole) {
+    summary = otherRole;
+  } else if (selfRole) {
+    summary = `本方是其${selfRole}`;
+  }
+  return { otherId, otherRole, selfRole, summary };
+}

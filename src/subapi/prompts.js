@@ -58,7 +58,7 @@ function buildPatchContractSpec(state) {
     '    // entity_patch_canon: { "op":"entity_patch_canon", "target":"名称或ID", "canonAppend":"", "canonSummary":"", "reason":"" }',
     '    // entity_delete:      { "op":"entity_delete", "target":"名称或ID", "reason":"" }',
     '    // relation_upsert:    { "op":"relation_upsert", "from":"", "to":"", "labelAB":"", "labelBA":"", "group":"亲属|社会|组织|归属", "note":"", "visibility":"public|secret", "knownBy":[] }',
-    '    //   （说明：角色归属势力、器物归属于角色或势力时，group 填「归属」）',
+    '    //   （说明：labelAB=from是to的什么，labelBA=to是from的什么，如 from 是 to 的儿子则 labelAB="儿子"、labelBA="父亲"；角色归属势力或器物归属时 group 填「归属」）',
     '    // relation_delete:    { "op":"relation_delete", "from":"", "to":"", "reason":"" }',
     '    // chronicle_append:   { "op":"chronicle_append", "title":"", "detail":"", "inWorldTime":"", "locationName":"", "participants":[], "visibility":"public|secret", "knownBy":[] }',
     '    // thread_upsert:      { "op":"thread_upsert", "kind":"foreshadow|clue|quest|mystery", "title":"", "detail":"", "status":"active|resolved|dormant|abandoned", "relatedNames":[], "progressNote":"", "visibility":"public|secret", "knownBy":[] }',

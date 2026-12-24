@@ -16,6 +16,7 @@ import {
   escapeHtml,
   formatKnownByList,
   formatParticipantName,
+  formatRelationPerspective,
   parseKnownByInput,
   truncate,
 } from '../dom.js';
@@ -91,9 +92,8 @@ function renderRelationSection(state, selected, role) {
     (r) => r && (r.fromId === selected.id || r.toId === selected.id)
   );
   const relRowsHtml = rels.map((r) => {
-    const otherId = r.fromId === selected.id ? r.toId : r.fromId;
+    const { otherId, summary: lbl } = formatRelationPerspective(r, selected.id);
     const otherName = formatParticipantName(state, otherId);
-    const lbl = r.fromId === selected.id ? (r.labelAB || r.labelBA) : (r.labelBA || r.labelAB);
     const targetNode = otherId !== USER_TOKEN && state.entities && state.entities[otherId]
       ? `<button type="button" class="wb4-rel-link" data-wb4-action="arch:select" data-id="${escapeHtml(otherId)}">${escapeHtml(otherName)}</button>`
       : `<span class="wb4-badge wb4-badge-info">${escapeHtml(otherName)}</span>`;
@@ -485,8 +485,8 @@ export async function handleAction(action, el, viewCtx) {
         relInput = {
           fromId: id,
           toId: targetId,
-          labelAB: ab || ba || '盟友',
-          labelBA: ba || ab || '盟友',
+          labelAB: (ab || ba) ? ab : '盟友',
+          labelBA: (ab || ba) ? ba : '盟友',
           group: groupAttr || '组织',
           visibility: isSecret ? 'secret' : 'public',
         };
@@ -494,16 +494,16 @@ export async function handleAction(action, el, viewCtx) {
         relInput = {
           fromId: targetId,
           toId: id,
-          labelAB: ab || ba || '成员',
-          labelBA: ba || ab || '所属势力',
+          labelAB: ab || '成员',
+          labelBA: ba || '所属势力',
           group: groupAttr || '归属',
           visibility: isSecret ? 'secret' : 'public',
         };
       }
     } else {
       const isFacTarget = targetRole === 'faction';
-      const finalAB = ab || (isFacTarget ? '成员' : ba);
-      const finalBA = ba || (isFacTarget ? '所属势力' : ab);
+      const finalAB = isFacTarget ? (ab || '成员') : ab;
+      const finalBA = isFacTarget ? (ba || '所属势力') : ba;
       if (!finalAB && !finalBA) {
         modal.toast('请填写关系称谓或点击快捷标签', 'warn');
         return true;
@@ -538,7 +538,7 @@ export async function handleAction(action, el, viewCtx) {
         itemId: id,
         ownerId,
         labelAB: note || '归属',
-        labelBA: note || '持有',
+        labelBA: '持有',
         visibility: isSecret ? 'secret' : 'public',
       });
     } else {
@@ -546,7 +546,7 @@ export async function handleAction(action, el, viewCtx) {
         fromId: id,
         toId: ownerId,
         labelAB: note || '归属',
-        labelBA: note || '持有',
+        labelBA: '持有',
         group: '归属',
         visibility: isSecret ? 'secret' : 'public',
       });

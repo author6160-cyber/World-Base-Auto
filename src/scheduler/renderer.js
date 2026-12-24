@@ -81,7 +81,16 @@ function formatEntityRelations(state, ent, limit = 6) {
     const isFrom = r.fromId === ent.id;
     const otherId = isFrom ? r.toId : r.fromId;
     const otherName = entityDisplayName(state, otherId);
-    const label = isFrom ? (r.labelAB || r.labelBA) : (r.labelBA || r.labelAB);
+    const selfRole = String(isFrom ? (r.labelAB || '') : (r.labelBA || '')).trim();
+    const otherRole = String(isFrom ? (r.labelBA || '') : (r.labelAB || '')).trim();
+    let label = '';
+    if (otherRole && selfRole && otherRole !== selfRole) {
+      label = `对方是${otherRole}，本方是${selfRole}`;
+    } else if (otherRole) {
+      label = otherRole;
+    } else if (selfRole) {
+      label = `本方是其${selfRole}`;
+    }
     const secretMark = r.visibility === 'secret' ? '·秘密' : '';
     const notePart = r.note ? `/${r.note}` : '';
     chunks.push(`与 ${otherName}（${label}${notePart}${secretMark}）`);

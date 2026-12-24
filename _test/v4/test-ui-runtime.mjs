@@ -16,8 +16,9 @@ import {
 import { createFactory1998State } from './fixture-factory1998.mjs';
 import { setDirectorNote } from '../../src/director/director.js';
 import { runSchedulePipeline } from '../../src/scheduler/injector.js';
+import { formatEntityL2 } from '../../src/scheduler/renderer.js';
 import { createDefaultSubApiConfig } from '../../src/subapi/client.js';
-import { createDefaultUiPrefs, diffLinesSimple, escapeHtml } from '../../src/ui/dom.js';
+import { createDefaultUiPrefs, diffLinesSimple, escapeHtml, formatRelationPerspective } from '../../src/ui/dom.js';
 import { renderFloorCapsuleHtml } from '../../src/ui/hud.js';
 import { createModalController } from '../../src/ui/modal.js';
 import { createWorkbenchShell } from '../../src/ui/shell.js';
@@ -1064,7 +1065,7 @@ await test('10. v4.3.0: inline relations on create & edit, USER_TOKEN graph & it
     modal: { toast() {} },
     actions: { setItemOwnerManual(p) { ownerPayload = p; }, addRelationManual() {}, clearItemOwner() {} },
   });
-  assert.deepEqual(ownerPayload, { itemId: sword.id, ownerId: lin.id, labelAB: '本命剑', labelBA: '本命剑', visibility: 'public' });
+  assert.deepEqual(ownerPayload, { itemId: sword.id, ownerId: lin.id, labelAB: '本命剑', labelBA: '持有', visibility: 'public' });
 
   // C) graph.js 虚拟玩家节点、默认不同端点、点击连线切换节点
   const charLayout = graphView.computeGraphLayout(sNow, { mode: 'character', filter: 'all', width: 760, height: 440 });
@@ -1241,6 +1242,153 @@ await test('10. v4.3.0: inline relations on create & edit, USER_TOKEN graph & it
   assert.ok(tplHtml.includes(`data-tpl-pick="${lin.id}" checked`), 'template picker must restore checked items');
 
   rt.teardown();
+});
+
+await test('11. v4.3.1: asymmetric relation perspective across archive, graph, modal pills & AI prompt renderer (A is B\'s 儿子)', async () => {
+  const s = createEmptyState();
+  const entA = createEntity({ id: 'ent_a', catId: 'cat_char', name: '角色A' });
+  const entB = createEntity({ id: 'ent_b', catId: 'cat_char', name: '角色B' });
+  const entC = createEntity({ id: 'ent_c', catId: 'cat_char', name: '角色C' });
+  s.entities = { ent_a: entA, ent_b: entB, ent_c: entC };
+
+  // 1) 双向不对称：A 是 B 的儿子，B 是 A 的父亲
+  const relAB = createRelation({ id: 'r_ab', fromId: 'ent_a', toId: 'ent_b', labelAB: '儿子', labelBA: '父亲', group: '亲属' });
+  // 2) 对称：A 和 C 是朋友
+  const relAC = createRelation({ id: 'r_ac', fromId: 'ent_a', toId: 'ent_c', labelAB: '朋友', labelBA: '朋友', group: '社会' });
+  s.relations = { r_ab: relAB, r_ac: relAC };
+
+  assert.equal(formatRelationPerspective(relAB, 'ent_a').summary, '父亲 · 本方：儿子');
+  assert.equal(formatRelationPerspective(relAB, 'ent_b').summary, '儿子 · 本方：父亲');
+  assert.equal(formatRelationPerspective(relAC, 'ent_a').summary, '朋友');
+
+  // archive.js 视角
+  const archA = archiveView.render({ state: s, opsLog: { audit: [] }, uiState: { archiveSelectedId: 'ent_a' } });
+  assert.ok(archA.includes('父亲 · 本方：儿子'), 'archive A must show B as 父亲 · 本方：儿子');
+  assert.ok(!archA.includes('角色B（儿子）'), 'archive A must NOT show B as 儿子');
+  assert.ok(archA.includes('（朋友）') && !archA.includes('朋友 · 本方：朋友'), 'symmetric relation must stay concise');
+
+  const archB = archiveView.render({ state: s, opsLog: { audit: [] }, uiState: { archiveSelectedId: 'ent_b' } });
+  assert.ok(archB.includes('儿子 · 本方：父亲'), 'archive B must show A as 儿子 · 本方：父亲');
+
+  // graph.js 视角与 SVG 连线中点文案
+  const graphA = graphView.render({ state: s, uiState: { graphMode: 'character', graphFilter: 'all', graphSelectedId: 'ent_a' } });
+  assert.ok(graphA.includes('角色B（父亲 · 本方：儿子）'), 'graph detail A must show B as 父亲 · 本方：儿子');
+  assert.ok(graphA.includes('儿子/父亲'), 'graph SVG edge label must display both sides for asymmetric relation');
+  const graphB = graphView.render({ state: s, uiState: { graphMode: 'character', graphFilter: 'all', graphSelectedId: 'ent_b' } });
+  assert.ok(graphB.includes('角色A（儿子 · 本方：父亲）'), 'graph detail B must show A as 儿子 · 本方：父亲');
+
+  // AI prompt renderer 视角
+  const l2A = formatEntityL2(s, entA);
+  const l2B = formatEntityL2(s, entB);
+  assert.ok(l2A.includes('与 角色B（对方是父亲，本方是儿子）'), `unexpected L2 A: ${l2A}`);
+  assert.ok(l2B.includes('与 角色A（对方是儿子，本方是父亲）'), `unexpected L2 B: ${l2B}`);
+  assert.ok(l2A.includes('与 角色C（朋友）'), `unexpected symmetric L2 A: ${l2A}`);
+
+  // 3) archive arch:add_rel 单侧填写 ab='儿子', ba='' -> 不得把 '儿子' 复制进 labelBA
+  let savedRel = null;
+  await archiveView.handleAction('arch:add_rel', { getAttribute: (k) => (k === 'data-id' ? 'ent_a' : null) }, {
+    state: s,
+    uiState: {},
+    panelEl: {
+      querySelector: (sel) => (sel === '[data-arch-rel-box]' ? {
+        getAttribute: () => '亲属',
+        querySelector: (inner) => ({
+          '[data-arch-rel="target"]': { value: 'ent_b' },
+          '[data-arch-rel="ab"]': { value: '儿子' },
+          '[data-arch-rel="ba"]': { value: '' },
+          '[data-arch-rel="secret"]': { checked: false },
+        })[inner] || null,
+      } : null),
+    },
+    modal: { toast() {} },
+    actions: { addRelationManual(p) { savedRel = p; } },
+  });
+  assert.deepEqual(savedRel, {
+    fromId: 'ent_a',
+    toId: 'ent_b',
+    labelAB: '儿子',
+    labelBA: '',
+    group: '亲属',
+    visibility: 'public',
+  });
+
+  // 4) 单侧关系渲染与 AI prompt（A 视角绝不显示 B（儿子））
+  const sOne = createEmptyState();
+  sOne.entities = { ent_a: entA, ent_b: entB };
+  sOne.relations = { r_one: createRelation({ id: 'r_one', fromId: 'ent_a', toId: 'ent_b', labelAB: '儿子', labelBA: '', group: '亲属' }) };
+  const archOneA = archiveView.render({ state: sOne, opsLog: { audit: [] }, uiState: { archiveSelectedId: 'ent_a' } });
+  const archOneB = archiveView.render({ state: sOne, opsLog: { audit: [] }, uiState: { archiveSelectedId: 'ent_b' } });
+  assert.ok(archOneA.includes('（本方是其儿子）') && !archOneA.includes('（儿子）'));
+  assert.ok(archOneB.includes('（儿子）'));
+  assert.ok(formatEntityL2(sOne, entA).includes('与 角色B（本方是其儿子）'));
+  assert.ok(formatEntityL2(sOne, entB).includes('与 角色A（儿子）'));
+
+  // 5) modal.js 新建角色草稿胶囊显示正确视角
+  const mkNode = (attrs = {}, val = '') => {
+    const ls = new Map();
+    return {
+      nodeType: 1,
+      value: val,
+      checked: false,
+      innerHTML: '',
+      textContent: '',
+      style: { display: '' },
+      focus() {},
+      getAttribute: (k) => (k in attrs ? String(attrs[k]) : null),
+      addEventListener(ev, cb) { ls.set(ev, [...(ls.get(ev) || []), cb]); },
+      emit(ev, payload = {}) { for (const cb of ls.get(ev) || []) cb({ target: this, preventDefault() {}, stopPropagation() {}, ...payload }); },
+      closest(sel) {
+        const m = /^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i.exec(sel);
+        if (!m || !(m[1] in attrs)) return null;
+        return m[2] === undefined || String(attrs[m[1]]) === m[2] ? this : null;
+      },
+    };
+  };
+  const relSection = mkNode({ 'data-wb4-ne-rel-section': '' });
+  const relList = mkNode({ 'data-wb4-ne-rel-list': '' });
+  const addRelBtn = mkNode({ 'data-wb4-ne-add-rel': '' });
+  const relTarget = mkNode({ 'data-wb4-ne': 'relTarget' }, 'ent_b');
+  const relAb = mkNode({ 'data-wb4-ne': 'relAb' }, '儿子');
+  const relBa = mkNode({ 'data-wb4-ne': 'relBa' }, '父亲');
+  const relSec = mkNode({ 'data-wb4-ne': 'relSecret' });
+  relSection.querySelector = (sel) => ({
+    '[data-wb4-ne-rel-list]': relList,
+    '[data-wb4-ne="relTarget"]': relTarget,
+    '[data-wb4-ne="relAb"]': relAb,
+    '[data-wb4-ne="relBa"]': relBa,
+    '[data-wb4-ne="relSecret"]': relSec,
+  })[sel] || null;
+  const cancelBtn = mkNode({ 'data-wb4-modal': 'cancel' });
+  const body = { children: [], appendChild(c) { c.parentNode = body; body.children.push(c); return c; }, removeChild(c) { body.children = body.children.filter((x) => x !== c); } };
+  const mockDoc = {
+    body,
+    createElement() {
+      const ls = new Map();
+      return {
+        className: '',
+        parentNode: null,
+        innerHTML: '',
+        addEventListener(ev, cb) { ls.set(ev, [...(ls.get(ev) || []), cb]); },
+        querySelector: (sel) => ({
+          '[data-wb4-ne="name"]': mkNode({}, ''),
+          '[data-wb4-ne="catId"]': mkNode({}, 'cat_char'),
+          '[data-wb4-ne="summary"]': mkNode({}, ''),
+          '[data-wb4-ne-rel-section]': relSection,
+          '[data-wb4-ne-err]': mkNode(),
+          '[data-wb4-ne-form]': mkNode(),
+          '[data-wb4-modal="ok"]': mkNode({ 'data-wb4-modal': 'ok' }),
+          '[data-wb4-modal="cancel"]': cancelBtn,
+        })[sel] || null,
+      };
+    },
+  };
+  const modal = createModalController(body, mockDoc);
+  const prom = modal.promptNewEntity({ categories: s.categories, defaultCatId: 'cat_char', state: s, canSave: true });
+  relSection.emit('click', { target: addRelBtn });
+  assert.ok(relList.innerHTML.includes('角色B（父亲 · 本方：儿子）'), `unexpected modal pill html: ${relList.innerHTML}`);
+  assert.ok(!relList.innerHTML.includes('角色B（儿子）'));
+  cancelBtn.emit('click');
+  await prom;
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

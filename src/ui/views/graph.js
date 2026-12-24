@@ -16,6 +16,7 @@ import {
   USER_OPTION_LABEL,
   escapeHtml,
   formatParticipantName,
+  formatRelationPerspective,
   truncate,
 } from '../dom.js';
 
@@ -251,7 +252,9 @@ export function renderGraphSvg(state, layout, selectedNodeId = '', zoom = 1, pan
       const dash = r.visibility === 'secret' ? ' stroke-dasharray="5,4"' : '';
       const mx = ((a.x + b.x) / 2).toFixed(1);
       const my = ((a.y + b.y) / 2 - 4).toFixed(1);
-      const label = r.labelAB || r.labelBA || '';
+      const label = r.labelAB && r.labelBA && r.labelAB !== r.labelBA
+        ? `${r.labelAB}/${r.labelBA}`
+        : (r.labelAB || r.labelBA || '');
       return `<g data-wb4-action="graph:edge" data-id="${escapeHtml(r.id)}" style="cursor:pointer;">
         <line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="${color}" stroke-width="2" stroke-opacity="0.72"${dash} />
         ${label ? `<text x="${mx}" y="${my}" text-anchor="middle" font-size="10" fill="${color}">${escapeHtml(truncate(label, 12))}</text>` : ''}
@@ -323,9 +326,8 @@ export function render(viewCtx) {
       </div>
       <div class="wb4-sub" style="margin-bottom:6px;">关联关系 (${selRels.length})</div>
       ${selRels.map((r) => {
-        const otherId = r.fromId === USER_TOKEN ? r.toId : r.fromId;
+        const { otherId, summary: lbl } = formatRelationPerspective(r, USER_TOKEN);
         const otherName = formatParticipantName(state, otherId);
-        const lbl = r.fromId === USER_TOKEN ? (r.labelAB || r.labelBA) : (r.labelBA || r.labelAB);
         return `<div class="wb4-row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--wb4-border);">
           <span class="wb4-sub">${r.visibility === 'secret' ? '🤫 ' : ''}${escapeHtml(otherName)}（${escapeHtml(lbl)}）</span>
           <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="graph:del_rel" data-id="${escapeHtml(r.id)}">删</button>
@@ -340,9 +342,8 @@ export function render(viewCtx) {
       </div>
       <div class="wb4-sub" style="margin-bottom:6px;">关联关系 (${selRels.length})</div>
       ${selRels.map((r) => {
-        const otherId = r.fromId === selEnt.id ? r.toId : r.fromId;
+        const { otherId, summary: lbl } = formatRelationPerspective(r, selEnt.id);
         const otherName = formatParticipantName(state, otherId);
-        const lbl = r.fromId === selEnt.id ? r.labelAB : (r.labelBA || r.labelAB);
         return `<div class="wb4-row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--wb4-border);">
           <span class="wb4-sub">${r.visibility === 'secret' ? '🤫 ' : ''}${escapeHtml(otherName)}（${escapeHtml(lbl)}）</span>
           <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="graph:del_rel" data-id="${escapeHtml(r.id)}">删</button>
@@ -544,7 +545,7 @@ export async function handleAction(action, el, viewCtx) {
         return true;
       }
       const finalAB = labelAB || '归属';
-      const finalBA = labelBA || labelAB || '持有';
+      const finalBA = labelBA || '持有';
       if (typeof actions.setItemOwnerManual === 'function') {
         actions.setItemOwnerManual({
           itemId: fromId,
