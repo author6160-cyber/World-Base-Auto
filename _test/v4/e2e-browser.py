@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-世界基底（自动）v4.3.3 · 真实无头 Chromium（Playwright）端到端回归测试套件
+世界基底（自动）v4.3.4 · 真实无头 Chromium（Playwright）端到端回归测试套件
 --------------------------------------------------------------------
 覆盖桌面端（1280×800）与移动端（390×844）：
   1. 零 console.error / pageerror / HTTP>=400
@@ -118,6 +118,41 @@ HARNESS_HTML = r"""<!DOCTYPE html>
         saveSettings() {},
         getCurrentChatId() { return stContext.chatId; },
         getConnectionProfiles() { return []; },
+        chatCompletionSettings: {
+          name: '测试主预设',
+          prompts: [
+            { identifier: 'main', name: 'Main JB', role: 'system', content: '这是离线虚构创作预设。', marker: false, enabled: true },
+            { identifier: 'style', name: '文风描写', role: 'system', content: '文风要求细腻。', marker: false, enabled: true },
+            { identifier: 'charDescription', name: 'Char Desc', role: 'system', content: '', marker: true, enabled: true },
+          ],
+          prompt_order: [{
+            character_id: 100000,
+            order: [
+              { identifier: 'main', enabled: true },
+              { identifier: 'style', enabled: true },
+              { identifier: 'charDescription', enabled: true },
+            ],
+          }],
+        },
+        getPresetManager(api) {
+          if (api !== 'openai') return null;
+          return {
+            getSelectedPresetName() { return '测试主预设'; },
+            getPresetList() { return { preset_names: ['测试主预设', '备用预设'] }; },
+            getCompletionPresetByName(name) {
+              if (name === '测试主预设') return stContext.chatCompletionSettings;
+              if (name === '备用预设') {
+                return {
+                  name: '备用预设',
+                  prompts: [
+                    { identifier: 'jailbreak', name: 'Backup JB', role: 'system', content: '备用虚构创作说明。', marker: false, enabled: true },
+                  ],
+                };
+              }
+              return null;
+            },
+          };
+        },
       };
 
       window.__injectedPrompts = injectedPrompts;
@@ -457,6 +492,51 @@ def run_desktop_flows(browser, url):
 
     open_tab(page, 'templates')
     assert_no_jargon(page, 'desktop:templates')
+
+    # 6. v4.3.4: 总览「补扫未整理楼层」+ 空首轮自动重试 + 直接跟随酒馆主预设（零粘贴 JSON）
+    page.evaluate("""() => {
+      window.__stContext.chat.push(
+        { is_user: false, mes: '我点头收下了书签。', name: '沈砚', swipe_id: 0 }
+      );
+      window.__retryCalls = 0;
+      window.__mockFetchHandler = async (u, init) => {
+        window.__retryCalls += 1;
+        if (window.__retryCalls === 1) {
+          return new Response(JSON.stringify({
+            choices: [{ finish_reason: 'stop', message: { content: '' } }],
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({
+          choices: [{ finish_reason: 'stop', message: { content: '{"scene":{"locationName":"旧书店"},"ops":[]}' } }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      };
+    }""")
+    open_tab(page, 'dashboard')
+    dash_txt = page.locator('#wb4-panel').inner_text()
+    assert '补扫未整理楼层' in dash_txt and '1 层未整理' in dash_txt, f'Dashboard missing catchup/badge: {dash_txt[:300]}'
+    page.locator('[data-wb4-action="dash:catchup"]').click()
+    page.wait_for_function('() => window.__retryCalls >= 2', timeout=5000)
+    page.wait_for_timeout(200)
+    assert '1 层未整理' not in page.locator('#wb4-panel').inner_text(), 'Unsynced badge should clear after catchup'
+    print('  ✓ dashboard catch-up button & empty-output auto-retry verified')
+
+    open_tab(page, 'settings')
+    page.locator('[data-set="wp.sourceMode"]').select_option('st_main_live')
+    page.wait_for_timeout(150)
+    set_txt = page.locator('#wb4-panel').inner_text()
+    assert '测试主预设' in set_txt and '自动跟随' in set_txt
+    page.locator('[data-set="wp.prefill"]').fill('```json\n{"scene":')
+    page.locator('[data-wb4-action="set:save"]').first.click()
+    page.wait_for_timeout(120)
+    saved_wp = page.evaluate("() => { const v = window.__stContext.extensionSettings.wb4_subapi; return (typeof v === 'string' ? JSON.parse(v) : v).wrapperPreset; }")
+    assert saved_wp['sourceMode'] == 'st_main_live'
+    assert '\n' in saved_wp['prefill'], f'Prefill newline stripped! got={saved_wp["prefill"]!r}'
+    # 一键读取当前主预设无需粘贴 JSON
+    page.locator('[data-wb4-action="set:pull_st_preset"]').click()
+    page.wait_for_timeout(150)
+    assert 'Main JB' in page.locator('#wb4-panel').inner_text()
+    assert_no_jargon(page, 'desktop:settings_live_preset')
+    print('  ✓ settings live ST main preset, 1-click pull & multiline prefill verified')
 
     # 暗/浅色主题切换
     theme_btn = page.locator('[data-wb4-action="shell:theme"]')

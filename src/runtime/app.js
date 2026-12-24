@@ -77,7 +77,7 @@ import {
   listStConnectionProfiles,
   normalizeSubApiConfig,
 } from '../subapi/client.js';
-import { createExtractionManager } from '../subapi/extractor.js';
+import { countUnsyncedFloors, createExtractionManager } from '../subapi/extractor.js';
 import { runPreTurnSelector } from '../subapi/selector.js';
 import {
   archiveChronicleEvents,
@@ -86,7 +86,12 @@ import {
   runWorkshopInstruction,
   shouldAutoArchiveChronicle,
 } from '../subapi/workshop.js';
-import { extractJailbreakFromStPreset } from '../subapi/wrapper-preset.js';
+import {
+  extractJailbreakFromStPreset,
+  listStMainPresets,
+  readStMainPreset,
+  resolveMainPresetWrapperMessages,
+} from '../subapi/wrapper-preset.js';
 import { createDefaultUiPrefs, escapeHtml, hostDoc, hostWin, normalizeUiPrefs } from '../ui/dom.js';
 import { createChatHud } from '../ui/hud.js';
 import { createWorkbenchShell } from '../ui/shell.js';
@@ -688,7 +693,18 @@ export function createWorldBaseV4Runtime(opts = {}) {
       reinjectCurrent();
       refreshHud();
       if (shell.isOpen()) shell.rerender();
-      toast(`补扫完成（处理 ${res.results.length} 层）`, 'info');
+      if (!res.results.length) {
+        toast('当前没有未整理的正式对话楼层', 'info');
+        return res;
+      }
+      const okCount = res.results.filter((r) => r && r.ok).length;
+      const failCount = res.results.length - okCount;
+      if (failCount > 0) {
+        toast(`补扫完成：成功 ${okCount} 层，失败 ${failCount} 层（可在对应楼层点击重新整理）`, 'warn', 4200);
+      } else {
+        toast(`补扫完成（已整理 ${okCount} 层）`, 'info');
+      }
+      return res;
     },
     createSnapshot(reason) {
       store.pushSnapshot(reason, store.loadState(), { immediate: true });
@@ -903,6 +919,19 @@ export function createWorldBaseV4Runtime(opts = {}) {
         return extractJailbreakFromStPreset(raw);
       } catch (e) {
         toast(`解析酒馆预设失败：${e.message}`, 'error');
+        return null;
+      }
+    },
+    loadStMainPresetForExtract(presetName = '') {
+      const read = readStMainPreset(host.getContext(), presetName);
+      if (!read.ok || !read.presetData) {
+        toast(read.error || '未检测到可用的酒馆主预设', 'warn');
+        return null;
+      }
+      try {
+        return extractJailbreakFromStPreset(read.presetData, { presetName: read.presetName });
+      } catch (e) {
+        toast(`解析酒馆主预设失败：${e.message}`, 'error');
         return null;
       }
     },
@@ -1229,13 +1258,24 @@ export function createWorldBaseV4Runtime(opts = {}) {
           tplUsed,
           dismissedKey: dismissedPersonaNoticeKey,
         });
+      const hostCtx = host.getContext();
+      const stPresetList = listStMainPresets(hostCtx);
+      const stMainPresetInfo = {
+        ...stPresetList,
+        liveSummary: resolveMainPresetWrapperMessages(hostCtx),
+      };
+      const chatList = chatArray();
+      const opsNow = store.loadOps();
+      const unsyncedCount = countUnsyncedFloors(chatList, opsNow, extractor.getAllStatuses());
       return {
         state: activeState,
-        opsLog: store.loadOps(),
+        opsLog: opsNow,
         trash: store.loadTrash(),
         subApiConfig: loadSubApiConfig(),
         uiPrefs: loadUiPrefs(),
-        stProfiles: listStConnectionProfiles(host.getContext()),
+        stProfiles: listStConnectionProfiles(hostCtx),
+        stMainPresetInfo,
+        unsyncedCount,
         editingTemplate,
         templateLib,
         itemSnippetLib,
@@ -1246,7 +1286,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
         tplUsed,
         chatNoAutoTpl,
         personaNotice,
-        chatMessages: chatArray(),
+        chatMessages: chatList,
         scheduleResult: latestSchedule,
         directorActive: !!(chatState.director && chatState.director.enabled && ((chatState.director.note && chatState.director.note.text) || (chatState.director.godMode && chatState.director.godMode.on))),
         syncing: extractor.isBusy(),

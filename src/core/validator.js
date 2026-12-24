@@ -203,7 +203,9 @@ export function extractJsonPayload(rawText) {
   }
 
   const fenceMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenceMatch ? fenceMatch[1].trim() : text;
+  const candidate = fenceMatch
+    ? fenceMatch[1].trim()
+    : text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
 
   const tryParse = (s) => {
     try {

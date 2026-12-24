@@ -23,15 +23,21 @@ export function render(viewCtx) {
   const totalEvents = (state && state.chronicle && state.chronicle.events ? state.chronicle.events.length : 0);
   const totalChapters = (state && state.chronicle && state.chronicle.chapters ? state.chronicle.chapters.length : 0);
   const patchCount = opsLog && opsLog.patchOrder ? opsLog.patchOrder.length : 0;
+  const unsyncedCount = Number((viewCtx && viewCtx.unsyncedCount) || 0);
+  const catchupBusy = !!(viewCtx && viewCtx.uiState && viewCtx.uiState.dashCatchupBusy);
+  const unsyncedBadge = unsyncedCount > 0
+    ? ` <span class="wb4-badge wb4-badge-warn" style="margin-left:6px;">${unsyncedCount} 层未整理</span>`
+    : '';
 
   const sceneHtml = `
     <div class="wb4-card">
       <div class="wb4-card-head">
         <div class="wb4-card-info">
           <h3 class="wb4-card-title">当前场景</h3>
-          <div class="wb4-sub">已记录 ${patchCount} 轮剧情变更</div>
+          <div class="wb4-sub">已记录 ${patchCount} 轮剧情变更${unsyncedBadge}</div>
         </div>
         <div class="wb4-card-acts">
+          <button type="button" class="wb4-btn wb4-btn-sm ${unsyncedCount > 0 ? 'wb4-btn-primary' : ''}" data-wb4-action="dash:catchup" ${catchupBusy ? 'disabled' : ''}>${catchupBusy ? '补扫中…' : '补扫未整理楼层'}</button>
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="dash:edit_scene">编辑场景</button>
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:xray">调度预览</button>
         </div>
@@ -178,6 +184,20 @@ export function render(viewCtx) {
 
 export async function handleAction(action, el, viewCtx) {
   const { state, actions, modal, uiState, panelEl } = viewCtx;
+  if (action === 'dash:catchup') {
+    if (uiState.dashCatchupBusy) return true;
+    uiState.dashCatchupBusy = true;
+    viewCtx.rerender();
+    try {
+      if (actions && typeof actions.catchUpUnsynced === 'function') {
+        await actions.catchUpUnsynced();
+      }
+    } finally {
+      uiState.dashCatchupBusy = false;
+      viewCtx.rerender();
+    }
+    return true;
+  }
   if (action === 'dash:open_entity') {
     uiState.archiveSelectedId = el.getAttribute('data-id') || '';
     uiState.tab = 'archive';

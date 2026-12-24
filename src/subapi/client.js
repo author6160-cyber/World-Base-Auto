@@ -275,10 +275,11 @@ export function createSubApiClient(deps = {}) {
     const applyPrefill = opts.applyPrefill !== false;
     const timeoutMs = Number.isFinite(Number(opts.timeoutMs)) ? Number(opts.timeoutMs) : slot.timeoutMs;
 
+    const ctx = host && typeof host.getContext === 'function' ? host.getContext() : null;
     const { messages, usedWrapper, usedPrefill } = applyWrapperToMessages(
       baseMessages,
       cfg.wrapperPreset,
-      { isRetry, applyPrefill }
+      { isRetry, applyPrefill, stContext: ctx }
     );
 
     const linked = createLinkedAbort(opts.signal, timeoutMs);
@@ -286,7 +287,6 @@ export function createSubApiClient(deps = {}) {
 
     try {
       if (slot.backend === 'st_profile') {
-        const ctx = host && typeof host.getContext === 'function' ? host.getContext() : null;
         const svc = ctx && ctx.ConnectionManagerRequestService;
         if (!svc || typeof svc.sendRequest !== 'function') {
           return {
@@ -298,7 +298,7 @@ export function createSubApiClient(deps = {}) {
             httpStatus: 0,
             aborted: false,
             timedOut: false,
-            error: '当前酒馆环境未暴露 ConnectionManagerRequestService',
+            error: '当前酒馆环境未开放连接配置调用服务',
             elapsedMs: elapsed(),
             usedWrapper,
             usedPrefill,
@@ -314,7 +314,7 @@ export function createSubApiClient(deps = {}) {
             httpStatus: 0,
             aborted: false,
             timedOut: false,
-            error: '未选择 SillyTavern Connection Profile',
+            error: '未选择酒馆连接配置',
             elapsedMs: elapsed(),
             usedWrapper,
             usedPrefill,
@@ -356,8 +356,10 @@ export function createSubApiClient(deps = {}) {
         const fields = typeof rawResp === 'string'
           ? { rawContent: rawResp, finishReason: '', refusalField: '', rawChoicesCount: null, promptBlockReason: '' }
           : extractOpenAiFields(rawResp);
-        const content = usedPrefill ? stitchPrefillContent(fields.rawContent, usedPrefill) : fields.rawContent;
-        const refusal = detectRefusal({ ...fields, content, httpStatus: 200 });
+        const content = (usedPrefill && String(fields.rawContent || '').trim())
+          ? stitchPrefillContent(fields.rawContent, usedPrefill)
+          : fields.rawContent;
+        const refusal = detectRefusal({ ...fields, content, rawContent: fields.rawContent, httpStatus: 200 });
         return {
           ok: !refusal.refused,
           content,
@@ -402,7 +404,7 @@ export function createSubApiClient(deps = {}) {
           httpStatus: 0,
           aborted: false,
           timedOut: false,
-          error: '未配置副 API 接口地址（baseUrl）',
+          error: '未配置后台模型接口地址',
           elapsedMs: elapsed(),
           usedWrapper,
           usedPrefill,
@@ -473,8 +475,10 @@ export function createSubApiClient(deps = {}) {
       }
 
       const fields = extractOpenAiFields(data || { content: rawText });
-      const content = usedPrefill ? stitchPrefillContent(fields.rawContent, usedPrefill) : fields.rawContent;
-      const refusal = detectRefusal({ ...fields, httpStatus, content });
+      const content = (usedPrefill && String(fields.rawContent || '').trim())
+        ? stitchPrefillContent(fields.rawContent, usedPrefill)
+        : fields.rawContent;
+      const refusal = detectRefusal({ ...fields, httpStatus, content, rawContent: fields.rawContent });
       return {
         ok: !refusal.refused,
         content,

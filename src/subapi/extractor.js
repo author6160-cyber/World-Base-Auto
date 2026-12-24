@@ -38,6 +38,29 @@ export function isOpeningGreetingTurn(chatMessages, floorIndex = null, eventType
   return true;
 }
 
+export function listUnsyncedFloorIndices(chatMessages, opsLog = null, floorStatuses = null, opts = {}) {
+  if (!Array.isArray(chatMessages)) return [];
+  const includeOpening = !!(opts && opts.includeOpening);
+  const patches = (opsLog && opsLog.patches && typeof opsLog.patches === 'object') ? opsLog.patches : {};
+  const missing = [];
+  for (let i = 0; i < chatMessages.length; i++) {
+    const m = chatMessages[i];
+    if (!m || m.is_user) continue;
+    if (!includeOpening && isOpeningGreetingTurn(chatMessages, i)) continue;
+    const fk = floorKeyOf(m);
+    const st = floorStatuses && typeof floorStatuses === 'object' ? floorStatuses[fk] : null;
+    if (st && st.status === FLOOR_STATUS.SKIPPED) continue;
+    if (!patches[fk]) {
+      missing.push(i);
+    }
+  }
+  return missing;
+}
+
+export function countUnsyncedFloors(chatMessages, opsLog = null, floorStatuses = null, opts = {}) {
+  return listUnsyncedFloorIndices(chatMessages, opsLog, floorStatuses, opts).length;
+}
+
 function countAiMessages(chatMessages) {
   if (!Array.isArray(chatMessages)) return 0;
   let n = 0;
@@ -242,9 +265,54 @@ export function createExtractionManager(deps = {}) {
         return { ok: false, error: errText, floorKey, usedWrapperRetry };
       }
 
-      const extracted = extractJsonPayload(resp.content);
+      let extracted = extractJsonPayload(resp.content);
+      if (!extracted.ok && !usedWrapperRetry) {
+        usedWrapperRetry = true;
+        const messagesRetry = buildExtractionMessages(stateSnapshot, {
+          userMessage,
+          aiMessage,
+          floorIndex,
+          mvuXml: mvu.xmlBlock,
+          customNote: cfg.customExtractionNote,
+          hardenedNeutral: true,
+        });
+        const resp2 = await client.sendSlotRequest(cfg, 'primary', messagesRetry, {
+          signal: controller.signal,
+          isRetry: true,
+          applyPrefill: false,
+        });
+        if (controller.signal.aborted || resp2.aborted) {
+          if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
+          return { ok: false, aborted: true, floorKey };
+        }
+        if (resp2.refusal && resp2.refusal.refused) {
+          resp = resp2;
+        } else if (resp2.ok) {
+          const ex2 = extractJsonPayload(resp2.content);
+          if (ex2.ok) {
+            resp = resp2;
+            extracted = ex2;
+          } else {
+            extracted = ex2;
+          }
+        }
+      }
+
+      if (resp.refusal && resp.refusal.refused) {
+        const reason = resp.refusal.reason || '后台模型拒绝生成';
+        setStatus(floorKey, {
+          status: FLOOR_STATUS.REFUSED,
+          floorIndex,
+          refusalReason: reason,
+          error: reason,
+          retryable: true,
+          usedWrapperRetry,
+        });
+        return { ok: false, refused: true, refusal: resp.refusal, floorKey, usedWrapperRetry };
+      }
+
       if (!extracted.ok) {
-        const errText = `JSON 解析失败：${extracted.error}`;
+        const errText = `模型未返回有效设定格式（${extracted.error}）`;
         setStatus(floorKey, {
           status: FLOOR_STATUS.ERROR,
           floorIndex,
@@ -336,20 +404,10 @@ export function createExtractionManager(deps = {}) {
     }
   }
 
-  async function catchUpUnsyncedFloors({ config, chatMessages, maxFloors = 10 } = {}) {
+  async function catchUpUnsyncedFloors({ config, chatMessages, maxFloors = 10, includeOpening = false } = {}) {
     if (!Array.isArray(chatMessages)) return { ok: true, results: [] };
     const ops = store.loadOps();
-    const missing = [];
-    for (let i = 0; i < chatMessages.length; i++) {
-      const m = chatMessages[i];
-      if (!m || m.is_user) continue;
-      const fk = floorKeyOf(m);
-      const st = floorStatuses.get(fk);
-      if (st && st.status === FLOOR_STATUS.SKIPPED) continue;
-      if (!ops.patches || !ops.patches[fk]) {
-        missing.push(i);
-      }
-    }
+    const missing = listUnsyncedFloorIndices(chatMessages, ops, Object.fromEntries(floorStatuses.entries()), { includeOpening });
     const targetIndices = missing.slice(-Math.max(1, maxFloors));
     const results = [];
     for (const idx of targetIndices) {

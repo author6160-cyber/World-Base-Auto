@@ -116,6 +116,28 @@ export function render(viewCtx) {
     .map((p) => `<option value="${escapeHtml(p.id)}" ${state.genrePreset === p.id ? 'selected' : ''}>${escapeHtml(p.name)} — ${escapeHtml(p.description)}</option>`)
     .join('');
 
+  const stMainInfo = viewCtx.stMainPresetInfo || { supported: false, activeName: '', presetNames: [], liveSummary: null };
+  const wpSourceMode = wp.sourceMode === 'st_main_live' ? 'st_main_live' : 'custom';
+  const isLiveMain = wpSourceMode === 'st_main_live';
+  const liveSum = stMainInfo.liveSummary;
+  const stPresetSelectOpts = (Array.isArray(stMainInfo.presetNames) && stMainInfo.presetNames.length)
+    ? stMainInfo.presetNames.map((nm) => `<option value="${escapeHtml(nm)}" ${nm === stMainInfo.activeName ? 'selected' : ''}>${escapeHtml(nm)}${nm === stMainInfo.activeName ? '（当前）' : ''}</option>`).join('')
+    : '';
+  const liveStatusHtml = isLiveMain
+    ? (liveSum && liveSum.ok
+        ? `<div class="wb4-profile-summary" style="margin-bottom:8px;">
+             <div><strong>当前酒馆主预设：</strong>${escapeHtml(liveSum.presetName || stMainInfo.activeName || '当前主预设')}</div>
+             <div class="wb4-sub">已自动识别 ${escapeHtml(wp.includeAllMainPrompts ? liveSum.totalCount : liveSum.selectedCount)} 段可用提示（共 ${escapeHtml(liveSum.totalCount)} 段非占位段落）；在酒馆切换主预设时自动跟随，无需手动复制粘贴。</div>
+           </div>`
+        : `<div class="wb4-profile-summary" style="margin-bottom:8px;">
+             <div class="wb4-sub">未检测到可用的酒馆主预设（当前 API 可能不是 Chat Completion 或预设尚未加载）；重试时将自动回退到内置中性提示。</div>
+           </div>`)
+    : '';
+  const presetPullControls = stMainInfo.supported
+    ? `${stPresetSelectOpts ? `<select class="wb4-select wb4-select-inline" data-set-st-preset style="max-width:170px;">${stPresetSelectOpts}</select>` : ''}
+       <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="set:pull_st_preset">直接读取当前主预设</button>`
+    : '';
+
   return `
     <div data-wb4-settings-root>
       <div class="wb4-card">
@@ -155,10 +177,19 @@ export function render(viewCtx) {
 
       <div class="wb4-card">
         <div class="wb4-card-head">
-          <div class="wb4-card-info"><h3 class="wb4-card-title">防拒答重试与预设包装</h3><div class="wb4-sub">默认只在副模型拒答时自动挂载重试一次，平时零额外开销。</div></div>
-          <div class="wb4-card-acts"><button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:import_st_preset">从酒馆预设 JSON 提取</button></div>
+          <div class="wb4-card-info"><h3 class="wb4-card-title">防拒答重试与预设包装</h3><div class="wb4-sub">默认只在后台模型拒答或未返回有效内容时自动挂载重试一次，平时零额外开销。</div></div>
+          <div class="wb4-card-acts">
+            ${presetPullControls}
+            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:import_st_preset">粘贴 JSON 提取</button>
+          </div>
         </div>
-        <div class="wb4-grid-3">
+        <div class="wb4-grid-2">
+          <div class="wb4-field"><label>预设来源</label>
+            <select class="wb4-select" data-set="wp.sourceMode" data-wb4-change="set:sync_form">
+              <option value="custom" ${!isLiveMain ? 'selected' : ''}>使用内置 / 手动配置提示词</option>
+              <option value="st_main_live" ${isLiveMain ? 'selected' : ''}>直接使用酒馆当前主预设（自动跟随）</option>
+            </select>
+          </div>
           <div class="wb4-field"><label>启用策略</label>
             <select class="wb4-select" data-set="wp.triggerMode">
               <option value="on_refusal" ${wp.triggerMode === 'on_refusal' ? 'selected' : ''}>仅拒答重试时挂载（推荐）</option>
@@ -166,10 +197,14 @@ export function render(viewCtx) {
               <option value="off" ${wp.triggerMode === 'off' ? 'selected' : ''}>关闭</option>
             </select>
           </div>
-          <div class="wb4-field"><label>回复开头预填（可选）</label><input class="wb4-input" data-set="wp.prefill" value="${escapeHtml(wp.prefill || '')}" /></div>
+        </div>
+        ${liveStatusHtml}
+        ${isLiveMain ? `<div class="wb4-row" style="margin-bottom:8px;"><label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-set="wp.includeAllMainPrompts" data-wb4-change="set:sync_form" ${wp.includeAllMainPrompts ? 'checked' : ''} />保留主预设全部非占位段落（可能较长）</label></div>` : ''}
+        <div class="wb4-grid-2">
+          <div class="wb4-field"><label>回复开头预填（仅挂载包装时生效，可选）</label><textarea class="wb4-textarea" style="min-height:46px;" data-set="wp.prefill" placeholder="留空最稳妥；仅当需要强制续写开头时填写">${escapeHtml(wp.prefill || '')}</textarea></div>
           <div class="wb4-field"><label>Gemini 安全过滤</label><label class="wb4-row" style="gap:6px;margin-top:8px;font-size:12px;"><input type="checkbox" data-set="wp.geminiSafetyBlockNone" ${wp.geminiSafetyBlockNone !== false ? 'checked' : ''} />自动尝试放宽安全阈值</label></div>
         </div>
-        <div class="wb4-field"><label>辅助提示词内容（支持 {{TASK_PROMPT}} 与 {{TRANSCRIPT}} 占位）</label><textarea class="wb4-textarea" data-set="wp.systemText">${escapeHtml((wp.messages && wp.messages[0] && wp.messages[0].content) || '')}</textarea></div>
+        ${isLiveMain ? '' : `<div class="wb4-field"><label>辅助提示词内容（支持 {{TASK_PROMPT}} 与 {{TRANSCRIPT}} 占位）</label><textarea class="wb4-textarea" data-set="wp.systemText">${escapeHtml((wp.messages && wp.messages[0] && wp.messages[0].content) || '')}</textarea></div>`}
         ${extractHtml}
       </div>
 
@@ -276,10 +311,16 @@ function collectSettings(panelEl, currentSubApi, currentUiPrefs) {
     },
     wrapperPreset: {
       ...currentSubApi.wrapperPreset,
+      sourceMode: valOrKeep('wp.sourceMode', (currentSubApi.wrapperPreset && currentSubApi.wrapperPreset.sourceMode) || 'custom'),
+      includeAllMainPrompts: chkOrKeep('wp.includeAllMainPrompts', !!(currentSubApi.wrapperPreset && currentSubApi.wrapperPreset.includeAllMainPrompts)),
       triggerMode: valOrKeep('wp.triggerMode', (currentSubApi.wrapperPreset && currentSubApi.wrapperPreset.triggerMode) || 'on_refusal'),
       prefill: valOrKeep('wp.prefill', (currentSubApi.wrapperPreset && currentSubApi.wrapperPreset.prefill) || ''),
       geminiSafetyBlockNone: chkOrKeep('wp.geminiSafetyBlockNone', !(currentSubApi.wrapperPreset && currentSubApi.wrapperPreset.geminiSafetyBlockNone === false)),
-      messages: [{ role: 'system', content: valOrKeep('wp.systemText', (currentSubApi.wrapperPreset && currentSubApi.wrapperPreset.messages && currentSubApi.wrapperPreset.messages[0] && currentSubApi.wrapperPreset.messages[0].content) || '') }],
+      messages: find('wp.systemText')
+        ? [{ role: 'system', content: find('wp.systemText').value }]
+        : (currentSubApi.wrapperPreset && Array.isArray(currentSubApi.wrapperPreset.messages) && currentSubApi.wrapperPreset.messages.length
+            ? currentSubApi.wrapperPreset.messages
+            : [{ role: 'system', content: '' }]),
     },
   };
   const prevRatios = currentUiPrefs.budgetRatios || { archive: 0.55, chronicle: 0.2, threads: 0.15, index: 0.1 };
@@ -330,6 +371,18 @@ export async function handleAction(action, el, viewCtx) {
     actions.applyGenrePreset(el.value);
     return true;
   }
+  if (action === 'set:pull_st_preset') {
+    const sel = panelEl && panelEl.querySelector('[data-set-st-preset]');
+    const presetName = sel ? sel.value : '';
+    if (typeof actions.loadStMainPresetForExtract !== 'function') return true;
+    const ex = actions.loadStMainPresetForExtract(presetName);
+    if (ex) {
+      uiState.presetExtract = ex;
+      modal.toast(`已读取「${ex.presetName}」，请勾选需要的段落后应用`, 'info');
+      viewCtx.rerender();
+    }
+    return true;
+  }
   if (action === 'set:import_st_preset') {
     const raw = await modal.promptInput({
       title: '粘贴酒馆预设 JSON 内容',
@@ -352,7 +405,13 @@ export async function handleAction(action, el, viewCtx) {
       if (chk.checked) ids.push(chk.getAttribute('data-pe-id'));
     }
     const wrapper = uiState.presetExtract.buildWrapper(ids);
-    actions.saveSettings({ ...subApiConfig, wrapperPreset: wrapper }, uiPrefs);
+    const mergedWrapper = {
+      ...wrapper,
+      sourceMode: 'custom',
+      triggerMode: (subApiConfig.wrapperPreset && subApiConfig.wrapperPreset.triggerMode) || wrapper.triggerMode || 'on_refusal',
+      prefill: (subApiConfig.wrapperPreset && subApiConfig.wrapperPreset.prefill !== undefined) ? subApiConfig.wrapperPreset.prefill : wrapper.prefill,
+    };
+    actions.saveSettings({ ...subApiConfig, wrapperPreset: mergedWrapper }, uiPrefs);
     uiState.presetExtract = null;
     modal.toast('已应用提取的辅助提示词', 'info');
     viewCtx.rerender();

@@ -47,6 +47,7 @@ export function detectRefusal(input = {}) {
     finishReason = '',
     refusalField = '',
     content = '',
+    rawContent = undefined,
     rawChoicesCount = null,
     promptBlockReason = '',
   } = input || {};
@@ -98,6 +99,16 @@ export function detectRefusal(input = {}) {
     }
   }
 
+  // 1.5 原始响应为空时直接判 empty_output，绝不被预填开头掩盖
+  if (rawContent !== undefined && !String(rawContent == null ? '' : rawContent).trim()) {
+    return {
+      refused: true,
+      kind: 'empty_output',
+      reason: '后台模型返回空内容',
+      retryable: true,
+    };
+  }
+
   // 2. 若已包含可解析的合法 JSON 对象，则绝不误判为拒答（防角色台词含「抱歉」）
   const text = String(content == null ? '' : content);
   if (text.trim() && extractJsonPayload(text).ok) {
@@ -109,7 +120,7 @@ export function detectRefusal(input = {}) {
     return {
       refused: true,
       kind: 'empty_output',
-      reason: '副 API 返回空内容',
+      reason: '后台模型返回空内容',
       retryable: true,
     };
   }
