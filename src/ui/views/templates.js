@@ -103,7 +103,7 @@ function renderPickerCard(state, uiState) {
         <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="tpl:pick_all">全选</button>
         <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="tpl:pick_none">全不选</button>
       </div>
-      <div class="wb4-tpl-pick-list">
+      <div class="wb4-tpl-pick-list" data-wb4-scroll-key="tpl-pick-list">
         ${groupsHtml || '<div class="wb4-empty-inline">当前暂无可勾选的条目，请先在「世界档案」中添加或直接新建空白模板。</div>'}
       </div>
       <div class="wb4-row" style="margin-top:10px;justify-content:flex-end;">

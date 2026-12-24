@@ -450,6 +450,21 @@ export function createWorldBaseV4Runtime(opts = {}) {
       ent.canon.secrets.push({ id: `sec_${Date.now().toString(36)}`, text, knownBy });
       commitActiveState(s, `添加秘密「${ent.name}」`);
     },
+    updateEntitySecret(id, idx, text, knownBy) {
+      const s = getActiveState();
+      const ent = s.entities[id];
+      if (!ent || !ent.canon || !Array.isArray(ent.canon.secrets)) return;
+      if (!Number.isInteger(idx) || idx < 0 || idx >= ent.canon.secrets.length) return;
+      const cleanText = String(text == null ? '' : text).trim();
+      if (!cleanText) return;
+      const prev = ent.canon.secrets[idx] || {};
+      ent.canon.secrets[idx] = {
+        ...prev,
+        text: cleanText,
+        knownBy: Array.isArray(knownBy) ? knownBy : [],
+      };
+      commitActiveState(s, `编辑秘密「${ent.name}」`);
+    },
     deleteEntitySecret(id, idx) {
       const s = getActiveState();
       const ent = s.entities[id];
@@ -462,6 +477,29 @@ export function createWorldBaseV4Runtime(opts = {}) {
       const rel = createRelation(input);
       s.relations[rel.id] = rel;
       commitActiveState(s, '手动添加关系');
+    },
+    updateRelationManual(relId, patch = {}) {
+      const s = getActiveState();
+      const rel = s.relations[relId];
+      if (!rel || !patch || typeof patch !== 'object') return;
+      const labelAB = patch.labelAB !== undefined ? String(patch.labelAB || '').trim() : rel.labelAB;
+      const labelBA = patch.labelBA !== undefined ? String(patch.labelBA || '').trim() : rel.labelBA;
+      if (!labelAB && !labelBA) return;
+      rel.labelAB = labelAB;
+      rel.labelBA = labelBA;
+      if (patch.group !== undefined) rel.group = String(patch.group || '').trim() || rel.group || '社会';
+      if (patch.note !== undefined) rel.note = String(patch.note || '').trim();
+      if (patch.visibility !== undefined) {
+        rel.visibility = patch.visibility === 'secret' ? 'secret' : 'public';
+      }
+      if (rel.visibility === 'secret') {
+        if (patch.knownBy !== undefined) {
+          rel.knownBy = Array.isArray(patch.knownBy) ? patch.knownBy : [];
+        }
+      } else {
+        rel.knownBy = [];
+      }
+      commitActiveState(s, '编辑关系');
     },
     clearItemOwner(itemId) {
       const s = getActiveState();

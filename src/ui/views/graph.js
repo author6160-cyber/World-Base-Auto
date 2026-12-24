@@ -13,7 +13,6 @@ import {
   CHAR_REL_PRESETS,
   FACTION_REL_PRESETS,
   USER_LABEL,
-  USER_OPTION_LABEL,
   escapeHtml,
   formatParticipantName,
   formatRelationPerspective,
@@ -28,9 +27,9 @@ const GROUP_COLORS = {
 };
 
 const MODE_META = {
-  character: { id: 'character', label: '角色关系', hint: '仅展示角色与角色之间的关系（含人物、宠物、伙伴与玩家本人）' },
-  faction: { id: 'faction', label: '势力归属', hint: '仅展示角色/玩家与势力、以及势力之间的隶属与往来' },
-  item: { id: 'item', label: '器物归属', hint: '仅展示器物与角色/势力/玩家的归属，并单独标出无主器物' },
+  character: { id: 'character', label: '角色关系', hint: '仅展示角色与角色之间的关系（含人物、宠物、伙伴）' },
+  faction: { id: 'faction', label: '势力归属', hint: '仅展示角色与势力、以及势力之间的隶属与往来' },
+  item: { id: 'item', label: '器物归属', hint: '仅展示器物与角色/势力的归属，并单独标出无主器物' },
 };
 
 function isItemOwnedByInventory(state, itemEnt) {
@@ -322,7 +321,7 @@ export function render(viewCtx) {
   if (isUserSelected) {
     detailHtml = `<div class="wb4-card">
       <div class="wb4-card-head">
-        <div class="wb4-card-info"><h3 class="wb4-card-title">${escapeHtml(USER_OPTION_LABEL)}</h3><div class="wb4-sub">你本人在故事中的关系与持有物一览。</div></div>
+        <div class="wb4-card-info"><h3 class="wb4-card-title">${escapeHtml(USER_LABEL)}</h3><div class="wb4-sub">旧版记录中的玩家节点（可继续编辑或移除关联）。</div></div>
       </div>
       <div class="wb4-sub" style="margin-bottom:6px;">关联关系 (${selRels.length})</div>
       ${selRels.map((r) => {
@@ -330,7 +329,10 @@ export function render(viewCtx) {
         const otherName = formatParticipantName(state, otherId);
         return `<div class="wb4-row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--wb4-border);">
           <span class="wb4-sub">${r.visibility === 'secret' ? '🤫 ' : ''}${escapeHtml(otherName)}（${escapeHtml(lbl)}）</span>
-          <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="graph:del_rel" data-id="${escapeHtml(r.id)}">删</button>
+          <span class="wb4-row" style="gap:4px;flex:0 0 auto;">
+            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="graph:edit_rel" data-id="${escapeHtml(r.id)}" data-self="${escapeHtml(selectedId)}">编辑</button>
+            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="graph:del_rel" data-id="${escapeHtml(r.id)}">删</button>
+          </span>
         </div>`;
       }).join('') || '<div class="wb4-empty-inline">暂无连线</div>'}
     </div>`;
@@ -346,7 +348,10 @@ export function render(viewCtx) {
         const otherName = formatParticipantName(state, otherId);
         return `<div class="wb4-row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--wb4-border);">
           <span class="wb4-sub">${r.visibility === 'secret' ? '🤫 ' : ''}${escapeHtml(otherName)}（${escapeHtml(lbl)}）</span>
-          <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="graph:del_rel" data-id="${escapeHtml(r.id)}">删</button>
+          <span class="wb4-row" style="gap:4px;flex:0 0 auto;">
+            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="graph:edit_rel" data-id="${escapeHtml(r.id)}" data-self="${escapeHtml(selectedId)}">编辑</button>
+            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="graph:del_rel" data-id="${escapeHtml(r.id)}">删</button>
+          </span>
         </div>`;
       }).join('') || '<div class="wb4-empty-inline">暂无连线</div>'}
     </div>`;
@@ -363,7 +368,7 @@ export function render(viewCtx) {
 
   let formHtml = '';
   if (mode === 'character') {
-    const charPool = [{ id: USER_TOKEN, name: USER_OPTION_LABEL }, ...chars];
+    const charPool = [...chars];
     const defaultFrom = charPool.some((c) => c.id === selectedId) ? selectedId : (charPool[0] ? charPool[0].id : '');
     const defaultToObj = charPool.find((c) => c.id !== defaultFrom) || null;
     const defaultTo = defaultToObj ? defaultToObj.id : '';
@@ -387,7 +392,7 @@ export function render(viewCtx) {
         <button type="button" class="wb4-btn wb4-btn-primary" style="width:100%;" data-wb4-action="graph:add_rel">添加关系</button>
       </div>`;
   } else if (mode === 'faction') {
-    const memberPool = [{ id: USER_TOKEN, name: USER_OPTION_LABEL }, ...chars, ...factions];
+    const memberPool = [...chars, ...factions];
     const targetPool = factions.length ? factions : memberPool;
     const defaultFrom = memberPool.some((c) => c.id === selectedId) ? selectedId : (memberPool[0] ? memberPool[0].id : '');
     const defaultToObj = targetPool.find((c) => c.id !== defaultFrom) || targetPool[0] || null;
@@ -398,7 +403,7 @@ export function render(viewCtx) {
     formHtml = `
       <div class="wb4-card" data-graph-rel-form>
         <h3 class="wb4-card-title" style="margin-bottom:8px;">设置势力归属或往来</h3>
-        <div class="wb4-field"><label>角色 / 玩家或势力</label><select class="wb4-select" data-gr="from">${optList(memberPool, defaultFrom)}</select></div>
+        <div class="wb4-field"><label>角色或势力</label><select class="wb4-select" data-gr="from">${optList(memberPool, defaultFrom)}</select></div>
         <div class="wb4-field"><label>目标势力</label><select class="wb4-select" data-gr="to">${optList(targetPool, defaultTo)}</select></div>
         <div class="wb4-chip-row" style="margin-bottom:6px;">${chipsHtml}</div>
         <div class="wb4-grid-2">
@@ -412,7 +417,7 @@ export function render(viewCtx) {
         <button type="button" class="wb4-btn wb4-btn-primary" style="width:100%;" data-wb4-action="graph:add_rel">保存归属</button>
       </div>`;
   } else {
-    const ownerPool = [{ id: USER_TOKEN, name: USER_OPTION_LABEL }, ...chars, ...factions];
+    const ownerPool = [...chars, ...factions];
     const defaultFrom = items.some((i) => i.id === selectedId) ? selectedId : (items[0] ? items[0].id : '');
     formHtml = `
       <div class="wb4-card" data-graph-rel-form>
@@ -569,6 +574,20 @@ export async function handleAction(action, el, viewCtx) {
     }
     actions.addRelationManual({ fromId, toId, labelAB: finalAB, labelBA: finalBA, group, visibility: isSecret ? 'secret' : 'public' });
     modal.toast(mode === 'character' ? '关系已添加' : '归属已更新', 'info');
+    return true;
+  }
+  if (action === 'graph:edit_rel') {
+    const relId = el.getAttribute('data-id');
+    const selfId = el.getAttribute('data-self') || '';
+    const rel = relId && state && state.relations && state.relations[relId];
+    if (!rel) return true;
+    if (typeof modal.promptEditRelation === 'function') {
+      const res = await modal.promptEditRelation({ state, relation: rel, selfId });
+      if (res && typeof actions.updateRelationManual === 'function') {
+        const ok = actions.updateRelationManual(relId, res);
+        if (ok !== false) modal.toast('关系已更新', 'info');
+      }
+    }
     return true;
   }
   if (action === 'graph:del_rel') {

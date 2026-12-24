@@ -744,6 +744,17 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
 
     const tabChanged = uiState.tab !== lastRenderedTab;
     const prevMainScroll = mainEl ? (Number(mainEl.scrollTop) || 0) : 0;
+    const savedScrolls = new Map();
+    if (!tabChanged && mainEl && typeof mainEl.querySelectorAll === 'function') {
+      for (const node of mainEl.querySelectorAll('[data-wb4-scroll-key]')) {
+        const key = typeof node.getAttribute === 'function' ? node.getAttribute('data-wb4-scroll-key') : '';
+        if (!key) continue;
+        savedScrolls.set(key, {
+          left: Number(node.scrollLeft) || 0,
+          top: Number(node.scrollTop) || 0,
+        });
+      }
+    }
 
     const pendingCount = (state && Array.isArray(state.pendingQueue)) ? state.pendingQueue.length : 0;
     const dirEnabled = !(state && state.director && state.director.enabled === false);
@@ -794,13 +805,38 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     syncNav(visibleIds, pendingCount);
     syncMoreDrawer(visibleIds, pendingCount);
 
+    const restoredNodes = [];
     if (mainEl) {
       mainEl.innerHTML = bodyHtml;
       mainEl.scrollTop = tabChanged ? 0 : prevMainScroll;
+      if (!tabChanged && savedScrolls.size && typeof mainEl.querySelectorAll === 'function') {
+        for (const node of mainEl.querySelectorAll('[data-wb4-scroll-key]')) {
+          const key = typeof node.getAttribute === 'function' ? node.getAttribute('data-wb4-scroll-key') : '';
+          const pos = key ? savedScrolls.get(key) : null;
+          if (!pos) continue;
+          if (pos.left > 0) node.scrollLeft = pos.left;
+          if (pos.top > 0) node.scrollTop = pos.top;
+          restoredNodes.push({ node, pos });
+        }
+      }
     }
 
     lastRenderedTab = uiState.tab;
     syncPanelH();
+
+    if (restoredNodes.length) {
+      const reapply = () => {
+        for (const { node, pos } of restoredNodes) {
+          if (!node || node.isConnected === false) continue;
+          if (pos.left > 0 && (Number(node.scrollLeft) || 0) === 0) node.scrollLeft = pos.left;
+          if (pos.top > 0 && (Number(node.scrollTop) || 0) === 0) node.scrollTop = pos.top;
+        }
+      };
+      reapply();
+      if (W && typeof W.requestAnimationFrame === 'function') {
+        W.requestAnimationFrame(reapply);
+      }
+    }
   }
 
   function open(tab = null) {

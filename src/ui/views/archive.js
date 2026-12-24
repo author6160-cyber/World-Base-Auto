@@ -12,7 +12,6 @@ import {
   CHAR_REL_PRESETS,
   FACTION_REL_PRESETS,
   ITEM_OWNER_PRESETS,
-  USER_OPTION_LABEL,
   escapeHtml,
   formatKnownByList,
   formatParticipantName,
@@ -36,6 +35,140 @@ function matchesFilter(ent, filter, query) {
 
 function splitCsv(s) {
   return String(s || '').split(/[,，、]/).map((x) => x.trim()).filter(Boolean);
+}
+
+function readEditorForm(panelEl, entityId = '') {
+  if (!panelEl || typeof panelEl.querySelector !== 'function') return null;
+  const form = entityId
+    ? panelEl.querySelector(`[data-arch-editor="${entityId}"]`)
+    : panelEl.querySelector('[data-arch-editor]');
+  if (!form || typeof form.querySelector !== 'function') return null;
+  const id = entityId || (typeof form.getAttribute === 'function' ? form.getAttribute('data-arch-editor') : '') || '';
+  const q = (k) => form.querySelector(`[data-arch="${k}"]`);
+  const nameEl = q('name');
+  const nameVal = String((nameEl && nameEl.value) || '').trim();
+  const payload = {};
+
+  if (nameEl) payload.name = nameVal;
+  const catEl = q('catId');
+  if (catEl) payload.catId = catEl.value || 'cat_other';
+  const sumEl = q('summary');
+  if (sumEl) payload.summary = sumEl.value || '';
+  const aliasEl = q('aliases');
+  if (aliasEl) payload.aliases = splitCsv(aliasEl.value);
+  const tagEl = q('tags');
+  if (tagEl) payload.tags = splitCsv(tagEl.value);
+
+  const visEl = q('visibility');
+  const knowNodes = typeof form.querySelectorAll === 'function' ? form.querySelectorAll('[data-arch-know]') : [];
+  const extraEl = q('knownByExtra');
+  if (visEl) {
+    const visibility = visEl.value === 'secret' ? 'secret' : 'public';
+    payload.visibility = visibility;
+    if (visibility === 'secret') {
+      const checkedKnown = [];
+      for (const chk of (knowNodes || [])) {
+        if (chk.checked) checkedKnown.push(chk.getAttribute('data-arch-know'));
+      }
+      payload.knownBy = parseKnownByInput(checkedKnown, (extraEl && extraEl.value) || '');
+    } else {
+      payload.knownBy = [];
+    }
+  }
+
+  const l0El = q('l0');
+  const l1El = q('l1');
+  if (l0El || l1El) {
+    payload.lod = {};
+    if (l0El) payload.lod.l0 = l0El.value || '';
+    if (l1El) payload.lod.l1 = l1El.value || '';
+  }
+
+  const sfNodes = typeof form.querySelectorAll === 'function' ? form.querySelectorAll('[data-arch-sf]') : [];
+  const statePatch = {};
+  const locEl = q('locationText');
+  const statusEl = q('statusText');
+  const invEl = q('inventory');
+  if (locEl) statePatch.locationText = locEl.value;
+  if (statusEl) statePatch.statusText = statusEl.value;
+  if (invEl) statePatch.inventory = splitCsv(invEl.value);
+  if (sfNodes && sfNodes.length) {
+    const fields = {};
+    for (const inp of sfNodes) {
+      fields[inp.getAttribute('data-arch-sf')] = String(inp.value || '').trim();
+    }
+    statePatch.fields = fields;
+  }
+  payload.state = statePatch;
+
+  const enEl = q('enabled');
+  const lkEl = q('locked');
+  const aoEl = q('alwaysOn');
+  const pmEl = q('pinMode');
+  if (enEl || lkEl || aoEl || pmEl) {
+    payload.flags = {};
+    if (enEl) payload.flags.enabled = !!enEl.checked;
+    if (lkEl) payload.flags.locked = !!lkEl.checked;
+    if (aoEl) payload.flags.alwaysOn = !!aoEl.checked;
+    if (pmEl) payload.flags.pinMode = pmEl.value || 'none';
+  }
+
+  return { id, nameEl, nameVal, payload };
+}
+
+function isEditorPayloadDirty(ent, payload) {
+  if (!ent || !payload) return false;
+  if ('name' in payload && String(payload.name || '').trim() !== String(ent.name || '').trim()) return true;
+  if ('catId' in payload && (payload.catId || 'cat_other') !== (ent.catId || 'cat_other')) return true;
+  if ('summary' in payload && String(payload.summary || '') !== String((ent.canon && ent.canon.summary) || '')) return true;
+  if ('aliases' in payload && JSON.stringify(payload.aliases || []) !== JSON.stringify(Array.isArray(ent.aliases) ? ent.aliases : [])) return true;
+  if ('tags' in payload && JSON.stringify(payload.tags || []) !== JSON.stringify(Array.isArray(ent.tags) ? ent.tags : [])) return true;
+  if ('visibility' in payload) {
+    const pVis = payload.visibility === 'secret' ? 'secret' : 'public';
+    const eVis = ent.visibility === 'secret' ? 'secret' : 'public';
+    if (pVis !== eVis) return true;
+    if ('knownBy' in payload) {
+      const pKnown = pVis === 'secret' ? [...new Set(payload.knownBy || [])].sort() : [];
+      const eKnown = eVis === 'secret' ? [...new Set(Array.isArray(ent.knownBy) ? ent.knownBy : [])].sort() : [];
+      if (JSON.stringify(pKnown) !== JSON.stringify(eKnown)) return true;
+    }
+  }
+  if (payload.lod && typeof payload.lod === 'object') {
+    const eLod = ent.lod || {};
+    if ('l0' in payload.lod && String(payload.lod.l0 || '') !== String(eLod.l0 || '')) return true;
+    if ('l1' in payload.lod && String(payload.lod.l1 || '') !== String(eLod.l1 || '')) return true;
+  }
+  if (payload.flags && typeof payload.flags === 'object') {
+    const eFlags = ent.flags || {};
+    if ('enabled' in payload.flags && Boolean(payload.flags.enabled) !== Boolean(eFlags.enabled)) return true;
+    if ('locked' in payload.flags && Boolean(payload.flags.locked) !== Boolean(eFlags.locked)) return true;
+    if ('alwaysOn' in payload.flags && Boolean(payload.flags.alwaysOn) !== Boolean(eFlags.alwaysOn)) return true;
+    if ('pinMode' in payload.flags && (payload.flags.pinMode || 'none') !== (eFlags.pinMode || 'none')) return true;
+  }
+  const pState = payload.state || {};
+  const eState = ent.state || {};
+  if ('locationText' in pState && String(pState.locationText || '') !== String(eState.locationText || '')) return true;
+  if ('statusText' in pState && String(pState.statusText || '') !== String(eState.statusText || '')) return true;
+  if ('inventory' in pState && JSON.stringify(pState.inventory || []) !== JSON.stringify(Array.isArray(eState.inventory) ? eState.inventory : [])) return true;
+  if (pState.fields && typeof pState.fields === 'object') {
+    const eFields = (eState.fields && typeof eState.fields === 'object') ? eState.fields : {};
+    for (const [k, v] of Object.entries(pState.fields)) {
+      if (String(v || '') !== String(eFields[k] || '')) return true;
+    }
+  }
+  return false;
+}
+
+function flushUnsavedEditorChanges(panelEl, state, actions, entityId = '') {
+  const read = readEditorForm(panelEl, entityId);
+  if (!read || !read.id || !state || !state.entities || !state.entities[read.id]) return false;
+  if (!actions || typeof actions.saveEntityManual !== 'function') return false;
+  const ent = state.entities[read.id];
+  const patch = { ...read.payload };
+  if ('name' in patch) patch.name = read.nameVal || ent.name;
+  if (!isEditorPayloadDirty(ent, patch)) return false;
+  actions.saveEntityManual(read.id, patch);
+  return true;
 }
 
 function getFilteredEntities(viewCtx) {
@@ -103,7 +236,10 @@ function renderRelationSection(state, selected, role) {
         ${targetNode}
         <span class="wb4-sub" style="margin-top:0;">（${escapeHtml(lbl)}）</span>
       </span>
-      <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="arch:del_rel" data-id="${escapeHtml(r.id)}">删</button>
+      <span class="wb4-row" style="gap:4px;flex:0 0 auto;">
+        <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="arch:edit_rel" data-id="${escapeHtml(r.id)}" data-self="${escapeHtml(selected.id)}">编辑</button>
+        <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="arch:del_rel" data-id="${escapeHtml(r.id)}">删</button>
+      </span>
     </div>`;
   }).join('');
 
@@ -125,7 +261,6 @@ function renderRelationSection(state, selected, role) {
     const curNote = ownerRel ? (ownerRel.fromId === selected.id ? (ownerRel.labelAB || '') : (ownerRel.labelBA || ownerRel.labelAB || '')) : '';
     const ownerOpts = [
       `<option value="__UNOWNED__" ${!curOwnerId ? 'selected' : ''}>设为无主</option>`,
-      `<option value="${USER_TOKEN}" ${curOwnerId === USER_TOKEN ? 'selected' : ''}>${escapeHtml(USER_OPTION_LABEL)}</option>`,
       chars.length ? `<optgroup label="角色">${optList(chars, curOwnerId)}</optgroup>` : '',
       factions.length ? `<optgroup label="势力组织">${optList(factions, curOwnerId)}</optgroup>` : '',
     ].join('');
@@ -152,7 +287,6 @@ function renderRelationSection(state, selected, role) {
   } else if (role === 'character') {
     const targetOpts = [
       `<option value="">— 选择关系对象或势力 —</option>`,
-      `<optgroup label="玩家"><option value="${USER_TOKEN}">${escapeHtml(USER_OPTION_LABEL)}</option></optgroup>`,
       chars.length ? `<optgroup label="角色">${optList(chars)}</optgroup>` : '',
       factions.length ? `<optgroup label="势力组织">${optList(factions)}</optgroup>` : '',
     ].join('');
@@ -176,7 +310,6 @@ function renderRelationSection(state, selected, role) {
   } else {
     const targetOpts = [
       `<option value="">— 选择角色或势力 —</option>`,
-      `<optgroup label="玩家"><option value="${USER_TOKEN}">${escapeHtml(USER_OPTION_LABEL)}</option></optgroup>`,
       chars.length ? `<optgroup label="角色">${optList(chars)}</optgroup>` : '',
       factions.length ? `<optgroup label="势力组织">${optList(factions)}</optgroup>` : '',
     ].join('');
@@ -316,17 +449,24 @@ export function render(viewCtx) {
 
     const secretsHtml = (selected.canon && Array.isArray(selected.canon.secrets) ? selected.canon.secrets : [])
       .map((sec, idx) => `<div class="wb4-row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--wb4-border);">
-        <span class="wb4-sub">🤫 ${escapeHtml(sec.text)} <span class="wb4-badge">知情: ${escapeHtml(formatKnownByList(state, sec.knownBy).join('、') || '无人')}</span></span>
-        <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="arch:del_secret" data-id="${escapeHtml(selected.id)}" data-idx="${idx}">删</button>
+        <span class="wb4-sub" style="min-width:0;flex:1 1 auto;">🤫 ${escapeHtml(sec.text)} <span class="wb4-badge">知情: ${escapeHtml(formatKnownByList(state, sec.knownBy).join('、') || '无人')}</span></span>
+        <span class="wb4-row" style="gap:4px;flex:0 0 auto;">
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="arch:edit_secret" data-id="${escapeHtml(selected.id)}" data-idx="${idx}">编辑</button>
+          <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="arch:del_secret" data-id="${escapeHtml(selected.id)}" data-idx="${idx}">删</button>
+        </span>
       </div>`)
       .join('');
 
     const knownSet = new Set(Array.isArray(selected.knownBy) ? selected.knownBy : []);
+    const selfChar = role === 'character' ? selected : null;
     const otherChars = allEntities.filter((e) => e.id !== selected.id && getEntityRole(state, e) === 'character');
-    const knownOptionIds = new Set([USER_TOKEN, ...otherChars.map((c) => c.id)]);
-    const extraKnown = (Array.isArray(selected.knownBy) ? selected.knownBy : []).filter((k) => !knownOptionIds.has(k));
+    const knownOptionIds = new Set([...(selfChar ? [selfChar.id] : []), ...otherChars.map((c) => c.id)]);
+    const extraKnownRaw = (Array.isArray(selected.knownBy) ? selected.knownBy : []).filter((k) => !knownOptionIds.has(k));
+    const extraKnown = formatKnownByList(state, extraKnownRaw);
     const knownChecksHtml = [
-      `<label class="wb4-check-item"><input type="checkbox" data-arch-know="${USER_TOKEN}" ${knownSet.has(USER_TOKEN) ? 'checked' : ''} /><span>玩家本人</span></label>`,
+      ...(selfChar
+        ? [`<label class="wb4-check-item"><input type="checkbox" data-arch-know="${escapeHtml(selfChar.id)}" ${knownSet.has(selfChar.id) ? 'checked' : ''} /><span>${escapeHtml(selfChar.name)}（本人）</span></label>`]
+        : []),
       ...otherChars.map((c) => `<label class="wb4-check-item"><input type="checkbox" data-arch-know="${escapeHtml(c.id)}" ${knownSet.has(c.id) ? 'checked' : ''} /><span>${escapeHtml(c.name)}</span></label>`),
     ].join('');
 
@@ -364,6 +504,7 @@ export function render(viewCtx) {
         </div>
         <div class="wb4-field" data-arch-known-wrap style="${selected.visibility === 'secret' ? '' : 'display:none;'}">
           <label>秘密知情者</label>
+          <div class="wb4-sub" style="margin-bottom:4px;">勾选知晓该秘密的角色；若本人未勾选，表示连本人也不知情。</div>
           <div class="wb4-check-grid">${knownChecksHtml}</div>
           <input class="wb4-input" style="margin-top:6px;" data-arch="knownByExtra" value="${escapeHtml(extraKnown.join(', '))}" placeholder="其他知情者（选填，逗号分隔）" />
         </div>
@@ -413,8 +554,8 @@ export function render(viewCtx) {
       </div>
     </div>
     <div class="wb4-archive-layout">
-      <div class="wb4-card wb4-cat-rail" style="padding:8px;">${catListHtml}</div>
-      <div class="wb4-card wb4-entity-list" data-arch-list style="padding:8px;">${listHtml}</div>
+      <div class="wb4-card wb4-cat-rail" data-wb4-scroll-key="arch-cat-rail" style="padding:8px;">${catListHtml}</div>
+      <div class="wb4-card wb4-entity-list" data-arch-list data-wb4-scroll-key="arch-entity-list:${escapeHtml(activeCatId)}" style="padding:8px;">${listHtml}</div>
       <div>${editorHtml}</div>
     </div>`;
 }
@@ -422,17 +563,23 @@ export function render(viewCtx) {
 export async function handleAction(action, el, viewCtx) {
   const { state, actions, modal, uiState, panelEl } = viewCtx;
   if (action === 'arch:cat') {
-    uiState.archiveCatId = el.getAttribute('data-id') || 'all';
+    const nextCatId = el.getAttribute('data-id') || 'all';
+    flushUnsavedEditorChanges(panelEl, state, actions);
+    uiState.archiveCatId = nextCatId;
     viewCtx.rerender();
     return true;
   }
   if (action === 'arch:filter') {
-    uiState.archiveFilter = el.getAttribute('data-val') || 'all';
+    const nextFilter = el.getAttribute('data-val') || 'all';
+    flushUnsavedEditorChanges(panelEl, state, actions);
+    uiState.archiveFilter = nextFilter;
     viewCtx.rerender();
     return true;
   }
   if (action === 'arch:select') {
-    uiState.archiveSelectedId = el.getAttribute('data-id') || '';
+    const nextId = el.getAttribute('data-id') || '';
+    flushUnsavedEditorChanges(panelEl, state, actions);
+    uiState.archiveSelectedId = nextId;
     viewCtx.rerender();
     try {
       const ed = panelEl && typeof panelEl.querySelector === 'function' ? panelEl.querySelector('[data-arch-editor]') : null;
@@ -448,6 +595,15 @@ export async function handleAction(action, el, viewCtx) {
     const wrap = editor && typeof editor.querySelector === 'function' ? editor.querySelector('[data-arch-known-wrap]') : null;
     if (wrap && wrap.style) {
       wrap.style.display = el.value === 'secret' ? '' : 'none';
+      if (el.value === 'secret' && typeof wrap.querySelectorAll === 'function') {
+        const chks = Array.from(wrap.querySelectorAll('[data-arch-know]'));
+        const anyChecked = chks.some((chk) => chk && chk.checked);
+        const selfId = editor && typeof editor.getAttribute === 'function' ? editor.getAttribute('data-arch-editor') : '';
+        if (!anyChecked && selfId) {
+          const selfChk = chks.find((chk) => chk && typeof chk.getAttribute === 'function' && chk.getAttribute('data-arch-know') === selfId);
+          if (selfChk) selfChk.checked = true;
+        }
+      }
     }
     return true;
   }
@@ -517,8 +673,9 @@ export async function handleAction(action, el, viewCtx) {
         visibility: isSecret ? 'secret' : 'public',
       };
     }
+    const flushed = flushUnsavedEditorChanges(panelEl, state, actions, id);
     actions.addRelationManual(relInput);
-    modal.toast('关系已添加', 'info');
+    modal.toast(flushed ? '关系已添加（条目修改已自动保存）' : '关系已添加', 'info');
     return true;
   }
   if (action === 'arch:set_item_owner') {
@@ -528,9 +685,10 @@ export async function handleAction(action, el, viewCtx) {
     const ownerId = String(box.querySelector('[data-arch-rel="target"]')?.value || '').trim();
     const note = String(box.querySelector('[data-arch-rel="ab"]')?.value || '').trim();
     const isSecret = !!box.querySelector('[data-arch-rel="secret"]')?.checked;
+    const flushed = flushUnsavedEditorChanges(panelEl, state, actions, id);
     if (!ownerId || ownerId === '__UNOWNED__') {
       if (typeof actions.clearItemOwner === 'function') actions.clearItemOwner(id);
-      modal.toast('已设为无主', 'info');
+      modal.toast(flushed ? '已设为无主（条目修改已自动保存）' : '已设为无主', 'info');
       return true;
     }
     if (typeof actions.setItemOwnerManual === 'function') {
@@ -551,20 +709,39 @@ export async function handleAction(action, el, viewCtx) {
         visibility: isSecret ? 'secret' : 'public',
       });
     }
-    modal.toast('归属已更新', 'info');
+    modal.toast(flushed ? '归属已更新（条目修改已自动保存）' : '归属已更新', 'info');
+    return true;
+  }
+  if (action === 'arch:edit_rel') {
+    const relId = el.getAttribute('data-id');
+    const selfId = el.getAttribute('data-self') || '';
+    const rel = relId && state && state.relations && state.relations[relId];
+    if (!rel) return true;
+    if (typeof modal.promptEditRelation === 'function') {
+      const res = await modal.promptEditRelation({ state, relation: rel, selfId });
+      if (res && typeof actions.updateRelationManual === 'function') {
+        const flushed = flushUnsavedEditorChanges(panelEl, state, actions, selfId);
+        const ok = actions.updateRelationManual(relId, res);
+        if (ok !== false) modal.toast(flushed ? '关系已更新（条目修改已自动保存）' : '关系已更新', 'info');
+      }
+    }
     return true;
   }
   if (action === 'arch:del_rel') {
     const relId = el.getAttribute('data-id');
     if (relId) {
+      flushUnsavedEditorChanges(panelEl, state, actions);
       actions.deleteRelationManual(relId);
       modal.toast('已移除关系', 'info');
     }
     return true;
   }
   if (action === 'arch:open_graph') {
-    uiState.graphMode = el.getAttribute('data-role') || 'character';
-    uiState.graphSelectedId = el.getAttribute('data-id') || '';
+    const nextRole = el.getAttribute('data-role') || 'character';
+    const nextId = el.getAttribute('data-id') || '';
+    flushUnsavedEditorChanges(panelEl, state, actions, nextId);
+    uiState.graphMode = nextRole;
+    uiState.graphSelectedId = nextId;
     uiState.graphZoom = 1;
     uiState.graphPanX = 0;
     uiState.graphPanY = 0;
@@ -614,6 +791,7 @@ export async function handleAction(action, el, viewCtx) {
       canSave,
     });
     if (!result || !result.name) return true;
+    flushUnsavedEditorChanges(panelEl, state, actions);
     const payload = {
       name: result.name,
       catId: result.catId || defaultCatId,
@@ -636,59 +814,14 @@ export async function handleAction(action, el, viewCtx) {
   }
   if (action === 'arch:save') {
     const id = el.getAttribute('data-id');
-    const form = panelEl && panelEl.querySelector(`[data-arch-editor="${id}"]`);
-    if (!form) return true;
-    const q = (k) => form.querySelector(`[data-arch="${k}"]`);
-    const nameVal = String(q('name')?.value || '').trim();
-    if (!nameVal) {
+    const read = readEditorForm(panelEl, id);
+    if (!read) return true;
+    if (!read.nameVal) {
       modal.toast('条目名称不能为空', 'warn');
-      const nameEl = q('name');
-      if (nameEl && typeof nameEl.focus === 'function') nameEl.focus();
+      if (read.nameEl && typeof read.nameEl.focus === 'function') read.nameEl.focus();
       return true;
     }
-
-    const sfNodes = typeof form.querySelectorAll === 'function' ? form.querySelectorAll('[data-arch-sf]') : [];
-    const statePatch = {};
-    const locEl = q('locationText');
-    const statusEl = q('statusText');
-    const invEl = q('inventory');
-    if (locEl) statePatch.locationText = locEl.value;
-    if (statusEl) statePatch.statusText = statusEl.value;
-    if (invEl) statePatch.inventory = splitCsv(invEl.value);
-    if (sfNodes && sfNodes.length) {
-      const fields = {};
-      for (const inp of sfNodes) {
-        fields[inp.getAttribute('data-arch-sf')] = inp.value.trim();
-      }
-      statePatch.fields = fields;
-    }
-
-    const checkedKnown = [];
-    if (typeof form.querySelectorAll === 'function') {
-      for (const chk of form.querySelectorAll('[data-arch-know]')) {
-        if (chk.checked) checkedKnown.push(chk.getAttribute('data-arch-know'));
-      }
-    }
-    const knownExtra = q('knownByExtra')?.value || '';
-    const visibility = q('visibility')?.value === 'secret' ? 'secret' : 'public';
-
-    actions.saveEntityManual(id, {
-      name: nameVal,
-      catId: q('catId')?.value || 'cat_other',
-      summary: q('summary')?.value || '',
-      aliases: splitCsv(q('aliases')?.value),
-      tags: splitCsv(q('tags')?.value),
-      visibility,
-      knownBy: visibility === 'secret' ? parseKnownByInput(checkedKnown, knownExtra) : [],
-      lod: { l0: q('l0')?.value || '', l1: q('l1')?.value || '' },
-      state: statePatch,
-      flags: {
-        enabled: !!q('enabled')?.checked,
-        locked: !!q('locked')?.checked,
-        alwaysOn: !!q('alwaysOn')?.checked,
-        pinMode: q('pinMode')?.value || 'none',
-      },
-    });
+    actions.saveEntityManual(id, read.payload);
     modal.toast('已保存', 'info');
     return true;
   }
@@ -712,18 +845,41 @@ export async function handleAction(action, el, viewCtx) {
   if (action === 'arch:add_secret') {
     const id = el.getAttribute('data-id');
     if (typeof modal.promptSecret === 'function') {
-      const res = await modal.promptSecret({ state });
-      if (res && res.text) actions.addEntitySecret(id, res.text, res.knownBy || []);
+      const res = await modal.promptSecret({ state, ownerEntityId: id });
+      if (res && res.text) {
+        const flushed = flushUnsavedEditorChanges(panelEl, state, actions, id);
+        actions.addEntitySecret(id, res.text, res.knownBy || []);
+        if (flushed) modal.toast('秘密已添加（条目修改已自动保存）', 'info');
+      }
     } else {
       const text = await modal.promptInput({ title: '添加隐秘设定', placeholder: '秘密内容', multiline: true });
       if (!text || !text.trim()) return true;
-      actions.addEntitySecret(id, text.trim(), [USER_TOKEN]);
+      const flushed = flushUnsavedEditorChanges(panelEl, state, actions, id);
+      actions.addEntitySecret(id, text.trim(), []);
+      if (flushed) modal.toast('秘密已添加（条目修改已自动保存）', 'info');
+    }
+    return true;
+  }
+  if (action === 'arch:edit_secret') {
+    const id = el.getAttribute('data-id');
+    const idx = Number(el.getAttribute('data-idx'));
+    const ent = state && state.entities && state.entities[id];
+    const sec = ent && ent.canon && Array.isArray(ent.canon.secrets) ? ent.canon.secrets[idx] : null;
+    if (!sec) return true;
+    if (typeof modal.promptSecret === 'function') {
+      const res = await modal.promptSecret({ state, ownerEntityId: id, initial: sec });
+      if (res && res.text && typeof actions.updateEntitySecret === 'function') {
+        const flushed = flushUnsavedEditorChanges(panelEl, state, actions, id);
+        actions.updateEntitySecret(id, idx, res.text, res.knownBy || []);
+        modal.toast(flushed ? '秘密已更新（条目修改已自动保存）' : '秘密已更新', 'info');
+      }
     }
     return true;
   }
   if (action === 'arch:del_secret') {
     const id = el.getAttribute('data-id');
     const idx = Number(el.getAttribute('data-idx'));
+    flushUnsavedEditorChanges(panelEl, state, actions, id);
     actions.deleteEntitySecret(id, idx);
     return true;
   }

@@ -16,7 +16,7 @@ import {
 import { createFactory1998State } from './fixture-factory1998.mjs';
 import { setDirectorNote } from '../../src/director/director.js';
 import { runSchedulePipeline } from '../../src/scheduler/injector.js';
-import { formatEntityL2 } from '../../src/scheduler/renderer.js';
+import { collectSecretBoundaries, formatEntityL2 } from '../../src/scheduler/renderer.js';
 import { createDefaultSubApiConfig } from '../../src/subapi/client.js';
 import { createDefaultUiPrefs, diffLinesSimple, escapeHtml, formatRelationPerspective } from '../../src/ui/dom.js';
 import { renderFloorCapsuleHtml } from '../../src/ui/hud.js';
@@ -1067,17 +1067,20 @@ await test('10. v4.3.0: inline relations on create & edit, USER_TOKEN graph & it
   });
   assert.deepEqual(ownerPayload, { itemId: sword.id, ownerId: lin.id, labelAB: '本命剑', labelBA: '持有', visibility: 'public' });
 
-  // C) graph.js 虚拟玩家节点、默认不同端点、点击连线切换节点
+  // C) graph.js 旧版虚拟玩家节点保留展示、移除新建下拉中的玩家本人（我）、默认不同端点、点击连线切换节点
   const charLayout = graphView.computeGraphLayout(sNow, { mode: 'character', filter: 'all', width: 760, height: 440 });
   assert.ok(charLayout.nodes.some((n) => n.id === USER_TOKEN && n.name === '玩家本人' && n.isUser), 'character graph must include virtual player node when linked');
   const graphHtml = graphView.render({ state: sNow, uiState: { graphMode: 'character', graphFilter: 'all', graphSelectedId: USER_TOKEN } });
-  assert.ok(graphHtml.includes('玩家本人（我）'));
+  assert.ok(graphHtml.includes('玩家本人') && graphHtml.includes('旧版记录中的玩家节点'));
+  assert.ok(!graphHtml.includes('玩家本人（我）'), 'graph pickers must NOT synthesize 玩家本人（我） option');
   assert.ok(!graphHtml.replace(/<[^>]+>/g, ' ').includes('__USER__'), 'graph visible text must NOT leak __USER__');
 
-  // 验证甲乙默认选项不相同（当 selectedId 为林晚时，甲=林晚，乙=玩家本人）
-  const graphHtmlLin = graphView.render({ state: sNow, uiState: { graphMode: 'character', graphFilter: 'all', graphSelectedId: lin.id } });
+  // 验证甲乙默认选项不相同（加入第二个角色「师兄」后，甲=林晚，乙=师兄）
+  const broEnt = createEntity({ id: 'ent_bro', catId: 'cat_char', name: '师兄' });
+  const sGraph = { ...sNow, entities: { ...sNow.entities, ent_bro: broEnt } };
+  const graphHtmlLin = graphView.render({ state: sGraph, uiState: { graphMode: 'character', graphFilter: 'all', graphSelectedId: lin.id } });
   assert.ok(graphHtmlLin.includes(`<option value="${lin.id}" selected>林晚</option>`), 'from select should pre-select clicked node');
-  assert.ok(graphHtmlLin.includes(`<option value="${USER_TOKEN}" selected>玩家本人（我）</option>`), 'to select should default to a different node');
+  assert.ok(graphHtmlLin.includes('<option value="ent_bro" selected>师兄</option>'), 'to select should default to a different character node');
 
   // 点击连线选中另一端节点
   const relLinUser = Object.values(sNow.relations).find((r) => r.fromId === lin.id && r.toId === USER_TOKEN);
@@ -1389,6 +1392,538 @@ await test('11. v4.3.1: asymmetric relation perspective across archive, graph, m
   assert.ok(!relList.innerHTML.includes('角色B（儿子）'));
   cancelBtn.emit('click');
   await prom;
+});
+
+await test('12. v4.3.2: secret self-knowledge default & edit, relation edit in archive/graph, and no redundant player picker option', async () => {
+  const mkNode = (attrs = {}, val = '', checked = false) => {
+    const ls = new Map();
+    return {
+      nodeType: 1,
+      value: val,
+      checked,
+      innerHTML: '',
+      textContent: '',
+      style: { display: '' },
+      focus() {},
+      getAttribute: (k) => (k in attrs ? String(attrs[k]) : null),
+      addEventListener(ev, cb) { ls.set(ev, [...(ls.get(ev) || []), cb]); },
+      emit(ev, payload = {}) { for (const cb of ls.get(ev) || []) cb({ target: this, preventDefault() {}, stopPropagation() {}, ...payload }); },
+      closest(sel) {
+        const m = /^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i.exec(sel);
+        if (!m || !(m[1] in attrs)) return null;
+        return m[2] === undefined || String(attrs[m[1]]) === m[2] ? this : null;
+      },
+    };
+  };
+  const mkModal = (fieldMap, multiMap = {}) => {
+    let lastHtml = '';
+    const body = { children: [], appendChild(c) { c.parentNode = body; body.children.push(c); return c; }, removeChild(c) { body.children = body.children.filter((x) => x !== c); } };
+    const mockDoc = {
+      body,
+      createElement() {
+        const ls = new Map();
+        return {
+          className: '',
+          parentNode: null,
+          set innerHTML(v) { lastHtml = String(v); },
+          get innerHTML() { return lastHtml; },
+          addEventListener(ev, cb) { ls.set(ev, [...(ls.get(ev) || []), cb]); },
+          querySelector: (sel) => fieldMap[sel] || null,
+          querySelectorAll: (sel) => multiMap[sel] || [],
+        };
+      },
+    };
+    return { modal: createModalController(body, mockDoc), getHtml: () => lastHtml };
+  };
+
+  // 1) runtime setup with A, B, Faction, Item, secret, and asymmetric relation (A is B's 儿子)
+  const rtEnv = makeMockHostEnv(720);
+  const chat_metadata = { [KEYS.CHAT_STATE]: JSON.stringify(createEmptyState()) };
+  const fakeST = {
+    getContext: () => ({
+      chatMetadata: chat_metadata,
+      chat: [{ is_user: true, mes: '开始测试', swipe_id: 0 }],
+      chatId: 'v432_chat',
+      getCurrentChatId: () => 'v432_chat',
+      event_types: {},
+      extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+      eventSource: { on() {}, removeListener() {} },
+      accountStorage: { getItem: () => null, setItem() {} },
+      setExtensionPrompt() {},
+      saveMetadata() {},
+      saveSettingsDebounced() {},
+    }),
+  };
+  const rt = createWorldBaseV4Runtime({ getST: () => fakeST, win: rtEnv.win, doc: rtEnv.doc });
+  rt.activate();
+  const entA = rt.actions.createEntityManual({ name: '角色A', catId: 'cat_char', summary: '主角' });
+  const entB = rt.actions.createEntityManual({ name: '角色B', catId: 'cat_char', summary: '长辈' });
+  const facX = rt.actions.createEntityManual({ name: '青冥宗', catId: 'cat_faction', summary: '大派' });
+  const itemY = rt.actions.createEntityManual({ name: '古玉', catId: 'cat_item', summary: '信物' });
+  rt.actions.addEntitySecret(entA.id, '其实不是亲生的', []);
+  rt.actions.addRelationManual({ fromId: entA.id, toId: entB.id, labelAB: '儿子', labelBA: '父亲', group: '亲属', visibility: 'public' });
+
+  let s = rt.getState();
+  const origSecId = s.entities[entA.id].canon.secrets[0].id;
+  const relId = Object.keys(s.relations)[0];
+
+  // 2) collectSecretBoundaries strictly respects self-unaware secret
+  const allocA = { selectedEntities: { L2: [s.entities[entA.id]], L1: [] }, selectedEvents: [], selectedThreads: [] };
+  const linesUnaware = collectSecretBoundaries(s, allocA, [entA.id, entB.id]);
+  assert.ok(linesUnaware.some((l) => l.includes('角色A、角色B不知情') || l.includes('角色A不知情')), `expected self-unaware line, got: ${linesUnaware.join(' | ')}`);
+
+  // Update secret to be known by A (via updateEntitySecret) -> preserves id, removes 角色A from 不知情
+  rt.actions.updateEntitySecret(entA.id, 0, '其实是前朝遗孤', [entA.id]);
+  s = rt.getState();
+  assert.equal(s.entities[entA.id].canon.secrets[0].id, origSecId, 'updateEntitySecret must preserve secret id');
+  assert.equal(s.entities[entA.id].canon.secrets[0].text, '其实是前朝遗孤');
+  assert.deepEqual(s.entities[entA.id].canon.secrets[0].knownBy, [entA.id]);
+  const allocAAware = { selectedEntities: { L2: [s.entities[entA.id]], L1: [] }, selectedEvents: [], selectedThreads: [] };
+  const linesAware = collectSecretBoundaries(s, allocAAware, [entA.id, entB.id]);
+  assert.ok(linesAware.some((l) => l.includes('[仅知情: 角色A]') && l.includes('（角色B不知情）') && !l.includes('角色A不知情')), `expected A aware & B unaware, got: ${linesAware.join(' | ')}`);
+
+  // 3) promptSecret add mode on character A: self pre-checked, labeled 角色A（本人）, no 玩家本人 checkbox, shows self-unaware hint
+  const addSecCancel = mkNode({ 'data-wb4-modal': 'cancel' });
+  const addSecH = mkModal({
+    '[data-wb4-sec-form]': mkNode(),
+    '[data-wb4-sec="text"]': mkNode(),
+    '[data-wb4-sec="extra"]': mkNode(),
+    '[data-wb4-sec-err]': mkNode(),
+    '[data-wb4-modal="ok"]': mkNode({ 'data-wb4-modal': 'ok' }),
+    '[data-wb4-modal="cancel"]': addSecCancel,
+  });
+  const addSecProm = addSecH.modal.promptSecret({ state: s, ownerEntityId: entA.id });
+  const addSecHtml = addSecH.getHtml();
+  assert.ok(addSecHtml.includes(`data-wb4-sec-know="${entA.id}" checked`), 'add secret on character must pre-check self');
+  assert.ok(addSecHtml.includes('角色A（本人）'), 'add secret must label self with（本人）');
+  assert.ok(addSecHtml.includes('取消勾选表示连本人也不知情'), 'add secret must explain self-unaware behavior');
+  assert.ok(!addSecHtml.includes('玩家本人'), 'promptSecret must NOT render synthetic 玩家本人 checkbox');
+  addSecCancel.emit('click');
+  await addSecProm;
+
+  // 4) promptSecret edit mode + arch:edit_secret action
+  let archEditSecArgs = null;
+  const esCancel = mkNode({ 'data-wb4-modal': 'cancel' });
+  const esH = mkModal({
+    '[data-wb4-sec-form]': mkNode(),
+    '[data-wb4-sec="text"]': mkNode(),
+    '[data-wb4-sec="extra"]': mkNode(),
+    '[data-wb4-sec-err]': mkNode(),
+    '[data-wb4-modal="ok"]': mkNode({ 'data-wb4-modal': 'ok' }),
+    '[data-wb4-modal="cancel"]': esCancel,
+  });
+  const esProm = esH.modal.promptSecret({ state: s, ownerEntityId: entA.id, initial: s.entities[entA.id].canon.secrets[0] });
+  assert.ok(esH.getHtml().includes('编辑隐秘设定'));
+  assert.ok(esH.getHtml().includes('其实是前朝遗孤'));
+  assert.ok(esH.getHtml().includes(`data-wb4-sec-know="${entA.id}" checked`));
+  esCancel.emit('click');
+  await esProm;
+
+  await archiveView.handleAction('arch:edit_secret', {
+    getAttribute: (k) => (k === 'data-id' ? entA.id : (k === 'data-idx' ? '0' : null)),
+  }, {
+    state: s,
+    uiState: {},
+    modal: {
+      promptSecret: async () => ({ text: '已修改秘密', knownBy: [entA.id, entB.id] }),
+      toast() {},
+    },
+    actions: {
+      updateEntitySecret(id, idx, text, knownBy) {
+        archEditSecArgs = { id, idx, text, knownBy };
+        rt.actions.updateEntitySecret(id, idx, text, knownBy);
+      },
+    },
+  });
+  assert.deepEqual(archEditSecArgs, { id: entA.id, idx: 0, text: '已修改秘密', knownBy: [entA.id, entB.id] });
+  assert.equal(rt.getState().entities[entA.id].canon.secrets[0].id, origSecId);
+
+  // 5) promptEditRelation perspective from BOTH entA (isFrom=true) and entB (isFrom=false), plus secret toggle
+  const erSelfInpA = mkNode({}, '养子');
+  const erOtherInpA = mkNode({}, '养父');
+  const erGrpA = mkNode({}, '亲属');
+  const erNoteA = mkNode({}, '幼年收养');
+  const erSecA = mkNode({}, '', false);
+  const erWrapA = mkNode();
+  erWrapA.style.display = 'none';
+  const erOkA = mkNode({ 'data-wb4-modal': 'ok' });
+  const erHA = mkModal({
+    '[data-wb4-er-form]': mkNode(),
+    '[data-wb4-er="selfRole"]': erSelfInpA,
+    '[data-wb4-er="otherRole"]': erOtherInpA,
+    '[data-wb4-er="group"]': erGrpA,
+    '[data-wb4-er="note"]': erNoteA,
+    '[data-wb4-er="secret"]': erSecA,
+    '[data-wb4-er-known-wrap]': erWrapA,
+    '[data-wb4-er="knownByExtra"]': mkNode({}, ''),
+    '[data-wb4-er-err]': mkNode(),
+    '[data-wb4-modal="ok"]': erOkA,
+    '[data-wb4-modal="cancel"]': mkNode({ 'data-wb4-modal': 'cancel' }),
+  }, {
+    '[data-wb4-er-know]': [mkNode({ 'data-wb4-er-know': entA.id }, '', true)],
+  });
+  const erPromA = erHA.modal.promptEditRelation({ state: s, relation: s.relations[relId], selfId: entA.id });
+  assert.ok(erHA.getHtml().includes('角色A 是 角色B 的') && erHA.getHtml().includes('角色B 是 角色A 的'));
+  erSecA.checked = true;
+  erSecA.emit('change');
+  assert.equal(erWrapA.style.display, '', 'toggling secret checkbox must show relation knownBy picker');
+  erOkA.emit('click');
+  assert.deepEqual(await erPromA, {
+    labelAB: '养子',
+    labelBA: '养父',
+    group: '亲属',
+    note: '幼年收养',
+    visibility: 'secret',
+    knownBy: [entA.id],
+  });
+
+  // From entB perspective (isFrom = false): selfRole = B's role (labelBA), otherRole = A's role (labelAB)
+  const erSelfInpB = mkNode({}, '师父');
+  const erOtherInpB = mkNode({}, '徒弟');
+  const erOkB = mkNode({ 'data-wb4-modal': 'ok' });
+  const erHB = mkModal({
+    '[data-wb4-er-form]': mkNode(),
+    '[data-wb4-er="selfRole"]': erSelfInpB,
+    '[data-wb4-er="otherRole"]': erOtherInpB,
+    '[data-wb4-er="group"]': mkNode({}, '组织'),
+    '[data-wb4-er="note"]': mkNode({}, ''),
+    '[data-wb4-er="secret"]': mkNode({}, '', false),
+    '[data-wb4-er-known-wrap]': mkNode(),
+    '[data-wb4-er="knownByExtra"]': mkNode({}, ''),
+    '[data-wb4-er-err]': mkNode(),
+    '[data-wb4-modal="ok"]': erOkB,
+    '[data-wb4-modal="cancel"]': mkNode({ 'data-wb4-modal': 'cancel' }),
+  });
+  const erPromB = erHB.modal.promptEditRelation({ state: s, relation: s.relations[relId], selfId: entB.id });
+  assert.ok(erHB.getHtml().includes('角色B 是 角色A 的') && erHB.getHtml().includes('角色A 是 角色B 的'));
+  assert.ok(erHB.getHtml().includes('value="父亲"') && erHB.getHtml().includes('value="儿子"'));
+  erOkB.emit('click');
+  const resB = await erPromB;
+  assert.equal(resB.labelAB, '徒弟', 'from entB perspective, otherRole maps back to canonical labelAB');
+  assert.equal(resB.labelBA, '师父', 'from entB perspective, selfRole maps back to canonical labelBA');
+
+  // 6) arch:edit_rel and graph:edit_rel wire to actions.updateRelationManual
+  let archPatch = null;
+  await archiveView.handleAction('arch:edit_rel', {
+    getAttribute: (k) => (k === 'data-id' ? relId : (k === 'data-self' ? entA.id : null)),
+  }, {
+    state: s,
+    uiState: {},
+    modal: {
+      promptEditRelation: async () => resB,
+      toast() {},
+    },
+    actions: {
+      updateRelationManual(id, patch) {
+        archPatch = { id, patch };
+        rt.actions.updateRelationManual(id, patch);
+      },
+    },
+  });
+  assert.equal(archPatch.id, relId);
+  assert.equal(rt.getState().relations[relId].labelAB, '徒弟');
+  assert.equal(rt.getState().relations[relId].labelBA, '师父');
+
+  let graphPatch = null;
+  await graphView.handleAction('graph:edit_rel', {
+    getAttribute: (k) => (k === 'data-id' ? relId : (k === 'data-self' ? entB.id : null)),
+  }, {
+    state: rt.getState(),
+    uiState: {},
+    modal: {
+      promptEditRelation: async () => ({ labelAB: '弟子', labelBA: '恩师', group: '组织', note: '闭关收徒', visibility: 'public', knownBy: [] }),
+      toast() {},
+    },
+    actions: {
+      updateRelationManual(id, patch) {
+        graphPatch = { id, patch };
+        rt.actions.updateRelationManual(id, patch);
+      },
+    },
+  });
+  assert.equal(graphPatch.id, relId);
+  assert.equal(rt.getState().relations[relId].labelAB, '弟子');
+  assert.equal(rt.getState().relations[relId].labelBA, '恩师');
+
+  // 7) No redundant 玩家本人（我） picker options in archive.js, graph.js, or modal.js
+  s = rt.getState();
+  for (const id of [entA.id, facX.id, itemY.id]) {
+    const html = archiveView.render({ state: s, opsLog: { audit: [] }, uiState: { archiveSelectedId: id } });
+    assert.ok(!html.includes('玩家本人（我）'), `archive picker for ${id} must omit 玩家本人（我）`);
+    assert.ok(!html.includes('data-arch-know="__USER__"'), `archive secret knownBy for ${id} must omit synthetic __USER__ checkbox`);
+  }
+  const archA = archiveView.render({ state: s, opsLog: { audit: [] }, uiState: { archiveSelectedId: entA.id } });
+  assert.ok(archA.includes('arch:edit_rel') && archA.includes('arch:edit_secret'));
+  assert.ok(archA.includes('若本人未勾选，表示连本人也不知情'));
+  assert.ok(archA.includes('角色A（本人）'));
+  for (const mode of ['character', 'faction', 'item']) {
+    const gHtml = graphView.render({ state: s, uiState: { graphMode: mode, graphFilter: 'all', graphSelectedId: entA.id } });
+    assert.ok(!gHtml.includes('玩家本人（我）'), `graph mode ${mode} must omit 玩家本人（我）`);
+    assert.ok(!gHtml.includes('角色 / 玩家或势力'));
+  }
+  const gCharA = graphView.render({ state: s, uiState: { graphMode: 'character', graphFilter: 'all', graphSelectedId: entA.id } });
+  assert.ok(gCharA.includes('graph:edit_rel'));
+
+  const neCancel = mkNode({ 'data-wb4-modal': 'cancel' });
+  const neRelSec = mkNode({ 'data-wb4-ne-rel-section': '' });
+  neRelSec.querySelector = () => null;
+  const neH = mkModal({
+    '[data-wb4-ne="name"]': mkNode(),
+    '[data-wb4-ne="catId"]': mkNode({}, 'cat_char'),
+    '[data-wb4-ne="summary"]': mkNode(),
+    '[data-wb4-ne-rel-section]': neRelSec,
+    '[data-wb4-ne-err]': mkNode(),
+    '[data-wb4-ne-form]': mkNode(),
+    '[data-wb4-modal="ok"]': mkNode({ 'data-wb4-modal': 'ok' }),
+    '[data-wb4-modal="cancel"]': neCancel,
+  });
+  const neProm = neH.modal.promptNewEntity({ categories: s.categories, defaultCatId: 'cat_char', state: s, canSave: true });
+  assert.ok(!neRelSec.innerHTML.includes('玩家本人（我）'), 'promptNewEntity must omit 玩家本人（我）');
+  neCancel.emit('click');
+  await neProm;
+
+  rt.teardown();
+});
+
+await test('13. v4.3.2: archive scroll-key preservation, unsaved draft auto-save, vis_toggle self default & promptEditRelation polish', async () => {
+  const s = createEmptyState();
+  const entA = createEntity({ id: 'ent_a', catId: 'cat_char', name: '角色A', summary: '旧简介' });
+  const entB = createEntity({ id: 'ent_b', catId: 'cat_char', name: '角色B', summary: '伙伴' });
+  const facX = createEntity({ id: 'ent_fac', catId: 'cat_faction', name: '青云宗', summary: '宗门' });
+  s.entities = { ent_a: entA, ent_b: entB, ent_fac: facX };
+
+  // 1) archive.js 与 templates.js 输出 data-wb4-scroll-key
+  const archHtml = archiveView.render({ state: s, opsLog: { audit: [] }, uiState: { archiveCatId: 'cat_char', archiveSelectedId: 'ent_a' } });
+  assert.ok(archHtml.includes('data-wb4-scroll-key="arch-cat-rail"'), 'archive cat rail must carry scroll key');
+  assert.ok(archHtml.includes('data-wb4-scroll-key="arch-entity-list:cat_char"'), 'archive entity list must carry category-scoped scroll key');
+  const tplHtml = templatesView.render({ state: s, hasGlobalStorage: true, templateLib: { v: 4, defaultId: '', list: [] }, itemSnippetLib: { v: 4, list: [] }, uiState: { tplPickerOpen: true, tplPickerKind: 'full', tplPickerName: '', tplPickerChecked: [] } });
+  assert.ok(tplHtml.includes('data-wb4-scroll-key="tpl-pick-list"'), 'template picker list must carry scroll key');
+
+  // 2) shell.js rerender 在同页刷新时保留并恢复横向/纵向滚动位置，切页后重置
+  const env = makeMockHostEnv(640);
+  const rafQueue = [];
+  env.win.requestAnimationFrame = (cb) => { rafQueue.push(cb); return rafQueue.length; };
+  const makeScrollNode = (key, left = 0, top = 0) => ({
+    scrollLeft: left,
+    scrollTop: top,
+    isConnected: true,
+    getAttribute: (k) => (k === 'data-wb4-scroll-key' ? key : null),
+  });
+  let currentRail = makeScrollNode('arch-cat-rail', 0, 0);
+  let mainNode = null;
+  const origCreate = env.doc.createElement.bind(env.doc);
+  env.doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    const origSetClass = Object.getOwnPropertyDescriptor(el, 'className').set;
+    Object.defineProperty(el, 'className', {
+      get() { return el._cls || ''; },
+      set(v) {
+        el._cls = v;
+        origSetClass.call(el, v);
+        if (String(v || '').includes('wb4-main')) {
+          mainNode = el;
+          let _html = '';
+          Object.defineProperty(el, 'innerHTML', {
+            get() { return _html; },
+            set(h) {
+              _html = String(h || '');
+              if (_html.includes('data-wb4-scroll-key="arch-cat-rail"')) {
+                // 模拟 innerHTML 重建 DOM 后滚动条归零
+                currentRail = makeScrollNode('arch-cat-rail', 0, 0);
+              } else {
+                currentRail = null;
+              }
+            },
+          });
+          el.querySelectorAll = (sel) => (sel === '[data-wb4-scroll-key]' && currentRail ? [currentRail] : []);
+        }
+      },
+    });
+    return el;
+  };
+  const shell = createWorkbenchShell({
+    doc: env.doc,
+    win: env.win,
+    getContextData: () => ({
+      state: s, opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] }, trash: { v: 4, items: [], snapshots: [] },
+      subApiConfig: createDefaultSubApiConfig(), uiPrefs: createDefaultUiPrefs(), stProfiles: [],
+      templateLib: { v: 4, defaultId: '', list: [] }, itemSnippetLib: { v: 4, list: [] },
+      hasGlobalStorage: true, chatMessages: [], scheduleResult: null, directorActive: false, syncing: false,
+    }),
+    actions: {},
+  });
+  shell.open('archive');
+  assert.ok(mainNode && currentRail, 'shell must mount archive main and cat rail');
+  currentRail.scrollLeft = 180;
+  currentRail.scrollTop = 95;
+  mainNode.scrollTop = 220;
+  shell.rerender();
+  assert.equal(currentRail.scrollLeft, 180, 'cat rail scrollLeft must survive same-tab rerender');
+  assert.equal(currentRail.scrollTop, 95, 'cat rail scrollTop must survive same-tab rerender');
+  assert.equal(mainNode.scrollTop, 220, 'main scrollTop must survive same-tab rerender');
+  // 模拟同步布局阶段浏览器将 scrollLeft 重置为 0，验证 rAF reapply
+  currentRail.scrollLeft = 0;
+  for (const fn of rafQueue) fn();
+  assert.equal(currentRail.scrollLeft, 180, 'rAF reapply must restore zeroed rail scrollLeft');
+  // 切到其他页时 mainEl.scrollTop 必须重置为 0
+  shell.open('settings');
+  assert.equal(mainNode.scrollTop, 0, 'switching tab must reset main scrollTop to 0');
+  shell.teardown();
+
+  // 3) archive.js 未点保存直接添加关系/秘密时自动保存基础设定；未改动时不触发多余保存
+  const rtEnv = makeMockHostEnv(720);
+  const chat_metadata = { [KEYS.CHAT_STATE]: JSON.stringify(s) };
+  const fakeST = {
+    getContext: () => ({
+      chatMetadata: chat_metadata,
+      chat: [{ is_user: true, mes: '测试', swipe_id: 0 }],
+      chatId: 'v432_draft',
+      getCurrentChatId: () => 'v432_draft',
+      event_types: {},
+      extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+      eventSource: { on() {}, removeListener() {} },
+      accountStorage: { getItem: () => null, setItem() {} },
+      setExtensionPrompt() {},
+      saveMetadata() {},
+      saveSettingsDebounced() {},
+    }),
+  };
+  const rt = createWorldBaseV4Runtime({ getST: () => fakeST, win: rtEnv.win, doc: rtEnv.doc });
+  rt.activate();
+
+  const makeMockEditorPanel = (summaryVal, relTargetVal = 'ent_b') => {
+    const form = {
+      getAttribute: (k) => (k === 'data-arch-editor' ? 'ent_a' : null),
+      querySelector: (sel) => ({
+        '[data-arch="name"]': { value: '角色A' },
+        '[data-arch="catId"]': { value: 'cat_char' },
+        '[data-arch="summary"]': { value: summaryVal },
+      })[sel] || null,
+      querySelectorAll: () => [],
+    };
+    const relBox = {
+      getAttribute: () => '社会',
+      querySelector: (sel) => ({
+        '[data-arch-rel="target"]': { value: relTargetVal },
+        '[data-arch-rel="ab"]': { value: '朋友' },
+        '[data-arch-rel="ba"]': { value: '朋友' },
+        '[data-arch-rel="secret"]': { checked: false },
+      })[sel] || null,
+    };
+    return {
+      querySelector: (sel) => {
+        if (sel === '[data-arch-editor="ent_a"]' || sel === '[data-arch-editor]') return form;
+        if (sel === '[data-arch-rel-box]') return relBox;
+        return null;
+      },
+    };
+  };
+
+  // 3a) 未修改时添加关系 -> 不得触发 saveEntityManual
+  let saveCalls = [];
+  const callOrder = [];
+  await archiveView.handleAction('arch:add_rel', { getAttribute: (k) => (k === 'data-id' ? 'ent_a' : null) }, {
+    state: rt.getState(),
+    uiState: {},
+    panelEl: makeMockEditorPanel('旧简介'),
+    modal: { toast() {} },
+    actions: {
+      saveEntityManual(id, patch) { saveCalls.push({ id, patch }); callOrder.push('save'); rt.actions.saveEntityManual(id, patch); },
+      addRelationManual(rel) { callOrder.push('rel'); rt.actions.addRelationManual(rel); },
+    },
+  });
+  assert.equal(saveCalls.length, 0, 'clean editor must NOT trigger redundant saveEntityManual');
+  assert.deepEqual(callOrder, ['rel']);
+
+  // 3b) 修改了基础设定但未点保存 -> 先调用 saveEntityManual 再添加关系，保留新简介
+  saveCalls = [];
+  callOrder.length = 0;
+  let toastMsg = '';
+  await archiveView.handleAction('arch:add_rel', { getAttribute: (k) => (k === 'data-id' ? 'ent_a' : null) }, {
+    state: rt.getState(),
+    uiState: {},
+    panelEl: makeMockEditorPanel('刚刚写的新基础设定'),
+    modal: { toast(m) { toastMsg = m; } },
+    actions: {
+      saveEntityManual(id, patch) { saveCalls.push({ id, patch }); callOrder.push('save'); rt.actions.saveEntityManual(id, patch); },
+      addRelationManual(rel) { callOrder.push('rel'); rt.actions.addRelationManual(rel); },
+    },
+  });
+  assert.deepEqual(callOrder, ['save', 'rel'], 'dirty editor must auto-save BEFORE addRelationManual');
+  assert.equal(rt.getState().entities.ent_a.canon.summary, '刚刚写的新基础设定');
+  assert.ok(toastMsg.includes('自动保存'));
+  const reRendered = archiveView.render({ state: rt.getState(), opsLog: { audit: [] }, uiState: { archiveSelectedId: 'ent_a' } });
+  assert.ok(reRendered.includes('刚刚写的新基础设定'));
+
+  // 3c) 再次修改基础设定后未点保存就添加秘密 -> 同样自动保存
+  callOrder.length = 0;
+  await archiveView.handleAction('arch:add_secret', { getAttribute: (k) => (k === 'data-id' ? 'ent_a' : null) }, {
+    state: rt.getState(),
+    uiState: {},
+    panelEl: makeMockEditorPanel('补充后的基础设定'),
+    modal: { promptSecret: async () => ({ text: '身世秘密', knownBy: ['ent_a'] }), toast() {} },
+    actions: {
+      saveEntityManual(id, patch) { callOrder.push('save'); rt.actions.saveEntityManual(id, patch); },
+      addEntitySecret(id, text, kb) { callOrder.push('secret'); rt.actions.addEntitySecret(id, text, kb); },
+    },
+  });
+  assert.deepEqual(callOrder, ['save', 'secret'], 'dirty editor must auto-save BEFORE addEntitySecret');
+  assert.equal(rt.getState().entities.ent_a.canon.summary, '补充后的基础设定');
+
+  // 4) arch:vis_toggle 切换为 secret 且无勾选时，默认勾选本人
+  const selfChk = { checked: false, getAttribute: (k) => (k === 'data-arch-know' ? 'ent_a' : null) };
+  const otherChk = { checked: false, getAttribute: (k) => (k === 'data-arch-know' ? 'ent_b' : null) };
+  const knowWrap = { style: { display: 'none' }, querySelectorAll: () => [selfChk, otherChk] };
+  const visEditor = { getAttribute: (k) => (k === 'data-arch-editor' ? 'ent_a' : null), querySelector: () => knowWrap };
+  await archiveView.handleAction('arch:vis_toggle', { value: 'secret' }, {
+    state: rt.getState(), uiState: {}, actions: {}, modal: {},
+    panelEl: { querySelector: () => visEditor },
+  });
+  assert.equal(knowWrap.style.display, '');
+  assert.equal(selfChk.checked, true, 'switching visibility to secret with no知情者 checked must auto-check self');
+  assert.equal(otherChk.checked, false);
+
+  // 5) promptEditRelation 保留自定义分组 & 势力视角下反转 FACTION_REL_PRESETS 方向
+  const facRel = createRelation({ id: 'r_fac', fromId: 'ent_a', toId: 'ent_fac', labelAB: '弟子', labelBA: '所属宗门', group: '师门' });
+  const erSelf = { value: '', focus() {}, addEventListener() {} };
+  const erOther = { value: '', focus() {}, addEventListener() {} };
+  const erGrp = { value: '师门' };
+  const erErr = { textContent: '', style: { display: 'none' } };
+  const erCancel = { nodeType: 1, getAttribute: (k) => (k === 'data-wb4-modal' ? 'cancel' : null), addEventListener() {}, closest: (sel) => (sel === '[data-wb4-modal]' ? erCancel : null) };
+  let erHtml = '';
+  let bdClick = null;
+  const erBody = { children: [], appendChild(c) { c.parentNode = erBody; erBody.children.push(c); return c; }, removeChild(c) { erBody.children = erBody.children.filter((x) => x !== c); } };
+  const erDoc = {
+    body: erBody,
+    createElement() {
+      return {
+        className: '',
+        parentNode: null,
+        set innerHTML(v) { erHtml = String(v); },
+        get innerHTML() { return erHtml; },
+        addEventListener(ev, cb) { if (ev === 'click') bdClick = cb; },
+        querySelector: (sel) => ({
+          '[data-wb4-er="selfRole"]': erSelf,
+          '[data-wb4-er="otherRole"]': erOther,
+          '[data-wb4-er="group"]': erGrp,
+          '[data-wb4-er-err]': erErr,
+          '[data-wb4-modal="cancel"]': erCancel,
+        })[sel] || null,
+      };
+    },
+  };
+  const erModal = createModalController(erBody, erDoc);
+  const erProm = erModal.promptEditRelation({ state: { ...s, relations: { r_fac: facRel } }, relation: facRel, selfId: 'ent_fac' });
+  assert.ok(erHtml.includes('<option value="师门" selected>师门</option>'), 'custom relation.group must be preserved in select');
+  // 点击第一个预设（成员）：势力作为 anchor 时，selfRole 应为「所属势力」，otherRole 应为「成员」
+  const presetBtn = { nodeType: 1, getAttribute: (k) => (k === 'data-wb4-er-preset' ? '0' : null), closest: (sel) => (sel === '[data-wb4-er-preset]' ? presetBtn : null) };
+  bdClick({ target: presetBtn, preventDefault() {}, stopPropagation() {} });
+  assert.equal(erSelf.value, '所属势力', 'faction anchor preset must swap ab/ba so selfRole is 所属势力');
+  assert.equal(erOther.value, '成员', 'faction anchor preset must swap ab/ba so otherRole is 成员');
+  bdClick({ target: erCancel, preventDefault() {}, stopPropagation() {} });
+  await erProm;
+
+  rt.teardown();
 });
 
 console.log(`ALL PASSED (${passed} tests)`);
