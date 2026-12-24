@@ -220,7 +220,7 @@ export function render(viewCtx) {
         </div>
       </div>
     </div>
-    <div class="wb4-split" style="grid-template-columns:minmax(0,1fr) minmax(240px,300px);">
+    <div class="wb4-split wb4-split-graph">
       <div class="wb4-graph-wrap">${svgHtml}</div>
       <div>
         ${detailHtml}
@@ -233,7 +233,7 @@ export function render(viewCtx) {
             <div class="wb4-field"><label>乙是甲的</label><input class="wb4-input" data-gr="ba" placeholder="如 师弟/债务人" /></div>
           </div>
           <div class="wb4-row" style="justify-content:space-between;margin-bottom:8px;">
-            <select class="wb4-select" style="width:auto;" data-gr="group"><option value="亲属">亲属</option><option value="社会" selected>社会</option><option value="组织">组织</option></select>
+            <select class="wb4-select wb4-select-inline" data-gr="group"><option value="亲属">亲属</option><option value="社会" selected>社会</option><option value="组织">组织</option></select>
             <label class="wb4-row" style="gap:4px;font-size:12px;"><input type="checkbox" data-gr="secret" />🤫秘密</label>
           </div>
           <button type="button" class="wb4-btn wb4-btn-primary" style="width:100%;" data-wb4-action="graph:add_rel">添加关系</button>

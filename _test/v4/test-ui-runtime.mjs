@@ -50,16 +50,23 @@ function makeMockElement(tag, doc) {
   const el = {
     tagName: String(tag || 'div').toUpperCase(),
     id: '',
+    type: '',
     innerHTML: '',
     textContent: '',
     value: '',
     scrollTop: 0,
+    scrollLeft: 0,
+    clientWidth: 0,
+    scrollWidth: 0,
+    offsetLeft: 0,
+    offsetWidth: 0,
     parentNode: null,
     style: {
       setProperty(k, v) { styleProps.set(k, String(v)); },
       getPropertyValue(k) { return styleProps.get(k) || ''; },
       right: '',
       bottom: '',
+      display: '',
     },
     classList: {
       add(...cs) { cs.forEach((c) => classes.add(c)); },
@@ -99,7 +106,7 @@ function makeMockElement(tag, doc) {
     },
     querySelectorAll() { return []; },
     get children() { return children; },
-    getBoundingClientRect() { return { bottom: 640, top: 0, left: 0, right: 390 }; },
+    getBoundingClientRect() { return { bottom: 640, top: 0, left: 0, right: 390, width: 390, height: 640 }; },
   };
   return el;
 }
@@ -279,12 +286,19 @@ await test('2. static anti-regression audit: zero native prompt/confirm, zero 55
     assert.ok(!/\bwindow\.confirm\s*\(/.test(text), `${rel} must NOT call window.confirm`);
     assert.ok(!text.includes('sjdb-typing'), `${rel} must NOT reintroduce sjdb-typing`);
     assert.ok(!text.includes('55vh'), `${rel} must NOT reintroduce 55vh focus shrink`);
+    if (rel.includes(`views${path.sep}`)) {
+      assert.ok(!/grid-template-columns\s*:/.test(text), `${rel} must NOT use inline grid-template-columns`);
+    }
   }
   const css = fs.readFileSync(path.join(ROOT, 'src/ui/theme.css'), 'utf8');
   const cssCode = css.replace(/\/\*[\s\S]*?\*\//g, '');
   assert.ok(cssCode.includes('.wb4-'));
   assert.ok(cssCode.includes('[data-wb4-theme="light"]'));
   assert.ok(cssCode.includes('--wb4-h'));
+  assert.ok(cssCode.includes('color-scheme: dark'));
+  assert.ok(cssCode.includes('.wb4-split-graph'));
+  assert.ok(cssCode.includes('.wb4-split-chronicle'));
+  assert.ok(cssCode.includes('select.wb4-select'));
   assert.ok(!cssCode.includes('55vh'));
 });
 
@@ -481,6 +495,73 @@ await test('6. end-to-end runtime/app.js: activate, shallow-clone interceptor, M
   assert.equal(env.doc.getElementById('wb4-ext-settings'), null);
   assert.equal(env.doc.getElementById('wb4-hud-ball'), null);
   assert.equal(env.countWinListeners(), 0);
+});
+
+await test('7. shell.js preserves persistent nav DOM and bottom nav scrollLeft across tab switches and rerenders', () => {
+  const env = makeMockHostEnv(640);
+  const shell = createWorkbenchShell({
+    doc: env.doc,
+    win: env.win,
+    getContextData: () => ({
+      state: createEmptyState(),
+      opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] },
+      trash: { v: 4, items: [], snapshots: [] },
+      subApiConfig: createDefaultSubApiConfig(),
+      uiPrefs: createDefaultUiPrefs(),
+      stProfiles: [],
+      legacyInfo: { found: false, chatKeys: [], globalKeys: [] },
+      chatMessages: [],
+      scheduleResult: null,
+      directorActive: false,
+      syncing: false,
+    }),
+    actions: { cycleTheme() {} },
+  });
+
+  shell.open('dashboard');
+  const panel = env.doc.getElementById('wb4-panel');
+  const shellEl = panel.children.find((c) => c.classList.contains('wb4-shell'));
+  const workspaceEl = shellEl.children.find((c) => c.classList.contains('wb4-workspace'));
+  const navBefore = workspaceEl.children.find((c) => c.classList.contains('wb4-nav'));
+  const mainEl = workspaceEl.children.find((c) => c.classList.contains('wb4-main'));
+  assert.ok(navBefore && mainEl);
+
+  navBefore.scrollLeft = 260;
+  navBefore.clientWidth = 370;
+  navBefore.scrollWidth = 760;
+  navBefore.getBoundingClientRect = () => ({ left: 0, right: 370, top: 580, bottom: 636, width: 370, height: 56 });
+  for (const btn of navBefore.children) {
+    const id = btn.getAttribute('data-wb4-nav-id');
+    if (id === 'settings') {
+      // Fully visible inside [0..370] -> scrollLeft MUST stay 260
+      btn.getBoundingClientRect = () => ({ left: 120, right: 200, top: 586, bottom: 626, width: 80, height: 40 });
+    } else if (id === 'workshop') {
+      // Clipped on right edge [330..410] -> scrollLeft MUST nudge right (> 260)
+      btn.getBoundingClientRect = () => ({ left: 330, right: 410, top: 586, bottom: 626, width: 80, height: 40 });
+    } else {
+      btn.getBoundingClientRect = () => ({ left: 0, right: 80, top: 586, bottom: 626, width: 80, height: 40 });
+    }
+  }
+
+  mainEl.scrollTop = 180;
+  // Same-tab rerender keeps main.scrollTop and nav.scrollLeft intact
+  shell.rerender();
+  assert.equal(workspaceEl.children.find((c) => c.classList.contains('wb4-nav')), navBefore);
+  assert.equal(mainEl.scrollTop, 180);
+  assert.equal(navBefore.scrollLeft, 260);
+
+  // Switch to already-visible tab -> nav DOM reused, nav.scrollLeft stays 260, main.scrollTop resets to 0
+  shell.open('settings');
+  const navAfter = workspaceEl.children.find((c) => c.classList.contains('wb4-nav'));
+  assert.equal(navAfter, navBefore, 'nav DOM MUST be reused, never recreated');
+  assert.equal(navAfter.scrollLeft, 260, 'visible tab switch MUST NOT reset nav.scrollLeft');
+  assert.equal(mainEl.scrollTop, 0, 'tab switch MUST reset main.scrollTop to 0');
+
+  // Switch to clipped tab -> nav.scrollLeft nudges right (260 + (410 - 370) + 12 = 312)
+  shell.open('workshop');
+  assert.equal(navAfter.scrollLeft, 312, 'clipped tab switch should nudge nav.scrollLeft into view');
+
+  shell.teardown();
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

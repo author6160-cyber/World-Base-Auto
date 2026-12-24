@@ -40,6 +40,16 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
   const D = customDoc || hostDoc(customWin);
 
   let panelEl = null;
+  let shellEl = null;
+  let topbarEl = null;
+  let bannerSlotEl = null;
+  let workspaceEl = null;
+  let navEl = null;
+  let mainEl = null;
+  let navButtons = new Map();
+  let reviewBadgeEl = null;
+  let lastNavIdsKey = '';
+  let lastRenderedTab = '';
   let styleLinkEl = null;
   let modal = null;
   let isOpen = false;
@@ -77,7 +87,7 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
       const link = D.createElement('link');
       link.id = id;
       link.rel = 'stylesheet';
-      link.href = new URL('./theme.css', import.meta.url).href;
+      link.href = new URL(`./theme.css?v=${WB4_VERSION}`, import.meta.url).href;
       D.head.appendChild(link);
       styleLinkEl = link;
     } catch (e) {}
@@ -275,6 +285,99 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     });
   }
 
+  function ensureNavButtonVisible(nav, btn) {
+    if (!nav || !btn) return;
+    const curLeft = Number(nav.scrollLeft) || 0;
+    const pad = 12;
+    const navRect = typeof nav.getBoundingClientRect === 'function' ? nav.getBoundingClientRect() : null;
+    const btnRect = typeof btn.getBoundingClientRect === 'function' ? btn.getBoundingClientRect() : null;
+    if (navRect && btnRect && navRect.width > 0 && btnRect.width > 0) {
+      const viewW = Number(nav.clientWidth) || navRect.width;
+      const relLeft = btnRect.left - navRect.left;
+      const relRight = btnRect.right - navRect.left;
+      if (relLeft < pad) {
+        nav.scrollLeft = Math.max(0, curLeft + relLeft - pad);
+      } else if (relRight > viewW - pad) {
+        nav.scrollLeft = Math.max(0, curLeft + (relRight - viewW) + pad);
+      }
+      return;
+    }
+    const viewW = Number(nav.clientWidth) || 0;
+    const scrollW = Number(nav.scrollWidth) || 0;
+    const itemLeft = Number(btn.offsetLeft) || 0;
+    const itemW = Number(btn.offsetWidth) || 0;
+    if (viewW > 0 && scrollW > viewW && itemW > 0) {
+      if (itemLeft < curLeft + pad) {
+        nav.scrollLeft = Math.max(0, itemLeft - pad);
+      } else if (itemLeft + itemW > curLeft + viewW - pad) {
+        nav.scrollLeft = Math.max(0, itemLeft + itemW - viewW + pad);
+      }
+    }
+  }
+
+  function syncNav(visibleIds, pendingCount, ensureVisible) {
+    if (!navEl || !D) return;
+    const idsKey = visibleIds.join(',');
+    if (idsKey !== lastNavIdsKey) {
+      const prevLeft = Number(navEl.scrollLeft) || 0;
+      const prevTop = Number(navEl.scrollTop) || 0;
+      while (navEl.children && navEl.children.length) {
+        navEl.removeChild(navEl.children[0]);
+      }
+      navButtons.clear();
+      reviewBadgeEl = null;
+
+      for (const id of visibleIds) {
+        const v = VIEWS[id];
+        const btn = D.createElement('button');
+        btn.type = 'button';
+        btn.className = 'wb4-nav-item';
+        btn.setAttribute('data-wb4-action', `nav:${id}`);
+        btn.setAttribute('data-wb4-nav-id', id);
+
+        const iconSpan = D.createElement('span');
+        iconSpan.textContent = v.icon;
+        btn.appendChild(iconSpan);
+
+        const labelSpan = D.createElement('span');
+        labelSpan.textContent = v.label;
+        btn.appendChild(labelSpan);
+
+        if (id === 'review') {
+          reviewBadgeEl = D.createElement('span');
+          reviewBadgeEl.className = 'wb4-nav-badge';
+          reviewBadgeEl.style.display = 'none';
+          btn.appendChild(reviewBadgeEl);
+        }
+
+        navEl.appendChild(btn);
+        navButtons.set(id, btn);
+      }
+
+      navEl.scrollLeft = prevLeft;
+      navEl.scrollTop = prevTop;
+      lastNavIdsKey = idsKey;
+    }
+
+    for (const [id, btn] of navButtons.entries()) {
+      if (id === uiState.tab) btn.classList.add('active');
+      else btn.classList.remove('active');
+    }
+
+    if (reviewBadgeEl) {
+      if (pendingCount > 0) {
+        reviewBadgeEl.textContent = String(pendingCount);
+        reviewBadgeEl.style.display = '';
+      } else {
+        reviewBadgeEl.style.display = 'none';
+      }
+    }
+
+    if (ensureVisible) {
+      ensureNavButtonVisible(navEl, navButtons.get(uiState.tab));
+    }
+  }
+
   function ensurePanelMounted() {
     if (!D || !D.body) return null;
     ensureStylesheet();
@@ -282,33 +385,54 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
       panelEl = D.createElement('div');
       panelEl.id = DOM.PANEL_ID;
       panelEl.className = 'wb4-hidden';
+
+      shellEl = D.createElement('div');
+      shellEl.className = 'wb4-shell';
+
+      topbarEl = D.createElement('header');
+      topbarEl.className = 'wb4-topbar';
+
+      bannerSlotEl = D.createElement('div');
+      bannerSlotEl.className = 'wb4-banner-slot';
+
+      workspaceEl = D.createElement('div');
+      workspaceEl.className = 'wb4-workspace';
+
+      navEl = D.createElement('nav');
+      navEl.className = 'wb4-nav';
+
+      mainEl = D.createElement('main');
+      mainEl.className = 'wb4-main';
+
+      workspaceEl.appendChild(navEl);
+      workspaceEl.appendChild(mainEl);
+      shellEl.appendChild(topbarEl);
+      shellEl.appendChild(bannerSlotEl);
+      shellEl.appendChild(workspaceEl);
+      panelEl.appendChild(shellEl);
+
       D.body.appendChild(panelEl);
       modal = createModalController(panelEl, D);
       bindPanelDelegation(panelEl);
+      lastNavIdsKey = '';
+      lastRenderedTab = '';
     }
     return panelEl;
   }
 
-  function rerender() {
+  function rerender(opts = {}) {
     if (!panelEl || !isOpen) return;
     const viewCtx = makeViewCtx();
     const { uiPrefs, state, legacyInfo, syncing } = viewCtx;
     const effectiveTheme = resolveEffectiveTheme(uiPrefs && uiPrefs.theme, W);
     panelEl.setAttribute('data-wb4-theme', effectiveTheme);
 
-    const prevMain = panelEl.querySelector('.wb4-main');
-    const prevScroll = prevMain ? prevMain.scrollTop : 0;
+    const tabChanged = uiState.tab !== lastRenderedTab;
+    const prevMainScroll = mainEl ? (Number(mainEl.scrollTop) || 0) : 0;
 
     const pendingCount = (state && Array.isArray(state.pendingQueue)) ? state.pendingQueue.length : 0;
     const dirEnabled = !(state && state.director && state.director.enabled === false);
-
-    const navHtml = NAV_ORDER.filter((id) => id !== 'director' || dirEnabled)
-      .map((id) => {
-        const v = VIEWS[id];
-        const badge = id === 'review' && pendingCount > 0 ? `<span class="wb4-nav-badge">${pendingCount}</span>` : '';
-        return `<button type="button" class="wb4-nav-item ${uiState.tab === id ? 'active' : ''}" data-wb4-action="nav:${id}"><span>${v.icon}</span><span>${escapeHtml(v.label)}</span>${badge}</button>`;
-      })
-      .join('');
+    const visibleIds = NAV_ORDER.filter((id) => id !== 'director' || dirEnabled);
 
     const bannerHtml = legacyInfo && legacyInfo.found && !Object.keys((state && state.entities) || {}).length
       ? `<div class="wb4-banner"><span>检测到旧版世界基底 v3.2 存档数据（${escapeHtml(legacyInfo.chatKeys.concat(legacyInfo.globalKeys).join('、'))}），可一键无损迁移（保留旧键）。</span><button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="shell:migrate_banner">一键迁移</button></div>`
@@ -317,29 +441,32 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     const activeView = VIEWS[uiState.tab] || VIEWS.dashboard;
     const bodyHtml = activeView.mod.render(viewCtx);
 
-    panelEl.innerHTML = `
-      <div class="wb4-shell">
-        <header class="wb4-topbar">
-          <div class="wb4-brand">
-            <span class="wb4-brand-dot"></span>
-            <span>世界基底（自动）v${escapeHtml(WB4_VERSION)}</span>
-            ${syncing ? '<span class="wb4-badge wb4-badge-info">⏳ 同步中</span>' : ''}
-          </div>
-          <div class="wb4-topbar-actions">
-            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="shell:search">搜索 Ctrl+K</button>
-            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="shell:theme">${effectiveTheme === 'dark' ? '☀ 浅色' : '🌙 暗色'}</button>
-            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="shell:close">关闭</button>
-          </div>
-        </header>
-        ${bannerHtml}
-        <div class="wb4-workspace">
-          <nav class="wb4-nav">${navHtml}</nav>
-          <main class="wb4-main">${bodyHtml}</main>
+    if (topbarEl) {
+      topbarEl.innerHTML = `
+        <div class="wb4-brand">
+          <span class="wb4-brand-dot"></span>
+          <span class="wb4-brand-title">世界基底（自动）v${escapeHtml(WB4_VERSION)}</span>
+          ${syncing ? '<span class="wb4-badge wb4-badge-info">⏳ 同步中</span>' : ''}
         </div>
-      </div>`;
+        <div class="wb4-topbar-actions">
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="shell:search">搜索<span class="wb4-hide-mobile"> Ctrl+K</span></button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="shell:theme">${effectiveTheme === 'dark' ? '☀ 浅色' : '🌙 暗色'}</button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="shell:close">关闭</button>
+        </div>`;
+    }
 
-    const nextMain = panelEl.querySelector('.wb4-main');
-    if (nextMain && prevScroll > 0) nextMain.scrollTop = prevScroll;
+    if (bannerSlotEl) {
+      bannerSlotEl.innerHTML = bannerHtml;
+    }
+
+    syncNav(visibleIds, pendingCount, tabChanged || !!opts.ensureNavVisible);
+
+    if (mainEl) {
+      mainEl.innerHTML = bodyHtml;
+      mainEl.scrollTop = tabChanged ? 0 : prevMainScroll;
+    }
+
+    lastRenderedTab = uiState.tab;
     syncPanelH();
   }
 
@@ -367,6 +494,16 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     modal = null;
     if (panelEl && panelEl.parentNode) panelEl.parentNode.removeChild(panelEl);
     panelEl = null;
+    shellEl = null;
+    topbarEl = null;
+    bannerSlotEl = null;
+    workspaceEl = null;
+    navEl = null;
+    mainEl = null;
+    reviewBadgeEl = null;
+    navButtons.clear();
+    lastNavIdsKey = '';
+    lastRenderedTab = '';
     if (styleLinkEl && styleLinkEl.parentNode) styleLinkEl.parentNode.removeChild(styleLinkEl);
     styleLinkEl = null;
   }

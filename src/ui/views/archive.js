@@ -101,11 +101,11 @@ export function render(viewCtx) {
           <label class="wb4-row" style="gap:4px;font-size:12px;"><input type="checkbox" data-arch="enabled" ${selected.flags.enabled ? 'checked' : ''} />启用</label>
           <label class="wb4-row" style="gap:4px;font-size:12px;"><input type="checkbox" data-arch="locked" ${selected.flags.locked ? 'checked' : ''} />🔒锁定</label>
           <label class="wb4-row" style="gap:4px;font-size:12px;"><input type="checkbox" data-arch="alwaysOn" ${selected.flags.alwaysOn ? 'checked' : ''} />常驻</label>
-          <select class="wb4-select" style="width:auto;" data-arch="visibility">
+          <select class="wb4-select wb4-select-inline" data-arch="visibility">
             <option value="public" ${selected.visibility === 'public' ? 'selected' : ''}>公开</option>
             <option value="secret" ${selected.visibility === 'secret' ? 'selected' : ''}>🤫 秘密</option>
           </select>
-          <select class="wb4-select" style="width:auto;" data-arch="pinMode">
+          <select class="wb4-select wb4-select-inline" data-arch="pinMode">
             <option value="none" ${selected.flags.pinMode === 'none' ? 'selected' : ''}>正常调度</option>
             <option value="next" ${selected.flags.pinMode === 'next' ? 'selected' : ''}>下轮钉选 L2</option>
             <option value="always" ${selected.flags.pinMode === 'always' ? 'selected' : ''}>持续钉选 L2</option>
@@ -143,7 +143,7 @@ export function render(viewCtx) {
     <div class="wb4-card" style="padding:10px 12px;">
       <div class="wb4-row" style="justify-content:space-between;">
         <div class="wb4-row" style="flex:1 1 240px;">
-          <input class="wb4-input" style="max-width:260px;" data-wb4-input="arch:query" value="${escapeHtml(query)}" placeholder="搜索名称 / 别名 / 标签 / 正文…" />
+          <input class="wb4-input wb4-search-input" data-wb4-input="arch:query" value="${escapeHtml(query)}" placeholder="搜索名称 / 别名 / 标签 / 正文…" />
           ${[['all', '全部'], ['locked', '锁定'], ['secret', '秘密'], ['ai', 'AI新建'], ['alwaysOn', '常驻']]
             .map(([k, label]) => `<button type="button" class="wb4-btn wb4-btn-sm ${filter === k ? 'active' : ''}" data-wb4-action="arch:filter" data-val="${k}">${label}</button>`)
             .join('')}
@@ -155,8 +155,8 @@ export function render(viewCtx) {
       </div>
     </div>
     <div class="wb4-archive-layout">
-      <div class="wb4-card" style="padding:8px;">${catListHtml}</div>
-      <div class="wb4-card" style="padding:8px;max-height:66vh;overflow-y:auto;">${listHtml}</div>
+      <div class="wb4-card wb4-cat-rail" style="padding:8px;">${catListHtml}</div>
+      <div class="wb4-card wb4-entity-list" style="padding:8px;">${listHtml}</div>
       <div>${editorHtml}</div>
     </div>`;
 }

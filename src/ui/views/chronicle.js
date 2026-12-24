@@ -63,7 +63,7 @@ export function render(viewCtx) {
               <div class="wb4-sub">${escapeHtml(truncate(t.detail, 80))}</div>
             </div>
             <div class="wb4-card-acts">
-              <select class="wb4-select wb4-btn-sm" style="width:auto;" data-wb4-change="chron:thread_status" data-id="${escapeHtml(t.id)}">
+              <select class="wb4-select wb4-btn-sm wb4-select-inline" data-wb4-change="chron:thread_status" data-id="${escapeHtml(t.id)}">
                 ${Object.entries(STATUS_LABELS).map(([k, lbl]) => `<option value="${k}" ${t.status === k ? 'selected' : ''}>${lbl}</option>`).join('')}
               </select>
             </div>
@@ -74,7 +74,7 @@ export function render(viewCtx) {
   }).join('');
 
   return `
-    <div class="wb4-split" style="grid-template-columns:minmax(0,1.2fr) minmax(280px,0.9fr);">
+    <div class="wb4-split wb4-split-chronicle">
       <div>
         <div class="wb4-card">
           <div class="wb4-card-head">
