@@ -19,6 +19,7 @@ import { runSchedulePipeline } from '../../src/scheduler/injector.js';
 import { createDefaultSubApiConfig } from '../../src/subapi/client.js';
 import { createDefaultUiPrefs, diffLinesSimple, escapeHtml } from '../../src/ui/dom.js';
 import { renderFloorCapsuleHtml } from '../../src/ui/hud.js';
+import { createModalController } from '../../src/ui/modal.js';
 import { createWorkbenchShell } from '../../src/ui/shell.js';
 import * as dashboardView from '../../src/ui/views/dashboard.js';
 import * as archiveView from '../../src/ui/views/archive.js';
@@ -733,6 +734,160 @@ await test('8. v4.2: director role filter, settings dynamic visibility, plain-la
     assert.ok(!renderedAll.includes(forbidden), `UI copy MUST NOT expose forbidden text: ${forbidden}`);
   }
   assert.ok(renderedAll.includes('分析本楼') && renderedAll.includes('一楼开场白默认不自动分析'));
+});
+
+await test('9. v4.2.1: promptNewEntity supports category pick, rejects empty name, handles text-node clicks, and guards !chatReady', async () => {
+  // 构造支持 querySelector / 事件监听的轻量弹窗 DOM
+  const mounted = [];
+  const makeCtrl = (attrs = {}) => {
+    const ls = new Map();
+    return {
+      nodeType: 1,
+      value: '',
+      textContent: '',
+      style: { display: '' },
+      focus() {},
+      getAttribute: (k) => attrs[k] || null,
+      addEventListener(ev, cb) { ls.set(ev, [...(ls.get(ev) || []), cb]); },
+      emit(ev, payload) { for (const cb of ls.get(ev) || []) cb(payload); },
+      closest(sel) {
+        const m = /^\[data-wb4-modal\]$/.exec(sel);
+        return (m && 'data-wb4-modal' in attrs) ? this : null;
+      },
+    };
+  };
+  const nameInp = makeCtrl({ 'data-wb4-ne': 'name' });
+  const catSel = makeCtrl({ 'data-wb4-ne': 'catId' });
+  const summaryInp = makeCtrl({ 'data-wb4-ne': 'summary' });
+  const errEl = makeCtrl({ 'data-wb4-ne-err': '' });
+  const formEl = makeCtrl({ 'data-wb4-ne-form': '' });
+  const okBtn = makeCtrl({ 'data-wb4-modal': 'ok' });
+  const cancelBtn = makeCtrl({ 'data-wb4-modal': 'cancel' });
+  const bySel = {
+    '[data-wb4-ne="name"]': nameInp,
+    '[data-wb4-ne="catId"]': catSel,
+    '[data-wb4-ne="summary"]': summaryInp,
+    '[data-wb4-ne-err]': errEl,
+    '[data-wb4-ne-form]': formEl,
+    '[data-wb4-modal="ok"]': okBtn,
+    '[data-wb4-modal="cancel"]': cancelBtn,
+  };
+
+  let lastHtml = '';
+  const body = {
+    children: [],
+    appendChild(child) {
+      child.parentNode = body;
+      mounted.push(child);
+      body.children.push(child);
+      return child;
+    },
+    removeChild(child) {
+      body.children = body.children.filter((x) => x !== child);
+      child.parentNode = null;
+    },
+  };
+  const mockDoc = {
+    body,
+    createElement() {
+      const ls = new Map();
+      const el = {
+        className: '',
+        parentNode: null,
+        set innerHTML(v) { lastHtml = String(v); },
+        get innerHTML() { return lastHtml; },
+        addEventListener(ev, cb) { ls.set(ev, [...(ls.get(ev) || []), cb]); },
+        emit(ev, payload) { for (const cb of ls.get(ev) || []) cb(payload); },
+        querySelector: (sel) => bySel[sel] || null,
+      };
+      return el;
+    },
+  };
+
+  const modal = createModalController(body, mockDoc);
+  const st = createEmptyState();
+  const promise = modal.promptNewEntity({
+    categories: st.categories,
+    defaultCatId: 'cat_char',
+    canSave: true,
+  });
+  assert.ok(lastHtml.includes('data-wb4-ne="catId"'), 'modal must render category select');
+  assert.ok(lastHtml.includes('value="cat_faction"') && lastHtml.includes('势力组织'));
+
+  // 1) 空名称点击确定 -> 不得静默关闭，必须显示错误提示
+  nameInp.value = '   ';
+  const bd = mounted[mounted.length - 1];
+  okBtn.emit('click', { target: okBtn, preventDefault() {}, stopPropagation() {} });
+  assert.equal(body.children.length, 1, 'modal MUST stay open on empty name');
+  assert.equal(errEl.textContent, '请先输入条目名称');
+  assert.equal(errEl.style.display, '');
+
+  // 2) 填入有效名称并选择「势力组织」，模拟移动端点击按钮内的文本节点（nodeType: 3, 无 .closest）
+  nameInp.value = '清风阁';
+  catSel.value = 'cat_faction';
+  summaryInp.value = '城西老牌武馆';
+  const textNodeTarget = { nodeType: 3, parentElement: okBtn };
+  bd.emit('click', { target: textNodeTarget, preventDefault() {}, stopPropagation() {} });
+  const result = await promise;
+  assert.deepEqual(result, { name: '清风阁', catId: 'cat_faction', summary: '城西老牌武馆' });
+  assert.equal(body.children.length, 0, 'modal MUST close after valid submit');
+
+  // 3) archiveView arch:new_entity：同步切换分类并重置过滤条件以展示新建条目
+  const uiState = { archiveCatId: 'cat_char', archiveFilter: 'locked', archiveQuery: '旧词', archiveSelectedId: '' };
+  let captured = null;
+  let rerendered = 0;
+  await archiveView.handleAction('arch:new_entity', {}, {
+    state: st,
+    editingTemplate: null,
+    chatReady: true,
+    uiState,
+    rerender: () => { rerendered += 1; },
+    modal: {
+      promptNewEntity: async () => ({ name: '青铜钥匙', catId: 'cat_item', summary: '旧阁楼发现' }),
+      toast() {},
+    },
+    actions: {
+      createEntityManual(payload) {
+        captured = payload;
+        return { id: 'ent_new_item', ...payload };
+      },
+    },
+  });
+  assert.deepEqual(captured, { name: '青铜钥匙', catId: 'cat_item', summary: '旧阁楼发现' });
+  assert.equal(uiState.archiveCatId, 'cat_item');
+  assert.equal(uiState.archiveFilter, 'all');
+  assert.equal(uiState.archiveQuery, '');
+  assert.equal(uiState.archiveSelectedId, 'ent_new_item');
+  assert.equal(rerendered, 1);
+
+  // 4) !chatReady 且非模板编辑模式 -> 提示前往「模板库」，不弹无效窗、不静默吞掉
+  let warnMsg = '';
+  let modalOpened = false;
+  await archiveView.handleAction('arch:new_entity', {}, {
+    state: st,
+    editingTemplate: null,
+    chatReady: false,
+    uiState,
+    rerender() {},
+    modal: {
+      promptNewEntity: async () => { modalOpened = true; return null; },
+      toast(msg) { warnMsg = msg; },
+    },
+    actions: { createEntityManual() { throw new Error('must not be called when !chatReady'); } },
+  });
+  assert.equal(modalOpened, false);
+  assert.ok(warnMsg.includes('模板库'), 'must guide user to 模板库 when !chatReady');
+
+  // 5) runtime.createEntityManual 在 !isChatReady() 时返回 null
+  const noChatEnv = makeMockHostEnv(640);
+  const rtNoChat = createWorldBaseV4Runtime({
+    getST: () => ({ getContext: () => ({ chatMetadata: {}, chat: [], chatId: '', getCurrentChatId: () => '' }) }),
+    win: noChatEnv.win,
+    doc: noChatEnv.doc,
+  });
+  rtNoChat.activate();
+  assert.equal(rtNoChat.actions.createEntityManual({ name: '测试', catId: 'cat_char' }), null);
+  rtNoChat.teardown();
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

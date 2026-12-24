@@ -191,6 +191,10 @@ export async function handleAction(action, el, viewCtx) {
     return true;
   }
   if (action === 'arch:new_cat') {
+    if (!viewCtx.editingTemplate && viewCtx.chatReady === false) {
+      modal.toast('当前尚未打开聊天；如需提前搭建设定，请前往「模板库」新建或选择模板编辑', 'warn', 4200);
+      return true;
+    }
     const name = await modal.promptInput({ title: '新建自定义分类', placeholder: '如：功法秘籍 / 特殊事件' });
     if (name && name.trim()) actions.addCategory(name.trim());
     return true;
@@ -213,12 +217,34 @@ export async function handleAction(action, el, viewCtx) {
     return true;
   }
   if (action === 'arch:new_entity') {
-    const name = await modal.promptInput({ title: '新建世界条目', placeholder: '输入名称' });
-    if (!name || !name.trim()) return true;
-    const catId = uiState.archiveCatId && uiState.archiveCatId !== 'all' ? uiState.archiveCatId : 'cat_char';
-    const created = actions.createEntityManual({ name: name.trim(), catId });
-    if (created) uiState.archiveSelectedId = created.id;
-    viewCtx.rerender();
+    const editingTemplate = viewCtx.editingTemplate || null;
+    const canSave = Boolean(editingTemplate || viewCtx.chatReady !== false);
+    if (!canSave) {
+      modal.toast('当前尚未打开聊天；如需提前搭建设定，请前往「模板库」新建或选择模板编辑', 'warn', 4200);
+      return true;
+    }
+    const defaultCatId = uiState.archiveCatId && uiState.archiveCatId !== 'all' ? uiState.archiveCatId : 'cat_char';
+    const result = await modal.promptNewEntity({
+      categories: (state && state.categories) || [],
+      defaultCatId,
+      editingTemplateName: editingTemplate ? editingTemplate.name : '',
+      canSave,
+    });
+    if (!result || !result.name) return true;
+    const created = actions.createEntityManual({
+      name: result.name,
+      catId: result.catId || defaultCatId,
+      summary: result.summary || '',
+    });
+    if (created) {
+      if (uiState.archiveCatId && uiState.archiveCatId !== 'all' && uiState.archiveCatId !== created.catId) {
+        uiState.archiveCatId = created.catId;
+      }
+      uiState.archiveFilter = 'all';
+      uiState.archiveQuery = '';
+      uiState.archiveSelectedId = created.id;
+      viewCtx.rerender();
+    }
     return true;
   }
   if (action === 'arch:save') {

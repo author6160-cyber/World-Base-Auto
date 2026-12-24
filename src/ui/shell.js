@@ -417,7 +417,10 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
         close();
         return;
       }
-      const target = ev.target;
+      const rawTarget = ev.target;
+      const target = rawTarget && (rawTarget.nodeType === 1 || typeof rawTarget.closest === 'function')
+        ? rawTarget
+        : (rawTarget && (rawTarget.parentElement || rawTarget.parentNode));
       if (!target || typeof target.closest !== 'function') return;
       const btn = target.closest('[data-wb4-action]');
       if (!btn || btn === el) return;
@@ -492,17 +495,22 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
 
       const activeView = VIEWS[uiState.tab] || VIEWS.dashboard;
       const viewCtx = makeViewCtx();
-      // 允许总览内快捷调用待确认动作
-      if (action.startsWith('review:')) {
-        await reviewView.handleAction(action, btn, viewCtx);
-        return;
-      }
-      if (action.startsWith('dash:') && uiState.tab !== 'dashboard') {
-        await dashboardView.handleAction(action, btn, viewCtx);
-        return;
-      }
-      if (activeView.mod && typeof activeView.mod.handleAction === 'function') {
-        await activeView.mod.handleAction(action, btn, viewCtx);
+      try {
+        // 允许总览内快捷调用待确认动作
+        if (action.startsWith('review:')) {
+          await reviewView.handleAction(action, btn, viewCtx);
+          return;
+        }
+        if (action.startsWith('dash:') && uiState.tab !== 'dashboard') {
+          await dashboardView.handleAction(action, btn, viewCtx);
+          return;
+        }
+        if (activeView.mod && typeof activeView.mod.handleAction === 'function') {
+          await activeView.mod.handleAction(action, btn, viewCtx);
+        }
+      } catch (err) {
+        try { console.error('[wb4]', err); } catch (e) {}
+        if (modal) modal.toast(`操作失败：${(err && err.message) || err}`, 'error');
       }
     });
 
@@ -512,8 +520,13 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
       const chAct = target.getAttribute('data-wb4-change');
       if (!chAct) return;
       const activeView = VIEWS[uiState.tab] || VIEWS.dashboard;
-      if (activeView.mod && typeof activeView.mod.handleAction === 'function') {
-        await activeView.mod.handleAction(chAct, target, makeViewCtx());
+      try {
+        if (activeView.mod && typeof activeView.mod.handleAction === 'function') {
+          await activeView.mod.handleAction(chAct, target, makeViewCtx());
+        }
+      } catch (err) {
+        try { console.error('[wb4]', err); } catch (e) {}
+        if (modal) modal.toast(`操作失败：${(err && err.message) || err}`, 'error');
       }
     });
 

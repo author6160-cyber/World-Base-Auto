@@ -236,9 +236,17 @@ export function createWorldBaseV4Runtime(opts = {}) {
   }
 
   function commitManualState(nextState, reason = '手动编辑') {
+    if (!host.isChatReady()) {
+      toast('当前尚未打开聊天；如需提前搭建设定，请前往「模板库」新建或选择模板编辑', 'warn', 4200);
+      return null;
+    }
     const ops = store.loadOps();
     const marked = markManualBasis(nextState, ops, reason);
-    store.saveState(marked.state, { immediate: true });
+    const saved = store.saveState(marked.state, { immediate: true });
+    if (!saved) {
+      toast('保存失败：未能写入当前聊天存档', 'error');
+      return null;
+    }
     store.saveOps(marked.opsLog, { immediate: true });
     reinjectCurrent({ state: marked.state });
     refreshHud();
@@ -254,10 +262,9 @@ export function createWorldBaseV4Runtime(opts = {}) {
         ...tpl,
         state: cleaned,
       });
-      if (res.ok) {
-        saveTemplateLib(res.lib);
-      } else {
-        toast(res.error || '保存模板失败', 'error');
+      if (!res.ok || !saveTemplateLib(res.lib)) {
+        toast((res && res.error) || '保存模板失败', 'error');
+        return null;
       }
       if (shell.isOpen()) shell.rerender();
       return cleaned;
@@ -292,9 +299,9 @@ export function createWorldBaseV4Runtime(opts = {}) {
     return true;
   }
 
-  function toast(msg, kind = 'info') {
+  function toast(msg, kind = 'info', durationMs = 2800) {
     const m = shell.getModal();
-    if (m) m.toast(msg, kind);
+    if (m) m.toast(msg, kind, durationMs);
   }
 
   const actions = {
@@ -338,11 +345,16 @@ export function createWorldBaseV4Runtime(opts = {}) {
       s.categories = s.categories.filter((c) => c.id !== catId);
       commitActiveState(s, `删除分类「${cat.name}」`);
     },
-    createEntityManual({ name, catId }) {
+    createEntityManual({ name, catId, summary = '' }) {
       const s = getActiveState();
-      const ent = createEntity({ name, catId: catId || 'cat_other' });
+      const targetCatId = catId || 'cat_other';
+      const cat = (s.categories || []).find((c) => c.id === targetCatId);
+      const catName = cat ? cat.name : '';
+      const ent = createEntity({ name, catId: targetCatId, catName, summary });
       s.entities[ent.id] = ent;
-      commitActiveState(s, `新建条目「${ent.name}」`);
+      const saved = commitActiveState(s, `新建${catName || '条目'}「${ent.name}」`);
+      if (!saved) return null;
+      toast(`已新建${catName || '条目'}「${ent.name}」`, 'info');
       return ent;
     },
     saveEntityManual(id, patch) {
@@ -1054,6 +1066,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
         templateLib,
         itemSnippetLib,
         hasGlobalStorage: host.hasGlobalStorage(),
+        chatReady: host.isChatReady(),
         currentPersona,
         stPersonas,
         tplUsed,

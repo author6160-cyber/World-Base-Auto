@@ -49,7 +49,13 @@ export function createHostAdapter(getST) {
       if (typeof c.getCurrentChatId === 'function') id = c.getCurrentChatId();
     } catch (e) {}
     if (!id) id = c.chatId || null;
-    return !!(id && String(id).trim());
+    if (id && String(id).trim()) return true;
+    const hasActiveTarget = (c.characterId != null && c.characterId !== '')
+      || (c.groupId != null && c.groupId !== '');
+    if (hasActiveTarget && Array.isArray(c.chat) && c.chat.length > 0 && c.chatMetadata && typeof c.chatMetadata === 'object') {
+      return true;
+    }
+    return false;
   }
 
   function readChatKey(key) {
