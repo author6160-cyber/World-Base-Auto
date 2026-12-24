@@ -1,20 +1,19 @@
 /* ============================================================
- * 世界基底（自动） · 世界书「语义」守卫（v3.1.0：单本 · 5 条 = 世界基底 3 + 特殊系统 2）
+ * 世界基底（自动） · 内置常驻规则「语义」守卫（v3.2.0：ext/rules.js 单一真源）
  * ------------------------------------------------------------
  * 为什么要有这个测试：
- *   世界书是**注入给模型的文本**，它错了没有任何编译期报错，只能靠断言守。
+ *   常驻规则是**注入给模型的文本**，它错了没有任何编译期报错，只能靠断言守。
  *   历史上的坑：措辞过度泛化 → 模型把 NPC 反应压成"不做最安全"；
- *   常驻条目没勾 ignore_budget → 预算顶满时被**静默丢弃**（设定"莫名其妙不生效"）。
+ *   常驻条目没勾 ignore_budget → 预算顶满时被**静默丢弃**（现已改由原生扩展内置注入）。
  *
- * v3.0.0：心气条目删除 → 只剩 3 条（遵守法则 / 最高铁律 / 写入协议）。
- *   源仍是 books/frag + skeleton + entries，由 `books/build.mjs` 生成。
- *   想法、目标、事件、心气规则随之删除 —— 这里守住"不许回潮"。
- *
+ * 源：books/frag/*.md + books/skeleton.json + books/entries.json
+ * 产物：ext/rules.js（由 `node ext/build-ext.mjs` 生成）
  * 跑法： node _test/test-worldbook.mjs
  * ============================================================ */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUILTIN_RULES, RULES_BOOK_NAME } from '../ext/rules.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -23,20 +22,16 @@ let pass = 0, fail = 0;
 const check = (n, c, e) => c ? (pass++, console.log('  PASS  ' + n))
                             : (fail++, console.log('  FAIL  ' + n + (e ? '  >> ' + e : '')));
 
-const readBook = (rel) => {
-  const j = JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
-  const raw = j.entries || {};
-  const arr = Array.isArray(raw) ? raw : Object.values(raw);
-  return { j, arr, text: arr.map((e) => String(e.content || '')).join('\n') };
-};
+const skeleton = JSON.parse(fs.readFileSync(path.join(ROOT, 'books', 'skeleton.json'), 'utf8'));
+const entMap = JSON.parse(fs.readFileSync(path.join(ROOT, 'books', 'entries.json'), 'utf8'));
+const arr = BUILTIN_RULES.map((r) => ({ ...(skeleton.entries[String(r.uid)] || {}), ...r }));
+const text = arr.map((e) => String(e.content || '')).join('\n');
 
 console.log('\n=== 1. 5 条常驻（世界基底 3 + 特殊系统 2）===');
-const R = readBook('世界基底-自动-世界书.json');
-const { j, arr, text } = R;
-check('恰好 5 条（合并世界书：世界基底 3 + 特殊系统 2）', arr.length === 5, String(arr.length));
+check('恰好 5 条（合并规则：世界基底 3 + 特殊系统 2）', arr.length === 5, String(arr.length));
 check('五条都是 constant=true（常驻）', arr.every((e) => e.constant === true));
 check('五条都没被关掉', arr.every((e) => e.enabled !== false && e.disable !== true));
-check('书名是【世界基底（自动）】（两套共用这一本）', j.name === '【世界基底（自动）】', String(j.name));
+check('规则集名称是【世界基底（自动）】', RULES_BOOK_NAME === '【世界基底（自动）】', String(RULES_BOOK_NAME));
 
 console.log('\n=== 1b. ★ 位置：压平的在 Before Char，两条贴到最近处 ===');
 {
@@ -48,7 +43,8 @@ console.log('\n=== 1b. ★ 位置：压平的在 Before Char，两条贴到最�
   check('★★ 写入协议也常驻（position=4 / depth=1）', d && d.position === 4 && d.depth === 1);
   check('★★ 特殊系统法则在 Before Char（position=0）', sp && sp.position === 0, sp && String(sp.position));
   check('★★ 子块语义贴到最近处（position=4 / depth=1）', sd && sd.position === 4 && sd.depth === 1);
-  check('★ 五条都勾了「忽略预算」', arr.every((e) => e.ignoreBudget === true));
+  check('★ 五条都勾了「忽略预算」（含 extensions.ignore_budget）',
+    arr.every((e) => e.ignoreBudget === true && e.extensions && e.extensions.ignore_budget === true));
   check('★ order 互不相同（5 条）', new Set(arr.map((e) => e.order)).size === 5, JSON.stringify(arr.map((e) => e.order)));
 }
 
@@ -98,16 +94,14 @@ console.log('\n=== 5. 最高铁律 / 写入协议 ===');
 console.log('\n=== 6. 体量 ===');
 {
   const rTotal = arr.reduce((n, e) => n + String(e.content || '').length, 0);
-  /* 常驻条目每轮都发；再往上加东西前先问「能不能并进已有条款」。 */
   check('总字数 ≤ 2750（tokenBudget 2800 的余量）', rTotal <= 2750, rTotal + ' 字');
 }
 
-console.log('\n=== 7. 产物 = 源片段（改了片段忘了 build 会在这里红）===');
+console.log('\n=== 7. 产物 = 源片段（改了片段忘了 ext/build-ext.mjs 会在这里红）===');
 {
-  const entMap = JSON.parse(fs.readFileSync(path.join(ROOT, 'books', 'entries.json'), 'utf8'));
   const uids = Object.keys(entMap);
-  check('entries.json 恰好 5 条（合并世界书）', uids.length === 5, String(uids.length));
-  check('★ 不再有 scope 字段（单本后没有"只给某版"的条目）',
+  check('entries.json 恰好 5 条', uids.length === 5, String(uids.length));
+  check('★ 不再有 scope 字段（entries.json 保持纯映射）',
     uids.every((u) => entMap[u].scope === undefined), JSON.stringify(uids.map((u) => entMap[u].scope)));
   const bad = [];
   uids.forEach((uid, i) => {
@@ -118,8 +112,7 @@ console.log('\n=== 7. 产物 = 源片段（改了片段忘了 build 会在这里
   check('★ 片段目录里没有 mind / goal / 事件 / 心气 相关文件',
     !fs.readdirSync(path.join(ROOT, 'books', 'frag')).some((f) => /mind|goal|事件|心气/.test(f)),
     fs.readdirSync(path.join(ROOT, 'books', 'frag')).join('、'));
-  check('★ skeleton.json 里没有 _variants（双版构建已下线）',
-    !('_variants' in JSON.parse(fs.readFileSync(path.join(ROOT, 'books', 'skeleton.json'), 'utf8'))));
+  check('★ skeleton.json 里没有 _variants（双版构建已下线）', !('_variants' in skeleton));
 }
 
 console.log('\n----------------------------------------');

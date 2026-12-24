@@ -40,7 +40,7 @@ let JSDOM;
 
 /* 允许用 ST_SRC 指向旧版本 —— 用来证明这几条断言在旧代码上真的会失败 */
 /* v2.22.0：上帝版封存，只读扮演版产物。 */
-const SRC = fs.readFileSync(process.env.ST_SRC || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '世界基底-自动-设定编辑器脚本.js'), 'utf8');
+const SRC = fs.readFileSync(process.env.ST_SRC || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'script', '编辑器.src.js'), 'utf8');
 
 let pass = 0, fail = 0;
 const check = (n, c, e) => c ? (pass++, console.log('  PASS  ' + n))

@@ -31,7 +31,7 @@ let JSDOM;
   }
 }
 
-const SRC = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '特殊系统-面板脚本.js'), 'utf8');
+const SRC = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'script', '特殊系统.src.js'), 'utf8');
 
 let pass = 0, fail = 0;
 const check = (n, c, e) => c ? (pass++, console.log('  PASS  ' + n))

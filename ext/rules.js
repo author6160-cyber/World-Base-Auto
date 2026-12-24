@@ -46,7 +46,7 @@ export const BUILTIN_RULES = [
     "uid": 4,
     "file": "05-特殊系统子块.md",
     "scope": "special",
-    "comment": "子块语义·六种干预（@D depth1 · 常驻）",
+    "comment": "子块语义·导演指令与上帝模式（@D depth1 · 常驻）",
     "position": 4,
     "depth": 1,
     "order": 3,

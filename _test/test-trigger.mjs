@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const SRC = fs.readFileSync(
-  path.join(__dirname, '..', '世界基底-自动-设定编辑器脚本.js'),
+  path.join(__dirname, '..', 'script', '编辑器.src.js'),
   'utf8'
 );
 

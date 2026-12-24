@@ -13,6 +13,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
+import { BUILTIN_RULES } from '../ext/rules.js';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 
@@ -21,20 +23,21 @@ const check = (n, c, e) => c ? (pass++, console.log('  PASS  ' + n))
                             : (fail++, console.log('  FAIL  ' + n + (e ? '  >> ' + e : '')));
 
 const SRC = fs.readFileSync(path.join(ROOT, 'script', '特殊系统.src.js'), 'utf8');
-const OUT = fs.readFileSync(path.join(ROOT, '特殊系统-面板脚本.js'), 'utf8');
-const BOOK_JSON = JSON.parse(fs.readFileSync(path.join(ROOT, '世界基底-自动-世界书.json'), 'utf8'));
-const BOOK_ENTRIES = Object.values(BOOK_JSON.entries || {})
-  .filter((e) => /^遵守法则·特殊系统|^子块语义/.test(String(e.comment || '')));
+const OUT = fs.readFileSync(path.join(ROOT, 'ext', 'special.js'), 'utf8');
+const BOOK_ENTRIES = BUILTIN_RULES.filter((e) => e.scope === 'special');
 const BOOK = BOOK_ENTRIES.map((e) => String(e.content || '')).join('\n');
 
-console.log('\n=== 1. 产物 = 源 ===');
+console.log('\n=== 1. 产物 = 源（ST 原生扩展）===');
 {
-  check('★★ 面板脚本产物逐字等于源', SRC === OUT, '长度 ' + SRC.length + ' vs ' + OUT.length);
+  const srcBody = SRC.slice(SRC.indexOf("  'use strict';"), SRC.lastIndexOf('\n})();')).trim();
+  const outBody = OUT.slice(OUT.indexOf("  'use strict';"), OUT.lastIndexOf('\n  return { teardown')).trim();
+  check('★★ ext/special.js 包装体逐字等于 script/特殊系统.src.js 主体', srcBody === outBody && srcBody.length > 1000,
+    '长度 ' + srcBody.length + ' vs ' + outBody.length);
   let ok = true, msg = '';
-  try { execFileSync(process.execPath, [path.join(ROOT, 'script', 'build-scripts.mjs'), '--check'], { stdio: 'pipe' }); }
+  try { execFileSync(process.execPath, [path.join(ROOT, 'ext', 'build-ext.mjs'), '--check'], { stdio: 'pipe' }); }
   catch (e) { ok = false; msg = String((e.stderr || e.stdout || e.message)).slice(0, 120); }
-  check('★ build-scripts --check 通过（两个脚本一起检查）', ok, msg);
-  check('★ 源行数 = 产物行数', SRC.split('\n').length === OUT.split('\n').length);
+  check('★ ext/build-ext.mjs --check 通过（rules + editor + special + manifest）', ok, msg);
+  check('★ ext/special.js 导出 bootSpecial', /export function bootSpecial\(\)/.test(OUT));
 }
 
 console.log('\n=== 2. 命名空间隔离 ===');

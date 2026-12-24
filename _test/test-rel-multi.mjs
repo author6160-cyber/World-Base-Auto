@@ -33,7 +33,7 @@ let JSDOM;
   if (!JSDOM) { console.log('SKIP: 未安装 jsdom（' + (lastErr && lastErr.message) + '），跳过。'); process.exit(0); }
 }
 
-const SRC = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '世界基底-自动-设定编辑器脚本.js'), 'utf8');
+const SRC = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'script', '编辑器.src.js'), 'utf8');
 
 let pass = 0, fail = 0;
 const check = (n, c, e) => c ? (pass++, console.log('  PASS  ' + n))

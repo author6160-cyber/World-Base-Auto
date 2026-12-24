@@ -1,14 +1,14 @@
 /* ============================================================
- * 特殊系统 · 世界书「语义」守卫（合并后：共用 世界基底-自动-世界书.json）
+ * 特殊系统 · 内置规则「语义」守卫（ext/rules.js 单一真源）
  * ------------------------------------------------------------
- * 世界书是注入给模型的文本，错了没有编译期报错，只能靠断言守。
- * v3.1.0：两套共用一部世界书（5 条 = 世界基底 3 + 特殊系统 2）—— 本文件只守
- * 「特殊系统」那 2 条；世界基底那 3 条由 _test/test-worldbook.mjs 守。
+ * 规则是注入给模型的文本，错了没有编译期报错，只能靠断言守。
+ * 本文件只守「特殊系统」那 2 条；世界基底那 3 条由 _test/test-worldbook.mjs 守。
  * 跑法： node _test/test-special-worldbook.mjs
  * ============================================================ */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUILTIN_RULES, RULES_BOOK_NAME } from '../ext/rules.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -17,20 +17,20 @@ let pass = 0, fail = 0;
 const check = (n, c, e) => c ? (pass++, console.log('  PASS  ' + n))
                             : (fail++, console.log('  FAIL  ' + n + (e ? '  >> ' + e : '')));
 
-const raw = JSON.parse(fs.readFileSync(path.join(ROOT, '世界基底-自动-世界书.json'), 'utf8'));
-const rawEnt = raw.entries || {};
-const all = Array.isArray(rawEnt) ? rawEnt : Object.values(rawEnt);
+const skeleton = JSON.parse(fs.readFileSync(path.join(ROOT, 'books', 'skeleton.json'), 'utf8'));
+const entMap = JSON.parse(fs.readFileSync(path.join(ROOT, 'books', 'entries.json'), 'utf8'));
+const all = BUILTIN_RULES.map((r) => ({ ...(skeleton.entries[String(r.uid)] || {}), ...r }));
 const isSpecial = (e) => /^遵守法则·特殊系统|^子块语义/.test(String(e.comment || ''));
 const arr = all.filter(isSpecial);
 
-console.log('\n=== 1. 合并世界书里的「特殊系统」2 条（遵守法则 / 子块语义）===');
-check('★ 合并世界书共 5 条（世界基底 3 + 特殊系统 2）', all.length === 5, String(all.length));
+console.log('\n=== 1. 内置规则里的「特殊系统」2 条（遵守法则 / 子块语义）===');
+check('★ 内置规则共 5 条（世界基底 3 + 特殊系统 2）', all.length === 5, String(all.length));
 check('★ 其中特殊系统 2 条', arr.length === 2, String(arr.length));
 check('两条都是 constant=true（常驻）', arr.every((e) => e.constant === true));
 check('两条都没被关掉', arr.every((e) => e.enabled !== false && e.disable !== true));
-check('合并书名是【世界基底（自动）】（两套共用这一本）', raw.name === '【世界基底（自动）】', String(raw.name));
-check('★ 合并书 description 提到特殊系统的两项（导演指令 / 上帝模式）',
-  /导演指令|上帝模式/.test(raw.description || '') && !/万能修改|绝对真理|强制共情|设定剥离/.test(raw.description || ''));
+check('规则集名称是【世界基底（自动）】', RULES_BOOK_NAME === '【世界基底（自动）】', String(RULES_BOOK_NAME));
+check('★ skeleton description 提到特殊系统的两项（导演指令 / 上帝模式）',
+  /导演指令|上帝模式/.test(skeleton.description || '') && !/万能修改|绝对真理|强制共情|设定剥离/.test(skeleton.description || ''));
 
 console.log('\n=== 2. 位置 ===');
 {
@@ -39,7 +39,8 @@ console.log('\n=== 2. 位置 ===');
   check('两条都在', !!a && !!b);
   check('★ 遵守法则在 Before Char（position=0）', a && a.position === 0, a && String(a.position));
   check('★★ 子块语义贴到最近处（position=4 / depth=1）', b && b.position === 4 && b.depth === 1, b && JSON.stringify([b.position, b.depth]));
-  check('★ 两条都勾「忽略预算」', arr.every((e) => e.ignoreBudget === true));
+  check('★ 两条都勾「忽略预算」（含 extensions.ignore_budget）',
+    arr.every((e) => e.ignoreBudget === true && e.extensions && e.extensions.ignore_budget === true));
   check('★ 两条 order 互不相同', new Set(arr.map((e) => e.order)).size === 2, JSON.stringify(arr.map((e) => e.order)));
 }
 
@@ -82,16 +83,15 @@ console.log('\n=== 5. 子块语义：只剩导演指令 / 上帝模式（其余�
     /已关闭/.test(c) && /恢复为普通人/.test(c) && /重新解释/.test(c));
   check('★★ 已删模块的标签不许回潮（rewrite/truth/empathy/strip/save_to_settings）',
     !/<rewrite|<truth|<empathy|<strip|save_to_settings/.test(c), c.slice(0, 200));
+  const ruleTop = String((arr.find((e) => /^遵守法则·特殊系统/.test(String(e.comment || ''))) || {}).content || '');
   check('★ 遵守法则只列剩余标签（special_system / god_mode / god_mode_off / director_note）',
-    /<special_system>/.test(String((arr.find((e) => /^遵守法则·特殊系统/.test(String(e.comment || ''))) || {}).content || ''))
-    && !/<rewrite|<truth|<empathy|<strip/.test(String((arr.find((e) => /^遵守法则·特殊系统/.test(String(e.comment || ''))) || {}).content || '')));
+    /<special_system>/.test(ruleTop) && !/<rewrite|<truth|<empathy|<strip/.test(ruleTop));
 }
 
-console.log('\n=== 6. 产物 = 源片段（合并后的 entries.json 指到 04/05）===');
+console.log('\n=== 6. 产物 = 源片段（entries.json 指到 04/05）===');
 {
-  const entMap = JSON.parse(fs.readFileSync(path.join(ROOT, 'books', 'entries.json'), 'utf8'));
   const uids = Object.keys(entMap);
-  check('合并 entries.json 恰好 5 条', uids.length === 5, String(uids.length));
+  check('entries.json 恰好 5 条', uids.length === 5, String(uids.length));
   check('★ 04 / 05 指向特殊系统两个片段',
     entMap['3'] && entMap['3'].file === '04-特殊系统法则.md' && entMap['4'] && entMap['4'].file === '05-特殊系统子块.md',
     JSON.stringify([entMap['3'], entMap['4']]));
@@ -101,7 +101,7 @@ console.log('\n=== 6. 产物 = 源片段（合并后的 entries.json 指到 04/0
     if (frag !== String(all[i].content)) bad.push(entMap[uid].file);
   });
   check('★★ 每条正文逐字等于源片段（5 条）', bad.length === 0, bad.join('、'));
-  check('★ skeleton.json 没有 _variants', !('_variants' in JSON.parse(fs.readFileSync(path.join(ROOT, 'books', 'skeleton.json'), 'utf8'))));
+  check('★ skeleton.json 没有 _variants', !('_variants' in skeleton));
 }
 
 console.log('\n----------------------------------------');

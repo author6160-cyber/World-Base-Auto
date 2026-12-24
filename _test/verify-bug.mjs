@@ -3,24 +3,25 @@
  * 跑法： node _test/verify-bug.mjs
  */
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import fs from 'node:fs';
 
-const SRC = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '世界基底-自动-设定编辑器脚本.js'), 'utf8');
-// 换机后绝对路径会失效 → 依次试：环境变量、本机常见位置、裸包名。（换机迁移说明「坑 2」）
+const SRC = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'script', '编辑器.src.js'), 'utf8');
+// 换机可移植：环境变量 → 从当前 node 可执行文件反推受管 workspace → 裸包名。
 let JSDOM = null;
 {
-  const CANDIDATES = [
-    process.env.ST_JSDOM_URL,
-    'file:///C:/Users/a/.workbuddy/binaries/node/workspace/node_modules/jsdom/lib/api.js',
-    'file:///C:/Users/a/.workbuddy/binaries/node/workspace/node_modules/jsdom/lib/api.js',
-  ];
+  const CANDIDATES = [];
+  if (process.env.ST_JSDOM_URL) CANDIDATES.push(process.env.ST_JSDOM_URL);
+  try {
+    const ws = path.resolve(path.dirname(process.execPath), '..', '..', 'workspace', 'node_modules');
+    CANDIDATES.push(pathToFileURL(path.join(ws, 'jsdom', 'lib', 'api.js')).href);
+  } catch (e) {}
+  CANDIDATES.push('jsdom');
   let lastErr = null;
   for (const c of CANDIDATES) {
     if (!c) continue;
     try { ({ JSDOM } = await import(c)); break; } catch (e) { lastErr = e; }
   }
-  if (!JSDOM) { try { ({ JSDOM } = await import('jsdom')); } catch (e) { lastErr = e; } }
   if (!JSDOM) { console.log('SKIP: 未安装 jsdom（' + (lastErr && lastErr.message) + '），反证测试跳过。'); process.exit(0); }
 }
 

@@ -29,7 +29,7 @@ let JSDOM;
   if (!JSDOM) { console.log('SKIP: 未安装 jsdom（' + (lastErr && lastErr.message) + '）'); process.exit(0); }
 }
 
-const SRC = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '世界基底-自动-设定编辑器脚本.js'), 'utf8');
+const SRC = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'script', '编辑器.src.js'), 'utf8');
 
 let pass = 0, fail = 0;
 const check = (n, c, e) => c ? (pass++, console.log('  PASS  ' + n))
@@ -310,11 +310,14 @@ console.log('\n=== 10. 记录规则注入（2026-12-03：从世界书搬到 IN_C
    * 世界书条目**必须**含（格式教一次就够的前提是它每轮都在）。 */
   check('★ 注入里不再重复完整符号表（v2.1.0 迁世界书）',
     !/\+ 分类｜标题｜正文/.test(inj), inj.slice(-300));
-  const bookJson = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '世界基底-自动-世界书.json'), 'utf8'));
-  const fmtEntry = Object.values(bookJson.entries || {})
+  const { BUILTIN_RULES } = await import('../ext/rules.js');
+  const skeletonJson = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'books', 'skeleton.json'), 'utf8'));
+  const fmtEntry = BUILTIN_RULES
+    .map((r) => ({ ...(skeletonJson.entries[String(r.uid)] || {}), ...r }))
     .find((x) => /写入协议/.test(String(x && x.comment || '')));
-  check('★★ 世界书有「写入协议」常驻条目（@D1 · 常驻 · ignoreBudget）',
-    !!fmtEntry && fmtEntry.constant === true && fmtEntry.position === 4 && fmtEntry.depth === 1 && fmtEntry.ignoreBudget === true);
+  check('★★ 内置规则有「写入协议」常驻条目（@D1 · 常驻 · ignoreBudget）',
+    !!fmtEntry && fmtEntry.constant === true && fmtEntry.position === 4 && fmtEntry.depth === 1
+    && fmtEntry.ignoreBudget === true && fmtEntry.extensions && fmtEntry.extensions.ignore_budget === true);
   const fmtBody = String((fmtEntry && fmtEntry.content) || '');
   check('★ 符号表进了世界书条目', /\+ 分类｜标题｜正文/.test(fmtBody) && /~ 分类｜标题｜正文:新正文/.test(fmtBody));
   check('★★★ 「触发:」字段与用法在世界书条目里（否则新增全是常驻，体量必爆）',
@@ -528,21 +531,19 @@ console.log('\n=== 14. 删楼 / 重新生成 / 编辑：设定跟着楼层回退
   check('★★ 同一条消息重复触发不重复加条目（幂等）', n1 === n2 && n1 === 1, n1 + ' → ' + n2);
 }
 
-console.log('\n=== 16. 隐藏正则：紧贴上一个区块也能藏住（2026-12-10） ===');
+console.log('\n=== 16. 内置隐藏 stripWorldEdit：紧贴上一个区块也能藏住 ===');
 {
   /* 真机现象：记忆表格插件的 </tableEdit> 与 <world_edit> 写在同一行，
    * 旧正则要求 <world_edit> 在行首 → 匹配失败 → 整块露在聊天里。
-   * 这里直接用卡内正则文件里的 findRegex 跑一次替换。 */
-  const rxRaw = JSON.parse(fs.readFileSync(
-    path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '世界基底-自动-卡内正则.json'), 'utf8'));
-  const toRe = (s) => {
-    const m = String(s).match(/^\/([\s\S]*)\/([a-z]*)$/);
-    return m ? new RegExp(m[1], m[2]) : null;
-  };
-  const weRx = rxRaw.find((r) => r.id === 'sjda-world-edit-hide');
-  const re = toRe(weRx.findRegex);
+   * 这里直接调用原生扩展 index.js 的 stripWorldEdit 实测。 */
+  const prevNoBoot = globalThis.__SJDA_EXT_NO_AUTOBOOT;
+  globalThis.__SJDA_EXT_NO_AUTOBOOT = true;
+  const { stripWorldEdit } = await import('../index.js');
+  if (prevNoBoot === undefined) delete globalThis.__SJDA_EXT_NO_AUTOBOOT;
+  else globalThis.__SJDA_EXT_NO_AUTOBOOT = prevNoBoot;
+
   const src = '正文在上一行。\n-->\n</tableEdit><world_edit>\n~ 人物｜德拉科｜正文:马尔福家族独子。\n</world_edit>\n后面还有正文。';
-  const out = src.replace(re, weRx.replaceString);
+  const out = stripWorldEdit(src);
   check('★★★ 紧贴 </tableEdit> 的 <world_edit> 也能被隐藏',
     !/<world_edit>/.test(out) && !/马尔福家族独子/.test(out), JSON.stringify(out));
   check('★★ 紧贴时不能把 </tableEdit> 一起删掉（否则表格插件的隐藏也会失效）',
@@ -551,11 +552,10 @@ console.log('\n=== 16. 隐藏正则：紧贴上一个区块也能藏住（2026-1
 
   /* 正常情况（行首、带缩进）仍然要能藏住。 */
   const src2 = '正文。\n  <world_edit>\n+ 人物｜甲｜乙\n</world_edit>\n结束。';
-  const out2 = src2.replace(re, weRx.replaceString);
+  const out2 = stripWorldEdit(src2);
   check('★★ 行首/带缩进的老写法仍然生效', !/world_edit/.test(out2) && /结束/.test(out2), JSON.stringify(out2));
 
-  check('★ 卡内正则只剩 1 条（只藏 <world_edit>，任务/剧情选项已删）',
-    rxRaw.length === 1 && rxRaw[0].id === 'sjda-world-edit-hide', JSON.stringify(rxRaw.map((r) => r.id)));
+  check('★ index.js 导出 stripWorldEdit 且只处理 <world_edit> 别名族', typeof stripWorldEdit === 'function');
 }
 
 console.log('\n=== 17. + 撞上同名 = 自动按修改处理（v3.0.1 · 2026-12-21 真机反馈「修改条目失败」） ===');

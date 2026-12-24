@@ -40,7 +40,7 @@ let JSDOM;
 }
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SRC = fs.readFileSync(path.join(ROOT, '世界基底-自动-设定编辑器脚本.js'), 'utf8');
+const SRC = fs.readFileSync(path.join(ROOT, 'script', '编辑器.src.js'), 'utf8');
 
 let pass = 0, fail = 0;
 const check = (n, c, e) => c ? (pass++, console.log('  PASS  ' + n))

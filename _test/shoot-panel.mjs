@@ -27,7 +27,7 @@ const SHOT = new Set([320, 360, 390, 430, 900]);
 
 /* Playwright 定位（换机可移植，与 jsdom 同一套思路）：
  * 环境变量 → 从「当前 node 可执行文件」反推受管 workspace → 裸包名。
- * ⚠️ 旧版写死了 C:/Users/a/… 的 npx 缓存路径 —— 换用户名后静默 SKIP，
+ * ⚠️ 旧版写死了本机 npx 缓存路径 —— 换用户名后静默 SKIP，
  *    看起来像"没有 playwright"，实际是路径过期（2026-10-20 修）。
  * 浏览器用 channel:'msedge' 复用系统 Edge，不需要 playwright install。 */
 let chromium = null;

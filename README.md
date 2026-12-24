@@ -1,13 +1,12 @@
 # 世界基底（自动）
 
-> **当前状态：编辑器 v3.2.0 / 特殊系统脚本 v2.3.0（2026-12-23）—— 设定方向「自动判断」+ 相关现有条目全文（6000 字上限）；特殊系统只留 导演指令（一次性注入，**IN_CHAT d0 贴最后一条消息之后**；不分模式、不代发消息；强祈使文案；**回复落地不删、可反复重新生成重试**，发下一条消息才清）+ 上帝模式。**
-> 与「特殊系统」合并：共用 1 本世界书（5 条 · 2417 字）+ 2 个脚本（脚本分开、互不依赖）。
-> 面板：设定 / 设定方向 / 反馈 / 注入 四页（另有一个独立的「特殊系统」面板脚本：通用 / 角色扮演 / 注入）。
+> **当前状态：SillyTavern 原生扩展 v3.2.0（编辑器 3.2.0 / 特殊系统 2.3.0，2026-12-24）—— 全自动零配置，不依赖酒馆助手，无需单独挂载全局世界书、脚本或正则。**
+> 面板：世界基底（设定 / 设定方向 / 反馈 / 注入 四页）+ 特殊系统（通用 / 角色扮演 / 注入）。
 > 特殊系统说明见 [`_docs/特殊系统-说明.md`](_docs/特殊系统-说明.md)。
 
-## 快速安装：SillyTavern 原生扩展（推荐 · 零配置，不依赖酒馆助手）
+## 快速安装：SillyTavern 原生扩展（零配置，不依赖酒馆助手）
 
-本仓库根目录已内置 `manifest.json` + `index.js` + `style.css` + `ext/*`，可直接作为 SillyTavern 原生第三方扩展安装：
+本仓库本身就是 SillyTavern 原生第三方扩展（根目录 `manifest.json` + `index.js` + `style.css` + `ext/*`）：
 - **零外部依赖**：无需安装酒馆助手（Tavern Helper），**无需手动导入全局世界书、脚本或正则**。
 - **内置全自动接管**：
   1. **5 条常驻规则内置自动注入**（`sjda_rule_top` / `sjda_rule_d1` / `tsxt_rule_top` / `tsxt_rule_d1`，逐字与 `books/frag/*.md` 同源，免疫世界书 `tokenBudget` 丢弃）；
@@ -15,10 +14,10 @@
   3. **双面板内置**：魔棒菜单直接挂载「编辑世界基底（自动）」与「编辑特殊系统」，同时在酒馆「扩展」抽屉提供原生设置面板（4 个独立热启停开关 + 快捷打开按钮 + 旧世界书冲突提醒）。
 - **安装方式**：
   - **公开仓库**：在酒馆「扩展 → 安装扩展」粘贴 `https://github.com/author6160-cyber/World-Base-Auto.git`。
-  - **私有仓库（自己用）**：① 在 GitHub 生成仅限本仓库 `Contents: Read-only` 的 Fine-grained PAT，填入 `https://<PAT>@github.com/author6160-cyber/World-Base-Auto.git`（⚠️ 含令牌地址仅限自用，勿分享）；或 ② 手动 `git clone` 到酒馆 `data/<用户名>/extensions/third-party/World-Base-Auto` 后刷新页面。
+  - **私有仓库（如后续改回 Private 自用）**：① 使用仅限本仓库 `Contents: Read-only` 的 Fine-grained PAT 链接 `https://<PAT>@github.com/author6160-cyber/World-Base-Auto.git`（⚠️ 含令牌地址勿分享）；或 ② 手动 `git clone` 到酒馆 `data/<用户名>/extensions/third-party/World-Base-Auto` 后刷新页面。
 - **从旧版工具卡/酒馆助手迁移**：老聊天的 `sjda_*` / `tsxt_*` 设定与全局模板 **100% 无缝继承**；装完原生扩展后请**取消勾选旧的全局世界书 `【世界基底（自动）】` / `【特殊系统】`，并停用旧的酒馆助手脚本与旧 `<world_edit>` 全局正则**，避免重复注入或重复监听。
 
-> 仍需在禁用第三方 GitHub 扩展的托管环境使用时，原有双轨产物（独立脚本 / 世界书 / 正则 / 工具卡）继续保留并同步构建。
+> 注：历史工具卡（PNG/JSON）、桌面编辑器离线 HTML 与独立单脚本分发产物已从仓库清理，如确需回溯可查 Git 历史。
 
 ## 编辑器 v3.2.0 + 特殊系统脚本 v2.3.0 改了什么（2026-12-22 / 12-23）
 
@@ -207,86 +206,64 @@ AI 在每轮回复**最后**输出一个区块（被正则隐藏，不进显示�
 
 注入页顶部保留「最近一次设定维护」诊断（`weDiagCardHtml`）：没写区块 / 区块在旧楼 / 无可识别行 / 正常（行数 + 生效 + 挡下）。
 
-## 六、世界书 / 正则 / 工具卡
+## 六、内置规则 / 隐藏机制 / 扩展模块
 
-| 产物 | 内容 |
+| 模块 / 产物 | 内容 |
 |---|---|
-| `世界基底-自动-世界书.json` | **5 条常驻**（遵守法则 / 最高铁律 / 写入协议 + 遵守法则·特殊系统 / 子块语义；2417 字）—— 两套共用 |
-| `世界基底-自动-卡内正则.json` | 1 条：`隐藏 <world_edit>`（行首锚定 + `</tableEdit>[ \t]*` 兼容） |
-| `世界基底-自动-设定编辑器脚本.js` | 世界基底编辑器（7786 行 · VERSION 3.2.0） |
-| `特殊系统-面板脚本.js` | 特殊系统面板（847 行 · VERSION 2.3.0） |
-| `世界基底-自动-工具卡.json/.png` | 世界书 5 条 + 正则 1 条 + 脚本 2 个（卡版本 2.1.4） |
-
-⚠️ 卡内世界书不会自动注入，必须导入后点一次「Import Card Lore」；卡内正则作用域是 SCOPED，需移动到全局；卡内脚本可复制成全局脚本。
+| `manifest.json` / `index.js` / `style.css` | ST 原生扩展入口、热启停设置抽屉、提示词层拦截器 `worldBaseAutoInterceptor`、显示与流式隐藏 |
+| `ext/rules.js`（源：`books/frag/*.md` + `books/skeleton.json`） | **5 条常驻规则**（遵守法则 / 最高铁律 / 写入协议 + 遵守法则·特殊系统 / 子块语义；2417 字）—— 内置自动注入 |
+| `ext/editor.js`（源：`script/编辑器.src.js`） | 世界基底（自动）编辑器模块（`bootEditor`，VERSION 3.2.0） |
+| `ext/special.js`（源：`script/特殊系统.src.js`） | 特殊系统面板模块（`bootSpecial`，VERSION 2.3.0） |
 
 ## 七、合并后的结构（v3.2.0）
 
-- **1 本世界书**（`【世界基底（自动）】`，5 条常驻 · 2417 字）—— 旧的 `【特殊系统】` 那本请删掉，不要两本同开（会重复注入）。
-- **2 个脚本**（分开、**互不依赖**；各用各的存储 / 注入槽 / 面板）：
-  - `【世界基底（自动）】编辑器`（按钮「编辑世界基底（自动）」）：设定 / 设定方向（建设 / 修改 / 自动判断）/ 反馈 / 注入；
-  - `【世界基底（自动）】特殊系统`（按钮「编辑特殊系统」）：导演指令（一次性注入，不分模式 / 不代发消息）+ 上帝模式。
-- **特殊系统不再向世界基底移交**（v2.0.0）：原「万能修改 / 绝对真理 / 强制共情 / 设定剥离」已删除，改用世界基底「设定方向 · 自动判断」直接写进设定（带触发词 / 粘性，不再常驻注入）；两脚本之间不再有 `__sjdaApi` / `__tsxtAfterWorldEdit` 调用。
+- **1 套原生扩展**（`世界基底（自动）`）：内置 5 条常驻规则（2417 字）+ 双层 `<world_edit>` 隐藏 + 2 个零耦合面板模块。
+- **2 个独立模块**（互不依赖；各用各的存储 / 注入槽 / 面板）：
+  - `世界基底（自动）编辑器`（魔棒项「编辑世界基底（自动）」）：设定 / 设定方向（建设 / 修改 / 自动判断）/ 反馈 / 注入；
+  - `特殊系统`（魔棒项「编辑特殊系统」）：导演指令（一次性注入，不分模式 / 不代发消息）+ 上帝模式。
+- **特殊系统不再向世界基底移交**（v2.0.0）：原「万能修改 / 绝对真理 / 强制共情 / 设定剥离」已删除，改用世界基底「设定方向 · 自动判断」直接写进设定（带触发词 / 粘性，不再常驻注入）；两模块之间无任何联动接口。
 - **导演指令生命周期（v2.3.0）**：设置 `tsxt_director {at,text}` → 生成时注入 `<director_note>`（IN_CHAT d0）→ 回复落地**不删**（面板显示「已生效 · 可重新生成重试」，保留原文 / 取消 / 重新执行覆盖）→ 重新生成 / swipe / 继续反复重试都继续注入 → 用户发出下一条消息才自动清除。判活：`at === aiDepth()` 或 `at === aiDepth()-1 && 末尾是 AI`。只走注入，不代发消息。
 - 命名空间：世界基底用 `sjda_*`；特殊系统用 `tsxt_*`（完全独立，互不读写对方数据）。
 
 ## 八、目录
 
 ```
-世界基底（自动）/
+World-Base-Auto/
 ├── manifest.json / index.js / style.css  SillyTavern 原生扩展入口（零配置，不依赖酒馆助手）
-├── ext/                    原生扩展构建器 build-ext.mjs 与自动生成模块（rules.js / editor.js / special.js）
-├── books/                  世界书源（5 条：世界基底 3 + 特殊系统 2）与构建器
-├── script/                 两个脚本源（编辑器.src.js / 特殊系统.src.js）+ build-scripts.mjs
-├── _card/                  工具卡打包器（合并卡：5 条书 + 2 个脚本）+ 卡校验
-├── _test/                  全部测试（世界基底 + 特殊系统 + 原生扩展 等 26 支）
+├── ext/                    原生扩展唯一构建器 build-ext.mjs 与生成模块（rules.js / editor.js / special.js）
+├── books/                  内置 5 条常驻规则源（skeleton.json / entries.json / frag/*.md）
+├── script/                 两个面板模块真源（编辑器.src.js / 特殊系统.src.js）
+├── _test/                  全部测试与校验工具（24 支 test-*.mjs + audit-injection / verify-bug / check-world 等）
 ├── _docs/                  文档（生成协议、特殊系统说明、剥离功能总结、样例）
 ├── agent/                  AI 世界观生成器作业区（构建期）
 ├── 经验库/                 ST 实战通用经验库（9 篇模块化文档）
-├── 桌面编辑器.html          离线单文件编辑器（独立老工具，不再同步新功能）
-├── 世界基底-自动-世界书.json        产物（5 条常驻 · 2417 字）
-├── 世界基底-自动-设定编辑器脚本.js   产物（3.2.0）
-├── 特殊系统-面板脚本.js              产物（2.3.0）
-├── 世界基底-自动-卡内正则.json      产物（1 条：藏 <world_edit>）
-├── 世界基底-自动-工具卡.json/.png   产物（卡 2.1.4：书 5 条 + 正则 1 条 + 脚本 2 个）
+├── .gitignore
 └── README.md
 ```
 
 ## 九、构建与测试
 
 ```bash
-node books/build.mjs              # 世界书（5 条）
-node script/build-scripts.mjs     # 两个酒馆助手脚本（--check 只比对）
-node ext/build-ext.mjs            # ST 原生扩展模块 ext/*.js + 校验 manifest 版本（--check 只比对）
-node _test/render-panel.mjs       # ⚠️ 改了脚本/ CSS 后可选生成本地预览缓存（已 .gitignore）
-node _card/build-card.mjs         # 工具卡（⚠️ 必须在 build-scripts 之后）
-
-for f in _test/test-*.mjs; do node "$f"; done
-node _test/smoke-editor.mjs
-node _card/test-card.mjs
+node ext/build-ext.mjs            # 单一真源 → 生成 ext/*.js 并校验 manifest 版本（--check 只比对）
+for f in _test/test-*.mjs; do node "$f" || exit 1; done
+node _test/audit-injection.mjs
+node _test/verify-bug.mjs
+node _test/check-world.mjs _docs/样例-东北纺织厂1998.json --quiet
 ```
 
-## 十、验收（2026-12-23 实测，编辑器 v3.2.0 / 特殊系统 v2.3.0）
+## 十、历史基线与说明
 
-| 项 | 结果 |
-|---|---|
-| `_test/test-*.mjs`（25 支） | 全部 0 失败（合计 1595 项，含 test-gen-format 18 项） |
-| `smoke-editor` | 112 通过 |
-| `_card/test-card` | 76 项 PASS |
-| `test-panel` | 406 通过（含 17f 设定方向 / 17f1 自动判断 + 相关条目全文 / 17f2 修改类 / 17j 常驻大户 / 17k 反馈重试 等） |
-| `test-world-edit` | 109 通过（写入协议 / 额度联动 / 删楼回退 / 分类自动建 / 隐藏正则 / 17 +撞同名自动改 / 18 设定方向修复 / 19 自动判断 + 全文注入） |
-| `test-worldbook` | 35 通过（合并 5 条常驻 / 位置 / 不许回潮 / 体量 / 产物=源） |
-| `test-special-panel` / `test-special-worldbook` / `test-special-drift` | 61 / 33 / 29 通过 |
-| 断言合计 | **1783 项，0 失败**（1595 + 112 + 76） |
-| 脚本 | 编辑器 7786 行（3.2.0）；特殊系统 847 行（2.3.0）；产物 = 源；工具卡 2.1.4 |
+- 仓库已完成向纯 ST 原生扩展的精简（移除旧工具卡 PNG/JSON、桌面编辑器离线 HTML、私有设定样例 JSON 与重复的根目录脚本产物），最新实测结果见下方及提交记录。
+- 如需修改规则文本或面板代码，一律只改 `books/` 或 `script/*.src.js`，改完执行 `node ext/build-ext.mjs` 同步生成 `ext/*`。
 
 ## 十一、已知限制
 
-1. 世界书 5 条常驻合计 2417 字；注入里 `<world_edit_rule>` 只有三行（可用分类清单 / 本轮新增额度 / 触发要求）。
+1. 内置 5 条常驻规则合计 2417 字；注入里 `<world_edit_rule>` 只有三行（可用分类清单 / 本轮新增额度 / 触发要求）。
 2. 写入依赖 `MESSAGE_RECEIVED` 事件；当前 ST 不支持时启动日志会明确报出来。
 3. 能回退到哪由基线决定：面板手动改过、套过模板、导入过之后，当时状态成为新基线，更早楼层的自动记录不再参与重放。
-4. 正则若被改回「两个都不勾」，区块会在写入时被删、脚本读不到；启动日志会报「未勾全」。
-5. 桌面编辑器（离线）不解析 `<world_edit>`，只管手工编辑设定；其「心气」入口为旧版遗留（主脚本导出已不含心气，再导入时被忽略）。
-6. 旧聊天元数据里的已删功能键（`sjda_god` / `sjda_hypno` / `sjda_director` / `sjda_attitude` / `sjda_reality` / `sjda_quest` / `sjda_sys_*` / `sjda_choices` / `sjda_choice_sw` / `sjda_hearts` / `sjda_plot_prefs`，以及特殊系统已删模块的 `tsxt_rewrite` / `tsxt_truth` / `tsxt_empathy` / `tsxt_strip`）不再读取，残留无害（旧特殊系统待移交条目不会自动迁移，需要重新用设定方向写一条）。
-7. 旧剧情方向（`sjda_plot_dirs`）不迁移；旧世界书若还是旧版（世界基底 3 条或独立的【特殊系统】2 条）请删掉旧书、重新导入本版 5 条合并本。
-8. `<setting_goal>` 的「相关现有条目全文」有 6000 字上限：分类条目特别多时多出的条目会列出「还有 N 条未列出」；建议给方向填分类或目标条目以缩小范围。
-9. 导演指令只走注入（不分模式、不代发消息），你自己照常发消息触发下一轮；旧版特殊系统 4 项功能请改用设定方向（自动判断 / 修改）。
+4. 若你之前装过旧版全局世界书 `【世界基底（自动）】` / `【特殊系统】`，请在世界书面板取消勾选，否则会与内置规则重复注入（扩展抽屉也会弹窗提醒）。
+5. 旧聊天元数据里的已删功能键（`sjda_god` / `sjda_hypno` / `sjda_director` / `sjda_attitude` / `sjda_reality` / `sjda_quest` / `sjda_sys_*` / `sjda_choices` / `sjda_choice_sw` / `sjda_hearts` / `sjda_plot_prefs`，以及特殊系统已删模块的 `tsxt_rewrite` / `tsxt_truth` / `tsxt_empathy` / `tsxt_strip`）不再读取，残留无害。
+6. 旧剧情方向（`sjda_plot_dirs`）不迁移；旧特殊系统待移交条目不自动迁移，请改用设定方向（自动判断 / 修改）。
+7. `<setting_goal>` 的「相关现有条目全文」有 6000 字上限：分类条目特别多时多出的条目会列出「还有 N 条未列出」；建议给方向填分类或目标条目以缩小范围。
+8. 导演指令只走注入（不分模式、不代发消息），你自己照常发消息触发下一轮。
+
