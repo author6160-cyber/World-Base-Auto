@@ -23,7 +23,7 @@ import {
   shouldOmitTemperature,
 } from '../../src/subapi/client.js';
 import { runPreTurnSelector } from '../../src/subapi/selector.js';
-import { createExtractionManager, FLOOR_STATUS } from '../../src/subapi/extractor.js';
+import { createExtractionManager, FLOOR_STATUS, isOpeningGreetingTurn } from '../../src/subapi/extractor.js';
 import {
   archiveChronicleEvents,
   commitWorkshopPreview,
@@ -477,6 +477,62 @@ await test('6. workshop: preview immutability + commit, 22-event chapter archivi
   assert.equal(onb.ok, true);
   assert.equal(onb.scene.locationName, '红旗厂');
   assert.equal(onb.ops.length, 2);
+});
+
+await test('7. v4.2: opening greeting (floor 0 / first_message / no user turn) blocks auto-extract but allows manual force extract', async () => {
+  const { store, fakeST } = makeMemoryStore();
+  const s = createEmptyState();
+  s.entities.ent_lin = createEntity({ id: 'ent_lin', catId: 'cat_char', name: '林晚', summary: '纺织女工' });
+  store.saveState(s, { immediate: true });
+
+  const cfg = createDefaultSubApiConfig();
+  cfg.enabled = true;
+  cfg.cadence = 'every_turn';
+  cfg.primary.baseUrl = 'https://mock.test/v1';
+  cfg.primary.model = 'flash';
+
+  let calls = 0;
+  const mockClient = {
+    async sendSlotRequest() {
+      calls += 1;
+      return {
+        ok: true,
+        content: JSON.stringify({ ops: [{ op: 'entity_patch_state', target: '林晚', patch: { statusText: '开场已提取' } }] }),
+      };
+    },
+  };
+  const mgr = createExtractionManager({ client: mockClient, store });
+
+  const openingChat = [{ is_user: false, mes: '欢迎来到1998年的红星纺织厂。', swipe_id: 0 }];
+  assert.equal(isOpeningGreetingTurn(openingChat, 0, 'first_message'), true);
+  assert.equal(isOpeningGreetingTurn(openingChat, 0, 'normal'), true);
+  assert.equal(isOpeningGreetingTurn([], 0, ''), true);
+  assert.equal(isOpeningGreetingTurn([
+    { is_user: false, mes: '开场白' },
+    { is_user: false, mes: '第二段无用户发言的旁白' },
+  ], 1, ''), true);
+
+  assert.equal(mgr.shouldAutoExtractOnTurn(cfg, openingChat, { floorIndex: 0, eventType: 'first_message' }), false);
+  assert.equal(mgr.shouldAutoExtractOnTurn(cfg, openingChat, { floorIndex: 0, eventType: 'normal' }), false);
+
+  const liveChat = [
+    { is_user: false, mes: '开场白', swipe_id: 0 },
+    { is_user: true, mes: '你好，林晚。', swipe_id: 0 },
+    { is_user: false, mes: '林晚抬头看了你一眼。', swipe_id: 0 },
+  ];
+  assert.equal(isOpeningGreetingTurn(liveChat, 2, 'normal'), false);
+  assert.equal(mgr.shouldAutoExtractOnTurn(cfg, liveChat, { floorIndex: 2, eventType: 'normal' }), true);
+
+  // every_n_turns 应跳过第 0 层开场白计数（只有 1 条正式 AI 回复时，N=2 不触发）
+  const batchCfg = { ...cfg, cadence: 'every_n_turns', batchIntervalTurns: 2 };
+  assert.equal(mgr.shouldAutoExtractOnTurn(batchCfg, liveChat, { floorIndex: 2, eventType: 'normal' }), false);
+
+  // 手动点击「分析本楼」（force: true）仍可分析 0 号楼层
+  fakeST.getContext().chat = openingChat;
+  const manualRes = await mgr.extractFloor({ config: cfg, chatMessages: openingChat, floorIndex: 0, force: true });
+  assert.equal(manualRes.ok, true);
+  assert.equal(calls, 1);
+  assert.equal(store.loadState().entities.ent_lin.state.statusText, '开场已提取');
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

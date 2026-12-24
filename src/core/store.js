@@ -20,6 +20,7 @@ import {
 function safeParseJson(raw) {
   if (raw == null) return null;
   if (typeof raw === 'object') return raw;
+  if (typeof raw === 'boolean' || typeof raw === 'number') return raw;
   if (typeof raw !== 'string') return null;
   try {
     return JSON.parse(raw);
@@ -139,9 +140,18 @@ export function createHostAdapter(getST) {
     return wrote;
   }
 
+  function hasGlobalStorage() {
+    const c = resolveContext();
+    if (!c) return false;
+    const hasAcct = !!(c.accountStorage && typeof c.accountStorage.getItem === 'function' && typeof c.accountStorage.setItem === 'function');
+    const hasExt = !!(c.extensionSettings && typeof c.extensionSettings === 'object');
+    return hasAcct || hasExt;
+  }
+
   return {
     getContext: resolveContext,
     isChatReady,
+    hasGlobalStorage,
     readChatKey,
     writeChatKey,
     saveChatMetadata,

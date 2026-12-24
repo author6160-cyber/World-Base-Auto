@@ -6,35 +6,21 @@
  * MVU stat_data 彻底隔离。
  * ============================================================ */
 
-export const WB4_VERSION = '4.1.0';
+export const WB4_VERSION = '4.2.0';
 export const SCHEMA_VERSION = 4;
 export const USER_TOKEN = '__USER__';
-export const REL_CAT_NAME = '人物关系';
 
 export const KEYS = Object.freeze({
   CHAT_STATE: 'wb4_state',
   CHAT_OPS: 'wb4_ops',
   CHAT_TRASH: 'wb4_trash',
+  CHAT_TPL_USED: 'wb4_tpl_used',
+  CHAT_NO_AUTO_TPL: 'wb4_noauto',
   GLOBAL_SETTINGS: 'world_base_v4',
   GLOBAL_TEMPLATES: 'wb4_templates',
   GLOBAL_ITEM_TPLS: 'wb4_itemtpls',
   GLOBAL_REL_TYPES: 'wb4_reltypes',
   GLOBAL_SUBAPI: 'wb4_subapi',
-});
-
-export const LEGACY_KEYS = Object.freeze({
-  BASE: 'sjda_base',
-  HITS: 'sjda_hits',
-  GOALS: 'sjda_setgoals',
-  FEEDBACK: 'sjda_feedback',
-  OPS: 'sjda_ops',
-  TRASH: 'sjda_trash',
-  TEMPLATES: 'sjda_templates',
-  ITEM_TPLS: 'sjda_itemtpls',
-  REL_TYPES: 'sjda_reltypes',
-  DIRECTOR: 'tsxt_director',
-  DIRECTOR_LAST: 'tsxt_director_last',
-  GOD: 'tsxt_god',
 });
 
 export const SLOTS = Object.freeze({

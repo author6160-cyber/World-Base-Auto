@@ -27,10 +27,27 @@ export const FLOOR_STATUS = Object.freeze({
   SKIPPED: 'skipped',
 });
 
+export function isOpeningGreetingTurn(chatMessages, floorIndex = null, eventType = '') {
+  if (String(eventType || '').toLowerCase() === 'first_message') return true;
+  if (!Array.isArray(chatMessages) || chatMessages.length === 0) return true;
+  const idx = Number.isInteger(Number(floorIndex)) ? Number(floorIndex) : chatMessages.length - 1;
+  if (idx <= 0) return true;
+  for (let i = 0; i < idx && i < chatMessages.length; i++) {
+    if (chatMessages[i] && chatMessages[i].is_user) return false;
+  }
+  return true;
+}
+
 function countAiMessages(chatMessages) {
   if (!Array.isArray(chatMessages)) return 0;
   let n = 0;
-  for (const m of chatMessages) if (m && !m.is_user) n += 1;
+  for (let i = 0; i < chatMessages.length; i++) {
+    const m = chatMessages[i];
+    if (!m || m.is_user) continue;
+    // 跳过角色卡自带的第 0 层开场白，使「每隔 N 轮」从正式对话开始计数
+    if (i === 0) continue;
+    n += 1;
+  }
   return n;
 }
 
@@ -79,10 +96,13 @@ export function createExtractionManager(deps = {}) {
     return p;
   }
 
-  function shouldAutoExtractOnTurn(config, chatMessages) {
+  function shouldAutoExtractOnTurn(config, chatMessages, opts = {}) {
     const cfg = normalizeSubApiConfig(config);
     if (!cfg.enabled) return false;
     if (cfg.cadence === 'manual') return false;
+    if (isOpeningGreetingTurn(chatMessages, opts && opts.floorIndex, opts && opts.eventType)) {
+      return false;
+    }
     if (cfg.cadence === 'every_n_turns') {
       const depth = countAiMessages(chatMessages);
       return depth > 0 && depth % cfg.batchIntervalTurns === 0;

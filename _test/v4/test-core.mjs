@@ -3,7 +3,6 @@ import {
   WB4_VERSION,
   SCHEMA_VERSION,
   KEYS,
-  LEGACY_KEYS,
   SLOTS,
   DOM,
   DEFAULT_CATEGORIES,
@@ -51,9 +50,6 @@ await test('constants: eight-surface wb4_* isolation & 6 genre presets', () => {
   for (const val of Object.values(KEYS)) {
     assert.ok(val.startsWith('wb4_') || val === 'world_base_v4', `unexpected key: ${val}`);
     assert.ok(!val.includes('sjda') && !val.includes('tsxt') && !val.includes('stat_data'));
-  }
-  for (const val of Object.values(LEGACY_KEYS)) {
-    assert.ok(val.startsWith('sjda_') || val.startsWith('tsxt_'));
   }
   for (const val of Object.values(SLOTS)) {
     assert.ok(val.startsWith('wb4_'));

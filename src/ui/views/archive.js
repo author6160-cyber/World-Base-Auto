@@ -156,6 +156,7 @@ export function render(viewCtx) {
             .join('')}
         </div>
         <div class="wb4-row">
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:templates">📦 模板</button>
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="arch:new_cat">+ 分类</button>
           <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="arch:new_entity">+ 新建条目</button>
         </div>

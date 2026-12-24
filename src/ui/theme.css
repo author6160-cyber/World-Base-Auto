@@ -1101,6 +1101,80 @@
   font-weight: 600;
 }
 
+#wb4-panel .wb4-banner-edit {
+  background: var(--wb4-accent-soft);
+  border-bottom: 1px solid var(--wb4-accent);
+  color: var(--wb4-text);
+}
+
+#wb4-panel .wb4-banner-soft {
+  border-color: var(--wb4-accent);
+  background: var(--wb4-accent-soft);
+}
+
+#wb4-panel .wb4-tpl-card-editing {
+  border-color: var(--wb4-accent);
+  box-shadow: 0 0 0 1px var(--wb4-accent);
+}
+
+#wb4-panel .wb4-tpl-bind-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--wb4-bg);
+  border: 1px solid var(--wb4-border);
+}
+
+#wb4-panel .wb4-tpl-bind-select {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+#wb4-panel .wb4-tpl-pick-list {
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--wb4-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--wb4-bg);
+}
+
+#wb4-panel .wb4-tpl-pick-group {
+  margin-bottom: 8px;
+}
+
+#wb4-panel .wb4-tpl-pick-group:last-child {
+  margin-bottom: 0;
+}
+
+#wb4-panel .wb4-tpl-pick-cat {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wb4-text-muted);
+  margin-bottom: 4px;
+}
+
+#wb4-panel .wb4-tpl-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 6px;
+}
+
+#wb4-panel .wb4-tpl-pick-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--wb4-border);
+  background: var(--wb4-surface);
+  cursor: pointer;
+}
+
 @media (max-width: 960px) {
   #wb4-panel .wb4-mobile-tabbar {
     display: grid;
@@ -1109,5 +1183,9 @@
   #wb4-panel .wb4-cat-custom-wrap {
     flex: 0 0 auto;
     margin-bottom: 0;
+  }
+
+  #wb4-panel .wb4-tpl-bind-select {
+    flex: 1 1 100%;
   }
 }

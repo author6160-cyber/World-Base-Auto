@@ -16,9 +16,9 @@ import {
   rollbackToFloor,
   undoSingleOp,
 } from '../core/event-sourcing.js';
-import { detectLegacyV3, migrateV3ChatMetadata, migrateV3PortableJson } from '../core/migrate-v3.js';
 import {
   createChronicleEvent,
+  createEmptyState,
   createEntity,
   createRelation,
   createSettingGoal,
@@ -30,6 +30,30 @@ import {
   resolveCategoryByIdOrName,
 } from '../core/schema.js';
 import { createHostAdapter, createStore } from '../core/store.js';
+import {
+  bindTemplateToPersona,
+  checkPersonaTemplateNotice,
+  createEmptyItemSnippetLib,
+  createEmptyTemplateLib,
+  createTemplateEntry,
+  deleteTemplate as deleteTemplateFromLib,
+  exportTemplatesBundle as buildTemplatesBundle,
+  extractSubsetForTemplate,
+  findTemplateById,
+  getCurrentPersona,
+  hasWorldContent,
+  importTemplatesBundle as parseTemplatesBundle,
+  listStPersonas,
+  mergeItemSnippetIntoState,
+  normalizeItemSnippetLib,
+  normalizeTemplateLib,
+  renameTemplate as renameTemplateInLib,
+  resolveAutoMountTemplate,
+  sanitizeTemplateState,
+  setDefaultTemplate as setDefaultTemplateInLib,
+  unbindTemplatePersona as unbindTemplatePersonaInLib,
+  upsertTemplate,
+} from '../core/templates.js';
 import {
   clearDirectorNote,
   pruneExpiredOneShots,
@@ -90,6 +114,9 @@ export function createWorldBaseV4Runtime(opts = {}) {
   let wandCleanup = null;
   let lifecycleCleanup = null;
   let settingsDrawerEl = null;
+  let editingTemplateId = null;
+  let lastPersonaAvatar = '';
+  let dismissedPersonaNoticeKey = '';
 
   function loadSubApiConfig() {
     return normalizeSubApiConfig(host.readGlobalKey(KEYS.GLOBAL_SUBAPI) || createDefaultSubApiConfig());
@@ -107,6 +134,63 @@ export function createWorldBaseV4Runtime(opts = {}) {
     return host.writeGlobalKey(KEYS.GLOBAL_SETTINGS, normalizeUiPrefs(prefs));
   }
 
+  function loadTemplateLib() {
+    return normalizeTemplateLib(host.readGlobalKey(KEYS.GLOBAL_TEMPLATES) || createEmptyTemplateLib());
+  }
+
+  function saveTemplateLib(lib) {
+    return host.writeGlobalKey(KEYS.GLOBAL_TEMPLATES, normalizeTemplateLib(lib));
+  }
+
+  function loadItemSnippetLib() {
+    return normalizeItemSnippetLib(host.readGlobalKey(KEYS.GLOBAL_ITEM_TPLS) || createEmptyItemSnippetLib());
+  }
+
+  function saveItemSnippetLib(lib) {
+    return host.writeGlobalKey(KEYS.GLOBAL_ITEM_TPLS, normalizeItemSnippetLib(lib));
+  }
+
+  function readTplUsed() {
+    const raw = host.readChatKey(KEYS.CHAT_TPL_USED);
+    return raw && typeof raw === 'object' ? raw : null;
+  }
+
+  function writeTplUsed(val) {
+    if (!host.isChatReady()) return false;
+    const ok = host.writeChatKey(KEYS.CHAT_TPL_USED, val ? {
+      id: String(val.id || ''),
+      name: String(val.name || ''),
+      persona: String(val.persona || ''),
+      avatar: String(val.avatar || ''),
+    } : null);
+    if (ok) host.saveChatMetadata();
+    return ok;
+  }
+
+  function isChatNoAutoTpl() {
+    return !!host.readChatKey(KEYS.CHAT_NO_AUTO_TPL);
+  }
+
+  function getCurrentPersonaNow() {
+    return getCurrentPersona(host.getContext(), { lastAvatar: lastPersonaAvatar, doc: D });
+  }
+
+  function getEditingTemplate() {
+    if (!editingTemplateId) return null;
+    const tpl = findTemplateById(loadTemplateLib(), editingTemplateId);
+    if (!tpl) {
+      editingTemplateId = null;
+      return null;
+    }
+    return tpl;
+  }
+
+  function getActiveState() {
+    const tpl = getEditingTemplate();
+    if (tpl) return sanitizeTemplateState(deepClone(tpl.state));
+    return store.loadState();
+  }
+
   function budgetOptsFromPrefs(prefs) {
     const p = normalizeUiPrefs(prefs || loadUiPrefs());
     return {
@@ -119,16 +203,6 @@ export function createWorldBaseV4Runtime(opts = {}) {
   function chatArray() {
     const c = host.getContext();
     return c && Array.isArray(c.chat) ? c.chat : [];
-  }
-
-  function getLegacyInfo() {
-    const c = host.getContext() || {};
-    const gs = {
-      sjda_templates: host.readGlobalKey('sjda_templates'),
-      sjda_itemtpls: host.readGlobalKey('sjda_itemtpls'),
-      sjda_reltypes: host.readGlobalKey('sjda_reltypes'),
-    };
-    return detectLegacyV3(c.chatMetadata || {}, gs);
   }
 
   const extractor = createExtractionManager({
@@ -172,6 +246,52 @@ export function createWorldBaseV4Runtime(opts = {}) {
     return marked.state;
   }
 
+  function commitActiveState(nextState, reason = '手动编辑') {
+    const tpl = getEditingTemplate();
+    if (tpl) {
+      const cleaned = sanitizeTemplateState(nextState);
+      const res = upsertTemplate(loadTemplateLib(), {
+        ...tpl,
+        state: cleaned,
+      });
+      if (res.ok) {
+        saveTemplateLib(res.lib);
+      } else {
+        toast(res.error || '保存模板失败', 'error');
+      }
+      if (shell.isOpen()) shell.rerender();
+      return cleaned;
+    }
+    return commitManualState(nextState, reason);
+  }
+
+  function maybeAutoMountTemplate() {
+    if (!host.isChatReady() || !host.hasGlobalStorage()) return false;
+    if (isChatNoAutoTpl()) return false;
+    const curState = store.loadState();
+    if (hasWorldContent(curState)) return false;
+    if (readTplUsed()) return false;
+    const who = getCurrentPersonaNow();
+    const match = resolveAutoMountTemplate(loadTemplateLib(), who);
+    if (!match || !match.template) return false;
+    const cloned = sanitizeTemplateState(deepClone(match.template.state));
+    const reason = match.reason === 'persona'
+      ? `按人物「${who.name || who.avatar}」自动挂载模板《${match.template.name}》`
+      : `按默认模板《${match.template.name}》初始化`;
+    const marked = markManualBasis(cloned, store.loadOps(), reason);
+    store.saveState(marked.state, { immediate: true });
+    store.saveOps(marked.opsLog, { immediate: true });
+    writeTplUsed({
+      id: match.template.id,
+      name: match.template.name,
+      persona: who.name,
+      avatar: who.avatar,
+    });
+    reinjectCurrent({ state: marked.state });
+    toast(`已自动带入${match.reason === 'persona' ? '人物专属' : '默认'}模板《${match.template.name}》`, 'info');
+    return true;
+  }
+
   function toast(msg, kind = 'info') {
     const m = shell.getModal();
     if (m) m.toast(msg, kind);
@@ -179,20 +299,20 @@ export function createWorldBaseV4Runtime(opts = {}) {
 
   const actions = {
     updateScene(patch) {
-      const s = store.loadState();
+      const s = getActiveState();
       if (patch.locationName !== undefined) s.scene.locationName = String(patch.locationName).trim();
       if (patch.atmosphere !== undefined) s.scene.atmosphere = String(patch.atmosphere).trim();
       if (patch.inWorldTime !== undefined) s.scene.inWorldTime = String(patch.inWorldTime).trim();
-      commitManualState(s, '手动编辑场景');
+      commitActiveState(s, '手动编辑场景');
     },
     updateEntityStatus(id, statusText) {
-      const s = store.loadState();
+      const s = getActiveState();
       if (!s.entities[id]) return;
       s.entities[id].state.statusText = String(statusText || '').trim();
-      commitManualState(s, '手动更新实体状态');
+      commitActiveState(s, '手动更新实体状态');
     },
     addCategory(name) {
-      const s = store.loadState();
+      const s = getActiveState();
       const clean = String(name || '').trim();
       if (!clean) return;
       const existing = resolveCategoryByIdOrName(s, clean);
@@ -202,10 +322,10 @@ export function createWorldBaseV4Runtime(opts = {}) {
       }
       const id = `cat_${Date.now().toString(36)}`;
       s.categories.push({ id, name: clean, role: inferCategoryRole({ name: clean }), fixed: false, isRuleCategory: false, order: s.categories.length });
-      commitManualState(s, `新建分类「${clean}」`);
+      commitActiveState(s, `新建分类「${clean}」`);
     },
     deleteCategoryManual(catId) {
-      const s = store.loadState();
+      const s = getActiveState();
       const cat = s.categories.find((c) => c.id === catId);
       if (!cat) return;
       if (cat.fixed) {
@@ -216,17 +336,17 @@ export function createWorldBaseV4Runtime(opts = {}) {
         if (ent && ent.catId === catId) ent.catId = 'cat_other';
       }
       s.categories = s.categories.filter((c) => c.id !== catId);
-      commitManualState(s, `删除分类「${cat.name}」`);
+      commitActiveState(s, `删除分类「${cat.name}」`);
     },
     createEntityManual({ name, catId }) {
-      const s = store.loadState();
+      const s = getActiveState();
       const ent = createEntity({ name, catId: catId || 'cat_other' });
       s.entities[ent.id] = ent;
-      commitManualState(s, `新建条目「${ent.name}」`);
+      commitActiveState(s, `新建条目「${ent.name}」`);
       return ent;
     },
     saveEntityManual(id, patch) {
-      const s = store.loadState();
+      const s = getActiveState();
       const ent = s.entities[id];
       if (!ent) return;
       ent.name = String(patch.name || ent.name).trim() || ent.name;
@@ -239,42 +359,42 @@ export function createWorldBaseV4Runtime(opts = {}) {
       if (patch.lod) ent.lod = { ...ent.lod, ...patch.lod };
       if (patch.state) ent.state = { ...ent.state, ...patch.state };
       if (patch.flags) ent.flags = { ...ent.flags, ...patch.flags };
-      commitManualState(s, `编辑条目「${ent.name}」`);
+      commitActiveState(s, `编辑条目「${ent.name}」`);
     },
     deleteEntityManual(id) {
-      const s = store.loadState();
+      const s = getActiveState();
       const ent = s.entities[id];
       if (!ent) return;
-      store.pushTrashItem('entity', ent, { immediate: true });
+      if (!editingTemplateId) store.pushTrashItem('entity', ent, { immediate: true });
       for (const [rid, rel] of Object.entries(s.relations)) {
         if (rel.fromId === id || rel.toId === id) delete s.relations[rid];
       }
       delete s.entities[id];
       s.scene.presentEntityIds = s.scene.presentEntityIds.filter((x) => x !== id);
-      commitManualState(s, `删除条目「${ent.name}」`);
+      commitActiveState(s, `删除条目「${ent.name}」`);
     },
     addEntitySecret(id, text, knownBy) {
-      const s = store.loadState();
+      const s = getActiveState();
       const ent = s.entities[id];
       if (!ent) return;
       ent.canon.secrets.push({ id: `sec_${Date.now().toString(36)}`, text, knownBy });
-      commitManualState(s, `添加秘密「${ent.name}」`);
+      commitActiveState(s, `添加秘密「${ent.name}」`);
     },
     deleteEntitySecret(id, idx) {
-      const s = store.loadState();
+      const s = getActiveState();
       const ent = s.entities[id];
       if (!ent) return;
       ent.canon.secrets.splice(idx, 1);
-      commitManualState(s, `删除秘密「${ent.name}」`);
+      commitActiveState(s, `删除秘密「${ent.name}」`);
     },
     addRelationManual(input) {
-      const s = store.loadState();
+      const s = getActiveState();
       const rel = createRelation(input);
       s.relations[rel.id] = rel;
-      commitManualState(s, '手动添加关系');
+      commitActiveState(s, '手动添加关系');
     },
     clearItemOwner(itemId) {
-      const s = store.loadState();
+      const s = getActiveState();
       let removed = 0;
       for (const [rid, rel] of Object.entries(s.relations)) {
         if (!rel) continue;
@@ -287,37 +407,37 @@ export function createWorldBaseV4Runtime(opts = {}) {
           removed += 1;
         }
       }
-      if (removed > 0) commitManualState(s, '清除器物归属');
+      if (removed > 0) commitActiveState(s, '清除器物归属');
     },
     deleteRelationManual(relId) {
-      const s = store.loadState();
+      const s = getActiveState();
       if (!s.relations[relId]) return;
       delete s.relations[relId];
-      commitManualState(s, '手动删除关系');
+      commitActiveState(s, '手动删除关系');
     },
     addChronicleEventManual({ title, detail }) {
-      const s = store.loadState();
+      const s = getActiveState();
       const ev = createChronicleEvent({
-        floorIndex: chatArray().length - 1,
+        floorIndex: editingTemplateId ? -1 : chatArray().length - 1,
         inWorldTime: s.scene.inWorldTime,
         locationId: s.scene.locationId,
         title,
         detail,
       });
       s.chronicle.events.push(ev);
-      commitManualState(s, `手动记事「${title}」`);
+      commitActiveState(s, `手动记事「${title}」`);
     },
     addThreadManual({ kind, title, detail }) {
-      const s = store.loadState();
+      const s = getActiveState();
       const th = createThread({ kind, title, detail });
       s.threads[th.id] = th;
-      commitManualState(s, `手动新建线索「${title}」`);
+      commitActiveState(s, `手动新建线索「${title}」`);
     },
     setThreadStatus(id, status) {
-      const s = store.loadState();
+      const s = getActiveState();
       if (!s.threads[id]) return;
       s.threads[id].status = status;
-      commitManualState(s, '更新线索状态');
+      commitActiveState(s, '更新线索状态');
     },
     async archiveChronicleNow() {
       const res = await archiveChronicleEvents({
@@ -402,11 +522,12 @@ export function createWorldBaseV4Runtime(opts = {}) {
     restoreSnapshot(snapId) {
       const res = store.restoreSnapshot(snapId, store.loadState());
       if (!res.ok) return;
+      writeTplUsed(null);
       commitManualState(res.state, '还原安全快照');
       toast('快照已还原（原状态已自动备份）', 'info');
     },
     async runSandbox(simulatedUserInput, useSelector) {
-      const state = store.loadState();
+      const state = getActiveState();
       const chat = chatArray();
       let selectorResult = null;
       let selectorFallback = false;
@@ -430,32 +551,38 @@ export function createWorldBaseV4Runtime(opts = {}) {
       });
     },
     toggleEntityPin(id) {
-      const s = store.loadState();
+      const s = getActiveState();
       const ent = s.entities[id];
       if (!ent) return;
       ent.flags.pinMode = ent.flags.pinMode === 'none' ? 'always' : 'none';
       if (ent.flags.pinMode !== 'none') ent.flags.muteMode = 'none';
-      commitManualState(s, '切换实体钉选');
+      commitActiveState(s, '切换实体钉选');
     },
     toggleEntityMute(id) {
-      const s = store.loadState();
+      const s = getActiveState();
       const ent = s.entities[id];
       if (!ent) return;
       ent.flags.muteMode = ent.flags.muteMode === 'none' ? 'always' : 'none';
       if (ent.flags.muteMode !== 'none') ent.flags.pinMode = 'none';
-      commitManualState(s, '切换实体屏蔽');
+      commitActiveState(s, '切换实体屏蔽');
     },
     async runWorkshop(instruction) {
       const res = await runWorkshopInstruction({
         client,
         config: loadSubApiConfig(),
-        state: store.loadState(),
+        state: getActiveState(),
         instruction,
       });
       if (!res.ok) toast(res.error || '工坊生成失败', 'warn');
       return res;
     },
     commitWorkshop(approvedOps) {
+      if (editingTemplateId) {
+        const res = commitWorkshopPreview(getActiveState(), { v: 4, patches: {}, patchOrder: [], audit: [] }, approvedOps);
+        commitActiveState(res.state, `工坊写入 ${approvedOps.length} 项提案`);
+        toast(`已写入模板（${approvedOps.length} 项提案）`, 'info');
+        return;
+      }
       const res = commitWorkshopPreview(store.loadState(), store.loadOps(), approvedOps);
       store.saveState(res.state, { immediate: true });
       store.saveOps(res.opsLog, { immediate: true });
@@ -464,27 +591,27 @@ export function createWorldBaseV4Runtime(opts = {}) {
       refreshHud();
     },
     addGoal({ kind, text }) {
-      const s = store.loadState();
+      const s = getActiveState();
       const g = createSettingGoal({ kind, text });
       s.goals[g.id] = g;
-      commitManualState(s, '新增设定方向');
+      commitActiveState(s, '新增设定方向');
     },
     toggleGoal(id) {
-      const s = store.loadState();
+      const s = getActiveState();
       if (!s.goals[id]) return;
       s.goals[id].on = !s.goals[id].on;
-      commitManualState(s, '切换设定方向');
+      commitActiveState(s, '切换设定方向');
     },
     toggleGoalDone(id) {
-      const s = store.loadState();
+      const s = getActiveState();
       if (!s.goals[id]) return;
       s.goals[id].done = !s.goals[id].done;
-      commitManualState(s, '切换方向完成态');
+      commitActiveState(s, '切换方向完成态');
     },
     deleteGoal(id) {
-      const s = store.loadState();
+      const s = getActiveState();
       delete s.goals[id];
-      commitManualState(s, '删除设定方向');
+      commitActiveState(s, '删除设定方向');
     },
     readCurrentCardLore() {
       const c = host.getContext() || {};
@@ -503,12 +630,23 @@ export function createWorldBaseV4Runtime(opts = {}) {
       return res;
     },
     commitOnboarding(preview) {
+      if (editingTemplateId) {
+        const cur = getActiveState();
+        const res = commitWorkshopPreview(cur, { v: 4, patches: {}, patchOrder: [], audit: [] }, preview.ops || [], '开局 AI 建库');
+        if (preview.scene) {
+          res.state.scene = { ...res.state.scene, ...preview.scene };
+        }
+        commitActiveState(res.state, '开局 AI 建库写入模板');
+        toast('已写入当前编辑模板', 'info');
+        return;
+      }
       const cur = store.loadState();
       store.pushSnapshot('开局 AI 建库前备份', cur, { immediate: true });
       const res = commitWorkshopPreview(cur, store.loadOps(), preview.ops || [], '开局 AI 建库');
       if (preview.scene) {
         res.state.scene = { ...res.state.scene, ...preview.scene };
       }
+      writeTplUsed(null);
       commitManualState(res.state, '开局 AI 建库完成');
       toast('初始世界已建库', 'info');
     },
@@ -562,11 +700,11 @@ export function createWorldBaseV4Runtime(opts = {}) {
       return res;
     },
     applyGenrePreset(presetId) {
-      const s = store.loadState();
+      const s = getActiveState();
       const p = getGenrePreset(presetId);
       s.genrePreset = p.id;
       s.stateFieldsSchema = deepClone(p.stateFields);
-      commitManualState(s, `切换题材预设「${p.name}」`);
+      commitActiveState(s, `切换题材预设「${p.name}」`);
     },
     cycleTheme() {
       const p = loadUiPrefs();
@@ -582,37 +720,304 @@ export function createWorldBaseV4Runtime(opts = {}) {
         return null;
       }
     },
-    async runLegacyMigration() {
-      const c = host.getContext() || {};
-      const cur = store.loadState();
-      store.pushSnapshot('迁移旧版数据前备份', cur, { immediate: true });
-      const { state, report } = migrateV3ChatMetadata(c.chatMetadata || {});
-      commitManualState(state, '从旧版无损迁移');
-      toast(`已迁移 ${report.entities} 条目 / ${report.relations} 关系 / ${report.goals} 方向（旧数据保留）`, 'info');
-    },
     exportWorldJson() {
-      const text = JSON.stringify(store.loadState(), null, 2);
+      const text = JSON.stringify(getActiveState(), null, 2);
       try {
         if (W && W.navigator && W.navigator.clipboard && typeof W.navigator.clipboard.writeText === 'function') {
           W.navigator.clipboard.writeText(text);
         }
       } catch (e) {}
-      toast('已将当前世界备份 JSON 复制到剪贴板', 'info');
+      toast(editingTemplateId ? '已将当前编辑模板 JSON 复制到剪贴板' : '已将当前世界备份 JSON 复制到剪贴板', 'info');
       return text;
     },
     importWorldJson(raw) {
       try {
         const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') {
+          toast('导入失败：内容必须是有效的 JSON 对象', 'error');
+          return;
+        }
+        if (Array.isArray(parsed['分类'])) {
+          toast('已不再支持 4.0 之前的旧版格式导入，请使用新版备份 JSON', 'error');
+          return;
+        }
+        if (editingTemplateId) {
+          commitActiveState(parsed, '导入 JSON 到模板');
+          toast('已导入至当前编辑模板', 'info');
+          return;
+        }
         const cur = store.loadState();
         store.pushSnapshot('导入 JSON 前备份', cur, { immediate: true });
-        const nextState = parsed && Array.isArray(parsed.分类)
-          ? migrateV3PortableJson(parsed).state
-          : parsed;
-        commitManualState(nextState, '导入 JSON');
+        writeTplUsed(null);
+        commitManualState(parsed, '导入 JSON');
         toast('世界数据导入成功', 'info');
       } catch (e) {
         toast(`导入失败：${e.message}`, 'error');
       }
+    },
+    /* ---------- 全局模板库与人物自动挂载 ---------- */
+    createBlankTemplate({ name, description = '' } = {}) {
+      if (!host.hasGlobalStorage()) {
+        toast('当前环境未开放全局存储，无法新建模板', 'error');
+        return null;
+      }
+      const entry = createTemplateEntry({
+        name,
+        description,
+        state: createEmptyState(),
+      });
+      const res = upsertTemplate(loadTemplateLib(), entry);
+      if (!res.ok) {
+        toast(res.error || '新建模板失败', 'warn');
+        return null;
+      }
+      if (!saveTemplateLib(res.lib)) {
+        toast('保存模板库失败', 'error');
+        return null;
+      }
+      editingTemplateId = res.template.id;
+      toast(`已新建模板《${res.template.name}》并进入编辑模式`, 'info');
+      if (shell.isOpen()) shell.rerender();
+      return res.template;
+    },
+    enterTemplateEditMode(templateId) {
+      const tpl = findTemplateById(loadTemplateLib(), templateId);
+      if (!tpl) {
+        toast('找不到该模板', 'warn');
+        return false;
+      }
+      editingTemplateId = tpl.id;
+      toast(`已进入模板《${tpl.name}》编辑模式（不影响当前聊天）`, 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    exitTemplateEditMode({ silent = false } = {}) {
+      if (!editingTemplateId) return false;
+      editingTemplateId = null;
+      if (!silent) toast('已返回当前聊天', 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    saveCurrentAsTemplate({ name, description = '', entityIds = null } = {}) {
+      if (!host.hasGlobalStorage()) {
+        toast('当前环境未开放全局存储，无法保存模板', 'error');
+        return false;
+      }
+      const baseState = getActiveState();
+      const targetState = Array.isArray(entityIds) && entityIds.length > 0
+        ? extractSubsetForTemplate(baseState, entityIds).state
+        : sanitizeTemplateState(baseState);
+      const entry = createTemplateEntry({ name, description, state: targetState });
+      const res = upsertTemplate(loadTemplateLib(), entry);
+      if (!res.ok) {
+        toast(res.error || '保存模板失败', 'warn');
+        return false;
+      }
+      if (!saveTemplateLib(res.lib)) {
+        toast('保存模板库失败', 'error');
+        return false;
+      }
+      toast(`已保存模板《${res.template.name}》`, 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    updateTemplateFromCurrent(templateId) {
+      const tpl = findTemplateById(loadTemplateLib(), templateId);
+      if (!tpl) {
+        toast('找不到该模板', 'warn');
+        return false;
+      }
+      const srcState = store.loadState();
+      if (!hasWorldContent(srcState)) {
+        toast('当前聊天尚无世界设定，已取消覆盖模板', 'warn');
+        return false;
+      }
+      const res = upsertTemplate(loadTemplateLib(), {
+        ...tpl,
+        state: sanitizeTemplateState(srcState),
+      });
+      if (!res.ok || !saveTemplateLib(res.lib)) {
+        toast(res.error || '更新模板失败', 'error');
+        return false;
+      }
+      toast(`已用当前世界更新《${tpl.name}》（名称与人物绑定保留）`, 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    applyTemplateToChat(templateId) {
+      if (!host.isChatReady()) {
+        toast('当前尚未打开聊天，请先进入一个聊天再套用', 'warn');
+        return false;
+      }
+      const tpl = findTemplateById(loadTemplateLib(), templateId);
+      if (!tpl) {
+        toast('找不到该模板', 'warn');
+        return false;
+      }
+      const cur = store.loadState();
+      if (hasWorldContent(cur)) {
+        store.pushSnapshot(`套用模板《${tpl.name}》前备份`, cur, { immediate: true });
+      }
+      editingTemplateId = null;
+      dismissedPersonaNoticeKey = '';
+      const who = getCurrentPersonaNow();
+      writeTplUsed({ id: tpl.id, name: tpl.name, persona: who.name, avatar: who.avatar });
+      commitManualState(sanitizeTemplateState(deepClone(tpl.state)), `套用模板《${tpl.name}》`);
+      toast(`已套用模板《${tpl.name}》`, 'info');
+      return true;
+    },
+    bindTemplatePersona(templateId, personaRef) {
+      const res = bindTemplateToPersona(loadTemplateLib(), templateId, personaRef);
+      if (!res.ok) {
+        toast(res.error || '绑定人物失败', 'warn');
+        return false;
+      }
+      if (!saveTemplateLib(res.lib)) {
+        toast('保存模板库失败', 'error');
+        return false;
+      }
+      const extra = res.unboundName ? `（已自动解除原《${res.unboundName}》的绑定）` : '';
+      toast(`已将《${res.template.name}》挂载到「${res.template.persona.name || res.template.persona.avatar}」${extra}`, 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    unbindTemplatePersona(templateId) {
+      const res = unbindTemplatePersonaInLib(loadTemplateLib(), templateId);
+      if (!res.ok || !saveTemplateLib(res.lib)) return false;
+      toast(`已解除《${res.template.name}》的人物挂载`, 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    setDefaultTemplate(templateId) {
+      const res = setDefaultTemplateInLib(loadTemplateLib(), templateId);
+      if (!res.ok || !saveTemplateLib(res.lib)) return false;
+      toast(res.defaultId ? '已设为新聊天默认模板' : '已取消全局默认模板', 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    renameTemplate(templateId, newName) {
+      const res = renameTemplateInLib(loadTemplateLib(), templateId, newName);
+      if (!res.ok) {
+        toast(res.error || '改名失败', 'warn');
+        return false;
+      }
+      if (!saveTemplateLib(res.lib)) return false;
+      toast(`模板已改名为《${res.template.name}》`, 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    deleteTemplate(templateId) {
+      const res = deleteTemplateFromLib(loadTemplateLib(), templateId);
+      if (!res.ok || !saveTemplateLib(res.lib)) return false;
+      if (editingTemplateId === templateId) editingTemplateId = null;
+      toast('已删除模板', 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    toggleChatNoAutoTemplate() {
+      if (!host.isChatReady()) {
+        toast('当前尚未打开聊天', 'warn');
+        return false;
+      }
+      const next = !isChatNoAutoTpl();
+      host.writeChatKey(KEYS.CHAT_NO_AUTO_TPL, next ? 1 : null);
+      host.saveChatMetadata();
+      toast(next ? '本聊天已关闭自动挂载模板' : '本聊天已恢复自动挂载模板', 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    saveItemSnippet({ name, entityIds = [] } = {}) {
+      if (!host.hasGlobalStorage()) {
+        toast('当前环境未开放全局存储，无法保存片段', 'error');
+        return false;
+      }
+      const cleanName = String(name || '').trim().slice(0, 80);
+      if (!cleanName) {
+        toast('片段名称不能为空', 'warn');
+        return false;
+      }
+      const subset = extractSubsetForTemplate(getActiveState(), entityIds);
+      if (!subset.entities.length) {
+        toast('请至少选择一条有效设定', 'warn');
+        return false;
+      }
+      const lib = loadItemSnippetLib();
+      if (lib.list.some((x) => x.name.toLowerCase() === cleanName.toLowerCase())) {
+        toast(`已存在同名片段「${cleanName}」`, 'warn');
+        return false;
+      }
+      lib.list.push({
+        id: `snip_${Date.now().toString(36)}`,
+        name: cleanName,
+        categories: subset.categories,
+        entities: subset.entities,
+        relations: subset.relations,
+        updatedAt: new Date().toISOString(),
+      });
+      if (!saveItemSnippetLib(lib)) return false;
+      toast(`已保存片段《${cleanName}》（${subset.entities.length} 条目 / ${subset.relations.length} 关系）`, 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    applyItemSnippetToActive(snippetId) {
+      const lib = loadItemSnippetLib();
+      const sn = lib.list.find((x) => x.id === snippetId);
+      if (!sn) return false;
+      const merged = mergeItemSnippetIntoState(getActiveState(), sn);
+      commitActiveState(merged.state, `合并片段《${sn.name}》`);
+      toast(`已合并 ${merged.addedEntities} 条目 / ${merged.addedRelations} 关系（跳过同名 ${merged.skippedCount} 条）`, 'info');
+      return true;
+    },
+    renameItemSnippet(snippetId, newName) {
+      const cleanName = String(newName || '').trim().slice(0, 80);
+      if (!cleanName) return false;
+      const lib = loadItemSnippetLib();
+      const target = lib.list.find((x) => x.id === snippetId);
+      if (!target) return false;
+      if (lib.list.some((x) => x.id !== snippetId && x.name.toLowerCase() === cleanName.toLowerCase())) {
+        toast(`已存在同名片段「${cleanName}」`, 'warn');
+        return false;
+      }
+      target.name = cleanName;
+      target.updatedAt = new Date().toISOString();
+      if (!saveItemSnippetLib(lib)) return false;
+      toast(`片段已改名为《${cleanName}》`, 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    deleteItemSnippet(snippetId) {
+      const lib = loadItemSnippetLib();
+      const before = lib.list.length;
+      lib.list = lib.list.filter((x) => x.id !== snippetId);
+      if (lib.list.length === before || !saveItemSnippetLib(lib)) return false;
+      toast('已删除条目片段', 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    exportTemplatesBundle() {
+      const text = JSON.stringify(buildTemplatesBundle(loadTemplateLib(), loadItemSnippetLib()), null, 2);
+      try {
+        if (W && W.navigator && W.navigator.clipboard && typeof W.navigator.clipboard.writeText === 'function') {
+          W.navigator.clipboard.writeText(text);
+        }
+      } catch (e) {}
+      toast('已将完整模板库备份 JSON 复制到剪贴板', 'info');
+      return text;
+    },
+    importTemplatesBundle(raw) {
+      const res = parseTemplatesBundle(raw, loadTemplateLib(), loadItemSnippetLib());
+      if (!res.ok) {
+        toast(res.error || '导入模板库失败', 'error');
+        return false;
+      }
+      saveTemplateLib(res.templates);
+      saveItemSnippetLib(res.snippets);
+      toast(`导入完成：新增模板 ${res.addedTemplates} 套（跳过同名 ${res.skippedTemplates}）、片段 ${res.addedSnippets} 个（跳过同名 ${res.skippedSnippets}）`, 'info');
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    dismissPersonaNotice(key) {
+      dismissedPersonaNoticeKey = String(key || '');
     },
   };
 
@@ -620,18 +1025,43 @@ export function createWorldBaseV4Runtime(opts = {}) {
     doc: D,
     win: W,
     getContextData: () => {
-      const state = store.loadState();
+      const chatState = store.loadState();
+      const editingTemplate = getEditingTemplate();
+      const activeState = editingTemplate ? sanitizeTemplateState(deepClone(editingTemplate.state)) : chatState;
+      const templateLib = loadTemplateLib();
+      const itemSnippetLib = loadItemSnippetLib();
+      const currentPersona = getCurrentPersonaNow();
+      const stPersonas = listStPersonas(host.getContext(), { lastAvatar: lastPersonaAvatar, doc: D });
+      const tplUsed = readTplUsed();
+      const chatNoAutoTpl = isChatNoAutoTpl();
+      const personaNotice = editingTemplate
+        ? null
+        : checkPersonaTemplateNotice({
+          state: chatState,
+          lib: templateLib,
+          who: currentPersona,
+          tplUsed,
+          dismissedKey: dismissedPersonaNoticeKey,
+        });
       return {
-        state,
+        state: activeState,
         opsLog: store.loadOps(),
         trash: store.loadTrash(),
         subApiConfig: loadSubApiConfig(),
         uiPrefs: loadUiPrefs(),
         stProfiles: listStConnectionProfiles(host.getContext()),
-        legacyInfo: getLegacyInfo(),
+        editingTemplate,
+        templateLib,
+        itemSnippetLib,
+        hasGlobalStorage: host.hasGlobalStorage(),
+        currentPersona,
+        stPersonas,
+        tplUsed,
+        chatNoAutoTpl,
+        personaNotice,
         chatMessages: chatArray(),
         scheduleResult: latestSchedule,
-        directorActive: !!(state.director && state.director.enabled && ((state.director.note && state.director.note.text) || (state.director.godMode && state.director.godMode.on))),
+        directorActive: !!(chatState.director && chatState.director.enabled && ((chatState.director.note && chatState.director.note.text) || (chatState.director.godMode && chatState.director.godMode.on))),
         syncing: extractor.isBusy(),
       };
     },
@@ -764,9 +1194,23 @@ export function createWorldBaseV4Runtime(opts = {}) {
   }
 
   function handleChatChanged() {
+    editingTemplateId = null;
+    dismissedPersonaNoticeKey = '';
     extractor.cancelAll();
     store.flushPersist();
-    reinjectCurrent();
+    if (!maybeAutoMountTemplate()) reinjectCurrent();
+    refreshHud();
+    if (shell.isOpen()) shell.rerender();
+  }
+
+  function handlePersonaChanged(avatarId) {
+    if (typeof avatarId === 'string' && avatarId.trim()) {
+      lastPersonaAvatar = avatarId.trim();
+    }
+    dismissedPersonaNoticeKey = '';
+    if (!editingTemplateId) {
+      maybeAutoMountTemplate();
+    }
     refreshHud();
     if (shell.isOpen()) shell.rerender();
   }
@@ -820,11 +1264,11 @@ export function createWorldBaseV4Runtime(opts = {}) {
       store.saveState(s);
       reinjectCurrent({ state: s });
     });
-    onHostEvent('MESSAGE_RECEIVED', async (mesId) => {
+    onHostEvent('MESSAGE_RECEIVED', async (mesId, eventType) => {
       const chat = chatArray();
       const idx = Number.isInteger(Number(mesId)) ? Number(mesId) : chat.length - 1;
       const cfg = loadSubApiConfig();
-      if (extractor.shouldAutoExtractOnTurn(cfg, chat)) {
+      if (extractor.shouldAutoExtractOnTurn(cfg, chat, { floorIndex: idx, eventType })) {
         await extractor.extractFloor({ config: cfg, chatMessages: chat, floorIndex: idx });
         reinjectCurrent();
         if (shouldAutoArchiveChronicle(store.loadState())) {
@@ -839,18 +1283,21 @@ export function createWorldBaseV4Runtime(opts = {}) {
     onHostEvent('MESSAGE_DELETED', handleRollbackEvent);
     onHostEvent('CHAT_CHANGED', handleChatChanged);
     onHostEvent('CHAT_LOADED', handleChatChanged);
+    onHostEvent('CHAT_CREATED', handleChatChanged);
+    onHostEvent('PERSONA_CHANGED', handlePersonaChanged);
     onHostEvent('CHARACTER_MESSAGE_RENDERED', () => refreshHud());
     onHostEvent('GENERATION_ENDED', () => refreshHud());
 
     mountWandMenu();
     mountSettingsDrawer();
-    reinjectCurrent();
+    if (!maybeAutoMountTemplate()) reinjectCurrent();
     refreshHud();
   }
 
   function teardown() {
     if (!active) return;
     active = false;
+    editingTemplateId = null;
     extractor.cancelAll();
     store.teardown();
     if (lifecycleCleanup) {
@@ -881,7 +1328,11 @@ export function createWorldBaseV4Runtime(opts = {}) {
     closeWorkbench: () => shell.close(),
     getLatestSchedule: () => latestSchedule,
     getState: () => store.loadState(),
+    getActiveState,
+    getEditingTemplate,
+    getTemplateLib: loadTemplateLib,
     getFloorStatuses: () => extractor.getAllStatuses(),
+    actions,
     teardown,
   };
 }

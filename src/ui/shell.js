@@ -24,25 +24,27 @@ import * as xrayView from './views/xray-sandbox.js';
 import * as workshopView from './views/workshop.js';
 import * as directorView from './views/director-view.js';
 import * as settingsView from './views/settings.js';
+import * as templatesView from './views/templates.js';
 
 const VIEWS = {
   dashboard: { id: 'dashboard', icon: '📊', label: '总览', shortLabel: '总览', desc: '当前场景、状态与快捷指令', mod: dashboardView },
   archive: { id: 'archive', icon: '🗂', label: '世界档案', shortLabel: '档案', desc: '角色、势力、器物与设定管理', mod: archiveView },
   graph: { id: 'graph', icon: '🕸', label: '关系图谱', shortLabel: '图谱', desc: '角色关系 / 势力与器物归属', mod: graphView },
   chronicle: { id: 'chronicle', icon: '📜', label: '编年史', shortLabel: '编年史', desc: '剧情时间线与伏笔任务看板', mod: chronicleView },
+  templates: { id: 'templates', icon: '📦', label: '模板库', shortLabel: '模板', desc: '提前搭建世界模板与人物自动挂载', mod: templatesView },
   director: { id: 'director', icon: '🎬', label: '导演干预', shortLabel: '导演', desc: '本轮指令、上帝模式与出场微调', mod: directorView },
   review: { id: 'review', icon: '⚖', label: '待确认与回溯', shortLabel: '待确认', desc: '变更确认、快照与历史回退', mod: reviewView },
   workshop: { id: 'workshop', icon: '🛠', label: 'AI 工坊', shortLabel: '工坊', desc: '一键生成、设定方向与开局拆解', mod: workshopView },
   xray: { id: 'xray', icon: '🔬', label: '调度预览', shortLabel: '预览', desc: '上下文占用与带入模拟试跑', mod: xrayView },
-  settings: { id: 'settings', icon: '⚙', label: '设置', shortLabel: '设置', desc: '后台模型、主题与备份迁移', mod: settingsView },
+  settings: { id: 'settings', icon: '⚙', label: '设置', shortLabel: '设置', desc: '后台模型、主题与备份', mod: settingsView },
 };
 
 const PRIMARY_MOBILE_TABS = ['dashboard', 'archive', 'graph', 'chronicle'];
-const SECONDARY_MOBILE_TABS = ['director', 'review', 'workshop', 'xray', 'settings'];
+const SECONDARY_MOBILE_TABS = ['templates', 'director', 'review', 'workshop', 'xray', 'settings'];
 
 const NAV_GROUPS = [
   { title: '常用浏览', ids: ['dashboard', 'archive', 'graph', 'chronicle'] },
-  { title: '游玩控制', ids: ['director', 'review'] },
+  { title: '模板与游玩', ids: ['templates', 'director', 'review'] },
   { title: '进阶与系统', ids: ['workshop', 'xray', 'settings'] },
 ];
 
@@ -95,6 +97,8 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     onboardingRaw: '',
     onboardingPreview: null,
     presetExtract: null,
+    tplPickerOpen: false,
+    tplPickerKind: 'full',
     moreDrawerOpen: false,
   };
 
@@ -460,8 +464,28 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
         }
         return;
       }
-      if (action === 'shell:migrate_banner') {
-        await actions.runLegacyMigration();
+      if (action === 'shell:exit_tpl_edit') {
+        if (actions.exitTemplateEditMode) actions.exitTemplateEditMode();
+        rerender();
+        return;
+      }
+      if (action === 'shell:apply_persona_tpl') {
+        const viewCtx = makeViewCtx();
+        const notice = viewCtx.personaNotice;
+        if (notice && notice.template) {
+          const ok = await modal.confirm({
+            title: `换成模板《${notice.template.name}》`,
+            message: '会用该模板的副本替换当前聊天的世界设定（原有设定会自动存为安全快照，可随时还原）。',
+            confirmText: '确认替换',
+          });
+          if (ok && actions.applyTemplateToChat) actions.applyTemplateToChat(notice.template.id);
+        }
+        return;
+      }
+      if (action === 'shell:dismiss_persona_notice') {
+        const viewCtx = makeViewCtx();
+        const notice = viewCtx.personaNotice;
+        if (notice && actions.dismissPersonaNotice) actions.dismissPersonaNotice(notice.key);
         rerender();
         return;
       }
@@ -696,7 +720,7 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
   function rerender() {
     if (!panelEl || !isOpen) return;
     const viewCtx = makeViewCtx();
-    const { uiPrefs, state, legacyInfo, syncing } = viewCtx;
+    const { uiPrefs, state, editingTemplate, personaNotice, syncing } = viewCtx;
     const effectiveTheme = resolveEffectiveTheme(uiPrefs && uiPrefs.theme, W);
     panelEl.setAttribute('data-wb4-theme', effectiveTheme);
 
@@ -707,9 +731,26 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     const dirEnabled = !(state && state.director && state.director.enabled === false);
     const visibleIds = Object.keys(VIEWS).filter((id) => id !== 'director' || dirEnabled);
 
-    const bannerHtml = legacyInfo && legacyInfo.found && !Object.keys((state && state.entities) || {}).length
-      ? `<div class="wb4-banner"><span>检测到旧版世界基底存档，可一键无损迁移（旧数据保留）。</span><button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="shell:migrate_banner">一键迁移</button></div>`
-      : '';
+    let bannerHtml = '';
+    if (editingTemplate && editingTemplate.name) {
+      bannerHtml = `<div class="wb4-banner wb4-banner-edit">
+        <span>📝 正在编辑全局模板《${escapeHtml(editingTemplate.name)}》（独立于当前聊天，修改实时保存至模板库）</span>
+        <div class="wb4-row" style="gap:6px;">
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:templates">回到模板库</button>
+          <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="shell:exit_tpl_edit">完成并返回当前聊天</button>
+        </div>
+      </div>`;
+    } else if (personaNotice && personaNotice.template) {
+      const pName = (personaNotice.who && personaNotice.who.name) || '当前人物';
+      const tName = personaNotice.template.name;
+      bannerHtml = `<div class="wb4-banner">
+        <span>当前人物「${escapeHtml(pName)}」绑定了模板《${escapeHtml(tName)}》（切人物不会自动覆盖本聊天设定）。</span>
+        <div class="wb4-row" style="gap:6px;">
+          <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="shell:apply_persona_tpl">换成《${escapeHtml(tName)}》</button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="shell:dismiss_persona_notice">忽略</button>
+        </div>
+      </div>`;
+    }
 
     const activeView = VIEWS[uiState.tab] || VIEWS.dashboard;
     const bodyHtml = activeView.mod.render(viewCtx);
@@ -761,6 +802,10 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     if (!isOpen) return;
     isOpen = false;
     uiState.moreDrawerOpen = false;
+    uiState.tplPickerOpen = false;
+    if (actions && typeof actions.exitTemplateEditMode === 'function') {
+      actions.exitTemplateEditMode({ silent: true });
+    }
     unbindOpenListeners();
     if (modal) modal.closeAll();
     if (moreDrawerEl) moreDrawerEl.classList.add('wb4-hidden');

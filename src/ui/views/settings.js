@@ -90,7 +90,7 @@ function slotFormHtml(prefix, title, slot, profiles, opts = {}) {
 }
 
 export function render(viewCtx) {
-  const { subApiConfig, uiPrefs, stProfiles, legacyInfo, state, uiState } = viewCtx;
+  const { subApiConfig, uiPrefs, stProfiles, state, uiState } = viewCtx;
   const cfg = subApiConfig;
   const wp = cfg.wrapperPreset || {};
   const presetExtract = uiState.presetExtract || null;
@@ -203,7 +203,6 @@ export function render(viewCtx) {
             <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-set="ui.showFloorCapsules" ${uiPrefs.showFloorCapsules ? 'checked' : ''} />显示楼层状态条</label>
           </div>
           <div class="wb4-row">
-            ${legacyInfo && legacyInfo.found ? '<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="set:migrate_v3">一键迁移旧版数据</button>' : ''}
             <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:export_json">导出备份 JSON</button>
             <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:import_json">导入 JSON</button>
           </div>
@@ -327,10 +326,6 @@ export async function handleAction(action, el, viewCtx) {
     actions.applyGenrePreset(el.value);
     return true;
   }
-  if (action === 'set:migrate_v3') {
-    await actions.runLegacyMigration();
-    return true;
-  }
   if (action === 'set:import_st_preset') {
     const raw = await modal.promptInput({
       title: '粘贴酒馆预设 JSON 内容',
@@ -365,7 +360,7 @@ export async function handleAction(action, el, viewCtx) {
   }
   if (action === 'set:import_json') {
     const raw = await modal.promptInput({
-      title: '导入世界备份 JSON（支持新版或旧版中文导出）',
+      title: '导入世界备份 JSON',
       multiline: true,
       confirmText: '导入',
     });

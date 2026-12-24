@@ -126,8 +126,24 @@ export function render(viewCtx) {
       </div>`).join('')
     : '<div class="wb4-empty-inline">暂无进行中的设定方向</div>';
 
+  const onboardingHtml = (totalEntities === 0 && !(viewCtx && viewCtx.editingTemplate))
+    ? `<div class="wb4-card wb4-banner-soft">
+        <div class="wb4-card-head" style="margin-bottom:0;">
+          <div class="wb4-card-info">
+            <h3 class="wb4-card-title">还没准备好开局设定？</h3>
+            <div class="wb4-sub">可以先去「模板库」提前搭建世界并挂载到人物（新建空聊天自动带入），或用「AI 工坊」一键拆解角色卡。</div>
+          </div>
+          <div class="wb4-card-acts">
+            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="nav:templates">打开模板库</button>
+            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:workshop">开局一键拆解</button>
+          </div>
+        </div>
+      </div>`
+    : '';
+
   return `
     ${sceneHtml}
+    ${onboardingHtml}
     ${quickDirHtml}
     <div class="wb4-card">
       <div class="wb4-card-head">

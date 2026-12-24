@@ -12,7 +12,7 @@ import {
   createThread,
   resolveEntityRef,
 } from '../../src/core/schema.js';
-import { migrateV3PortableJson } from '../../src/core/migrate-v3.js';
+import { createFactory1998State } from './fixture-factory1998.mjs';
 import { setDirectorNote, setSceneOverride } from '../../src/director/director.js';
 import {
   DEFAULT_SCORER_CONFIG,
@@ -353,9 +353,8 @@ test('10. mvu-bridge: zero reads when disabled, safe read-only access on frozen 
   assert.ok(!on.xmlBlock.includes('_internal'));
 });
 
-test('11. end-to-end migrated 东北纺织厂1998 + X-Ray simulatedUserInput + L0 directory', () => {
-  const raw = JSON.parse(fs.readFileSync(path.join(ROOT, '_docs/样例-东北纺织厂1998.json'), 'utf8'));
-  const { state } = migrateV3PortableJson(raw);
+test('11. end-to-end 东北纺织厂1998 + X-Ray simulatedUserInput + L0 directory', () => {
+  const state = createFactory1998State();
   const chat = [
     { is_user: true, mes: '下班了，去澡堂冲一把。' },
     { is_user: false, mes: '蒸汽弥漫，你看到门口摆着一排竹牌。' },

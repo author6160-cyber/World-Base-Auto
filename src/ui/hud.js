@@ -36,11 +36,14 @@ export function renderFloorCapsuleHtml(floorKey, floorIndex, statusRec = null, o
 
   let detailHtml = '';
   if (expanded) {
+    const emptyHint = (st === 'idle' && Number(floorIndex) === 0)
+      ? '一楼开场白默认不自动分析；准备好模板或设定后可点「分析本楼」手动提取，或直接开始对话。'
+      : '本楼层暂无记录明细。';
     const sumHtml = Array.isArray(rec.summaries) && rec.summaries.length
       ? `<ul style="margin:0 0 8px 16px;padding:0;">${rec.summaries.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ul>`
-      : `<div style="margin-bottom:8px;opacity:.8;">${escapeHtml(rec.refusalReason || rec.error || '本楼层暂无记录明细。')}</div>`;
+      : `<div style="margin-bottom:8px;opacity:.8;">${escapeHtml(rec.refusalReason || rec.error || emptyHint)}</div>`;
     const acts = [];
-    acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="retry" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">重新整理</button>`);
+    acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="retry" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">${st === 'idle' ? '分析本楼' : '重新整理'}</button>`);
     if (st === 'refused' || st === 'error' || st === 'idle') {
       acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="quick_note" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">快速补记</button>`);
       acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="skip" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">跳过</button>`);

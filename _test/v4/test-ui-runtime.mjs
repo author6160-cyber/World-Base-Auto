@@ -13,7 +13,7 @@ import {
   createSettingGoal,
   createThread,
 } from '../../src/core/schema.js';
-import { migrateV3PortableJson } from '../../src/core/migrate-v3.js';
+import { createFactory1998State } from './fixture-factory1998.mjs';
 import { setDirectorNote } from '../../src/director/director.js';
 import { runSchedulePipeline } from '../../src/scheduler/injector.js';
 import { createDefaultSubApiConfig } from '../../src/subapi/client.js';
@@ -29,6 +29,7 @@ import * as xrayView from '../../src/ui/views/xray-sandbox.js';
 import * as workshopView from '../../src/ui/views/workshop.js';
 import * as directorView from '../../src/ui/views/director-view.js';
 import * as settingsView from '../../src/ui/views/settings.js';
+import * as templatesView from '../../src/ui/views/templates.js';
 import { createWorldBaseV4Runtime } from '../../src/runtime/app.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -237,7 +238,14 @@ await test('1. XSS security audit across all 9 views and floor micro-capsule', (
     subApiConfig: createDefaultSubApiConfig(),
     uiPrefs: createDefaultUiPrefs(),
     stProfiles: [{ id: 'p1', name: xss, api: 'openai', model: xss }],
-    legacyInfo: { found: true, chatKeys: ['sjda_base'], globalKeys: [] },
+    templateLib: { v: 4, defaultId: 't_xss', list: [{ id: 't_xss', name: xss, description: xss, state, persona: { name: xss, avatar: 'x.png' }, updatedAt: '' }] },
+    itemSnippetLib: { v: 4, list: [{ id: 'sn_xss', name: xss, categories: [], entities: [{ id: 'e_xss', name: xss }], relations: [] }] },
+    hasGlobalStorage: true,
+    currentPersona: { name: xss, avatar: 'x.png', hasRegistry: true },
+    stPersonas: [{ avatar: 'x.png', name: xss, title: xss, isCurrent: true }],
+    tplUsed: { id: 't_xss', name: xss },
+    chatNoAutoTpl: false,
+    editingTemplate: null,
     chatMessages: [{ is_user: true, mes: 'hi' }],
     scheduleResult,
     uiState: {
@@ -245,6 +253,8 @@ await test('1. XSS security audit across all 9 views and floor micro-capsule', (
       expandedChapters: { ch1: true },
       graphSelectedId: 'e_xss',
       reviewSubTab: 'pending',
+      tplPickerOpen: true,
+      tplPickerKind: 'full',
     },
   };
 
@@ -253,6 +263,7 @@ await test('1. XSS security audit across all 9 views and floor micro-capsule', (
     ['archive', archiveView.render(viewCtx)],
     ['graph', graphView.render(viewCtx)],
     ['chronicle', chronicleView.render(viewCtx)],
+    ['templates', templatesView.render(viewCtx)],
     ['review-pending', reviewView.render(viewCtx)],
     ['review-timeline', reviewView.render({ ...viewCtx, uiState: { ...viewCtx.uiState, reviewSubTab: 'timeline' } })],
     ['xray', xrayView.render(viewCtx)],
@@ -307,8 +318,7 @@ await test('3. graph layout split perspectives (character / faction / item) on �
   assert.equal(emptyLayout.nodes.length, 0);
   assert.ok(graphView.renderGraphSvg(createEmptyState(), emptyLayout).includes('暂无角色'));
 
-  const raw = JSON.parse(fs.readFileSync(path.join(ROOT, '_docs/样例-东北纺织厂1998.json'), 'utf8'));
-  const { state } = migrateV3PortableJson(raw);
+  const state = createFactory1998State();
 
   const charLayout = graphView.computeGraphLayout(state, { mode: 'character', filter: 'all', width: 760, height: 440 });
   assert.ok(charLayout.nodes.length > 0 && charLayout.nodes.length <= 10, 'character view must only show character nodes');
@@ -399,8 +409,7 @@ await test('6. end-to-end runtime/app.js: activate, shallow-clone interceptor, M
   };
   const origAiMes = '老周坐在屋里。\n<world_edit>\n+ 人物｜假路人｜测试\n</world_edit>';
   const chat = [
-    { is_user: true, mes: '我去见老周', swipe_id: 0 },
-    { is_user: false, mes: origAiMes, swipe_id: 0 },
+    { is_user: false, mes: '欢迎来到老茶馆，故事尚未开始。', swipe_id: 0 },
   ];
   const globalStore = {
     [KEYS.GLOBAL_SUBAPI]: JSON.stringify({
@@ -429,6 +438,8 @@ await test('6. end-to-end runtime/app.js: activate, shallow-clone interceptor, M
         MESSAGE_DELETED: 'message_deleted',
         CHAT_CHANGED: 'chat_changed',
         CHAT_LOADED: 'chat_loaded',
+        CHAT_CREATED: 'chat_created',
+        PERSONA_CHANGED: 'persona_changed',
         CHARACTER_MESSAGE_RENDERED: 'character_message_rendered',
         GENERATION_ENDED: 'generation_ended',
       },
@@ -449,42 +460,52 @@ await test('6. end-to-end runtime/app.js: activate, shallow-clone interceptor, M
     }),
   };
 
+  let fetchCalls = 0;
   const runtime = createWorldBaseV4Runtime({
     getST: () => fakeST,
     win: env.win,
     doc: env.doc,
     autosaveDelay: 20,
-    fetchImpl: async () => ({
-      ok: true,
-      status: 200,
-      text: async () => JSON.stringify({
-        choices: [{
-          finish_reason: 'stop',
-          message: {
-            content: JSON.stringify({
-              scene: { locationName: '茶楼', presentNames: ['老周'] },
-              ops: [{ op: 'entity_patch_state', target: '老周', patch: { statusText: '喝茶压惊' } }],
-            }),
-          },
-        }],
-      }),
-    }),
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          choices: [{
+            finish_reason: 'stop',
+            message: {
+              content: JSON.stringify({
+                scene: { locationName: '茶楼', presentNames: ['老周'] },
+                ops: [{ op: 'entity_patch_state', target: '老周', patch: { statusText: '喝茶压惊' } }],
+              }),
+            },
+          }],
+        }),
+      };
+    },
   });
 
   runtime.activate();
   assert.ok(env.doc.getElementById('wb4-ext-menu-wrap'), 'Wand menu mounted');
   assert.ok(env.doc.getElementById('wb4-ext-settings'), 'Settings drawer mounted');
 
-  // interceptor 必须浅克隆去除旧版 <world_edit>，且不改原始 ctx.chat[1].mes
+  // 新建聊天自带 0 楼开场白触发 MESSAGE_RECEIVED(0, 'first_message') -> 绝不调用副 API
+  for (const cb of listeners.get('message_received') || []) await cb(0, 'first_message');
+  assert.equal(fetchCalls, 0, 'opening greeting floor 0 MUST NOT trigger Sub-API extraction');
+
+  // 用户发言后再收 AI 回复 -> interceptor 浅克隆去旧标签 + MESSAGE_RECEIVED(2, 'normal') 触发提取
+  chat.push({ is_user: true, mes: '我去见老周', swipe_id: 0 });
+  chat.push({ is_user: false, mes: origAiMes, swipe_id: 0 });
   const clonedChat = [...chat];
   await runtime.interceptor(clonedChat);
-  assert.ok(!clonedChat[1].mes.includes('<world_edit>'), 'interceptor prompt copy must strip <world_edit>');
-  assert.ok(chat[1].mes.includes('<world_edit>'), 'original ctx.chat[1].mes MUST remain untouched');
+  assert.ok(!clonedChat[2].mes.includes('<world_edit>'), 'interceptor prompt copy must strip <world_edit>');
+  assert.ok(chat[2].mes.includes('<world_edit>'), 'original ctx.chat[2].mes MUST remain untouched');
   assert.equal(injections[SLOTS.RULES_TOP].scan, false);
   assert.equal(injections[SLOTS.SCENE_D1].scan, false);
 
-  // MESSAGE_RECEIVED 触发异步副 API 提取并写入状态
-  for (const cb of listeners.get('message_received') || []) await cb(1);
+  for (const cb of listeners.get('message_received') || []) await cb(2, 'normal');
+  assert.equal(fetchCalls, 1, 'normal AI reply after user message MUST trigger extraction');
   assert.equal(runtime.getState().entities.ent_zhou.state.statusText, '喝茶压惊');
 
   // MESSAGE_DELETED 触发回滚
@@ -522,7 +543,15 @@ await test('7. shell.js implements Plan A dual navigation (grouped desktop sideb
       subApiConfig: createDefaultSubApiConfig(),
       uiPrefs: createDefaultUiPrefs(),
       stProfiles: [],
-      legacyInfo: { found: false, chatKeys: [], globalKeys: [] },
+      templateLib: { v: 4, defaultId: '', list: [] },
+      itemSnippetLib: { v: 4, list: [] },
+      hasGlobalStorage: true,
+      currentPersona: { name: '白鹭', avatar: '', hasRegistry: false },
+      stPersonas: [],
+      tplUsed: null,
+      chatNoAutoTpl: false,
+      editingTemplate: null,
+      personaNotice: null,
       chatMessages: [],
       scheduleResult: null,
       directorActive: false,
@@ -543,11 +572,11 @@ await test('7. shell.js implements Plan A dual navigation (grouped desktop sideb
   assert.ok(mobileBar, 'mobile 5-slot tabbar exists');
   assert.ok(moreDrawer, 'mobile More drawer exists');
 
-  // 桌面端左侧栏带分组标题
+  // 桌面端左侧栏带分组标题（含模板库）
   const groupTitles = navBefore.children
     .filter((c) => c.classList.contains('wb4-nav-group-title'))
     .map((c) => c.textContent);
-  assert.deepEqual(groupTitles, ['常用浏览', '游玩控制', '进阶与系统']);
+  assert.deepEqual(groupTitles, ['常用浏览', '模板与游玩', '进阶与系统']);
 
   // 移动端底栏固定 5 格（4 个高频 + 更多 ≡），零横向溢出
   assert.equal(mobileBar.children.length, 5, 'mobile tabbar MUST have exactly 5 slots');
@@ -582,7 +611,7 @@ await test('7. shell.js implements Plan A dual navigation (grouped desktop sideb
   shell.teardown();
 });
 
-await test('8. v4.1: director role filter, settings dynamic visibility & plain-language copy audit', () => {
+await test('8. v4.2: director role filter, settings dynamic visibility, plain-language copy audit & zero legacy migration UI', () => {
   const st = createEmptyState();
   const c1 = createEntity({ id: 'ent_a', catId: 'cat_char', name: '林晚' });
   const f1 = createEntity({ id: 'ent_f', catId: 'cat_faction', name: '清风阁' });
@@ -618,7 +647,6 @@ await test('8. v4.1: director role filter, settings dynamic visibility & plain-l
     subApiConfig: cfgProfile,
     uiPrefs: createDefaultUiPrefs(),
     stProfiles: profiles,
-    legacyInfo: { found: false, chatKeys: [], globalKeys: [] },
     state: st,
     uiState: {},
   });
@@ -637,14 +665,13 @@ await test('8. v4.1: director role filter, settings dynamic visibility & plain-l
     subApiConfig: cfgCustom,
     uiPrefs: createDefaultUiPrefs(),
     stProfiles: profiles,
-    legacyInfo: { found: false, chatKeys: [], globalKeys: [] },
     state: st,
     uiState: {},
   });
   assert.ok(setCustomHtml.includes('data-set="primary.baseUrl"'));
   assert.ok(!setCustomHtml.includes('data-set="primary.stProfileId"'));
 
-  // 界面人话文案审计：9 大视图 + 楼层胶囊不得出现开发术语
+  // 界面人话文案审计：10 大视图 + 楼层胶囊不得出现开发术语或旧版迁移入口
   const baseCtx = {
     state: st,
     opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] },
@@ -652,7 +679,14 @@ await test('8. v4.1: director role filter, settings dynamic visibility & plain-l
     subApiConfig: cfgProfile,
     uiPrefs: createDefaultUiPrefs(),
     stProfiles: profiles,
-    legacyInfo: { found: false, chatKeys: [], globalKeys: [] },
+    templateLib: { v: 4, defaultId: '', list: [{ id: 't1', name: '测试世界', description: '简介', state: st, persona: { name: '白鹭', avatar: 'bailu.png' }, updatedAt: '' }] },
+    itemSnippetLib: { v: 4, list: [] },
+    hasGlobalStorage: true,
+    currentPersona: { name: '白鹭', avatar: 'bailu.png', hasRegistry: true },
+    stPersonas: [{ avatar: 'bailu.png', name: '白鹭', title: '', isCurrent: true }],
+    tplUsed: null,
+    chatNoAutoTpl: false,
+    editingTemplate: null,
     chatMessages: [],
     scheduleResult: runSchedulePipeline(st, [], { budgetTokens: 2000 }),
     directorActive: true,
@@ -678,6 +712,8 @@ await test('8. v4.1: director role filter, settings dynamic visibility & plain-l
       onboardingRaw: '',
       onboardingPreview: null,
       presetExtract: null,
+      tplPickerOpen: true,
+      tplPickerKind: 'full',
     },
   };
   const renderedAll = [
@@ -685,16 +721,18 @@ await test('8. v4.1: director role filter, settings dynamic visibility & plain-l
     archiveView.render(baseCtx),
     graphView.render(baseCtx),
     chronicleView.render(baseCtx),
+    templatesView.render(baseCtx),
     reviewView.render(baseCtx),
     xrayView.render(baseCtx),
     workshopView.render(baseCtx),
     directorView.render(baseCtx),
     settingsView.render(baseCtx),
-    renderFloorCapsuleHtml({ entityCount: 3, pendingCount: 1, directorActive: true, syncing: false, lastError: '' }),
+    renderFloorCapsuleHtml('fk0', 0, null, { expanded: true }),
   ].join('\n');
-  for (const forbidden of ['IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE']) {
-    assert.ok(!renderedAll.includes(forbidden), `UI copy MUST NOT expose dev jargon: ${forbidden}`);
+  for (const forbidden of ['IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE', '一键迁移旧版数据', '检测到旧版']) {
+    assert.ok(!renderedAll.includes(forbidden), `UI copy MUST NOT expose forbidden text: ${forbidden}`);
   }
+  assert.ok(renderedAll.includes('分析本楼') && renderedAll.includes('一楼开场白默认不自动分析'));
 });
 
 console.log(`ALL PASSED (${passed} tests)`);
