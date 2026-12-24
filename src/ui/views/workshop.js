@@ -1,7 +1,7 @@
 /* ============================================================
  * 世界基底（自动）v4.0 · 视图⑦：AI 设定工坊、渐进设定方向与开局拆解
  * ============================================================ */
-import { GENRE_PRESETS } from '../../core/constants.js';
+import { GENRE_PRESETS, getOpLabel, getRiskLabel } from '../../core/constants.js';
 import { escapeHtml, truncate } from '../dom.js';
 
 export function render(viewCtx) {
@@ -20,8 +20,8 @@ export function render(viewCtx) {
           <label class="wb4-list-item wb4-row" style="align-items:flex-start;gap:8px;">
             <input type="checkbox" data-ws-pick="${idx}" checked />
             <div style="flex:1 1 auto;">
-              <div class="wb4-row"><code>${escapeHtml(p.op.op)}</code> <strong>${escapeHtml(p.op.name || p.op.target || p.op.title || '')}</strong> <span class="wb4-badge ${p.governance.decision === 'pending' ? 'wb4-badge-warn' : 'wb4-badge-accent'}">${p.governance.decision === 'pending' ? escapeHtml(p.governance.riskReason) : '安全'}</span></div>
-              <div class="wb4-sub">${escapeHtml(truncate(JSON.stringify(p.op), 140))}</div>
+              <div class="wb4-row"><span class="wb4-badge">${escapeHtml(getOpLabel(p.op.op))}</span> <strong>${escapeHtml(p.op.name || p.op.target || p.op.title || '')}</strong> <span class="wb4-badge ${p.governance.decision === 'pending' ? 'wb4-badge-warn' : 'wb4-badge-accent'}">${p.governance.decision === 'pending' ? escapeHtml(getRiskLabel(p.governance.riskReason)) : '安全'}</span></div>
+              <div class="wb4-sub">${escapeHtml(truncate(p.op.summary || p.op.detail || JSON.stringify(p.op), 140))}</div>
             </div>
           </label>`).join('')}
       </div>`
@@ -33,7 +33,7 @@ export function render(viewCtx) {
           <strong>拆解结果（${onbPreview.ops.length} 项）</strong>
           <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="ws:onb_commit">一键建库开玩</button>
         </div>
-        ${onbPreview.ops.slice(0, 20).map((op) => `<div class="wb4-sub">· <code>${escapeHtml(op.op)}</code> ${escapeHtml(op.name || op.title || op.from || '')}</div>`).join('')}
+        ${onbPreview.ops.slice(0, 20).map((op) => `<div class="wb4-sub">· ${escapeHtml(getOpLabel(op.op))}：${escapeHtml(op.name || op.title || op.from || '')}</div>`).join('')}
       </div>`
     : '';
 
@@ -42,7 +42,7 @@ export function render(viewCtx) {
         <div class="wb4-card-head" style="margin-bottom:0;">
           <div class="wb4-card-info">
             <div class="wb4-row">
-              <span class="wb4-badge ${g.done ? 'wb4-badge-accent' : 'wb4-badge-info'}">${g.done ? '已达成' : escapeHtml(g.kind)}</span>
+              <span class="wb4-badge ${g.done ? 'wb4-badge-accent' : 'wb4-badge-info'}">${g.done ? '已达成' : '进行中'}</span>
               ${g.cat ? `<span class="wb4-badge">${escapeHtml(g.cat)}</span>` : ''}
               <strong>${escapeHtml(g.text)}</strong>
             </div>
@@ -54,7 +54,7 @@ export function render(viewCtx) {
           </div>
         </div>
       </div>`).join('')
-    : '<div class="wb4-empty-inline">暂无渐进设定方向。</div>';
+    : '<div class="wb4-empty-inline">暂无长期设定方向。</div>';
 
   const genreOpts = GENRE_PRESETS
     .map((p) => `<option value="${escapeHtml(p.id)}" ${(state.genrePreset || 'general') === p.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`)
@@ -63,9 +63,9 @@ export function render(viewCtx) {
   return `
     <div class="wb4-card" data-ws-panel>
       <div class="wb4-card-head">
-        <div class="wb4-card-info"><h3 class="wb4-card-title">即时轨道 · AI 设定工坊</h3><div class="wb4-sub">直接向副 API 下达构建/改写指令，生成预览 Diff 后落库，0 主对话消耗。</div></div>
+        <div class="wb4-card-info"><h3 class="wb4-card-title">AI 设定工坊（立即生成）</h3><div class="wb4-sub">直接让后台模型帮忙新增或修改设定，先预览确认再写入，不打断当前对话。</div></div>
       </div>
-      <textarea class="wb4-textarea" data-ws="instruction" placeholder="例：给城南医院补 2 名风格鲜明的外科医生，接入现有势力关系网并生成别名与摘要…">${escapeHtml(uiState.workshopInstruction || '')}</textarea>
+      <textarea class="wb4-textarea" data-ws="instruction" placeholder="例：给城南医院补 2 名风格鲜明的外科医生，接入现有势力关系并生成简介…">${escapeHtml(uiState.workshopInstruction || '')}</textarea>
       <div class="wb4-row" style="margin-top:8px;justify-content:flex-end;">
         <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="ws:run">生成变更预览</button>
       </div>
@@ -75,16 +75,16 @@ export function render(viewCtx) {
     <div class="wb4-grid-2">
       <div class="wb4-card">
         <div class="wb4-card-head">
-          <div class="wb4-card-info"><h3 class="wb4-card-title">渐进轨道 · 设定方向</h3><div class="wb4-sub">只给主 AI 轻量埋点提示，由副 API 自动跟踪达成进度。</div></div>
+          <div class="wb4-card-info"><h3 class="wb4-card-title">长期设定方向</h3><div class="wb4-sub">写下希望逐步推进的方向，后台模型会自动留意并跟进进度。</div></div>
           <div class="wb4-card-acts"><button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="ws:goal_add">+ 新增方向</button></div>
         </div>
         ${goalsHtml}
       </div>
 
       <div class="wb4-card" data-ws-onb>
-        <h3 class="wb4-card-title" style="margin-bottom:6px;">开局 AI 初始化向导</h3>
-        <div class="wb4-sub" style="margin-bottom:8px;">粘贴角色卡设定 / 世界观大纲，自动拆解为动静分离实体、关系网与伏笔。</div>
-        <div class="wb4-field"><label>题材预设</label><select class="wb4-select" data-onb="genre">${genreOpts}</select></div>
+        <h3 class="wb4-card-title" style="margin-bottom:6px;">开局一键拆解</h3>
+        <div class="wb4-sub" style="margin-bottom:8px;">粘贴角色卡设定或世界观大纲，自动拆分为角色、势力、器物、关系网与伏笔。</div>
+        <div class="wb4-field"><label>题材模板</label><select class="wb4-select" data-onb="genre">${genreOpts}</select></div>
         <textarea class="wb4-textarea" data-onb="raw" placeholder="粘贴大段设定文本，或点击下方读取当前角色卡描述…">${escapeHtml(uiState.onboardingRaw || '')}</textarea>
         <div class="wb4-row" style="margin-top:8px;justify-content:space-between;">
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:onb_pull_card">读取当前角色卡</button>

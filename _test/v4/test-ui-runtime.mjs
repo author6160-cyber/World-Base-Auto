@@ -302,21 +302,31 @@ await test('2. static anti-regression audit: zero native prompt/confirm, zero 55
   assert.ok(!cssCode.includes('55vh'));
 });
 
-await test('3. graph layout & SVG rendering on empty, filtered, and real 26-entity 东北纺织厂1998', () => {
+await test('3. graph layout split perspectives (character / faction / item) on 东北纺织厂1998 + pan/zoom viewBox', () => {
   const emptyLayout = graphView.computeGraphLayout(createEmptyState());
   assert.equal(emptyLayout.nodes.length, 0);
-  assert.ok(graphView.renderGraphSvg(createEmptyState(), emptyLayout).includes('暂无节点'));
+  assert.ok(graphView.renderGraphSvg(createEmptyState(), emptyLayout).includes('暂无角色'));
 
   const raw = JSON.parse(fs.readFileSync(path.join(ROOT, '_docs/样例-东北纺织厂1998.json'), 'utf8'));
   const { state } = migrateV3PortableJson(raw);
-  const fullLayout = graphView.computeGraphLayout(state, { filter: 'all', width: 760, height: 440 });
-  assert.equal(fullLayout.nodes.length, 26);
-  assert.equal(fullLayout.edges.length, 10);
-  for (const n of fullLayout.nodes) {
-    assert.ok(Number.isFinite(n.x) && Number.isFinite(n.y), 'node coords must be finite');
-  }
-  const svg = graphView.renderGraphSvg(state, fullLayout, fullLayout.nodes[0].id, 1.2);
+
+  const charLayout = graphView.computeGraphLayout(state, { mode: 'character', filter: 'all', width: 760, height: 440 });
+  assert.ok(charLayout.nodes.length > 0 && charLayout.nodes.length <= 10, 'character view must only show character nodes');
+  assert.ok(charLayout.nodes.every((n) => n.role === 'character'), 'no location/rule/history in character view');
+
+  const factionLayout = graphView.computeGraphLayout(state, { mode: 'faction', filter: 'all', width: 760, height: 440 });
+  assert.ok(factionLayout.nodes.some((n) => n.role === 'faction'));
+  assert.ok(factionLayout.nodes.every((n) => n.role === 'faction' || n.role === 'character'));
+
+  const itemLayout = graphView.computeGraphLayout(state, { mode: 'item', filter: 'all', width: 760, height: 440 });
+  assert.ok(itemLayout.nodes.some((n) => n.role === 'item'));
+  assert.ok(itemLayout.unownedItems.length > 0, 'unlinked items should be flagged as unowned');
+  assert.ok(itemLayout.nodes.every((n) => n.role === 'item' || n.role === 'character' || n.role === 'faction'));
+
+  const svg = graphView.renderGraphSvg(state, charLayout, charLayout.nodes[0].id, 2, { x: 40, y: -20 });
   assert.ok(svg.startsWith('<svg') && svg.includes('</svg>'));
+  assert.ok(svg.includes('data-wb4-graph-svg="1"'));
+  assert.ok(svg.includes('viewBox="150.0 130.0 380.0 220.0"'), 'zoom=2 pan=(40,-20) must offset viewBox precisely');
   assert.ok(!svg.includes('NaN'));
 });
 
@@ -497,13 +507,16 @@ await test('6. end-to-end runtime/app.js: activate, shallow-clone interceptor, M
   assert.equal(env.countWinListeners(), 0);
 });
 
-await test('7. shell.js preserves persistent nav DOM and bottom nav scrollLeft across tab switches and rerenders', () => {
+await test('7. shell.js implements Plan A dual navigation (grouped desktop sidebar + fixed 5-slot mobile tabbar + More drawer)', () => {
   const env = makeMockHostEnv(640);
   const shell = createWorkbenchShell({
     doc: env.doc,
     win: env.win,
     getContextData: () => ({
-      state: createEmptyState(),
+      state: {
+        ...createEmptyState(),
+        pendingQueue: [createPendingChange({ riskReason: 'CORE_CANON_REWRITE', op: { op: 'entity_create', name: '新角色' } })],
+      },
       opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] },
       trash: { v: 4, items: [], snapshots: [] },
       subApiConfig: createDefaultSubApiConfig(),
@@ -524,44 +537,165 @@ await test('7. shell.js preserves persistent nav DOM and bottom nav scrollLeft a
   const workspaceEl = shellEl.children.find((c) => c.classList.contains('wb4-workspace'));
   const navBefore = workspaceEl.children.find((c) => c.classList.contains('wb4-nav'));
   const mainEl = workspaceEl.children.find((c) => c.classList.contains('wb4-main'));
-  assert.ok(navBefore && mainEl);
+  const mobileBar = shellEl.children.find((c) => c.classList.contains('wb4-mobile-tabbar'));
+  const moreDrawer = shellEl.children.find((c) => c.classList.contains('wb4-more-drawer'));
+  assert.ok(navBefore && mainEl, 'desktop sidebar and main area exist');
+  assert.ok(mobileBar, 'mobile 5-slot tabbar exists');
+  assert.ok(moreDrawer, 'mobile More drawer exists');
 
-  navBefore.scrollLeft = 260;
-  navBefore.clientWidth = 370;
-  navBefore.scrollWidth = 760;
-  navBefore.getBoundingClientRect = () => ({ left: 0, right: 370, top: 580, bottom: 636, width: 370, height: 56 });
-  for (const btn of navBefore.children) {
-    const id = btn.getAttribute('data-wb4-nav-id');
-    if (id === 'settings') {
-      // Fully visible inside [0..370] -> scrollLeft MUST stay 260
-      btn.getBoundingClientRect = () => ({ left: 120, right: 200, top: 586, bottom: 626, width: 80, height: 40 });
-    } else if (id === 'workshop') {
-      // Clipped on right edge [330..410] -> scrollLeft MUST nudge right (> 260)
-      btn.getBoundingClientRect = () => ({ left: 330, right: 410, top: 586, bottom: 626, width: 80, height: 40 });
-    } else {
-      btn.getBoundingClientRect = () => ({ left: 0, right: 80, top: 586, bottom: 626, width: 80, height: 40 });
-    }
-  }
+  // 桌面端左侧栏带分组标题
+  const groupTitles = navBefore.children
+    .filter((c) => c.classList.contains('wb4-nav-group-title'))
+    .map((c) => c.textContent);
+  assert.deepEqual(groupTitles, ['常用浏览', '游玩控制', '进阶与系统']);
 
+  // 移动端底栏固定 5 格（4 个高频 + 更多 ≡），零横向溢出
+  assert.equal(mobileBar.children.length, 5, 'mobile tabbar MUST have exactly 5 slots');
+  assert.deepEqual(
+    mobileBar.children.map((c) => c.getAttribute('data-wb4-tab-id')),
+    ['dashboard', 'archive', 'graph', 'chronicle', 'more'],
+  );
+
+  // 「更多」抽屉默认隐藏
+  assert.ok(moreDrawer.classList.contains('wb4-hidden'), 'More drawer MUST start hidden');
+
+  // 切页与重渲染均复用导航 DOM，不重建
   mainEl.scrollTop = 180;
-  // Same-tab rerender keeps main.scrollTop and nav.scrollLeft intact
   shell.rerender();
   assert.equal(workspaceEl.children.find((c) => c.classList.contains('wb4-nav')), navBefore);
+  assert.equal(shellEl.children.find((c) => c.classList.contains('wb4-mobile-tabbar')), mobileBar);
   assert.equal(mainEl.scrollTop, 180);
-  assert.equal(navBefore.scrollLeft, 260);
 
-  // Switch to already-visible tab -> nav DOM reused, nav.scrollLeft stays 260, main.scrollTop resets to 0
   shell.open('settings');
-  const navAfter = workspaceEl.children.find((c) => c.classList.contains('wb4-nav'));
-  assert.equal(navAfter, navBefore, 'nav DOM MUST be reused, never recreated');
-  assert.equal(navAfter.scrollLeft, 260, 'visible tab switch MUST NOT reset nav.scrollLeft');
+  assert.equal(workspaceEl.children.find((c) => c.classList.contains('wb4-nav')), navBefore, 'desktop nav DOM reused');
+  assert.equal(shellEl.children.find((c) => c.classList.contains('wb4-mobile-tabbar')), mobileBar, 'mobile tabbar DOM reused');
   assert.equal(mainEl.scrollTop, 0, 'tab switch MUST reset main.scrollTop to 0');
 
-  // Switch to clipped tab -> nav.scrollLeft nudges right (260 + (410 - 370) + 12 = 312)
-  shell.open('workshop');
-  assert.equal(navAfter.scrollLeft, 312, 'clipped tab switch should nudge nav.scrollLeft into view');
+  // 第 5 格「更多」按钮绑定抽屉切换，且带有待确认角标；close() 会强制收起抽屉
+  const moreBtn = mobileBar.children[4];
+  assert.equal(moreBtn.getAttribute('data-wb4-action'), 'shell:toggle_more');
+  const moreBadge = moreBtn.children.find((c) => c.classList.contains('wb4-mobile-tab-badge'));
+  assert.ok(moreBadge && moreBadge.textContent === '1', 'More tab should display pending badge count');
+  shell.close();
+  assert.ok(moreDrawer.classList.contains('wb4-hidden'), 'More drawer MUST hide on shell.close()');
 
   shell.teardown();
 });
 
+await test('8. v4.1: director role filter, settings dynamic visibility & plain-language copy audit', () => {
+  const st = createEmptyState();
+  const c1 = createEntity({ id: 'ent_a', catId: 'cat_char', name: '林晚' });
+  const f1 = createEntity({ id: 'ent_f', catId: 'cat_faction', name: '清风阁' });
+  const i1 = createEntity({ id: 'ent_i', catId: 'cat_item', name: '旧怀表' });
+  const loc = createEntity({ id: 'ent_loc', catId: 'cat_geo', name: '旧钟楼' });
+  const rule = createEntity({ id: 'ent_rule', catId: 'cat_rules', name: '夜间宵禁' });
+  const hist = createEntity({ id: 'ent_hist', catId: 'cat_history', name: '十年前大火' });
+  st.entities = { ent_a: c1, ent_f: f1, ent_i: i1, ent_loc: loc, ent_rule: rule, ent_hist: hist };
+  st.pendingQueue = [createPendingChange({ riskReason: 'CORE_CANON_REWRITE', op: { op: 'entity_create', name: '测试角色' } })];
+
+  // 导演干预页：排除地点、规则、历史；默认只显示角色，可切换势力 / 器物
+  const dirCharHtml = directorView.render({ state: st, uiState: { directorScope: 'character' } });
+  assert.ok(dirCharHtml.includes('林晚'));
+  assert.ok(!dirCharHtml.includes('旧钟楼'));
+  assert.ok(!dirCharHtml.includes('夜间宵禁'));
+  assert.ok(!dirCharHtml.includes('十年前大火'));
+  assert.ok(!dirCharHtml.includes('清风阁'));
+  assert.ok(!dirCharHtml.includes('旧怀表'));
+
+  const dirFacHtml = directorView.render({ state: st, uiState: { directorScope: 'faction' } });
+  assert.ok(dirFacHtml.includes('清风阁') && !dirFacHtml.includes('林晚') && !dirFacHtml.includes('旧钟楼'));
+
+  const dirItemHtml = directorView.render({ state: st, uiState: { directorScope: 'item' } });
+  assert.ok(dirItemHtml.includes('旧怀表') && !dirItemHtml.includes('林晚') && !dirItemHtml.includes('夜间宵禁'));
+
+  // 设置页：动态表单显隐（st_profile 隐藏 baseUrl/apiKey，显示 profile summary 和覆盖模型名；custom_openai 隐藏 stProfileId；sharePrimary 隐藏连接字段）
+  const profiles = [{ id: 'p1', name: '我的中转站', model: 'gpt-4o-mini', source: 'openai' }];
+  const cfgProfile = createDefaultSubApiConfig();
+  cfgProfile.primary.backend = 'st_profile';
+  cfgProfile.primary.stProfileId = 'p1';
+  cfgProfile.selector.sharePrimary = true;
+  const setProfHtml = settingsView.render({
+    subApiConfig: cfgProfile,
+    uiPrefs: createDefaultUiPrefs(),
+    stProfiles: profiles,
+    legacyInfo: { found: false, chatKeys: [], globalKeys: [] },
+    state: st,
+    uiState: {},
+  });
+  assert.ok(setProfHtml.includes('wb4-profile-summary'), 'st_profile should show selected profile summary');
+  assert.ok(setProfHtml.includes('覆盖模型名'), 'st_profile should show optional model override field');
+  assert.ok(!setProfHtml.includes('data-set="primary.baseUrl"'), 'st_profile MUST hide primary.baseUrl');
+  assert.ok(!setProfHtml.includes('data-set="primary.apiKey"'), 'st_profile MUST hide primary.apiKey');
+  assert.ok(!setProfHtml.includes('data-set="selector.baseUrl"'), 'sharePrimary MUST hide selector.baseUrl');
+  assert.ok(!setProfHtml.includes('data-set="selector.stProfileId"'), 'sharePrimary MUST hide selector.stProfileId');
+
+  const cfgCustom = createDefaultSubApiConfig();
+  cfgCustom.primary.backend = 'custom_openai';
+  cfgCustom.selector.sharePrimary = false;
+  cfgCustom.selector.backend = 'custom_openai';
+  const setCustomHtml = settingsView.render({
+    subApiConfig: cfgCustom,
+    uiPrefs: createDefaultUiPrefs(),
+    stProfiles: profiles,
+    legacyInfo: { found: false, chatKeys: [], globalKeys: [] },
+    state: st,
+    uiState: {},
+  });
+  assert.ok(setCustomHtml.includes('data-set="primary.baseUrl"'));
+  assert.ok(!setCustomHtml.includes('data-set="primary.stProfileId"'));
+
+  // 界面人话文案审计：9 大视图 + 楼层胶囊不得出现开发术语
+  const baseCtx = {
+    state: st,
+    opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] },
+    trash: { v: 4, items: [], snapshots: [] },
+    subApiConfig: cfgProfile,
+    uiPrefs: createDefaultUiPrefs(),
+    stProfiles: profiles,
+    legacyInfo: { found: false, chatKeys: [], globalKeys: [] },
+    chatMessages: [],
+    scheduleResult: runSchedulePipeline(st, [], { budgetTokens: 2000 }),
+    directorActive: true,
+    syncing: false,
+    uiState: {
+      archiveCatId: 'all',
+      archiveFilter: 'all',
+      archiveQuery: '',
+      archiveSelectedId: 'ent_a',
+      graphMode: 'character',
+      graphFilter: 'all',
+      graphZoom: 1,
+      graphPanX: 0,
+      graphPanY: 0,
+      graphSelectedId: '',
+      directorScope: 'character',
+      expandedChapters: {},
+      reviewSubTab: 'pending',
+      sandboxInput: '',
+      sandboxResult: null,
+      workshopInstruction: '',
+      workshopPreview: null,
+      onboardingRaw: '',
+      onboardingPreview: null,
+      presetExtract: null,
+    },
+  };
+  const renderedAll = [
+    dashboardView.render(baseCtx),
+    archiveView.render(baseCtx),
+    graphView.render(baseCtx),
+    chronicleView.render(baseCtx),
+    reviewView.render(baseCtx),
+    xrayView.render(baseCtx),
+    workshopView.render(baseCtx),
+    directorView.render(baseCtx),
+    settingsView.render(baseCtx),
+    renderFloorCapsuleHtml({ entityCount: 3, pendingCount: 1, directorActive: true, syncing: false, lastError: '' }),
+  ].join('\n');
+  for (const forbidden of ['IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE']) {
+    assert.ok(!renderedAll.includes(forbidden), `UI copy MUST NOT expose dev jargon: ${forbidden}`);
+  }
+});
+
 console.log(`ALL PASSED (${passed} tests)`);
+

@@ -178,9 +178,9 @@ globalThis.__WB4_EXT_NO_AUTOBOOT = true;
 const entry = await import('../../index.js');
 
 try {
-  await test('manifest.json matches v4.0.1 contract and exported hooks', () => {
+  await test('manifest.json matches v4.1.0 contract and exported hooks', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.0.1');
+    assert.equal(manifest.version, '4.1.0');
     assert.equal(manifest.version, WB4_VERSION);
     assert.equal(manifest.js, 'index.js');
     assert.equal(manifest.css, 'style.css');
@@ -193,9 +193,9 @@ try {
     assert.equal(globalThis.worldBaseV4Interceptor, entry.worldBaseV4Interceptor);
   });
 
-  await test('style.css imports src/ui/theme.css?v=4.0.1 and hides legacy <world_edit>', () => {
+  await test('style.css imports src/ui/theme.css?v=4.1.0 and hides legacy <world_edit>', () => {
     const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
-    assert.ok(css.includes("@import url('./src/ui/theme.css?v=4.0.1');"), 'style.css must import theme.css?v=4.0.1');
+    assert.ok(css.includes("@import url('./src/ui/theme.css?v=4.1.0');"), 'style.css must import theme.css?v=4.1.0');
     assert.ok(css.includes('.mes_text world_edit'), 'style.css must hide legacy <world_edit>');
     assert.ok(css.includes('display: none !important;'));
   });
@@ -206,7 +206,7 @@ try {
 
     const rt = entry.activate({ win: env.win, doc: env.doc });
     assert.ok(rt, 'activate should return runtime instance');
-    assert.equal(globalThis.__worldBaseV4Ext.version, '4.0.1');
+    assert.equal(globalThis.__worldBaseV4Ext.version, '4.1.0');
     assert.ok(env.doc.getElementById('wb4-ext-settings'), 'settings drawer should be mounted');
     assert.ok(env.doc.getElementById('wb4-ext-menu-wrap'), 'wand menu item should be mounted');
     assert.ok(env.doc.getElementById('wb4-hud-ball'), 'floating HUD ball should be mounted');
@@ -234,7 +234,7 @@ try {
     // Re-enable and delete cleanly
     const rt2 = entry.onEnable();
     assert.ok(rt2);
-    assert.equal(globalThis.__worldBaseV4Ext.version, '4.0.1');
+    assert.equal(globalThis.__worldBaseV4Ext.version, '4.1.0');
     // Note: onEnable() uses default globalThis.document when called without args;
     // verify teardown via onDelete() leaves global state clean either way.
     entry.onDelete();

@@ -6,7 +6,7 @@
  * MVU stat_data 彻底隔离。
  * ============================================================ */
 
-export const WB4_VERSION = '4.0.1';
+export const WB4_VERSION = '4.1.0';
 export const SCHEMA_VERSION = 4;
 export const USER_TOKEN = '__USER__';
 export const REL_CAT_NAME = '人物关系';
@@ -64,15 +64,63 @@ export const TAGS = Object.freeze({
   GOD_OFF: 'god_mode_off',
 });
 
+export const CATEGORY_ROLES = Object.freeze({
+  RULE: 'rule',
+  LOCATION: 'location',
+  FACTION: 'faction',
+  CHARACTER: 'character',
+  ITEM: 'item',
+  HISTORY: 'history',
+  OTHER: 'other',
+});
+
 export const DEFAULT_CATEGORIES = Object.freeze([
-  Object.freeze({ id: 'cat_rules', name: '世界规则', isRuleCategory: true, order: 0 }),
-  Object.freeze({ id: 'cat_geo', name: '地理环境', isRuleCategory: false, order: 1 }),
-  Object.freeze({ id: 'cat_faction', name: '势力组织', isRuleCategory: false, order: 2 }),
-  Object.freeze({ id: 'cat_char', name: '人物', isRuleCategory: false, order: 3 }),
-  Object.freeze({ id: 'cat_item', name: '器物', isRuleCategory: false, order: 4 }),
-  Object.freeze({ id: 'cat_history', name: '历史', isRuleCategory: false, order: 5 }),
-  Object.freeze({ id: 'cat_other', name: '其他', isRuleCategory: false, order: 6 }),
+  Object.freeze({ id: 'cat_rules', name: '世界规则', role: CATEGORY_ROLES.RULE, fixed: true, isRuleCategory: true, order: 0 }),
+  Object.freeze({ id: 'cat_geo', name: '地理环境', role: CATEGORY_ROLES.LOCATION, fixed: true, isRuleCategory: false, order: 1 }),
+  Object.freeze({ id: 'cat_faction', name: '势力组织', role: CATEGORY_ROLES.FACTION, fixed: true, isRuleCategory: false, order: 2 }),
+  Object.freeze({ id: 'cat_char', name: '角色', role: CATEGORY_ROLES.CHARACTER, fixed: true, isRuleCategory: false, order: 3 }),
+  Object.freeze({ id: 'cat_item', name: '器物', role: CATEGORY_ROLES.ITEM, fixed: true, isRuleCategory: false, order: 4 }),
+  Object.freeze({ id: 'cat_history', name: '历史', role: CATEGORY_ROLES.HISTORY, fixed: true, isRuleCategory: false, order: 5 }),
+  Object.freeze({ id: 'cat_other', name: '其他', role: CATEGORY_ROLES.OTHER, fixed: true, isRuleCategory: false, order: 6 }),
 ]);
+
+export const CATEGORY_SYNONYM_MAP = Object.freeze({
+  // 角色
+  '角色': 'cat_char', '人物': 'cat_char', '人物档案': 'cat_char', '角色档案': 'cat_char',
+  'npc': 'cat_char', '伙伴': 'cat_char', '宠物': 'cat_char', '灵宠': 'cat_char',
+  '坐骑': 'cat_char', '生物': 'cat_char', '随从': 'cat_char',
+  'character': 'cat_char', 'characters': 'cat_char', 'person': 'cat_char',
+  'people': 'cat_char', 'pet': 'cat_char', 'creature': 'cat_char',
+  // 势力组织
+  '势力组织': 'cat_faction', '势力': 'cat_faction', '组织': 'cat_faction', '阵营': 'cat_faction',
+  '门派': 'cat_faction', '帮派': 'cat_faction', '宗门': 'cat_faction', '家族': 'cat_faction',
+  '机构': 'cat_faction', '团体': 'cat_faction', '派系': 'cat_faction', '公司': 'cat_faction',
+  '部门': 'cat_faction', '单位': 'cat_faction',
+  'faction': 'cat_faction', 'factions': 'cat_faction', 'organization': 'cat_faction',
+  'org': 'cat_faction', 'guild': 'cat_faction', 'clan': 'cat_faction',
+  // 器物
+  '器物': 'cat_item', '物品': 'cat_item', '道具': 'cat_item', '装备': 'cat_item',
+  '武器': 'cat_item', '法宝': 'cat_item', '宝物': 'cat_item', '工具': 'cat_item',
+  '载具': 'cat_item', '信物': 'cat_item', '文献': 'cat_item', '典籍': 'cat_item',
+  'item': 'cat_item', 'items': 'cat_item', 'artifact': 'cat_item',
+  'weapon': 'cat_item', 'equipment': 'cat_item', 'object': 'cat_item',
+  // 地理环境
+  '地理环境': 'cat_geo', '地理': 'cat_geo', '地点': 'cat_geo', '场景': 'cat_geo',
+  '区域': 'cat_geo', '建筑': 'cat_geo', '城市': 'cat_geo', '世界地理': 'cat_geo',
+  '场所': 'cat_geo',
+  'location': 'cat_geo', 'locations': 'cat_geo', 'place': 'cat_geo',
+  'places': 'cat_geo', 'geo': 'cat_geo', 'region': 'cat_geo',
+  // 世界规则
+  '世界规则': 'cat_rules', '规则': 'cat_rules', '法则': 'cat_rules', '世界观': 'cat_rules',
+  '世界设定': 'cat_rules', '体系': 'cat_rules', '铁律': 'cat_rules',
+  'rule': 'cat_rules', 'rules': 'cat_rules', 'world_rule': 'cat_rules', 'lore_rule': 'cat_rules',
+  // 历史
+  '历史': 'cat_history', '历史事件': 'cat_history', '大事记': 'cat_history',
+  '往事': 'cat_history', '传说': 'cat_history',
+  'history': 'cat_history', 'timeline': 'cat_history', 'event': 'cat_history',
+  // 其他
+  '其他': 'cat_other', '杂项': 'cat_other', '未分类': 'cat_other', 'other': 'cat_other', 'misc': 'cat_other',
+});
 
 export const BUILTIN_REL_TYPES = Object.freeze([
   Object.freeze({ group: '亲属', labelAB: '父亲', labelBA: '子女', sym: false }),
@@ -237,6 +285,40 @@ export const HIGH_RISK_REASONS = Object.freeze({
   AMBIGUOUS_TARGET: 'AMBIGUOUS_TARGET',
   AI_QUESTION: 'AI_QUESTION',
 });
+
+export const HIGH_RISK_LABELS = Object.freeze({
+  DELETE: '删除条目',
+  LOCKED: '已锁定保护',
+  WORLD_RULE: '世界规则变动',
+  CORE_CANON_REWRITE: '改写基础设定',
+  MAJOR_REL_CHANGE: '重大关系变动',
+  CONFLICT: '与已有设定冲突',
+  AMBIGUOUS_TARGET: '同名目标待确认',
+  AI_QUESTION: 'AI 提问待确认',
+});
+
+export const OP_LABELS = Object.freeze({
+  entity_create: '新建条目',
+  entity_patch_state: '更新当前状态',
+  entity_patch_canon: '修改基础设定',
+  entity_delete: '删除条目',
+  relation_upsert: '更新关系',
+  relation_delete: '删除关系',
+  chronicle_append: '新增编年史',
+  thread_upsert: '更新伏笔线索',
+  goal_progress: '更新设定方向',
+  alias_add: '补充别名',
+});
+
+export function getRiskLabel(reason) {
+  const key = String(reason || '').trim();
+  return HIGH_RISK_LABELS[key] || key || '待确认';
+}
+
+export function getOpLabel(opType) {
+  const key = String(opType || '').trim();
+  return OP_LABELS[key] || key || '变更';
+}
 
 export function getGenrePreset(presetId) {
   return GENRE_PRESETS.find((p) => p.id === presetId) || GENRE_PRESETS[0];

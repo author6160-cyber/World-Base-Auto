@@ -94,6 +94,7 @@
 }
 
 #wb4-panel .wb4-shell {
+  position: relative;
   width: min(1240px, 96vw);
   height: min(86vh, 880px);
   max-height: calc(var(--wb4-h, 100vh) - 32px);
@@ -619,12 +620,21 @@
   overflow: hidden;
   min-height: 400px;
   position: relative;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#wb4-panel .wb4-graph-wrap.wb4-dragging {
+  cursor: grabbing;
 }
 
 #wb4-panel .wb4-graph-svg {
   width: 100%;
   height: 440px;
   display: block;
+  touch-action: none;
 }
 
 #wb4-panel .wb4-graph-node {
@@ -831,29 +841,75 @@
   }
 
   #wb4-panel .wb4-workspace {
-    flex-direction: column-reverse;
+    flex-direction: column;
   }
 
   #wb4-panel .wb4-nav {
-    flex: 0 0 auto;
-    flex-direction: row;
-    border-right: 0;
-    border-top: 1px solid var(--wb4-border);
-    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    scroll-behavior: auto;
-    overscroll-behavior-x: contain;
-    gap: 6px;
+    display: none;
   }
 
-  #wb4-panel .wb4-nav-item {
+  #wb4-panel .wb4-mobile-tabbar {
     flex: 0 0 auto;
-    width: auto;
-    min-height: 38px;
-    padding: 7px 12px;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    background: var(--wb4-surface);
+    border-top: 1px solid var(--wb4-border);
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
+    gap: 2px;
+  }
+
+  #wb4-panel .wb4-mobile-tab {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 48px;
+    padding: 4px 2px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--wb4-text-muted);
+    font-size: 11px;
+    line-height: 1.1;
+    cursor: pointer;
+    margin: 0;
+  }
+
+  #wb4-panel .wb4-mobile-tab-icon {
+    font-size: 17px;
+    line-height: 1;
+  }
+
+  #wb4-panel .wb4-mobile-tab-label {
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
+  #wb4-panel .wb4-mobile-tab.active {
+    background: var(--wb4-accent-soft);
+    color: var(--wb4-accent);
+    font-weight: 600;
+  }
+
+  #wb4-panel .wb4-mobile-tab-badge {
+    position: absolute;
+    top: 3px;
+    right: calc(50% - 20px);
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--wb4-danger);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
 
   #wb4-panel .wb4-grid-2,
@@ -894,6 +950,11 @@
     padding: 6px 10px;
   }
 
+  #wb4-panel .wb4-cat-custom-wrap {
+    flex: 0 0 auto;
+    margin-bottom: 0;
+  }
+
   #wb4-panel .wb4-entity-list {
     max-height: 32vh;
   }
@@ -909,7 +970,7 @@
   .wb4-toast-host {
     left: 12px;
     right: 12px;
-    bottom: 68px;
+    bottom: 72px;
   }
 
   #wb4-panel .wb4-card-head {
@@ -928,5 +989,125 @@
   .wb4-modal textarea.wb4-textarea,
   .wb4-modal select.wb4-select {
     font-size: 16px;
+  }
+}
+
+/* ---------- 9. v4.1 分组侧栏、ST 配置摘要、自定义分类与「更多」抽屉 ---------- */
+#wb4-panel .wb4-nav-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wb4-text-muted);
+  padding: 10px 10px 4px;
+  letter-spacing: 0.04em;
+  opacity: 0.85;
+}
+
+#wb4-panel .wb4-nav-group-title:first-child {
+  padding-top: 2px;
+}
+
+#wb4-panel .wb4-profile-summary {
+  background: var(--wb4-surface-2);
+  border: 1px solid var(--wb4-border);
+  border-left: 3px solid var(--wb4-accent);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+#wb4-panel .wb4-cat-custom-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+#wb4-panel .wb4-cat-custom-wrap .wb4-list-item {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+#wb4-panel .wb4-cat-del-btn {
+  flex: 0 0 auto;
+  padding: 0 8px;
+}
+
+#wb4-panel .wb4-mobile-tabbar {
+  display: none;
+}
+
+#wb4-panel .wb4-more-drawer {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+#wb4-panel .wb4-more-drawer.wb4-hidden {
+  display: none;
+}
+
+#wb4-panel .wb4-more-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 7, 12, 0.56);
+}
+
+#wb4-panel .wb4-more-sheet {
+  position: relative;
+  z-index: 1;
+  background: var(--wb4-surface);
+  border-top: 1px solid var(--wb4-border-strong);
+  border-radius: 16px 16px 0 0;
+  padding: 14px 12px calc(16px + env(safe-area-inset-bottom, 0px));
+  max-height: 75%;
+  overflow-y: auto;
+  box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.4);
+}
+
+#wb4-panel .wb4-more-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+#wb4-panel .wb4-more-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--wb4-border);
+  background: var(--wb4-bg);
+  color: var(--wb4-text);
+  text-align: left;
+  cursor: pointer;
+  margin: 0;
+}
+
+#wb4-panel .wb4-more-tile.active {
+  border-color: var(--wb4-accent);
+  background: var(--wb4-accent-soft);
+}
+
+#wb4-panel .wb4-more-tile-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+@media (max-width: 960px) {
+  #wb4-panel .wb4-mobile-tabbar {
+    display: grid;
+  }
+
+  #wb4-panel .wb4-cat-custom-wrap {
+    flex: 0 0 auto;
+    margin-bottom: 0;
   }
 }

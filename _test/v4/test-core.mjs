@@ -11,6 +11,8 @@ import {
   BUDGET_PRESETS,
   OP_TYPES,
   HIGH_RISK_REASONS,
+  getRiskLabel,
+  getOpLabel,
 } from '../../src/core/constants.js';
 import {
   createEmptyState,
@@ -19,7 +21,9 @@ import {
   deterministicId,
   floorKeyOf,
   normalizeState,
+  resolveCategoryByIdOrName,
   resolveEntityRef,
+  resolveSynonymCategoryId,
   stableHash,
 } from '../../src/core/schema.js';
 import {
@@ -345,4 +349,53 @@ await test('store: debounced coalescing, pagehide flush, teardown listener clean
   assert.equal((docListeners.get('visibilitychange') || []).length, 0);
 });
 
+await test('v4.1: fixed core categories, 人物->角色 upgrade, synonym map & plain-language labels', () => {
+  // 1) 7 个固定核心分类，cat_char 已改名为「角色」，全部带 role 和 fixed: true
+  assert.equal(DEFAULT_CATEGORIES.length, 7);
+  const charCat = DEFAULT_CATEGORIES.find((c) => c.id === 'cat_char');
+  assert.ok(charCat);
+  assert.equal(charCat.name, '角色');
+  assert.equal(charCat.role, 'character');
+  for (const cat of DEFAULT_CATEGORIES) {
+    assert.equal(cat.fixed, true, `core category ${cat.id} must be fixed`);
+    assert.ok(cat.role, `core category ${cat.id} must declare role`);
+  }
+
+  // 2) 同义词静默映射
+  assert.equal(resolveSynonymCategoryId('人物'), 'cat_char');
+  assert.equal(resolveSynonymCategoryId('宠物'), 'cat_char');
+  assert.equal(resolveSynonymCategoryId('门派'), 'cat_faction');
+  assert.equal(resolveSynonymCategoryId('物品'), 'cat_item');
+  assert.equal(resolveSynonymCategoryId('地点'), 'cat_geo');
+  assert.equal(resolveSynonymCategoryId('完全陌生的自定义分类'), null);
+
+  // 3) 旧版存档「人物」自动升级为「角色」，缺失核心分类自动补齐
+  const legacyState = createEmptyState();
+  legacyState.categories = [
+    { id: 'cat_char', name: '人物', order: 1, icon: '👤' },
+    { id: 'cat_custom', name: '异象', order: 99, icon: '✨' },
+  ];
+  const upgraded = normalizeState(legacyState);
+  const upChar = upgraded.categories.find((c) => c.id === 'cat_char');
+  assert.equal(upChar.name, '角色');
+  assert.equal(upChar.role, 'character');
+  assert.equal(upChar.fixed, true);
+  assert.equal(upgraded.categories.filter((c) => c.name === '人物').length, 0);
+  for (const core of DEFAULT_CATEGORIES) {
+    assert.ok(upgraded.categories.some((c) => c.id === core.id), `missing core category ${core.id} restored`);
+  }
+  assert.ok(upgraded.categories.some((c) => c.id === 'cat_custom' && c.fixed === false));
+
+  // 4) resolveCategoryByIdOrName 识别同义词
+  assert.equal(resolveCategoryByIdOrName(upgraded, '宠物')?.id, 'cat_char');
+  assert.equal(resolveCategoryByIdOrName(upgraded, '人物')?.id, 'cat_char');
+
+  // 5) 人话标签映射
+  assert.ok(getRiskLabel('CORE_CANON_REWRITE'));
+  assert.ok(!getRiskLabel('CORE_CANON_REWRITE').includes('CORE_CANON'));
+  assert.ok(getOpLabel('entity_create'));
+  assert.ok(!getOpLabel('entity_create').includes('entity_create'));
+});
+
 console.log(`ALL PASSED (${passed} tests)`);
+

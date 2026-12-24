@@ -17,6 +17,7 @@ import {
   createRelation,
   createSettingGoal,
   deterministicId,
+  inferCategoryRole,
   resolveCategoryByIdOrName,
   resolveEntityRef,
 } from './schema.js';
@@ -54,10 +55,13 @@ function ensureCat(state, name) {
   const cleanName = String(name || '其他').trim() || '其他';
   const found = resolveCategoryByIdOrName(state, cleanName);
   if (found) return found;
+  const role = inferCategoryRole({ name: cleanName });
   const cat = {
     id: deterministicId('cat', cleanName),
     name: cleanName,
-    isRuleCategory: cleanName === '世界规则',
+    role,
+    fixed: false,
+    isRuleCategory: role === 'rule' || cleanName === '世界规则',
     order: state.categories.length,
   };
   state.categories.push(cat);

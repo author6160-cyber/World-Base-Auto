@@ -160,10 +160,12 @@ export function listStConnectionProfiles(ctx) {
     if (!Array.isArray(profiles)) return out;
     for (const p of profiles) {
       if (!p || typeof p !== 'object' || !p.id) continue;
+      const api = String(p.api || p.type || '');
       out.push({
         id: String(p.id),
         name: String(p.name || p.id),
-        api: String(p.api || p.type || ''),
+        api,
+        source: String(p.api || p.source || p.type || ''),
         model: String(p.model || ''),
       });
     }
@@ -319,11 +321,16 @@ export function createSubApiClient(deps = {}) {
           };
         }
 
+        const matchedProfile = listStConnectionProfiles(ctx).find((p) => p.id === slot.stProfileId) || null;
+        const effectiveModel = slot.model || (matchedProfile && matchedProfile.model) || '';
         const customParams = {};
-        if (!shouldOmitTemperature(slot.model) && slot.temperature !== null) {
+        if (slot.model) {
+          customParams.model = slot.model;
+        }
+        if (!shouldOmitTemperature(effectiveModel) && slot.temperature !== null) {
           customParams.temperature = slot.temperature;
         }
-        if (slot.geminiSafetyBlockNone && GEMINI_HINT_RE.test(slot.model)) {
+        if (slot.geminiSafetyBlockNone && GEMINI_HINT_RE.test(effectiveModel)) {
           customParams.safetySettings = GEMINI_SAFETY_BLOCK_NONE;
         }
 
@@ -508,6 +515,11 @@ export function createSubApiClient(deps = {}) {
 
   async function testSlotConnection(config, slotName = 'primary') {
     const slot = resolveSlotConfig(config, slotName);
+    const ctx = host && typeof host.getContext === 'function' ? host.getContext() : null;
+    const matchedProfile = slot.backend === 'st_profile'
+      ? listStConnectionProfiles(ctx).find((p) => p.id === slot.stProfileId) || null
+      : null;
+    const effectiveModel = slot.model || (matchedProfile && matchedProfile.model) || slot.stProfileId || '';
     const res = await sendSlotRequest(
       config,
       slotName,
@@ -520,7 +532,7 @@ export function createSubApiClient(deps = {}) {
     return {
       ok: res.ok,
       elapsedMs: res.elapsedMs,
-      model: slot.model || slot.stProfileId || '',
+      model: effectiveModel,
       error: res.error,
       refusal: res.refusal,
     };

@@ -177,20 +177,20 @@ export function createModalController(hostRoot, doc) {
   function buildSearchIndex(state) {
     const items = [];
     const navItems = [
-      { kind: '视图', id: 'dashboard', title: '实时场景仪表盘', sub: '当前局面与在场状态' },
-      { kind: '视图', id: 'archive', title: '世界档案', sub: '核心设定与实时状态编辑器' },
-      { kind: '视图', id: 'graph', title: '关系图谱', sub: 'SVG 交互式人物势力网络' },
-      { kind: '视图', id: 'chronicle', title: '编年史与追踪器', sub: '两级时间线与伏笔任务看板' },
-      { kind: '视图', id: 'review', title: '待审队列 & 时光机', sub: 'Diff 裁决与逐楼层回溯' },
-      { kind: '视图', id: 'xray', title: '注入透视镜 & 沙盒', sub: 'Token 预算与模拟调度试跑' },
-      { kind: '视图', id: 'workshop', title: 'AI 设定工坊', sub: '自然语言构建与开局拆解' },
-      { kind: '视图', id: 'director', title: '导演 / 干预', sub: '导演指令、上帝模式与微操' },
-      { kind: '视图', id: 'settings', title: '设置', sub: '副 API 双槽、破限壳、预算与迁移' },
+      { kind: '视图', id: 'dashboard', title: '总览', sub: '当前场景、在场状态与快捷导演指令' },
+      { kind: '视图', id: 'archive', title: '世界档案', sub: '角色、势力、器物与设定管理' },
+      { kind: '视图', id: 'graph', title: '关系图谱', sub: '角色关系、势力归属与器物归属' },
+      { kind: '视图', id: 'chronicle', title: '编年史', sub: '剧情时间线与伏笔任务看板' },
+      { kind: '视图', id: 'review', title: '待确认与回溯', sub: '变更确认、快照与历史回退' },
+      { kind: '视图', id: 'xray', title: '调度预览', sub: '上下文占用与带入模拟试跑' },
+      { kind: '视图', id: 'workshop', title: 'AI 工坊', sub: '一键生成、设定方向与开局拆解' },
+      { kind: '视图', id: 'director', title: '导演干预', sub: '本轮指令、上帝模式与出场微调' },
+      { kind: '视图', id: 'settings', title: '设置', sub: '后台模型、主题与备份迁移' },
     ];
     for (const n of navItems) items.push({ ...n, haystack: `${n.title} ${n.sub}`.toLowerCase(), type: 'tab' });
     for (const e of Object.values((state && state.entities) || {})) {
       const sub = `${(e.aliases || []).join(' ')} ${(e.tags || []).join(' ')} ${truncate(e.canon && e.canon.summary, 42)}`;
-      items.push({ kind: '实体', id: e.id, title: e.name, sub, haystack: `${e.name} ${sub}`.toLowerCase(), type: 'entity' });
+      items.push({ kind: '条目', id: e.id, title: e.name, sub, haystack: `${e.name} ${sub}`.toLowerCase(), type: 'entity' });
     }
     for (const ev of (state && state.chronicle && state.chronicle.events) || []) {
       items.push({ kind: '事件', id: ev.id, title: ev.title, sub: truncate(ev.detail, 48), haystack: `${ev.title} ${ev.detail}`.toLowerCase(), type: 'event' });
@@ -219,8 +219,8 @@ export function createModalController(hostRoot, doc) {
     };
 
     mountModal(
-      `<h3 class="wb4-modal-title">快速跳转与全局搜索 (Ctrl+K)</h3>
-       <input class="wb4-input" data-cmd-input placeholder="输入实体名、别名、标签、事件、伏笔或板块名称…" />
+      `<h3 class="wb4-modal-title">快速跳转与搜索</h3>
+       <input class="wb4-input" data-cmd-input placeholder="输入角色名、别名、标签、事件、伏笔或页面名称…" />
        <div data-cmd-results style="margin-top:10px;max-height:52vh;overflow-y:auto;">${renderRows('')}</div>
        <div class="wb4-modal-actions"><button type="button" class="wb4-btn" data-cmd-close>关闭</button></div>`,
       (bd) => {

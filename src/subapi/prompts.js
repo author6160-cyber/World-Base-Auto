@@ -42,28 +42,37 @@ function buildCompactCatalog(state, maxEntities = 60) {
   return parts.join('\n\n') || '（当前为空白世界库）';
 }
 
-const PATCH_CONTRACT_SPEC = [
-  '输出必须是单个合法 JSON 对象（不要任何解释文字）：',
-  '{',
-  '  "scene": { "inWorldTime": "", "locationName": "", "presentNames": [], "atmosphere": "" },',
-  '  "ops": [',
-  '    // 允许的 op 枚举（仅记录确有变化的项，无变化可为空数组）：',
-  '    // entity_create:      { "op":"entity_create", "cat":"人物|地理环境|势力组织|器物|历史|其他|世界规则", "name":"", "summary":"", "aliases":[], "tags":[], "l0":"", "l1":"", "state":{"locationText":"","statusText":"","fields":{},"inventory":[]}, "visibility":"public|secret", "knownBy":[] }',
-  '    // entity_patch_state: { "op":"entity_patch_state", "target":"名称或ID", "patch":{"locationText":"","statusText":"","fields":{},"inventoryAdd":[],"inventoryRemove":[]}, "reason":"" }',
-  '    // entity_patch_canon: { "op":"entity_patch_canon", "target":"名称或ID", "canonAppend":"", "canonSummary":"", "reason":"" }',
-  '    // entity_delete:      { "op":"entity_delete", "target":"名称或ID", "reason":"" }',
-  '    // relation_upsert:    { "op":"relation_upsert", "from":"", "to":"", "labelAB":"", "labelBA":"", "group":"亲属|社会|组织", "note":"", "visibility":"public|secret", "knownBy":[] }',
-  '    // relation_delete:    { "op":"relation_delete", "from":"", "to":"", "reason":"" }',
-  '    // chronicle_append:   { "op":"chronicle_append", "title":"", "detail":"", "inWorldTime":"", "locationName":"", "participants":[], "visibility":"public|secret", "knownBy":[] }',
-  '    // thread_upsert:      { "op":"thread_upsert", "kind":"foreshadow|clue|quest|mystery", "title":"", "detail":"", "status":"active|resolved|dormant|abandoned", "relatedNames":[], "progressNote":"", "visibility":"public|secret", "knownBy":[] }',
-  '    // goal_progress:      { "op":"goal_progress", "goalId":"", "goalText":"", "done":false, "note":"" }',
-  '    // alias_add:          { "op":"alias_add", "target":"名称或ID", "aliases":[] }',
-  '  ],',
-  '  "predictedNextIds": ["下一轮最可能涉及的实体/线索ID"],',
-  '  "conflicts": [{ "target":"", "desc":"发现与既有设定矛盾之处", "suggestion":"" }],',
-  '  "questions": [{ "target":"", "question":"需要作者确认的设定疑问" }]',
-  '}',
-].join('\n');
+function buildPatchContractSpec(state) {
+  const cats = (state && Array.isArray(state.categories) && state.categories.length)
+    ? state.categories.map((c) => c.name).filter(Boolean)
+    : ['世界规则', '地理环境', '势力组织', '角色', '器物', '历史', '其他'];
+  const catList = cats.join('|');
+  return [
+    '输出必须是单个合法 JSON 对象（不要任何解释文字）：',
+    '{',
+    '  "scene": { "inWorldTime": "", "locationName": "", "presentNames": [], "atmosphere": "" },',
+    '  "ops": [',
+    '    // 允许的 op 枚举（仅记录确有变化的项，无变化可为空数组）：',
+    `    // entity_create:      { "op":"entity_create", "cat":"${catList}", "name":"", "summary":"", "aliases":[], "tags":[], "l0":"", "l1":"", "state":{"locationText":"","statusText":"","fields":{},"inventory":[]}, "visibility":"public|secret", "knownBy":[] }`,
+    '    // entity_patch_state: { "op":"entity_patch_state", "target":"名称或ID", "patch":{"locationText":"","statusText":"","fields":{},"inventoryAdd":[],"inventoryRemove":[]}, "reason":"" }',
+    '    // entity_patch_canon: { "op":"entity_patch_canon", "target":"名称或ID", "canonAppend":"", "canonSummary":"", "reason":"" }',
+    '    // entity_delete:      { "op":"entity_delete", "target":"名称或ID", "reason":"" }',
+    '    // relation_upsert:    { "op":"relation_upsert", "from":"", "to":"", "labelAB":"", "labelBA":"", "group":"亲属|社会|组织|归属", "note":"", "visibility":"public|secret", "knownBy":[] }',
+    '    //   （说明：角色归属势力、器物归属于角色或势力时，group 填「归属」）',
+    '    // relation_delete:    { "op":"relation_delete", "from":"", "to":"", "reason":"" }',
+    '    // chronicle_append:   { "op":"chronicle_append", "title":"", "detail":"", "inWorldTime":"", "locationName":"", "participants":[], "visibility":"public|secret", "knownBy":[] }',
+    '    // thread_upsert:      { "op":"thread_upsert", "kind":"foreshadow|clue|quest|mystery", "title":"", "detail":"", "status":"active|resolved|dormant|abandoned", "relatedNames":[], "progressNote":"", "visibility":"public|secret", "knownBy":[] }',
+    '    // goal_progress:      { "op":"goal_progress", "goalId":"", "goalText":"", "done":false, "note":"" }',
+    '    // alias_add:          { "op":"alias_add", "target":"名称或ID", "aliases":[] }',
+    '  ],',
+    '  "predictedNextIds": ["下一轮最可能涉及的实体/线索ID"],',
+    '  "conflicts": [{ "target":"", "desc":"发现与既有设定矛盾之处", "suggestion":"" }],',
+    '  "questions": [{ "target":"", "question":"需要作者确认的设定疑问" }]',
+    '}',
+  ].join('\n');
+}
+
+const CATEGORY_DISCIPLINE = '分类纪律：entity_create 的 cat 必须优先从已有分类中选择（人类、宠物、伙伴等统一归入「角色」；门派/组织归入「势力组织」；物品/装备归入「器物」），严禁自造同义新分类。';
 
 export function buildExtractionMessages(state, opts = {}) {
   const {
@@ -85,8 +94,9 @@ export function buildExtractionMessages(state, opts = {}) {
       : '你是虚构故事「世界基底」的后台设定索引器。请客观读取本轮最新交互，提取实际发生的设定演变与状态变化，使用中性精炼术语输出严格 JSON。',
     fields ? `当前题材推荐状态字段（写入 patch.fields）：${fields}。` : '',
     '纪律：1) 仅记录客观事实，不脑补未发生情节；2) 发现与既有设定矛盾写入 conflicts，拿不准写入 questions；3) 秘密信息务必设 visibility:"secret" 与 knownBy（玩家用 "__USER__"）；4) 同时在 predictedNextIds 预判下一轮最可能牵扯的实体/伏笔 ID（最多 8 个）。',
+    CATEGORY_DISCIPLINE,
     customNote ? `作者补充记录规则：${customNote}` : '',
-    PATCH_CONTRACT_SPEC,
+    buildPatchContractSpec(state),
   ].filter(Boolean);
 
   const userParts = [
@@ -163,7 +173,8 @@ export function buildWorkshopMessages(state, instruction, scopeEntityIds = []) {
       role: 'system',
       content: [
         '你是「世界基底 · AI 设定工坊」助理。请按作者指令直接生成结构化设定变更提案（ops），为新实体同时填写精炼的 aliases、tags、l0（15-25字名片）与 l1（50-90字摘要）。',
-        PATCH_CONTRACT_SPEC,
+        CATEGORY_DISCIPLINE,
+        buildPatchContractSpec(state),
       ].join('\n\n'),
     },
     {
@@ -186,7 +197,8 @@ export function buildInitWorldMessages(rawSourceText, genrePreset = 'general') {
       content: [
         `你是「世界基底」开局构筑助理。请将用户提供的角色卡/世界观大纲拆解为结构化初始设定（题材模板：${preset.name}，推荐状态字段：${fields}）。`,
         '要求：1) 实体做到核心设定与实时状态分离；2) 除核心「世界规则」外都填写精准 aliases 与 tags；3) 为每个实体生成 l0 与 l1；4) 同时提取初始关系网（relation_upsert）与伏笔（thread_upsert）；5) 设定开局 scene。',
-        PATCH_CONTRACT_SPEC,
+        CATEGORY_DISCIPLINE,
+        buildPatchContractSpec(null),
       ].join('\n\n'),
     },
     {

@@ -22,6 +22,7 @@ import {
   deepClone,
   deterministicId,
   floorKeyOf,
+  inferCategoryRole,
   normalizeState,
   randomId,
   resolveCategoryByIdOrName,
@@ -50,18 +51,29 @@ function removeStrings(list, toRemove) {
   return (Array.isArray(list) ? list : []).filter((x) => !ban.has(String(x || '').trim().toLowerCase()));
 }
 
-function ensureCategory(state, catIdOrName) {
+function ensureCategory(state, catIdOrName, opts = {}) {
   const existing = resolveCategoryByIdOrName(state, catIdOrName || '其他');
   if (existing) return existing;
   const name = String(catIdOrName || '其他').trim().slice(0, 40) || '其他';
-  const cat = {
-    id: deterministicId('cat', name),
-    name,
-    isRuleCategory: name === '世界规则',
-    order: state.categories.length,
-  };
-  state.categories.push(cat);
-  return cat;
+  const role = inferCategoryRole({ name });
+  if (opts.allowNewCategory === true && state.categories.length < 16) {
+    const cat = {
+      id: deterministicId('cat', name),
+      name,
+      role,
+      fixed: false,
+      isRuleCategory: role === 'rule' || name === '世界规则',
+      order: state.categories.length,
+    };
+    state.categories.push(cat);
+    return cat;
+  }
+  // 默认禁止日常自动提取擅自新建分类：按语义角色静默归入已有固定分类或「其他」
+  return (
+    state.categories.find((c) => c.fixed && c.role === role) ||
+    state.categories.find((c) => c.id === 'cat_other') ||
+    state.categories[state.categories.length - 1]
+  );
 }
 
 function cascadeDeleteEntityRelations(state, entityId) {
@@ -144,7 +156,7 @@ function applyOpMut(state, op, meta = {}) {
 
   switch (op.op) {
     case OP_TYPES.ENTITY_CREATE: {
-      const cat = ensureCategory(state, op.catId || op.cat || '其他');
+      const cat = ensureCategory(state, op.catId || op.cat || '其他', { allowNewCategory: meta.allowNewCategory === true });
       const existingRef = resolveEntityRef(state, op.name, cat.id);
       if (existingRef.entity) {
         const ent = existingRef.entity;

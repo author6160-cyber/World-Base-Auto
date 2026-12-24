@@ -43,6 +43,9 @@ test('migrate real _docs/样例-东北纺织厂1998.json cleanly', () => {
   assert.equal(charEnt.meta.stickyHint, 3);
   assert.ok(charEnt.lod.l0.includes('陈建国'));
   assert.ok(charEnt.lod.l1.length > 0);
+  assert.equal(charEnt.catId, 'cat_char', 'legacy 人物 must migrate into fixed cat_char');
+  assert.equal(state.categories.find((c) => c.id === 'cat_char').name, '角色');
+  assert.equal(state.categories.some((c) => c.name === '人物'), false, 'must NOT create duplicate 人物 category');
 });
 
 test('migrate real _docs/样例-模板库.json including malformed trailing relation row', () => {

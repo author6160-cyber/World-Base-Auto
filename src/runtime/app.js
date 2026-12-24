@@ -25,6 +25,9 @@ import {
   createThread,
   deepClone,
   floorKeyOf,
+  getEntityRole,
+  inferCategoryRole,
+  resolveCategoryByIdOrName,
 } from '../core/schema.js';
 import { createHostAdapter, createStore } from '../core/store.js';
 import {
@@ -190,15 +193,36 @@ export function createWorldBaseV4Runtime(opts = {}) {
     },
     addCategory(name) {
       const s = store.loadState();
+      const clean = String(name || '').trim();
+      if (!clean) return;
+      const existing = resolveCategoryByIdOrName(s, clean);
+      if (existing) {
+        toast(`分类「${existing.name}」已覆盖「${clean}」，无需重复创建`, 'warn');
+        return;
+      }
       const id = `cat_${Date.now().toString(36)}`;
-      s.categories.push({ id, name, isRuleCategory: name === '世界规则', order: s.categories.length });
-      commitManualState(s, `新建分类「${name}」`);
+      s.categories.push({ id, name: clean, role: inferCategoryRole({ name: clean }), fixed: false, isRuleCategory: false, order: s.categories.length });
+      commitManualState(s, `新建分类「${clean}」`);
+    },
+    deleteCategoryManual(catId) {
+      const s = store.loadState();
+      const cat = s.categories.find((c) => c.id === catId);
+      if (!cat) return;
+      if (cat.fixed) {
+        toast(`核心分类「${cat.name}」已锁定保护，不可删除`, 'warn');
+        return;
+      }
+      for (const ent of Object.values(s.entities)) {
+        if (ent && ent.catId === catId) ent.catId = 'cat_other';
+      }
+      s.categories = s.categories.filter((c) => c.id !== catId);
+      commitManualState(s, `删除分类「${cat.name}」`);
     },
     createEntityManual({ name, catId }) {
       const s = store.loadState();
       const ent = createEntity({ name, catId: catId || 'cat_other' });
       s.entities[ent.id] = ent;
-      commitManualState(s, `新建实体「${ent.name}」`);
+      commitManualState(s, `新建条目「${ent.name}」`);
       return ent;
     },
     saveEntityManual(id, patch) {
@@ -215,7 +239,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       if (patch.lod) ent.lod = { ...ent.lod, ...patch.lod };
       if (patch.state) ent.state = { ...ent.state, ...patch.state };
       if (patch.flags) ent.flags = { ...ent.flags, ...patch.flags };
-      commitManualState(s, `编辑实体「${ent.name}」`);
+      commitManualState(s, `编辑条目「${ent.name}」`);
     },
     deleteEntityManual(id) {
       const s = store.loadState();
@@ -227,7 +251,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       }
       delete s.entities[id];
       s.scene.presentEntityIds = s.scene.presentEntityIds.filter((x) => x !== id);
-      commitManualState(s, `删除实体「${ent.name}」`);
+      commitManualState(s, `删除条目「${ent.name}」`);
     },
     addEntitySecret(id, text, knownBy) {
       const s = store.loadState();
@@ -248,6 +272,22 @@ export function createWorldBaseV4Runtime(opts = {}) {
       const rel = createRelation(input);
       s.relations[rel.id] = rel;
       commitManualState(s, '手动添加关系');
+    },
+    clearItemOwner(itemId) {
+      const s = store.loadState();
+      let removed = 0;
+      for (const [rid, rel] of Object.entries(s.relations)) {
+        if (!rel) continue;
+        const otherId = rel.fromId === itemId ? rel.toId : (rel.toId === itemId ? rel.fromId : null);
+        if (!otherId) continue;
+        const otherEnt = s.entities[otherId];
+        const role = otherEnt ? getEntityRole(s, otherEnt) : '';
+        if (role === 'character' || role === 'faction') {
+          delete s.relations[rid];
+          removed += 1;
+        }
+      }
+      if (removed > 0) commitManualState(s, '清除器物归属');
     },
     deleteRelationManual(relId) {
       const s = store.loadState();
@@ -481,7 +521,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       const s = store.loadState();
       s.director = setDirectorNote(s.director, text, chatArray());
       commitManualState(s, '设定导演指令');
-      toast('导演指令已就绪（IN_CHAT d0）', 'info');
+      toast('导演指令已就绪（下一轮生效）', 'info');
     },
     clearDirectorNote() {
       const s = store.loadState();
@@ -500,12 +540,12 @@ export function createWorldBaseV4Runtime(opts = {}) {
         : [];
       const next = cur.includes(entityId) ? cur.filter((x) => x !== entityId) : [...cur, entityId];
       s.director = setSceneOverride(s.director, { [kind]: next }, chatArray());
-      commitManualState(s, '调整本轮场景微操');
+      commitManualState(s, '调整本轮出场微调');
     },
     clearSceneOverrides() {
       const s = store.loadState();
       s.director = clearSceneOverrides(s.director);
-      commitManualState(s, '复位本轮场景微操');
+      commitManualState(s, '复位本轮出场微调');
     },
     saveSettings(nextSubApi, nextUiPrefs) {
       saveSubApiConfig(nextSubApi);
@@ -515,9 +555,10 @@ export function createWorldBaseV4Runtime(opts = {}) {
       if (shell.isOpen()) shell.rerender();
     },
     async testSubApiSlot(slotName) {
+      const label = slotName === 'selector' ? '辅助挑选模型' : '主力整理模型';
       const res = await client.testSlotConnection(loadSubApiConfig(), slotName);
-      if (res.ok) toast(`${slotName} 连通成功（${res.elapsedMs}ms）`, 'info');
-      else toast(`${slotName} 失败：${res.error || (res.refusal && res.refusal.reason)}`, 'error');
+      if (res.ok) toast(`${label}连通成功（${res.elapsedMs}ms）`, 'info');
+      else toast(`${label}失败：${res.error || (res.refusal && res.refusal.reason)}`, 'error');
       return res;
     },
     applyGenrePreset(presetId) {
@@ -537,17 +578,17 @@ export function createWorldBaseV4Runtime(opts = {}) {
       try {
         return extractJailbreakFromStPreset(raw);
       } catch (e) {
-        toast(`解析 ST 预设失败：${e.message}`, 'error');
+        toast(`解析酒馆预设失败：${e.message}`, 'error');
         return null;
       }
     },
     async runLegacyMigration() {
       const c = host.getContext() || {};
       const cur = store.loadState();
-      store.pushSnapshot('迁移 v3.2 数据前备份', cur, { immediate: true });
+      store.pushSnapshot('迁移旧版数据前备份', cur, { immediate: true });
       const { state, report } = migrateV3ChatMetadata(c.chatMetadata || {});
-      commitManualState(state, '从 v3.2 无损迁移');
-      toast(`已迁移 ${report.entities} 实体 / ${report.relations} 关系 / ${report.goals} 方向（旧键保留）`, 'info');
+      commitManualState(state, '从旧版无损迁移');
+      toast(`已迁移 ${report.entities} 条目 / ${report.relations} 关系 / ${report.goals} 方向（旧数据保留）`, 'info');
     },
     exportWorldJson() {
       const text = JSON.stringify(store.loadState(), null, 2);
@@ -556,7 +597,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
           W.navigator.clipboard.writeText(text);
         }
       } catch (e) {}
-      toast('已将当前 v4 世界 JSON 复制到剪贴板', 'info');
+      toast('已将当前世界备份 JSON 复制到剪贴板', 'info');
       return text;
     },
     importWorldJson(raw) {
@@ -643,7 +684,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       const wrap = D.createElement('div');
       wrap.id = DOM.MENU_WRAP_ID;
       wrap.className = 'list-group-item flex-container flexGap5 interactable';
-      wrap.innerHTML = `<div class="fa-solid fa-globe"></div><span>打开世界基底 v4.0 工作台</span>`;
+      wrap.innerHTML = `<div class="fa-solid fa-globe"></div><span>打开世界基底</span>`;
       menu.appendChild(wrap);
     }
     if (W && typeof W.addEventListener === 'function') {
@@ -673,10 +714,10 @@ export function createWorldBaseV4Runtime(opts = {}) {
     el.innerHTML = `<div class="inline-drawer">
       <div class="inline-drawer-toggle inline-drawer-header"><b>世界基底（自动）v${escapeHtml(WB4_VERSION)}</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
       <div class="inline-drawer-content">
-        <div class="wb4-exts-meta">副 API 双槽驱动 · LOD 硬预算调度 · 四层防拒答</div>
+        <div class="wb4-exts-meta">后台自动整理设定 · 按需带入上下文 · 拒答自动重试</div>
         <div class="wb4-exts-actions">
           <button type="button" class="menu_button" data-wb4-drawer-open="dashboard">打开工作台</button>
-          <button type="button" class="menu_button" data-wb4-drawer-open="settings">副 API 设置</button>
+          <button type="button" class="menu_button" data-wb4-drawer-open="settings">模型与设置</button>
         </div>
       </div>
     </div>`;

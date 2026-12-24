@@ -185,7 +185,7 @@ await test('3. client: strictly 2 slots, sharePrimary inheritance, model tempera
   await client.sendSlotRequest(cfg, 'primary', [{ role: 'user', content: 'hi' }], { applyPrefill: false });
   assert.equal('temperature' in capturedBodies[1].body, false, 'claude-opus-4-8 must omit temperature');
 
-  // st_profile 路由测试
+  // st_profile 路由 + 模型覆写测试
   let stCalled = null;
   const stHost = {
     getContext: () => ({
@@ -195,20 +195,38 @@ await test('3. client: strictly 2 slots, sharePrimary inheritance, model tempera
         },
       },
       ConnectionManagerRequestService: {
-        async sendRequest(profileId, messages, maxTokens) {
-          stCalled = { profileId, msgCount: messages.length, maxTokens };
+        async sendRequest(profileId, messages, maxTokens, custom, overridePayload) {
+          stCalled = { profileId, msgCount: messages.length, maxTokens, custom, overridePayload };
           return { content: '{"ok":true}' };
         },
       },
     }),
   };
   assert.equal(listStConnectionProfiles(stHost.getContext())[0].name, 'FlashFast');
+  assert.equal(listStConnectionProfiles(stHost.getContext())[0].source, 'openai');
   const stClient = createSubApiClient({ host: stHost });
   cfg.primary.backend = 'st_profile';
   cfg.primary.stProfileId = 'prof_flash';
+  cfg.primary.model = '';
   const stRes = await stClient.testSlotConnection(cfg, 'primary');
   assert.equal(stRes.ok, true);
+  assert.equal(stRes.model, 'gpt-4o-mini');
   assert.equal(stCalled.profileId, 'prof_flash');
+  assert.equal('model' in stCalled.overridePayload, false, 'empty model must NOT pass override model');
+
+  // 填写覆盖模型名：透传 overridePayload.model 并按覆盖模型判断 Gemini 安全设置与 temperature 规则
+  cfg.primary.model = 'gemini-2.5-flash';
+  cfg.primary.geminiSafetyBlockNone = true;
+  const stGem = await stClient.testSlotConnection(cfg, 'primary');
+  assert.equal(stGem.ok, true);
+  assert.equal(stGem.model, 'gemini-2.5-flash');
+  assert.equal(stCalled.overridePayload.model, 'gemini-2.5-flash');
+  assert.ok(Array.isArray(stCalled.overridePayload.safetySettings), 'Gemini override model must attach safetySettings');
+
+  cfg.primary.model = 'o3-mini';
+  await stClient.testSlotConnection(cfg, 'primary');
+  assert.equal(stCalled.overridePayload.model, 'o3-mini');
+  assert.equal('temperature' in stCalled.overridePayload, false, 'o3-mini override must omit temperature');
 });
 
 await test('4. selector: disabled -> local (0 calls), success -> selector, timeout -> seamless selector_fallback', async () => {

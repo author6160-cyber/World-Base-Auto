@@ -1,11 +1,16 @@
 /* ============================================================
- * 世界基底（自动）v4.0 · 视图①：实时场景总览仪表盘
+ * 世界基底（自动）v4.1 · 视图①：总览与快捷控制中心
+ * ------------------------------------------------------------
+ * 移动端首页高频聚合：当前场景、快捷导演指令/上帝模式、在场角色状态、
+ * 待确认提醒、活跃伏笔与设定方向。
  * ============================================================ */
+import { getRiskLabel } from '../../core/constants.js';
 import { escapeHtml, truncate } from '../dom.js';
 
 export function render(viewCtx) {
   const { state, opsLog, directorActive } = viewCtx;
   const sc = (state && state.scene) || {};
+  const ds = (state && state.director) || { enabled: true, note: null, godMode: { on: false } };
   const entities = (state && state.entities) || {};
   const presentIds = Array.isArray(sc.presentEntityIds) ? sc.presentEntityIds : [];
   const presentEntities = presentIds.map((id) => entities[id]).filter(Boolean);
@@ -22,21 +27,40 @@ export function render(viewCtx) {
     <div class="wb4-card">
       <div class="wb4-card-head">
         <div class="wb4-card-info">
-          <h3 class="wb4-card-title">当前场景锚点</h3>
-          <div class="wb4-sub">调度引擎最高优先级基准 · 已同步 ${patchCount} 个楼层补丁</div>
+          <h3 class="wb4-card-title">当前场景</h3>
+          <div class="wb4-sub">已记录 ${patchCount} 轮剧情变更</div>
         </div>
         <div class="wb4-card-acts">
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="dash:edit_scene">编辑场景</button>
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:xray">透视镜</button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:xray">调度预览</button>
         </div>
       </div>
       <div class="wb4-grid-3">
         <div><div class="wb4-sub">故事时间</div><strong>${escapeHtml(sc.inWorldTime || '未设定')}</strong></div>
         <div><div class="wb4-sub">所在地点</div><strong>${escapeHtml(sc.locationName || '未设定')}</strong></div>
-        <div><div class="wb4-sub">世界规模</div><strong>${totalEntities} 实体 · ${totalRels} 关系 · ${totalChapters} 章/${totalEvents} 事</strong></div>
+        <div><div class="wb4-sub">世界规模</div><strong>${totalEntities} 条目 · ${totalRels} 关系 · ${totalChapters} 章/${totalEvents} 事</strong></div>
       </div>
       ${sc.atmosphere ? `<div class="wb4-sub" style="margin-top:8px;">当前局面：${escapeHtml(sc.atmosphere)}</div>` : ''}
     </div>`;
+
+  const quickDirHtml = ds.enabled !== false
+    ? `<div class="wb4-card" data-dash-dir>
+        <div class="wb4-card-head">
+          <div class="wb4-card-info">
+            <h3 class="wb4-card-title">快捷导演指令</h3>
+            <div class="wb4-sub">写一句本轮希望发生的剧情，发送后自动生效。</div>
+          </div>
+          <div class="wb4-card-acts">
+            <button type="button" class="wb4-btn wb4-btn-sm ${ds.godMode && ds.godMode.on ? 'active' : ''}" data-wb4-action="dash:toggle_god">${ds.godMode && ds.godMode.on ? '上帝模式：开' : '上帝模式'}</button>
+            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:director">更多设置</button>
+          </div>
+        </div>
+        <div class="wb4-row" style="flex-wrap:nowrap;">
+          <input class="wb4-input" style="flex:1 1 auto;min-width:0;" data-dash="dir_note" value="${escapeHtml((ds.note && ds.note.text) || '')}" placeholder="例：让对方主动提起那封旧信…" />
+          <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="dash:save_dir">下轮生效</button>
+        </div>
+      </div>`
+    : '';
 
   const presentCards = presentEntities.length
     ? `<div class="wb4-grid-2">${presentEntities.map((ent) => {
@@ -46,7 +70,7 @@ export function render(viewCtx) {
           .map(([k, v]) => `<span class="wb4-badge">${escapeHtml(k)}: ${escapeHtml(truncate(v, 18))}</span>`)
           .join(' ');
         const inv = ent.state && Array.isArray(ent.state.inventory) && ent.state.inventory.length
-          ? `<div class="wb4-sub">持物：${escapeHtml(ent.state.inventory.slice(0, 6).join('、'))}</div>`
+          ? `<div class="wb4-sub">携带：${escapeHtml(ent.state.inventory.slice(0, 6).join('、'))}</div>`
           : '';
         return `<div class="wb4-card" style="margin-bottom:0;background:var(--wb4-bg);">
           <div class="wb4-card-head">
@@ -67,7 +91,7 @@ export function render(viewCtx) {
           ${inv}
         </div>`;
       }).join('')}</div>`
-    : '<div class="wb4-empty">当前尚无登记在场角色。可点击右上角「编辑场景」或等待副 API 自动更新。</div>';
+    : '<div class="wb4-empty">当前尚无登记在场角色。可点击右上角「编辑场景」或等待后台自动记录。</div>';
 
   const pendingHtml = pending.length
     ? pending.map((p) => `
@@ -75,7 +99,7 @@ export function render(viewCtx) {
         <div class="wb4-card-head" style="margin-bottom:4px;">
           <div class="wb4-card-info">
             <div class="wb4-row">
-              <span class="wb4-badge wb4-badge-danger">${escapeHtml(p.riskReason)}</span>
+              <span class="wb4-badge wb4-badge-danger">${escapeHtml(getRiskLabel(p.riskReason))}</span>
               <strong>${escapeHtml(p.targetName || '待确认项')}</strong>
             </div>
             <div class="wb4-sub">${escapeHtml(truncate(p.note, 90))}</div>
@@ -86,29 +110,30 @@ export function render(viewCtx) {
           </div>
         </div>
       </div>`).join('')
-    : '<div class="wb4-empty">暂无待裁决项，所有自动记录运行平稳。</div>';
+    : '<div class="wb4-empty">暂无待确认项，所有自动记录运行平稳。</div>';
 
   const threadHtml = activeThreads.length
     ? activeThreads.map((t) => `<div class="wb4-row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--wb4-border);">
         <span>${t.visibility === 'secret' ? '🤫 ' : ''}${escapeHtml(t.title)}</span>
-        <span class="wb4-badge wb4-badge-info">${escapeHtml(t.kind)}</span>
+        <span class="wb4-badge wb4-badge-info">${escapeHtml(t.kind === 'foreshadow' ? '伏笔' : (t.kind === 'clue' ? '线索' : (t.kind === 'quest' ? '任务' : '谜团')))}</span>
       </div>`).join('')
     : '<div class="wb4-empty-inline">暂无活跃伏笔/任务</div>';
 
   const goalHtml = activeGoals.length
     ? activeGoals.map((g) => `<div class="wb4-row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--wb4-border);">
         <span>${escapeHtml(truncate(g.text, 44))}</span>
-        <span class="wb4-badge">${escapeHtml(g.kind)}</span>
+        <span class="wb4-badge">方向</span>
       </div>`).join('')
     : '<div class="wb4-empty-inline">暂无进行中的设定方向</div>';
 
   return `
     ${sceneHtml}
+    ${quickDirHtml}
     <div class="wb4-card">
       <div class="wb4-card-head">
-        <div class="wb4-card-info"><h3 class="wb4-card-title">在场角色实时状态 (${presentEntities.length})</h3></div>
+        <div class="wb4-card-info"><h3 class="wb4-card-title">在场角色状态 (${presentEntities.length})</h3></div>
         <div class="wb4-card-acts">
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:director">${directorActive ? '🎬 导演干预中' : '导演微操'}</button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:director">${directorActive ? '🎬 导演干预中' : '导演干预'}</button>
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:graph">关系图谱</button>
         </div>
       </div>
@@ -117,15 +142,15 @@ export function render(viewCtx) {
     <div class="wb4-grid-2">
       <div class="wb4-card">
         <div class="wb4-card-head">
-          <div class="wb4-card-info"><h3 class="wb4-card-title">待裁决提醒 (${(state.pendingQueue || []).length})</h3></div>
-          <div class="wb4-card-acts"><button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:review">全部待审</button></div>
+          <div class="wb4-card-info"><h3 class="wb4-card-title">待确认提醒 (${(state.pendingQueue || []).length})</h3></div>
+          <div class="wb4-card-acts"><button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:review">全部待确认</button></div>
         </div>
         ${pendingHtml}
       </div>
       <div class="wb4-card">
         <div class="wb4-card-head">
-          <div class="wb4-card-info"><h3 class="wb4-card-title">活跃伏笔 & 设定方向</h3></div>
-          <div class="wb4-card-acts"><button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:chronicle">看板</button></div>
+          <div class="wb4-card-info"><h3 class="wb4-card-title">活跃伏笔与设定方向</h3></div>
+          <div class="wb4-card-acts"><button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:chronicle">查看全部</button></div>
         </div>
         ${threadHtml}
         <div style="margin-top:8px;">${goalHtml}</div>
@@ -134,11 +159,26 @@ export function render(viewCtx) {
 }
 
 export async function handleAction(action, el, viewCtx) {
-  const { state, actions, modal, uiState } = viewCtx;
+  const { state, actions, modal, uiState, panelEl } = viewCtx;
   if (action === 'dash:open_entity') {
     uiState.archiveSelectedId = el.getAttribute('data-id') || '';
     uiState.tab = 'archive';
     viewCtx.rerender();
+    return true;
+  }
+  if (action === 'dash:save_dir') {
+    const inp = panelEl && panelEl.querySelector('[data-dash="dir_note"]');
+    const text = inp ? inp.value.trim() : '';
+    if (!text) {
+      actions.clearDirectorNote();
+      modal.toast('已清空导演指令', 'info');
+    } else {
+      actions.setDirectorNote(text);
+    }
+    return true;
+  }
+  if (action === 'dash:toggle_god') {
+    actions.toggleGodMode();
     return true;
   }
   if (action === 'dash:quick_status') {
@@ -146,7 +186,7 @@ export async function handleAction(action, el, viewCtx) {
     const ent = state.entities[id];
     if (!ent) return true;
     const next = await modal.promptInput({
-      title: `更新「${ent.name}」实时状态`,
+      title: `更新「${ent.name}」当前状态`,
       value: (ent.state && ent.state.statusText) || '',
       placeholder: '如：右臂擦伤、神情紧绷',
     });

@@ -1,12 +1,16 @@
 /* ============================================================
- * 世界基底（自动）v4.0 · 双端自适应工作台主壳
+ * 世界基底（自动）v4.1 · 双端自适应工作台主壳（方案 A）
  * ------------------------------------------------------------
- * 稳定性与防泄漏铁律：
- *   1. 第 3 代 #sheld.getBoundingClientRect().bottom -> --wb4-h 高度跟随；
- *   2. 面板每次 close() / teardown() 时 100% 解除所有 window/doc/visualViewport
- *      监听、定时器和 ResizeObserver（彻底根治 v3.2.0 泄漏）；
- *   3. 严格区分遮罩自身点击（close）与子按钮点击（action）；
- *   4. 全部用户输入与动态文本经由各视图 escapeHtml() 转义渲染。
+ * 移动端优先导航架构（方案 A）：
+ *   - 移动端（<=960px）：底部固定 5 格高频入口（总览 / 档案 / 图谱 / 编年史 / 更多 ≡）
+ *     零横向滚动条；低频与控制功能收纳于「更多」弹出抽屉，并保留待确认角标。
+ *   - 桌面端（>960px）：常驻分组左侧边栏（常用浏览 / 游玩控制 / 进阶与系统）。
+ *
+ * 交互与稳定性保证：
+ *   - 外壳 DOM 仅挂载一次，切页不重建导航栏、不冲掉弹窗/Toast；
+ *   - 第 3 代 #sheld.getBoundingClientRect().bottom -> --wb4-h 高度跟随（零焦点高度骤缩）；
+ *   - 关系图谱 SVG 支持单指/鼠标拖拽平移、双指捏合缩放与桌面滚轮缩放，
+ *     全部监听注册在 openCleanups，关闭/卸载时 100% 清理（零泄漏）。
  * ============================================================ */
 import { DOM, WB4_VERSION } from '../core/constants.js';
 import { escapeHtml, hostDoc, hostWin, resolveEffectiveTheme } from './dom.js';
@@ -22,18 +26,25 @@ import * as directorView from './views/director-view.js';
 import * as settingsView from './views/settings.js';
 
 const VIEWS = {
-  dashboard: { id: 'dashboard', icon: '📊', label: '仪表盘', mod: dashboardView },
-  archive: { id: 'archive', icon: '🗂', label: '世界档案', mod: archiveView },
-  graph: { id: 'graph', icon: '🕸', label: '关系图谱', mod: graphView },
-  chronicle: { id: 'chronicle', icon: '📜', label: '编年史', mod: chronicleView },
-  review: { id: 'review', icon: '⚖', label: '待审/时光', mod: reviewView },
-  xray: { id: 'xray', icon: '🔬', label: '透视镜', mod: xrayView },
-  workshop: { id: 'workshop', icon: '🛠', label: '工坊/方向', mod: workshopView },
-  director: { id: 'director', icon: '🎬', label: '导演干预', mod: directorView },
-  settings: { id: 'settings', icon: '⚙', label: '设置', mod: settingsView },
+  dashboard: { id: 'dashboard', icon: '📊', label: '总览', shortLabel: '总览', desc: '当前场景、状态与快捷指令', mod: dashboardView },
+  archive: { id: 'archive', icon: '🗂', label: '世界档案', shortLabel: '档案', desc: '角色、势力、器物与设定管理', mod: archiveView },
+  graph: { id: 'graph', icon: '🕸', label: '关系图谱', shortLabel: '图谱', desc: '角色关系 / 势力与器物归属', mod: graphView },
+  chronicle: { id: 'chronicle', icon: '📜', label: '编年史', shortLabel: '编年史', desc: '剧情时间线与伏笔任务看板', mod: chronicleView },
+  director: { id: 'director', icon: '🎬', label: '导演干预', shortLabel: '导演', desc: '本轮指令、上帝模式与出场微调', mod: directorView },
+  review: { id: 'review', icon: '⚖', label: '待确认与回溯', shortLabel: '待确认', desc: '变更确认、快照与历史回退', mod: reviewView },
+  workshop: { id: 'workshop', icon: '🛠', label: 'AI 工坊', shortLabel: '工坊', desc: '一键生成、设定方向与开局拆解', mod: workshopView },
+  xray: { id: 'xray', icon: '🔬', label: '调度预览', shortLabel: '预览', desc: '上下文占用与带入模拟试跑', mod: xrayView },
+  settings: { id: 'settings', icon: '⚙', label: '设置', shortLabel: '设置', desc: '后台模型、主题与备份迁移', mod: settingsView },
 };
 
-const NAV_ORDER = ['dashboard', 'archive', 'graph', 'chronicle', 'review', 'xray', 'workshop', 'director', 'settings'];
+const PRIMARY_MOBILE_TABS = ['dashboard', 'archive', 'graph', 'chronicle'];
+const SECONDARY_MOBILE_TABS = ['director', 'review', 'workshop', 'xray', 'settings'];
+
+const NAV_GROUPS = [
+  { title: '常用浏览', ids: ['dashboard', 'archive', 'graph', 'chronicle'] },
+  { title: '游玩控制', ids: ['director', 'review'] },
+  { title: '进阶与系统', ids: ['workshop', 'xray', 'settings'] },
+];
 
 export function createWorkbenchShell({ doc: customDoc = null, win: customWin = null, getContextData, actions } = {}) {
   const W = hostWin(customWin);
@@ -46,8 +57,13 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
   let workspaceEl = null;
   let navEl = null;
   let mainEl = null;
+  let mobileTabbarEl = null;
+  let moreDrawerEl = null;
   let navButtons = new Map();
+  let mobileTabButtons = new Map();
   let reviewBadgeEl = null;
+  let mobileMoreBadgeEl = null;
+  let mobileMoreBtnEl = null;
   let lastNavIdsKey = '';
   let lastRenderedTab = '';
   let styleLinkEl = null;
@@ -55,6 +71,7 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
   let isOpen = false;
   let openCleanups = [];
   let pendingTimers = new Set();
+  let suppressGraphClickUntil = 0;
 
   const uiState = {
     tab: 'dashboard',
@@ -62,9 +79,13 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     archiveFilter: 'all',
     archiveQuery: '',
     archiveSelectedId: '',
+    graphMode: 'character',
     graphFilter: 'all',
     graphZoom: 1,
+    graphPanX: 0,
+    graphPanY: 0,
     graphSelectedId: '',
+    directorScope: 'character',
     expandedChapters: {},
     reviewSubTab: 'pending',
     sandboxInput: '',
@@ -74,6 +95,7 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     onboardingRaw: '',
     onboardingPreview: null,
     presetExtract: null,
+    moreDrawerOpen: false,
   };
 
   function ensureStylesheet() {
@@ -130,6 +152,145 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     }
   }
 
+  function updateGraphViewBox(svgEl) {
+    if (!svgEl || typeof svgEl.setAttribute !== 'function') return;
+    const width = Number(svgEl.getAttribute('data-base-w')) || 760;
+    const height = Number(svgEl.getAttribute('data-base-h')) || 440;
+    const z = Math.max(0.5, Math.min(3.0, Number(uiState.graphZoom) || 1));
+    const vw = width / z;
+    const vh = height / z;
+    const maxPanX = width * 0.85;
+    const maxPanY = height * 0.85;
+    const px = Math.max(-maxPanX, Math.min(maxPanX, Number(uiState.graphPanX) || 0));
+    const py = Math.max(-maxPanY, Math.min(maxPanY, Number(uiState.graphPanY) || 0));
+    uiState.graphPanX = px;
+    uiState.graphPanY = py;
+    const vx = (width - vw) / 2 - px;
+    const vy = (height - vh) / 2 - py;
+    svgEl.setAttribute('viewBox', `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
+  }
+
+  function bindGraphInteractions() {
+    if (!panelEl || typeof panelEl.addEventListener !== 'function') return;
+    const activePointers = new Map();
+    let dragSvg = null;
+    let dragWrap = null;
+    let dragMoved = false;
+    let startX = 0;
+    let startY = 0;
+    let startPanX = 0;
+    let startPanY = 0;
+    let pinchStartDist = 0;
+    let pinchStartZoom = 1;
+
+    const getSvgFromEvent = (ev) => {
+      const t = ev.target;
+      if (!t || typeof t.closest !== 'function') return null;
+      return t.closest('[data-wb4-graph-svg]');
+    };
+
+    const stopDragging = () => {
+      if (dragWrap && dragWrap.classList) dragWrap.classList.remove('wb4-dragging');
+      if (dragMoved) suppressGraphClickUntil = Date.now() + 260;
+      dragSvg = null;
+      dragWrap = null;
+      dragMoved = false;
+      pinchStartDist = 0;
+    };
+
+    const onPointerDown = (ev) => {
+      const svg = getSvgFromEvent(ev);
+      if (!svg) return;
+      activePointers.set(ev.pointerId, { x: ev.clientX || 0, y: ev.clientY || 0 });
+      if (activePointers.size === 1) {
+        dragSvg = svg;
+        dragWrap = svg.parentNode && svg.parentNode.classList ? svg.parentNode : null;
+        dragMoved = false;
+        startX = ev.clientX || 0;
+        startY = ev.clientY || 0;
+        startPanX = Number(uiState.graphPanX) || 0;
+        startPanY = Number(uiState.graphPanY) || 0;
+      } else if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+        pinchStartZoom = Number(uiState.graphZoom) || 1;
+        dragMoved = true;
+      }
+    };
+
+    const onPointerMove = (ev) => {
+      if (!activePointers.has(ev.pointerId) || !dragSvg) return;
+      activePointers.set(ev.pointerId, { x: ev.clientX || 0, y: ev.clientY || 0 });
+
+      if (activePointers.size >= 2 && pinchStartDist > 0) {
+        if (ev.preventDefault) ev.preventDefault();
+        const pts = Array.from(activePointers.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+        uiState.graphZoom = Math.max(0.5, Math.min(3.0, pinchStartZoom * (dist / pinchStartDist)));
+        updateGraphViewBox(dragSvg);
+        return;
+      }
+
+      const dx = (ev.clientX || 0) - startX;
+      const dy = (ev.clientY || 0) - startY;
+      if (!dragMoved && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+        dragMoved = true;
+        if (dragWrap && dragWrap.classList) dragWrap.classList.add('wb4-dragging');
+      }
+      if (!dragMoved) return;
+      if (ev.preventDefault) ev.preventDefault();
+      const rect = typeof dragSvg.getBoundingClientRect === 'function' ? dragSvg.getBoundingClientRect() : { width: 760, height: 440 };
+      const baseW = Number(dragSvg.getAttribute('data-base-w')) || 760;
+      const baseH = Number(dragSvg.getAttribute('data-base-h')) || 440;
+      const z = Math.max(0.5, Math.min(3.0, Number(uiState.graphZoom) || 1));
+      const scaleX = (baseW / z) / Math.max(1, rect.width || baseW);
+      const scaleY = (baseH / z) / Math.max(1, rect.height || baseH);
+      uiState.graphPanX = startPanX + dx * scaleX;
+      uiState.graphPanY = startPanY + dy * scaleY;
+      updateGraphViewBox(dragSvg);
+    };
+
+    const onPointerEnd = (ev) => {
+      activePointers.delete(ev.pointerId);
+      if (activePointers.size === 0) {
+        stopDragging();
+      } else if (activePointers.size === 1) {
+        const pt = Array.from(activePointers.values())[0];
+        startX = pt.x;
+        startY = pt.y;
+        startPanX = Number(uiState.graphPanX) || 0;
+        startPanY = Number(uiState.graphPanY) || 0;
+        pinchStartDist = 0;
+      }
+    };
+
+    const onWheel = (ev) => {
+      const svg = getSvgFromEvent(ev);
+      if (!svg) return;
+      if (ev.preventDefault) ev.preventDefault();
+      const delta = (ev.deltaY || 0) < 0 ? 0.15 : -0.15;
+      uiState.graphZoom = Math.max(0.5, Math.min(3.0, (Number(uiState.graphZoom) || 1) + delta));
+      updateGraphViewBox(svg);
+    };
+
+    panelEl.addEventListener('pointerdown', onPointerDown);
+    panelEl.addEventListener('wheel', onWheel, { passive: false });
+    openCleanups.push(() => {
+      panelEl.removeEventListener('pointerdown', onPointerDown);
+      panelEl.removeEventListener('wheel', onWheel);
+    });
+    if (W && typeof W.addEventListener === 'function') {
+      W.addEventListener('pointermove', onPointerMove);
+      W.addEventListener('pointerup', onPointerEnd);
+      W.addEventListener('pointercancel', onPointerEnd);
+      openCleanups.push(() => {
+        W.removeEventListener('pointermove', onPointerMove);
+        W.removeEventListener('pointerup', onPointerEnd);
+        W.removeEventListener('pointercancel', onPointerEnd);
+      });
+    }
+  }
+
   function bindOpenListeners() {
     unbindOpenListeners();
     if (!W) return;
@@ -143,6 +304,11 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
         return;
       }
       if (ev.key === 'Escape') {
+        if (uiState.moreDrawerOpen) {
+          uiState.moreDrawerOpen = false;
+          syncMoreDrawer(null, 0);
+          return;
+        }
         if (modal) modal.closeAll();
         close();
       }
@@ -177,6 +343,8 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
         try { ro.disconnect(); } catch (e) {}
       });
     }
+
+    bindGraphInteractions();
   }
 
   function unbindOpenListeners() {
@@ -193,6 +361,7 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     modal.openCommandSearch({
       state: viewCtx.state,
       onSelect({ type, id }) {
+        uiState.moreDrawerOpen = false;
         if (type === 'tab' && VIEWS[id]) {
           uiState.tab = id;
         } else if (type === 'entity') {
@@ -204,6 +373,37 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
         rerender();
       },
     });
+  }
+
+  function syncMoreDrawer(visibleIds, pendingCount) {
+    if (!moreDrawerEl) return;
+    if (!uiState.moreDrawerOpen) {
+      moreDrawerEl.classList.add('wb4-hidden');
+      return;
+    }
+    const visSet = new Set(Array.isArray(visibleIds) ? visibleIds : Object.keys(VIEWS));
+    const secondary = SECONDARY_MOBILE_TABS.filter((id) => visSet.has(id) && VIEWS[id]);
+    const tilesHtml = secondary.map((id) => {
+      const v = VIEWS[id];
+      const badge = id === 'review' && pendingCount > 0 ? `<span class="wb4-nav-badge">${pendingCount}</span>` : '';
+      return `<button type="button" class="wb4-more-tile ${uiState.tab === id ? 'active' : ''}" data-wb4-action="nav:${id}">
+        <div class="wb4-row" style="justify-content:space-between;width:100%;">
+          <span class="wb4-more-tile-title">${v.icon} ${escapeHtml(v.label)}</span>
+          ${badge}
+        </div>
+        <div class="wb4-sub">${escapeHtml(v.desc)}</div>
+      </button>`;
+    }).join('');
+    moreDrawerEl.innerHTML = `
+      <div class="wb4-more-backdrop" data-wb4-action="shell:close_more"></div>
+      <div class="wb4-more-sheet" role="dialog" aria-label="更多功能">
+        <div class="wb4-row" style="justify-content:space-between;margin-bottom:10px;">
+          <strong style="font-size:14px;">更多功能</strong>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="shell:close_more">收起</button>
+        </div>
+        <div class="wb4-more-grid">${tilesHtml}</div>
+      </div>`;
+    moreDrawerEl.classList.remove('wb4-hidden');
   }
 
   function bindPanelDelegation(el) {
@@ -219,6 +419,10 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
       if (!btn || btn === el) return;
       const action = btn.getAttribute('data-wb4-action') || '';
 
+      if ((action === 'graph:node' || action === 'graph:edge') && Date.now() < suppressGraphClickUntil) {
+        return;
+      }
+
       if (action === 'shell:close') {
         close();
         return;
@@ -232,10 +436,26 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
         rerender();
         return;
       }
+      if (action === 'shell:toggle_more') {
+        uiState.moreDrawerOpen = !uiState.moreDrawerOpen;
+        const viewCtx = makeViewCtx();
+        const state = viewCtx.state;
+        const pendingCount = (state && Array.isArray(state.pendingQueue)) ? state.pendingQueue.length : 0;
+        const dirEnabled = !(state && state.director && state.director.enabled === false);
+        const visibleIds = Object.keys(VIEWS).filter((id) => id !== 'director' || dirEnabled);
+        syncMoreDrawer(visibleIds, pendingCount);
+        return;
+      }
+      if (action === 'shell:close_more') {
+        uiState.moreDrawerOpen = false;
+        syncMoreDrawer(null, 0);
+        return;
+      }
       if (action.startsWith('nav:')) {
         const nextTab = action.slice(4);
         if (VIEWS[nextTab]) {
           uiState.tab = nextTab;
+          uiState.moreDrawerOpen = false;
           rerender();
         }
         return;
@@ -248,7 +468,7 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
 
       const activeView = VIEWS[uiState.tab] || VIEWS.dashboard;
       const viewCtx = makeViewCtx();
-      // 允许仪表盘内快捷调用 review:accept / review:reject
+      // 允许总览内快捷调用待确认动作
       if (action.startsWith('review:')) {
         await reviewView.handleAction(action, btn, viewCtx);
         return;
@@ -285,41 +505,11 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     });
   }
 
-  function ensureNavButtonVisible(nav, btn) {
-    if (!nav || !btn) return;
-    const curLeft = Number(nav.scrollLeft) || 0;
-    const pad = 12;
-    const navRect = typeof nav.getBoundingClientRect === 'function' ? nav.getBoundingClientRect() : null;
-    const btnRect = typeof btn.getBoundingClientRect === 'function' ? btn.getBoundingClientRect() : null;
-    if (navRect && btnRect && navRect.width > 0 && btnRect.width > 0) {
-      const viewW = Number(nav.clientWidth) || navRect.width;
-      const relLeft = btnRect.left - navRect.left;
-      const relRight = btnRect.right - navRect.left;
-      if (relLeft < pad) {
-        nav.scrollLeft = Math.max(0, curLeft + relLeft - pad);
-      } else if (relRight > viewW - pad) {
-        nav.scrollLeft = Math.max(0, curLeft + (relRight - viewW) + pad);
-      }
-      return;
-    }
-    const viewW = Number(nav.clientWidth) || 0;
-    const scrollW = Number(nav.scrollWidth) || 0;
-    const itemLeft = Number(btn.offsetLeft) || 0;
-    const itemW = Number(btn.offsetWidth) || 0;
-    if (viewW > 0 && scrollW > viewW && itemW > 0) {
-      if (itemLeft < curLeft + pad) {
-        nav.scrollLeft = Math.max(0, itemLeft - pad);
-      } else if (itemLeft + itemW > curLeft + viewW - pad) {
-        nav.scrollLeft = Math.max(0, itemLeft + itemW - viewW + pad);
-      }
-    }
-  }
-
-  function syncNav(visibleIds, pendingCount, ensureVisible) {
+  function syncNav(visibleIds, pendingCount) {
     if (!navEl || !D) return;
+    const visSet = new Set(visibleIds);
     const idsKey = visibleIds.join(',');
     if (idsKey !== lastNavIdsKey) {
-      const prevLeft = Number(navEl.scrollLeft) || 0;
       const prevTop = Number(navEl.scrollTop) || 0;
       while (navEl.children && navEl.children.length) {
         navEl.removeChild(navEl.children[0]);
@@ -327,34 +517,42 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
       navButtons.clear();
       reviewBadgeEl = null;
 
-      for (const id of visibleIds) {
-        const v = VIEWS[id];
-        const btn = D.createElement('button');
-        btn.type = 'button';
-        btn.className = 'wb4-nav-item';
-        btn.setAttribute('data-wb4-action', `nav:${id}`);
-        btn.setAttribute('data-wb4-nav-id', id);
+      for (const group of NAV_GROUPS) {
+        const gIds = group.ids.filter((id) => visSet.has(id) && VIEWS[id]);
+        if (!gIds.length) continue;
+        const gLabel = D.createElement('div');
+        gLabel.className = 'wb4-nav-group-title';
+        gLabel.textContent = group.title;
+        navEl.appendChild(gLabel);
 
-        const iconSpan = D.createElement('span');
-        iconSpan.textContent = v.icon;
-        btn.appendChild(iconSpan);
+        for (const id of gIds) {
+          const v = VIEWS[id];
+          const btn = D.createElement('button');
+          btn.type = 'button';
+          btn.className = 'wb4-nav-item';
+          btn.setAttribute('data-wb4-action', `nav:${id}`);
+          btn.setAttribute('data-wb4-nav-id', id);
 
-        const labelSpan = D.createElement('span');
-        labelSpan.textContent = v.label;
-        btn.appendChild(labelSpan);
+          const iconSpan = D.createElement('span');
+          iconSpan.textContent = v.icon;
+          btn.appendChild(iconSpan);
 
-        if (id === 'review') {
-          reviewBadgeEl = D.createElement('span');
-          reviewBadgeEl.className = 'wb4-nav-badge';
-          reviewBadgeEl.style.display = 'none';
-          btn.appendChild(reviewBadgeEl);
+          const labelSpan = D.createElement('span');
+          labelSpan.textContent = v.label;
+          btn.appendChild(labelSpan);
+
+          if (id === 'review') {
+            reviewBadgeEl = D.createElement('span');
+            reviewBadgeEl.className = 'wb4-nav-badge';
+            reviewBadgeEl.style.display = 'none';
+            btn.appendChild(reviewBadgeEl);
+          }
+
+          navEl.appendChild(btn);
+          navButtons.set(id, btn);
         }
-
-        navEl.appendChild(btn);
-        navButtons.set(id, btn);
       }
 
-      navEl.scrollLeft = prevLeft;
       navEl.scrollTop = prevTop;
       lastNavIdsKey = idsKey;
     }
@@ -373,9 +571,77 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
       }
     }
 
-    if (ensureVisible) {
-      ensureNavButtonVisible(navEl, navButtons.get(uiState.tab));
+    // 移动端固定 5 格底栏
+    const inSecondary = SECONDARY_MOBILE_TABS.includes(uiState.tab);
+    for (const [id, btn] of mobileTabButtons.entries()) {
+      if (id === uiState.tab) btn.classList.add('active');
+      else btn.classList.remove('active');
     }
+    if (mobileMoreBtnEl) {
+      if (inSecondary || uiState.moreDrawerOpen) mobileMoreBtnEl.classList.add('active');
+      else mobileMoreBtnEl.classList.remove('active');
+    }
+    if (mobileMoreBadgeEl) {
+      if (pendingCount > 0) {
+        mobileMoreBadgeEl.textContent = String(pendingCount > 99 ? '99+' : pendingCount);
+        mobileMoreBadgeEl.style.display = '';
+      } else {
+        mobileMoreBadgeEl.style.display = 'none';
+      }
+    }
+  }
+
+  function buildMobileTabbar() {
+    const bar = D.createElement('nav');
+    bar.className = 'wb4-mobile-tabbar';
+    bar.setAttribute('aria-label', '主导航');
+    mobileTabButtons.clear();
+
+    for (const id of PRIMARY_MOBILE_TABS) {
+      const v = VIEWS[id];
+      const btn = D.createElement('button');
+      btn.type = 'button';
+      btn.className = 'wb4-mobile-tab';
+      btn.setAttribute('data-wb4-action', `nav:${id}`);
+      btn.setAttribute('data-wb4-tab-id', id);
+
+      const icon = D.createElement('span');
+      icon.className = 'wb4-mobile-tab-icon';
+      icon.textContent = v.icon;
+      btn.appendChild(icon);
+
+      const lbl = D.createElement('span');
+      lbl.className = 'wb4-mobile-tab-label';
+      lbl.textContent = v.shortLabel;
+      btn.appendChild(lbl);
+
+      bar.appendChild(btn);
+      mobileTabButtons.set(id, btn);
+    }
+
+    mobileMoreBtnEl = D.createElement('button');
+    mobileMoreBtnEl.type = 'button';
+    mobileMoreBtnEl.className = 'wb4-mobile-tab';
+    mobileMoreBtnEl.setAttribute('data-wb4-action', 'shell:toggle_more');
+    mobileMoreBtnEl.setAttribute('data-wb4-tab-id', 'more');
+
+    const moreIcon = D.createElement('span');
+    moreIcon.className = 'wb4-mobile-tab-icon';
+    moreIcon.textContent = '≡';
+    mobileMoreBtnEl.appendChild(moreIcon);
+
+    const moreLbl = D.createElement('span');
+    moreLbl.className = 'wb4-mobile-tab-label';
+    moreLbl.textContent = '更多';
+    mobileMoreBtnEl.appendChild(moreLbl);
+
+    mobileMoreBadgeEl = D.createElement('span');
+    mobileMoreBadgeEl.className = 'wb4-mobile-tab-badge';
+    mobileMoreBadgeEl.style.display = 'none';
+    mobileMoreBtnEl.appendChild(mobileMoreBadgeEl);
+
+    bar.appendChild(mobileMoreBtnEl);
+    return bar;
   }
 
   function ensurePanelMounted() {
@@ -404,11 +670,18 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
       mainEl = D.createElement('main');
       mainEl.className = 'wb4-main';
 
+      mobileTabbarEl = buildMobileTabbar();
+
+      moreDrawerEl = D.createElement('div');
+      moreDrawerEl.className = 'wb4-more-drawer wb4-hidden';
+
       workspaceEl.appendChild(navEl);
       workspaceEl.appendChild(mainEl);
       shellEl.appendChild(topbarEl);
       shellEl.appendChild(bannerSlotEl);
       shellEl.appendChild(workspaceEl);
+      shellEl.appendChild(mobileTabbarEl);
+      shellEl.appendChild(moreDrawerEl);
       panelEl.appendChild(shellEl);
 
       D.body.appendChild(panelEl);
@@ -420,7 +693,7 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     return panelEl;
   }
 
-  function rerender(opts = {}) {
+  function rerender() {
     if (!panelEl || !isOpen) return;
     const viewCtx = makeViewCtx();
     const { uiPrefs, state, legacyInfo, syncing } = viewCtx;
@@ -432,10 +705,10 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
 
     const pendingCount = (state && Array.isArray(state.pendingQueue)) ? state.pendingQueue.length : 0;
     const dirEnabled = !(state && state.director && state.director.enabled === false);
-    const visibleIds = NAV_ORDER.filter((id) => id !== 'director' || dirEnabled);
+    const visibleIds = Object.keys(VIEWS).filter((id) => id !== 'director' || dirEnabled);
 
     const bannerHtml = legacyInfo && legacyInfo.found && !Object.keys((state && state.entities) || {}).length
-      ? `<div class="wb4-banner"><span>检测到旧版世界基底 v3.2 存档数据（${escapeHtml(legacyInfo.chatKeys.concat(legacyInfo.globalKeys).join('、'))}），可一键无损迁移（保留旧键）。</span><button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="shell:migrate_banner">一键迁移</button></div>`
+      ? `<div class="wb4-banner"><span>检测到旧版世界基底存档，可一键无损迁移（旧数据保留）。</span><button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="shell:migrate_banner">一键迁移</button></div>`
       : '';
 
     const activeView = VIEWS[uiState.tab] || VIEWS.dashboard;
@@ -445,8 +718,8 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
       topbarEl.innerHTML = `
         <div class="wb4-brand">
           <span class="wb4-brand-dot"></span>
-          <span class="wb4-brand-title">世界基底（自动）v${escapeHtml(WB4_VERSION)}</span>
-          ${syncing ? '<span class="wb4-badge wb4-badge-info">⏳ 同步中</span>' : ''}
+          <span class="wb4-brand-title">世界基底 v${escapeHtml(WB4_VERSION)}</span>
+          ${syncing ? '<span class="wb4-badge wb4-badge-info">⏳ 整理中</span>' : ''}
         </div>
         <div class="wb4-topbar-actions">
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="shell:search">搜索<span class="wb4-hide-mobile"> Ctrl+K</span></button>
@@ -459,7 +732,8 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
       bannerSlotEl.innerHTML = bannerHtml;
     }
 
-    syncNav(visibleIds, pendingCount, tabChanged || !!opts.ensureNavVisible);
+    syncNav(visibleIds, pendingCount);
+    syncMoreDrawer(visibleIds, pendingCount);
 
     if (mainEl) {
       mainEl.innerHTML = bodyHtml;
@@ -473,7 +747,10 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
   function open(tab = null) {
     const el = ensurePanelMounted();
     if (!el) return;
-    if (tab && VIEWS[tab]) uiState.tab = tab;
+    if (tab && VIEWS[tab]) {
+      uiState.tab = tab;
+      uiState.moreDrawerOpen = false;
+    }
     isOpen = true;
     el.classList.remove('wb4-hidden');
     bindOpenListeners();
@@ -483,8 +760,10 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
   function close() {
     if (!isOpen) return;
     isOpen = false;
+    uiState.moreDrawerOpen = false;
     unbindOpenListeners();
     if (modal) modal.closeAll();
+    if (moreDrawerEl) moreDrawerEl.classList.add('wb4-hidden');
     if (panelEl) panelEl.classList.add('wb4-hidden');
   }
 
@@ -500,8 +779,13 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     workspaceEl = null;
     navEl = null;
     mainEl = null;
+    mobileTabbarEl = null;
+    moreDrawerEl = null;
     reviewBadgeEl = null;
+    mobileMoreBadgeEl = null;
+    mobileMoreBtnEl = null;
     navButtons.clear();
+    mobileTabButtons.clear();
     lastNavIdsKey = '';
     lastRenderedTab = '';
     if (styleLinkEl && styleLinkEl.parentNode) styleLinkEl.parentNode.removeChild(styleLinkEl);

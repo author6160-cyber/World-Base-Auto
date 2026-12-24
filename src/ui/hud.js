@@ -14,8 +14,8 @@ const STATUS_META = {
   queued: { icon: '⋯', label: '排队中' },
   syncing: { icon: '⏳', label: '同步中' },
   ok: { icon: '✓', label: '已同步' },
-  pending_review: { icon: '⚠', label: '待审' },
-  refused: { icon: '🛡', label: '副 API 拒答' },
+  pending_review: { icon: '⚠', label: '待确认' },
+  refused: { icon: '🛡', label: '后台模型拒答' },
   error: { icon: '✕', label: '同步失败' },
   skipped: { icon: '⤳', label: '已跳过' },
 };
@@ -29,8 +29,8 @@ export function renderFloorCapsuleHtml(floorKey, floorIndex, statusRec = null, o
 
   const parts = [`${meta.icon} ${meta.label}`];
   if (rec.appliedCount > 0) parts.push(`+${rec.appliedCount}变更`);
-  if (rec.pendingCount > 0) parts.push(`${rec.pendingCount}待审`);
-  if (rec.usedWrapperRetry) parts.push('破冰重试');
+  if (rec.pendingCount > 0) parts.push(`${rec.pendingCount}待确认`);
+  if (rec.usedWrapperRetry) parts.push('已重试');
   if (st === 'refused' && rec.refusalReason) parts.push(rec.refusalReason.slice(0, 26));
   if (st === 'error' && rec.error) parts.push(rec.error.slice(0, 26));
 
@@ -40,13 +40,13 @@ export function renderFloorCapsuleHtml(floorKey, floorIndex, statusRec = null, o
       ? `<ul style="margin:0 0 8px 16px;padding:0;">${rec.summaries.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ul>`
       : `<div style="margin-bottom:8px;opacity:.8;">${escapeHtml(rec.refusalReason || rec.error || '本楼层暂无记录明细。')}</div>`;
     const acts = [];
-    acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="retry" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">重新提取</button>`);
+    acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="retry" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">重新整理</button>`);
     if (st === 'refused' || st === 'error' || st === 'idle') {
-      acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="quick_note" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">10秒速记</button>`);
+      acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="quick_note" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">快速补记</button>`);
       acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="skip" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">跳过</button>`);
     }
     if (rec.pendingCount > 0) {
-      acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="open_review" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">去待审</button>`);
+      acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="open_review" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">去确认</button>`);
     }
     if (rec.appliedCount > 0) {
       acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="undo_floor" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">撤销本层</button>`);
@@ -102,7 +102,7 @@ export function createChatHud({ doc, win, getUiPrefs, onCommand } = {}) {
       ballEl = doc.createElement('div');
       ballEl.id = DOM.HUD_BALL_ID;
       ballEl.setAttribute('role', 'button');
-      ballEl.setAttribute('title', '打开世界基底 v4.0 工作台');
+      ballEl.setAttribute('title', '打开世界基底');
       doc.body.appendChild(ballEl);
       bindBallDrag(ballEl);
     }

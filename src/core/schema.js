@@ -6,6 +6,8 @@
  * 所有规范化函数均为纯函数，绝不修改传入的原始对象。
  * ============================================================ */
 import {
+  CATEGORY_ROLES,
+  CATEGORY_SYNONYM_MAP,
   DEFAULT_CATEGORIES,
   LIMITS,
   SCHEMA_VERSION,
@@ -139,6 +141,8 @@ export function createDefaultCategories() {
   return DEFAULT_CATEGORIES.map((c) => ({
     id: c.id,
     name: c.name,
+    role: c.role || CATEGORY_ROLES.OTHER,
+    fixed: c.fixed === true,
     isRuleCategory: !!c.isRuleCategory,
     order: c.order,
   }));
@@ -491,6 +495,7 @@ function normalizeDirectorInline(raw) {
 export function normalizeState(raw) {
   if (!raw || typeof raw !== 'object') return createEmptyState();
   const preset = getGenrePreset(raw.genrePreset || 'general');
+  const fixedById = new Map(DEFAULT_CATEGORIES.map((c) => [c.id, c]));
   const categories = [];
   const catMap = {};
   const rawCats = Array.isArray(raw.categories) && raw.categories.length
@@ -498,25 +503,43 @@ export function normalizeState(raw) {
     : DEFAULT_CATEGORIES;
   rawCats.forEach((c, idx) => {
     if (!c || typeof c !== 'object') return;
-    const name = clampText(c.name, 40);
+    let name = clampText(c.name, 40);
     if (!name) return;
     const id = String(c.id || deterministicId('cat', name));
     if (catMap[id]) return;
+    const fixedDef = fixedById.get(id) || null;
+    // 旧版 v4.0 的 cat_char 若仍显示「人物」，自动无损升级为「角色」
+    if (id === 'cat_char' && name === '人物') {
+      name = '角色';
+    }
+    const role = fixedDef ? fixedDef.role : inferCategoryRole({ ...c, id, name });
     const normCat = {
       id,
       name,
-      isRuleCategory: c.isRuleCategory === true || name === '世界规则',
+      role,
+      fixed: Boolean(fixedDef),
+      isRuleCategory: fixedDef ? !!fixedDef.isRuleCategory : (c.isRuleCategory === true || role === CATEGORY_ROLES.RULE || name === '世界规则'),
       order: Number.isFinite(Number(c.order)) ? Number(c.order) : idx,
     };
     categories.push(normCat);
     catMap[id] = normCat;
   });
-  if (!categories.length) {
-    for (const c of createDefaultCategories()) {
-      categories.push(c);
-      catMap[c.id] = c;
+  // 确保 7 个核心固定分类始终齐全（ID 稳定、不丢失）
+  for (const def of DEFAULT_CATEGORIES) {
+    if (!catMap[def.id]) {
+      const fixedCat = {
+        id: def.id,
+        name: def.name,
+        role: def.role,
+        fixed: true,
+        isRuleCategory: !!def.isRuleCategory,
+        order: def.order,
+      };
+      categories.push(fixedCat);
+      catMap[def.id] = fixedCat;
     }
   }
+  categories.sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
 
   const stateFieldsSchema = Array.isArray(raw.stateFieldsSchema) && raw.stateFieldsSchema.length
     ? raw.stateFieldsSchema
@@ -599,21 +622,59 @@ export function normalizeState(raw) {
   };
 }
 
+const VALID_ROLES = new Set(Object.values(CATEGORY_ROLES));
+
+export function resolveSynonymCategoryId(catIdOrName) {
+  const key = String(catIdOrName || '').trim();
+  if (!key) return null;
+  if (DEFAULT_CATEGORIES.some((c) => c.id === key)) return key;
+  const lower = key.toLowerCase();
+  return CATEGORY_SYNONYM_MAP[lower] || null;
+}
+
+export function inferCategoryRole(cat) {
+  if (!cat || typeof cat !== 'object') return CATEGORY_ROLES.OTHER;
+  if (cat.role && VALID_ROLES.has(cat.role)) return cat.role;
+  const synId = resolveSynonymCategoryId(cat.id) || resolveSynonymCategoryId(cat.name);
+  if (synId) {
+    const def = DEFAULT_CATEGORIES.find((c) => c.id === synId);
+    if (def && def.role) return def.role;
+  }
+  const name = String(cat.name || '').trim().toLowerCase();
+  if (/角色|人物|宠物|灵宠|伙伴|生物|随从|npc|character|person|pet/.test(name)) return CATEGORY_ROLES.CHARACTER;
+  if (/势力|组织|宗门|门派|帮派|阵营|家族|机构|公司|部门|faction|org|guild|clan/.test(name)) return CATEGORY_ROLES.FACTION;
+  if (/器物|物品|道具|装备|法宝|武器|宝物|载具|信物|典籍|item|artifact|weapon|equip/.test(name)) return CATEGORY_ROLES.ITEM;
+  if (/地理|地点|场景|建筑|区域|城市|场所|location|place|geo|region/.test(name)) return CATEGORY_ROLES.LOCATION;
+  if (/规则|法则|铁律|世界观|rule/.test(name)) return CATEGORY_ROLES.RULE;
+  if (/历史|大事|往事|传说|history|timeline/.test(name)) return CATEGORY_ROLES.HISTORY;
+  return CATEGORY_ROLES.OTHER;
+}
+
+export function getEntityRole(state, ent) {
+  if (!state || !ent) return CATEGORY_ROLES.OTHER;
+  const cat = (state.categories || []).find((c) => c.id === ent.catId);
+  if (cat) return inferCategoryRole(cat);
+  return inferCategoryRole({ id: ent.catId, name: '' });
+}
+
 export function isRuleCategory(state, catId) {
   if (!state || !catId) return false;
   const cat = (state.categories || []).find((c) => c.id === catId || c.name === catId);
-  return !!(cat && (cat.isRuleCategory === true || cat.name === '世界规则'));
+  return !!(cat && (cat.isRuleCategory === true || cat.role === CATEGORY_ROLES.RULE || cat.name === '世界规则'));
 }
 
 export function resolveCategoryByIdOrName(state, catIdOrName) {
   const key = String(catIdOrName || '').trim();
   if (!key || !state || !Array.isArray(state.categories)) return null;
   const lower = key.toLowerCase();
-  return (
-    state.categories.find((c) => c.id === key) ||
-    state.categories.find((c) => c.name.toLowerCase() === lower) ||
-    null
-  );
+  const direct = state.categories.find((c) => c.id === key)
+    || state.categories.find((c) => c.name.toLowerCase() === lower);
+  if (direct) return direct;
+  const synId = resolveSynonymCategoryId(key);
+  if (synId) {
+    return state.categories.find((c) => c.id === synId) || null;
+  }
+  return null;
 }
 
 /**

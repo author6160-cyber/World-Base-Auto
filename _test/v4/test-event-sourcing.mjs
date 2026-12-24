@@ -237,4 +237,29 @@ test('compactOpsLog: 80-turn compaction preserves exact stableHash state equival
   assert.equal(hashAfter, hashBefore, 'compacted replay state must match uncompacted state identically');
 });
 
+test('category governance: synonyms merge into fixed categories and auto-extraction blocks new categories', () => {
+  const init = createEmptyState();
+  const baseCatCount = init.categories.length;
+  const aiMsg = { is_user: false, mes: '新来了橘猫和帮派护法', swipe_id: 0 };
+  const chat = [{ is_user: true, mes: '打听消息', swipe_id: 0 }, aiMsg];
+  const { state } = applyFloorBatch(init, createEmptyOpsLog(), {
+    floorKey: floorKeyOf(aiMsg),
+    floorIndex: 1,
+    ops: [
+      { op: 'entity_create', cat: '人物', name: '林晚', summary: '记者' },
+      { op: 'entity_create', cat: '宠物', name: '煤球', summary: '黑猫伙伴' },
+      { op: 'entity_create', cat: '门派', name: '青云宗', summary: '修真宗门' },
+      { op: 'entity_create', cat: '物品', name: '玄铁令牌', summary: '旧信物' },
+      { op: 'entity_create', cat: '玄幻自造奇怪分类', name: '奇怪碎片', summary: '测试兜底' },
+    ],
+  });
+
+  assert.equal(state.categories.length, baseCatCount, 'auto-extraction MUST NOT create new categories');
+  assert.equal(state.entities[Object.keys(state.entities).find((k) => state.entities[k].name === '林晚')].catId, 'cat_char');
+  assert.equal(state.entities[Object.keys(state.entities).find((k) => state.entities[k].name === '煤球')].catId, 'cat_char');
+  assert.equal(state.entities[Object.keys(state.entities).find((k) => state.entities[k].name === '青云宗')].catId, 'cat_faction');
+  assert.equal(state.entities[Object.keys(state.entities).find((k) => state.entities[k].name === '玄铁令牌')].catId, 'cat_item');
+  assert.equal(state.entities[Object.keys(state.entities).find((k) => state.entities[k].name === '奇怪碎片')].catId, 'cat_other');
+});
+
 console.log(`ALL PASSED (${passed} tests)`);
