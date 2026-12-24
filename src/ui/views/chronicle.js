@@ -39,7 +39,10 @@ export function render(viewCtx) {
       <div class="wb4-list-item" style="cursor:default;">
         <div class="wb4-row" style="justify-content:space-between;">
           <span><strong>${escapeHtml(ev.title)}</strong> ${ev.visibility === 'secret' ? '<span class="wb4-badge wb4-badge-purple">🤫秘密</span>' : ''}</span>
-          <span class="wb4-badge">#${escapeHtml(ev.floorIndex)}${ev.inWorldTime ? ' · ' + escapeHtml(ev.inWorldTime) : ''}</span>
+          <span class="wb4-row" style="gap:6px;">
+            <span class="wb4-badge">#${escapeHtml(ev.floorIndex)}${ev.inWorldTime ? ' · ' + escapeHtml(ev.inWorldTime) : ''}</span>
+            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="chron:del_event" data-id="${escapeHtml(ev.id)}">删</button>
+          </span>
         </div>
         <div class="wb4-sub" style="margin-top:3px;">${escapeHtml(ev.detail)}</div>
       </div>`).join('')
@@ -66,6 +69,7 @@ export function render(viewCtx) {
               <select class="wb4-select wb4-btn-sm wb4-select-inline" data-wb4-change="chron:thread_status" data-id="${escapeHtml(t.id)}">
                 ${Object.entries(STATUS_LABELS).map(([k, lbl]) => `<option value="${k}" ${t.status === k ? 'selected' : ''}>${lbl}</option>`).join('')}
               </select>
+              <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="chron:del_thread" data-id="${escapeHtml(t.id)}">删</button>
             </div>
           </div>
           ${Array.isArray(t.progress) && t.progress.length ? `<div class="wb4-sub">最新进展：${escapeHtml(t.progress[t.progress.length - 1].note)}</div>` : ''}
@@ -101,7 +105,7 @@ export function render(viewCtx) {
 }
 
 export async function handleAction(action, el, viewCtx) {
-  const { actions, modal, uiState } = viewCtx;
+  const { state, actions, modal, uiState } = viewCtx;
   if (action === 'chron:toggle_chap') {
     const id = el.getAttribute('data-id');
     uiState.expandedChapters = uiState.expandedChapters || {};
@@ -114,18 +118,47 @@ export async function handleAction(action, el, viewCtx) {
     return true;
   }
   if (action === 'chron:add_event') {
-    const title = await modal.promptInput({ title: '新增编年史事件标题', placeholder: '如：码头仓库起火' });
-    if (!title || !title.trim()) return true;
-    const detail = await modal.promptInput({ title: '事件客观经过与结果', multiline: true });
-    if (detail === null) return true;
-    actions.addChronicleEventManual({ title: title.trim(), detail: detail.trim() || title.trim() });
+    if (typeof modal.promptChronicleEvent === 'function') {
+      const res = await modal.promptChronicleEvent({ defaultTime: (state && state.scene && state.scene.inWorldTime) || '' });
+      if (res && res.title) actions.addChronicleEventManual(res);
+    } else {
+      const title = await modal.promptInput({ title: '新增编年史事件标题', placeholder: '如：码头仓库起火' });
+      if (!title || !title.trim()) return true;
+      actions.addChronicleEventManual({ title: title.trim(), detail: title.trim() });
+    }
+    return true;
+  }
+  if (action === 'chron:del_event') {
+    const id = el.getAttribute('data-id');
+    const ev = (state && state.chronicle && state.chronicle.events || []).find((e) => e.id === id);
+    if (!ev) return true;
+    const ok = await modal.confirm({ title: `删除事件「${ev.title}」`, message: '确认从编年史中删除这条事件？', danger: true });
+    if (ok && typeof actions.deleteChronicleEventManual === 'function') {
+      actions.deleteChronicleEventManual(id);
+      modal.toast('已删除事件', 'info');
+    }
     return true;
   }
   if (action === 'chron:add_thread') {
-    const title = await modal.promptInput({ title: '新建伏笔/线索/任务', placeholder: '如：失踪的1995年底单' });
-    if (!title || !title.trim()) return true;
-    const detail = await modal.promptInput({ title: '详情说明（可选）', multiline: true });
-    actions.addThreadManual({ kind: 'foreshadow', title: title.trim(), detail: (detail || '').trim() });
+    if (typeof modal.promptThread === 'function') {
+      const res = await modal.promptThread();
+      if (res && res.title) actions.addThreadManual(res);
+    } else {
+      const title = await modal.promptInput({ title: '新建伏笔/线索/任务', placeholder: '如：失踪的1995年底单' });
+      if (!title || !title.trim()) return true;
+      actions.addThreadManual({ kind: 'foreshadow', title: title.trim(), detail: '' });
+    }
+    return true;
+  }
+  if (action === 'chron:del_thread') {
+    const id = el.getAttribute('data-id');
+    const th = state && state.threads && state.threads[id];
+    if (!th) return true;
+    const ok = await modal.confirm({ title: `删除「${th.title}」`, message: '确认删除这条伏笔/线索/任务？', danger: true });
+    if (ok && typeof actions.deleteThreadManual === 'function') {
+      actions.deleteThreadManual(id);
+      modal.toast('已删除线索', 'info');
+    }
     return true;
   }
   if (action === 'chron:thread_status') {

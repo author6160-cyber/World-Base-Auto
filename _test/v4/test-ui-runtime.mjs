@@ -733,6 +733,10 @@ await test('8. v4.2: director role filter, settings dynamic visibility, plain-la
   for (const forbidden of ['IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE', '一键迁移旧版数据', '检测到旧版']) {
     assert.ok(!renderedAll.includes(forbidden), `UI copy MUST NOT expose forbidden text: ${forbidden}`);
   }
+  const visibleAll = renderedAll.replace(/<[^>]+>/g, ' ');
+  for (const forbiddenVisible of ['__USER__', '目标实体', '副 API']) {
+    assert.ok(!visibleAll.includes(forbiddenVisible), `Visible UI text MUST NOT expose forbidden term: ${forbiddenVisible}`);
+  }
   assert.ok(renderedAll.includes('分析本楼') && renderedAll.includes('一楼开场白默认不自动分析'));
 });
 
@@ -829,7 +833,7 @@ await test('9. v4.2.1: promptNewEntity supports category pick, rejects empty nam
   const textNodeTarget = { nodeType: 3, parentElement: okBtn };
   bd.emit('click', { target: textNodeTarget, preventDefault() {}, stopPropagation() {} });
   const result = await promise;
-  assert.deepEqual(result, { name: '清风阁', catId: 'cat_faction', summary: '城西老牌武馆' });
+  assert.deepEqual(result, { name: '清风阁', catId: 'cat_faction', summary: '城西老牌武馆', relations: [] });
   assert.equal(body.children.length, 0, 'modal MUST close after valid submit');
 
   // 3) archiveView arch:new_entity：同步切换分类并重置过滤条件以展示新建条目
@@ -888,6 +892,355 @@ await test('9. v4.2.1: promptNewEntity supports category pick, rejects empty nam
   rtNoChat.activate();
   assert.equal(rtNoChat.actions.createEntityManual({ name: '测试', catId: 'cat_char' }), null);
   rtNoChat.teardown();
+});
+
+await test('10. v4.3.0: inline relations on create & edit, USER_TOKEN graph & item owner replacement, live archive search, multi-field modals, Escape modal priority & template picker state preservation', async () => {
+  // 构造支持字段交互的轻量 DOM 控制器
+  const makeField = (attrs = {}, initVal = '', initChecked = false) => {
+    const ls = new Map();
+    return {
+      nodeType: 1,
+      value: initVal,
+      checked: initChecked,
+      textContent: '',
+      style: { display: '' },
+      focus() {},
+      getAttribute: (k) => (k in attrs ? String(attrs[k]) : null),
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      addEventListener(ev, cb) { ls.set(ev, [...(ls.get(ev) || []), cb]); },
+      emit(ev, payload = {}) { for (const cb of ls.get(ev) || []) cb({ target: this, preventDefault() {}, stopPropagation() {}, ...payload }); },
+      closest(sel) {
+        const m = /^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i.exec(sel);
+        if (!m) return null;
+        if (!(m[1] in attrs)) return null;
+        return m[2] === undefined || String(attrs[m[1]]) === m[2] ? this : null;
+      },
+    };
+  };
+
+  const makeModalHarness = (fieldMap, multiMap = {}) => {
+    let lastHtml = '';
+    const mounted = [];
+    const body = {
+      children: [],
+      appendChild(child) { child.parentNode = body; mounted.push(child); body.children.push(child); return child; },
+      removeChild(child) { body.children = body.children.filter((x) => x !== child); child.parentNode = null; },
+    };
+    const mockDoc = {
+      body,
+      createElement() {
+        const ls = new Map();
+        const el = {
+          className: '',
+          parentNode: null,
+          set innerHTML(v) { lastHtml = String(v); },
+          get innerHTML() { return lastHtml; },
+          addEventListener(ev, cb) { ls.set(ev, [...(ls.get(ev) || []), cb]); },
+          emit(ev, payload = {}) { for (const cb of ls.get(ev) || []) cb({ preventDefault() {}, stopPropagation() {}, ...payload }); },
+          querySelector: (sel) => fieldMap[sel] || null,
+          querySelectorAll: (sel) => multiMap[sel] || [],
+        };
+        return el;
+      },
+    };
+    return { body, mockDoc, modal: createModalController(body, mockDoc), getHtml: () => lastHtml };
+  };
+
+  // A) runtime 原子新建角色（含势力 + 关系）与器物归属替换/清除、编年史/线索增删、场景在场名单
+  const rtEnv = makeMockHostEnv(720);
+  const chat_metadata = { [KEYS.CHAT_STATE]: JSON.stringify(createEmptyState()) };
+  const fakeST = {
+    getContext: () => ({
+      chatMetadata: chat_metadata,
+      chat: [{ is_user: true, mes: '开始测试', swipe_id: 0 }],
+      chatId: 'v43_chat',
+      getCurrentChatId: () => 'v43_chat',
+      event_types: {},
+      extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+      eventSource: { on() {}, removeListener() {} },
+      accountStorage: { getItem: () => null, setItem() {} },
+      setExtensionPrompt() {},
+      saveMetadata() {},
+      saveSettingsDebounced() {},
+    }),
+  };
+  const rt = createWorldBaseV4Runtime({ getST: () => fakeST, win: rtEnv.win, doc: rtEnv.doc });
+  rt.activate();
+
+  const fac = rt.actions.createEntityManual({ name: '青云宗', catId: 'cat_faction', summary: '名门正派' });
+  const lin = rt.actions.createEntityManual({
+    name: '林晚',
+    catId: 'cat_char',
+    summary: '内门弟子',
+    relations: [
+      { fromId: '__SELF__', toId: fac.id, labelAB: '弟子', labelBA: '所属势力', group: '归属', visibility: 'public' },
+      { fromId: '__SELF__', toId: USER_TOKEN, labelAB: '朋友', labelBA: '朋友', group: '社会', visibility: 'public' },
+    ],
+  });
+  const sword = rt.actions.createEntityManual({
+    name: '青锋剑',
+    catId: 'cat_item',
+    summary: '古剑',
+    relations: [
+      { fromId: '__SELF__', toId: lin.id, labelAB: '佩剑', labelBA: '持有', group: '归属', visibility: 'public' },
+    ],
+  });
+  const rule = rt.actions.createEntityManual({ name: '宗门戒律', catId: 'cat_rules', summary: '严禁私斗' });
+
+  let sNow = rt.getState();
+  assert.equal(Object.keys(sNow.relations).length, 3, 'atomic createEntityManual must persist all inline relations');
+
+  // 更换器物归属为玩家本人 -> 必须替换旧归属，而非产生双主人
+  rt.actions.setItemOwnerManual({ itemId: sword.id, ownerId: USER_TOKEN, labelAB: '贴身信物', labelBA: '持有', visibility: 'secret' });
+  sNow = rt.getState();
+  const swordRels = Object.values(sNow.relations).filter((r) => r.fromId === sword.id || r.toId === sword.id);
+  assert.equal(swordRels.length, 1, 'setItemOwnerManual must replace previous owner relation');
+  assert.equal(swordRels[0].toId, USER_TOKEN);
+  assert.equal(swordRels[0].visibility, 'secret');
+
+  // clearItemOwner 必须也能清除归属给 USER_TOKEN 的器物
+  rt.actions.clearItemOwner(sword.id);
+  sNow = rt.getState();
+  assert.equal(Object.values(sNow.relations).filter((r) => r.fromId === sword.id || r.toId === sword.id).length, 0, 'clearItemOwner must clear USER_TOKEN owner');
+
+  // 重新挂回给玩家本人，测试图谱虚拟节点与渲染
+  rt.actions.setItemOwnerManual({ itemId: sword.id, ownerId: USER_TOKEN, labelAB: '持有', labelBA: '持有', visibility: 'public' });
+  sNow = rt.getState();
+
+  // 更新场景（含在场角色名单）
+  rt.actions.updateScene({ inWorldTime: '深秋子夜', locationName: '演武场', atmosphere: '灯火通明', presentEntityIds: [lin.id, 'missing_id'] });
+  assert.deepEqual(rt.getState().scene.presentEntityIds, [lin.id]);
+
+  // 编年史事件 & 线索增删
+  rt.actions.addChronicleEventManual({ title: '比武夺魁', detail: '林晚胜出', inWorldTime: '深秋清晨', visibility: 'secret' });
+  const evId = rt.getState().chronicle.events[0].id;
+  assert.equal(rt.getState().chronicle.events[0].visibility, 'secret');
+  rt.actions.deleteChronicleEventManual(evId);
+  assert.equal(rt.getState().chronicle.events.length, 0);
+
+  rt.actions.addThreadManual({ kind: 'quest', title: '找回玉佩', detail: '传闻失落在后山', visibility: 'public' });
+  const thId = Object.keys(rt.getState().threads)[0];
+  assert.equal(rt.getState().threads[thId].kind, 'quest');
+  rt.actions.deleteThreadManual(thId);
+  assert.equal(Object.keys(rt.getState().threads).length, 0);
+
+  // saveEntityManual 不传 hidden state 字段时不得清空已有 state
+  rt.actions.updateEntityStatus(lin.id, '状态良好');
+  rt.actions.saveEntityManual(lin.id, { name: '林晚', catId: 'cat_char', summary: '新简介：剑修天才', lod: { l0: '', l1: '' }, state: {} });
+  assert.equal(rt.getState().entities[lin.id].state.statusText, '状态良好', 'omitted state fields must be preserved');
+  assert.ok(rt.getState().entities[lin.id].lod.l0.includes('剑修天才'), 'auto L0 must refresh when cleared');
+
+  // B) archive.js 内联关系渲染（零裸露 __USER__）、实时搜索刷新、非角色分类字段精简
+  sNow = rt.getState();
+  const archHtmlChar = archiveView.render({ state: sNow, opsLog: { audit: [] }, uiState: { archiveCatId: 'all', archiveFilter: 'all', archiveQuery: '', archiveSelectedId: lin.id } });
+  assert.ok(archHtmlChar.includes('角色关系与势力归属'), 'character editor must show inline relation section');
+  assert.ok(archHtmlChar.includes('青云宗') && archHtmlChar.includes('玩家本人'));
+  assert.ok(!archHtmlChar.replace(/<[^>]+>/g, ' ').includes('__USER__'), 'archive visible text must NOT leak __USER__');
+
+  const archHtmlRule = archiveView.render({ state: sNow, opsLog: { audit: [] }, uiState: { archiveCatId: 'all', archiveFilter: 'all', archiveQuery: '', archiveSelectedId: rule.id } });
+  assert.ok(archHtmlRule.includes('动态状态（一般无需填写）'), 'rule editor must collapse dynamic state');
+  assert.ok(!archHtmlRule.includes('随身携带'), 'rule editor must hide irrelevant inventory field');
+
+  // 实时搜索 refreshEntityList
+  const fakeListEl = { innerHTML: '' };
+  const fakePanel = { querySelector: (sel) => (sel === '[data-arch-list]' ? fakeListEl : null) };
+  archiveView.refreshEntityList(fakePanel, { state: sNow, uiState: { archiveCatId: 'all', archiveFilter: 'all', archiveQuery: '青锋', archiveSelectedId: '' } });
+  assert.ok(fakeListEl.innerHTML.includes('青锋剑') && !fakeListEl.innerHTML.includes('林晚'), 'refreshEntityList must filter live by query');
+
+  // archive arch:set_item_owner 动作
+  let ownerPayload = null;
+  await archiveView.handleAction('arch:set_item_owner', { getAttribute: (k) => (k === 'data-id' ? sword.id : null) }, {
+    state: sNow,
+    uiState: {},
+    panelEl: {
+      querySelector: (sel) => (sel === '[data-arch-rel-box]' ? {
+        querySelector: (inner) => ({
+          '[data-arch-rel="target"]': { value: lin.id },
+          '[data-arch-rel="ab"]': { value: '本命剑' },
+          '[data-arch-rel="secret"]': { checked: false },
+        })[inner] || null,
+      } : null),
+    },
+    modal: { toast() {} },
+    actions: { setItemOwnerManual(p) { ownerPayload = p; }, addRelationManual() {}, clearItemOwner() {} },
+  });
+  assert.deepEqual(ownerPayload, { itemId: sword.id, ownerId: lin.id, labelAB: '本命剑', labelBA: '本命剑', visibility: 'public' });
+
+  // C) graph.js 虚拟玩家节点、默认不同端点、点击连线切换节点
+  const charLayout = graphView.computeGraphLayout(sNow, { mode: 'character', filter: 'all', width: 760, height: 440 });
+  assert.ok(charLayout.nodes.some((n) => n.id === USER_TOKEN && n.name === '玩家本人' && n.isUser), 'character graph must include virtual player node when linked');
+  const graphHtml = graphView.render({ state: sNow, uiState: { graphMode: 'character', graphFilter: 'all', graphSelectedId: USER_TOKEN } });
+  assert.ok(graphHtml.includes('玩家本人（我）'));
+  assert.ok(!graphHtml.replace(/<[^>]+>/g, ' ').includes('__USER__'), 'graph visible text must NOT leak __USER__');
+
+  // 验证甲乙默认选项不相同（当 selectedId 为林晚时，甲=林晚，乙=玩家本人）
+  const graphHtmlLin = graphView.render({ state: sNow, uiState: { graphMode: 'character', graphFilter: 'all', graphSelectedId: lin.id } });
+  assert.ok(graphHtmlLin.includes(`<option value="${lin.id}" selected>林晚</option>`), 'from select should pre-select clicked node');
+  assert.ok(graphHtmlLin.includes(`<option value="${USER_TOKEN}" selected>玩家本人（我）</option>`), 'to select should default to a different node');
+
+  // 点击连线选中另一端节点
+  const relLinUser = Object.values(sNow.relations).find((r) => r.fromId === lin.id && r.toId === USER_TOKEN);
+  const edgeUiState = { graphMode: 'character', graphSelectedId: lin.id };
+  let edgeRerender = 0;
+  await graphView.handleAction('graph:edge', { getAttribute: (k) => (k === 'data-id' ? relLinUser.id : null) }, {
+    state: sNow, uiState: edgeUiState, rerender: () => { edgeRerender += 1; }, modal: { toast() {} }, actions: {}, panelEl: null,
+  });
+  assert.equal(edgeUiState.graphSelectedId, USER_TOKEN);
+  assert.equal(edgeRerender, 1);
+
+  // D) promptNewEntity（角色含势力 + 草稿关系自动收集）
+  const relSection = makeField({ 'data-wb4-ne-rel-section': '' });
+  const facSel = makeField({ 'data-wb4-ne': 'factionId' }, fac.id);
+  const facRole = makeField({ 'data-wb4-ne': 'factionRole' }, '长老');
+  const relTarget = makeField({ 'data-wb4-ne': 'relTarget' }, USER_TOKEN);
+  const relAb = makeField({ 'data-wb4-ne': 'relAb' }, '师父');
+  const relBa = makeField({ 'data-wb4-ne': 'relBa' }, '徒弟');
+  const relSec = makeField({ 'data-wb4-ne': 'relSecret' }, '', true);
+  const relList = makeField({ 'data-wb4-ne-rel-list': '' });
+  relSection.querySelector = (sel) => ({
+    '[data-wb4-ne="factionId"]': facSel,
+    '[data-wb4-ne="factionRole"]': facRole,
+    '[data-wb4-ne="relTarget"]': relTarget,
+    '[data-wb4-ne="relAb"]': relAb,
+    '[data-wb4-ne="relBa"]': relBa,
+    '[data-wb4-ne="relSecret"]': relSec,
+    '[data-wb4-ne-rel-list]': relList,
+  })[sel] || null;
+  const neName = makeField({ 'data-wb4-ne': 'name' }, '顾清风');
+  const neCat = makeField({ 'data-wb4-ne': 'catId' }, 'cat_char');
+  const neSum = makeField({ 'data-wb4-ne': 'summary' }, '掌门师兄');
+  const neOk = makeField({ 'data-wb4-modal': 'ok' });
+  const neHarness = makeModalHarness({
+    '[data-wb4-ne="name"]': neName,
+    '[data-wb4-ne="catId"]': neCat,
+    '[data-wb4-ne="summary"]': neSum,
+    '[data-wb4-ne-rel-section]': relSection,
+    '[data-wb4-ne-err]': makeField({ 'data-wb4-ne-err': '' }),
+    '[data-wb4-ne-form]': makeField({ 'data-wb4-ne-form': '' }),
+    '[data-wb4-modal="ok"]': neOk,
+    '[data-wb4-modal="cancel"]': makeField({ 'data-wb4-modal': 'cancel' }),
+  });
+  const nePromise = neHarness.modal.promptNewEntity({ categories: sNow.categories, defaultCatId: 'cat_char', state: sNow, canSave: true });
+  assert.ok(relSection.innerHTML.includes('所属势力'), 'character create modal must render faction picker');
+  neOk.emit('click');
+  const neRes = await nePromise;
+  assert.equal(neRes.name, '顾清风');
+  assert.equal(neRes.relations.length, 2, 'must auto-collect faction and unadded draft relation row on submit');
+  assert.equal(neRes.relations[0].toId, fac.id);
+  assert.equal(neRes.relations[0].labelAB, '长老');
+  assert.equal(neRes.relations[1].toId, USER_TOKEN);
+  assert.equal(neRes.relations[1].visibility, 'secret');
+
+  // E) 多字段合并弹窗：场景 / 编年史事件 / 伏笔线索 / 秘密
+  const scOk = makeField({ 'data-wb4-modal': 'ok' });
+  const scHarness = makeModalHarness({
+    '[data-wb4-sc-form]': makeField({ 'data-wb4-sc-form': '' }),
+    '[data-wb4-sc="inWorldTime"]': makeField({}, '冬夜'),
+    '[data-wb4-sc="locationName"]': makeField({}, '藏书阁'),
+    '[data-wb4-sc="atmosphere"]': makeField({}, '风雪大作'),
+    '[data-wb4-modal="ok"]': scOk,
+    '[data-wb4-modal="cancel"]': makeField({ 'data-wb4-modal': 'cancel' }),
+  }, {
+    '[data-wb4-sc-present]': [makeField({ 'data-wb4-sc-present': lin.id }, '', true)],
+  });
+  const scProm = scHarness.modal.promptSceneEditor({ scene: sNow.scene, state: sNow });
+  scOk.emit('click');
+  assert.deepEqual(await scProm, { inWorldTime: '冬夜', locationName: '藏书阁', atmosphere: '风雪大作', presentEntityIds: [lin.id] });
+
+  const evOk = makeField({ 'data-wb4-modal': 'ok' });
+  const evHarness = makeModalHarness({
+    '[data-wb4-ev-form]': makeField({}),
+    '[data-wb4-ev="title"]': makeField({}, '密室失窃'),
+    '[data-wb4-ev="inWorldTime"]': makeField({}, '子时'),
+    '[data-wb4-ev="detail"]': makeField({}, '掌门印信不翼而飞'),
+    '[data-wb4-ev="secret"]': makeField({}, '', true),
+    '[data-wb4-ev-err]': makeField({}),
+    '[data-wb4-modal="ok"]': evOk,
+    '[data-wb4-modal="cancel"]': makeField({ 'data-wb4-modal': 'cancel' }),
+  });
+  const evProm = evHarness.modal.promptChronicleEvent({ defaultTime: '子时' });
+  evOk.emit('click');
+  assert.deepEqual(await evProm, { title: '密室失窃', detail: '掌门印信不翼而飞', inWorldTime: '子时', visibility: 'secret' });
+
+  const thOk = makeField({ 'data-wb4-modal': 'ok' });
+  const thHarness = makeModalHarness({
+    '[data-wb4-th-form]': makeField({}),
+    '[data-wb4-th="kind"]': makeField({}, 'quest'),
+    '[data-wb4-th="title"]': makeField({}, '彻查失窃'),
+    '[data-wb4-th="detail"]': makeField({}, '三天内找出内鬼'),
+    '[data-wb4-th="secret"]': makeField({}, '', false),
+    '[data-wb4-th-err]': makeField({}),
+    '[data-wb4-modal="ok"]': thOk,
+    '[data-wb4-modal="cancel"]': makeField({ 'data-wb4-modal': 'cancel' }),
+  });
+  const thProm = thHarness.modal.promptThread();
+  thOk.emit('click');
+  assert.deepEqual(await thProm, { kind: 'quest', title: '彻查失窃', detail: '三天内找出内鬼', visibility: 'public' });
+
+  const secOk = makeField({ 'data-wb4-modal': 'ok' });
+  const secHarness = makeModalHarness({
+    '[data-wb4-sec-form]': makeField({}),
+    '[data-wb4-sec="text"]': makeField({}, '其实是掌门弟子'),
+    '[data-wb4-sec="extra"]': makeField({}, '神秘老者, 我'),
+    '[data-wb4-sec-err]': makeField({}),
+    '[data-wb4-modal="ok"]': secOk,
+    '[data-wb4-modal="cancel"]': makeField({ 'data-wb4-modal': 'cancel' }),
+  }, {
+    '[data-wb4-sec-know]': [makeField({ 'data-wb4-sec-know': USER_TOKEN }, '', true), makeField({ 'data-wb4-sec-know': lin.id }, '', true)],
+  });
+  const secProm = secHarness.modal.promptSecret({ state: sNow });
+  secOk.emit('click');
+  assert.deepEqual(await secProm, { text: '其实是掌门弟子', knownBy: [USER_TOKEN, lin.id, '神秘老者'] });
+
+  // F) Escape 键优先关闭弹窗而不是关闭整个工作台
+  const escEnv = makeMockHostEnv(640);
+  const escWinListeners = [];
+  const origAdd = escEnv.win.addEventListener;
+  escEnv.win.addEventListener = (ev, cb) => {
+    if (ev === 'keydown') escWinListeners.push(cb);
+    return origAdd.call(escEnv.win, ev, cb);
+  };
+  const escShell = createWorkbenchShell({
+    doc: escEnv.doc,
+    win: escEnv.win,
+    getContextData: () => ({
+      state: sNow, opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] }, trash: { v: 4, items: [], snapshots: [] },
+      subApiConfig: createDefaultSubApiConfig(), uiPrefs: createDefaultUiPrefs(), stProfiles: [],
+      templateLib: { v: 4, defaultId: '', list: [] }, itemSnippetLib: { v: 4, list: [] },
+      hasGlobalStorage: true, chatMessages: [], scheduleResult: null, directorActive: false, syncing: false,
+    }),
+    actions: { cycleTheme() {} },
+  });
+  escShell.open('archive');
+  const confirmProm = escShell.getModal().confirm({ title: '测试弹窗', message: '按 Esc 关闭' });
+  assert.equal(escShell.getModal().hasActiveModal(), true);
+  for (const cb of escWinListeners) cb({ key: 'Escape' });
+  assert.equal(await confirmProm, false);
+  assert.equal(escShell.getModal().hasActiveModal(), false);
+  assert.equal(escShell.isOpen(), true, 'Escape must dismiss active modal without closing workbench');
+  escShell.teardown();
+
+  // G) templates.js 切换保存类型保留名称与勾选项
+  const tplUi = { tplPickerOpen: true, tplPickerKind: 'full', tplPickerName: '', tplPickerChecked: [] };
+  await templatesView.handleAction('tpl:picker_kind', { value: 'snippet' }, {
+    state: sNow,
+    uiState: tplUi,
+    rerender() {},
+    panelEl: {
+      querySelector: (sel) => (sel === '[data-tpl-picker]' ? {
+        querySelector: (inner) => (inner === '[data-tpl-pick-name]' ? { value: '开局组合' } : null),
+        querySelectorAll: (inner) => (inner === '[data-tpl-pick]' ? [{ checked: true, getAttribute: () => lin.id }, { checked: false, getAttribute: () => fac.id }] : []),
+      } : null),
+    },
+  });
+  assert.equal(tplUi.tplPickerKind, 'snippet');
+  assert.equal(tplUi.tplPickerName, '开局组合');
+  assert.deepEqual(tplUi.tplPickerChecked, [lin.id]);
+  const tplHtml = templatesView.render({ state: sNow, hasGlobalStorage: true, templateLib: { v: 4, defaultId: '', list: [] }, itemSnippetLib: { v: 4, list: [] }, uiState: tplUi });
+  assert.ok(tplHtml.includes('value="开局组合"'), 'template picker must restore typed name');
+  assert.ok(tplHtml.includes(`data-tpl-pick="${lin.id}" checked`), 'template picker must restore checked items');
+
+  rt.teardown();
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

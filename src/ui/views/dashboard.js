@@ -6,6 +6,7 @@
  * ============================================================ */
 import { getRiskLabel } from '../../core/constants.js';
 import { escapeHtml, truncate } from '../dom.js';
+import * as archiveView from './archive.js';
 
 export function render(viewCtx) {
   const { state, opsLog, directorActive } = viewCtx;
@@ -134,7 +135,8 @@ export function render(viewCtx) {
             <div class="wb4-sub">可以先去「模板库」提前搭建世界并挂载到人物（新建空聊天自动带入），或用「AI 工坊」一键拆解角色卡。</div>
           </div>
           <div class="wb4-card-acts">
-            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="nav:templates">打开模板库</button>
+            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="dash:new_entity">+ 新建条目</button>
+            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:templates">打开模板库</button>
             <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:workshop">开局一键拆解</button>
           </div>
         </div>
@@ -182,6 +184,17 @@ export async function handleAction(action, el, viewCtx) {
     viewCtx.rerender();
     return true;
   }
+  if (action === 'dash:new_entity') {
+    const nextCtx = {
+      ...viewCtx,
+      rerender: () => {
+        if (uiState.archiveSelectedId) uiState.tab = 'archive';
+        viewCtx.rerender();
+      },
+    };
+    await archiveView.handleAction('arch:new_entity', el, nextCtx);
+    return true;
+  }
   if (action === 'dash:save_dir') {
     const inp = panelEl && panelEl.querySelector('[data-dash="dir_note"]');
     const text = inp ? inp.value.trim() : '';
@@ -210,18 +223,18 @@ export async function handleAction(action, el, viewCtx) {
     return true;
   }
   if (action === 'dash:edit_scene') {
-    const loc = await modal.promptInput({
-      title: '修改当前场景地点',
-      value: (state.scene && state.scene.locationName) || '',
-      placeholder: '如：城南旧码头仓库',
-    });
-    if (loc === null) return true;
-    const atm = await modal.promptInput({
-      title: '修改当前局面描述（可选）',
-      value: (state.scene && state.scene.atmosphere) || '',
-      placeholder: '如：仓库外响起警笛声',
-    });
-    actions.updateScene({ locationName: loc, ...(atm !== null ? { atmosphere: atm } : {}) });
+    if (typeof modal.promptSceneEditor === 'function') {
+      const res = await modal.promptSceneEditor({ scene: state.scene || {}, state });
+      if (res) actions.updateScene(res);
+    } else {
+      const loc = await modal.promptInput({
+        title: '修改当前场景地点',
+        value: (state.scene && state.scene.locationName) || '',
+        placeholder: '如：城南旧码头仓库',
+      });
+      if (loc === null) return true;
+      actions.updateScene({ locationName: loc });
+    }
     return true;
   }
   return false;

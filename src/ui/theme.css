@@ -1189,3 +1189,237 @@
     flex: 1 1 100%;
   }
 }
+
+/* ---------- 10. v4.3 内联关系、快捷标签、勾选网格、折叠区与底部保存栏 ---------- */
+#wb4-panel .wb4-ne-rel-box,
+.wb4-modal .wb4-ne-rel-box {
+  background: var(--wb4-bg);
+  border: 1px solid var(--wb4-border);
+  border-radius: 9px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+#wb4-panel .wb4-ne-rel-title,
+.wb4-modal .wb4-ne-rel-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wb4-text);
+  margin-bottom: 8px;
+}
+
+#wb4-panel .wb4-ne-rel-pills,
+.wb4-modal .wb4-ne-rel-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+#wb4-panel .wb4-ne-rel-pills:empty,
+.wb4-modal .wb4-ne-rel-pills:empty {
+  display: none;
+}
+
+#wb4-panel .wb4-ne-rel-pill,
+.wb4-modal .wb4-ne-rel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--wb4-accent-soft);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: var(--wb4-text);
+  font-size: 12px;
+}
+
+#wb4-panel .wb4-ne-rel-del,
+.wb4-modal .wb4-ne-rel-del {
+  border: 0;
+  background: transparent;
+  color: var(--wb4-text-muted);
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+#wb4-panel .wb4-ne-rel-del:hover,
+.wb4-modal .wb4-ne-rel-del:hover {
+  color: var(--wb4-danger);
+}
+
+#wb4-panel .wb4-chip-row,
+.wb4-modal .wb4-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#wb4-panel .wb4-chip,
+.wb4-modal .wb4-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--wb4-border-strong);
+  background: var(--wb4-surface-2);
+  color: var(--wb4-text-muted);
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+  margin: 0;
+}
+
+#wb4-panel .wb4-chip:hover,
+.wb4-modal .wb4-chip:hover {
+  border-color: var(--wb4-accent);
+  background: var(--wb4-accent-soft);
+  color: var(--wb4-accent);
+}
+
+#wb4-panel .wb4-check-grid,
+.wb4-modal .wb4-check-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 148px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--wb4-border);
+  background: var(--wb4-surface);
+}
+
+#wb4-panel .wb4-check-item,
+.wb4-modal .wb4-check-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--wb4-border);
+  background: var(--wb4-bg);
+  color: var(--wb4-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#wb4-panel .wb4-rel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--wb4-border);
+}
+
+#wb4-panel .wb4-rel-link {
+  border: 0;
+  background: transparent;
+  color: var(--wb4-accent);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+#wb4-panel .wb4-details {
+  border: 1px solid var(--wb4-border);
+  border-radius: 8px;
+  background: var(--wb4-bg);
+  padding: 8px 10px;
+}
+
+#wb4-panel .wb4-details > summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wb4-text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+#wb4-panel .wb4-details[open] > summary {
+  color: var(--wb4-text);
+}
+
+#wb4-panel .wb4-editor-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--wb4-border);
+}
+
+#wb4-panel .wb4-editor-foot.wb4-card {
+  padding: 10px 12px;
+  border-top: 1px solid var(--wb4-border);
+}
+
+.wb4-modal .wb4-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wb4-modal .wb4-field {
+  margin-bottom: 8px;
+}
+
+.wb4-modal .wb4-field label {
+  display: block;
+  font-size: 12px;
+  color: var(--wb4-text-muted);
+  margin-bottom: 4px;
+}
+
+.wb4-modal .wb4-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.wb4-modal .wb4-sub {
+  font-size: 12px;
+  color: var(--wb4-text-muted);
+  line-height: 1.45;
+}
+
+.wb4-modal .wb4-empty-inline {
+  padding: 10px;
+  text-align: center;
+  color: var(--wb4-text-muted);
+  font-size: 12px;
+}
+
+.wb4-modal .wb4-btn-sm {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+@media (max-width: 960px) {
+  .wb4-modal .wb4-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #wb4-panel .wb4-chip,
+  .wb4-modal .wb4-chip {
+    padding: 5px 11px;
+    font-size: 12px;
+  }
+
+  #wb4-panel .wb4-check-item,
+  .wb4-modal .wb4-check-item {
+    padding: 6px 10px;
+  }
+
+  #wb4-panel .wb4-editor-foot {
+    padding-top: 12px;
+  }
+}

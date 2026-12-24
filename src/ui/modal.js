@@ -3,7 +3,18 @@
  * ------------------------------------------------------------
  * 彻底淘汰原生 prompt() / confirm()，所有输入均经 escapeHtml() 转义。
  * ============================================================ */
-import { escapeHtml, truncate } from './dom.js';
+import { USER_TOKEN } from '../core/constants.js';
+import { getEntityRole, inferCategoryRole } from '../core/schema.js';
+import {
+  CHAR_REL_PRESETS,
+  FACTION_REL_PRESETS,
+  ITEM_OWNER_PRESETS,
+  USER_OPTION_LABEL,
+  escapeHtml,
+  formatParticipantName,
+  parseKnownByInput,
+  truncate,
+} from './dom.js';
 
 function resolveEventElement(ev) {
   const t = ev && ev.target;
@@ -14,6 +25,7 @@ function resolveEventElement(ev) {
 
 export function createModalController(hostRoot, doc) {
   let activeOverlay = null;
+  let activeDismiss = null;
   let toastHost = null;
   const timers = new Set();
 
@@ -41,10 +53,20 @@ export function createModalController(hostRoot, doc) {
   }
 
   function closeAll() {
+    activeDismiss = null;
     if (activeOverlay && activeOverlay.parentNode) {
       activeOverlay.parentNode.removeChild(activeOverlay);
     }
     activeOverlay = null;
+  }
+
+  function hasActiveModal() {
+    return Boolean(activeOverlay);
+  }
+
+  function dismissActive() {
+    if (typeof activeDismiss === 'function') activeDismiss();
+    else closeAll();
   }
 
   function mountModal(html, onReady) {
@@ -76,6 +98,7 @@ export function createModalController(hostRoot, doc) {
            <button type="button" class="wb4-btn ${danger ? 'wb4-btn-danger' : 'wb4-btn-primary'}" data-wb4-modal="ok">${escapeHtml(confirmText)}</button>
          </div>`,
         (bd) => {
+          activeDismiss = () => done(false);
           bd.addEventListener('click', (ev) => {
             if (ev && ev.stopPropagation) ev.stopPropagation();
             if (ev.target === bd) return done(false);
@@ -110,6 +133,7 @@ export function createModalController(hostRoot, doc) {
            <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-modal="ok">${escapeHtml(confirmText)}</button>
          </div>`,
         (bd) => {
+          activeDismiss = () => done(null);
           const inp = bd.querySelector('[data-wb4-modal-input]');
           const okBtn = bd.querySelector('[data-wb4-modal="ok"]');
           const cancelBtn = bd.querySelector('[data-wb4-modal="cancel"]');
@@ -145,7 +169,7 @@ export function createModalController(hostRoot, doc) {
     });
   }
 
-  function promptNewEntity({ categories = [], defaultCatId = 'cat_char', editingTemplateName = '', canSave = true } = {}) {
+  function promptNewEntity({ categories = [], defaultCatId = 'cat_char', state = null, editingTemplateName = '', canSave = true } = {}) {
     return new Promise((resolve) => {
       let settled = false;
       const done = (val) => {
@@ -156,7 +180,7 @@ export function createModalController(hostRoot, doc) {
       };
       const catList = Array.isArray(categories) && categories.length
         ? categories
-        : [{ id: 'cat_char', name: '角色' }];
+        : [{ id: 'cat_char', name: '角色', role: 'character' }];
       const selectedCatId = catList.some((c) => c.id === defaultCatId)
         ? defaultCatId
         : (catList[0].id || 'cat_char');
@@ -168,6 +192,60 @@ export function createModalController(hostRoot, doc) {
         : (!canSave
           ? `<div class="wb4-sub" style="margin-bottom:10px;color:var(--wb4-warn);">当前未打开任何聊天，无法保存到聊天存档；请先进入聊天或前往「模板库」编辑模板。</div>`
           : '');
+
+      const allEntities = Object.values((state && state.entities) || {});
+      const chars = allEntities.filter((e) => getEntityRole(state, e) === 'character');
+      const factions = allEntities.filter((e) => getEntityRole(state, e) === 'faction');
+      const optList = (list) => list.map((e) => `<option value="${escapeHtml(e.id)}">${escapeHtml(e.name)}</option>`).join('');
+
+      let currentRole = 'other';
+      let currentRelGroup = '社会';
+      let draftRelations = [];
+
+      const getRoleForCat = (catId) => {
+        const catObj = catList.find((c) => c.id === catId) || { id: catId, name: '' };
+        return inferCategoryRole(catObj);
+      };
+
+      const buildFactionDraftRel = (targetId, ab, ba, group, secret) => {
+        const isFac = factions.some((f) => f.id === targetId);
+        if (isFac) {
+          return {
+            fromId: '__SELF__',
+            toId: targetId,
+            labelAB: ab || ba || '盟友',
+            labelBA: ba || ab || '盟友',
+            group: group || '组织',
+            visibility: secret ? 'secret' : 'public',
+          };
+        }
+        return {
+          fromId: targetId,
+          toId: '__SELF__',
+          labelAB: ab || ba || '成员',
+          labelBA: ba || ab || '所属势力',
+          group: group || '归属',
+          visibility: secret ? 'secret' : 'public',
+        };
+      };
+
+      const renderDraftPills = (listEl) => {
+        if (!listEl) return;
+        if (!draftRelations.length) {
+          listEl.innerHTML = '';
+          return;
+        }
+        listEl.innerHTML = draftRelations.map((r, idx) => {
+          const otherId = r.fromId === '__SELF__' ? r.toId : r.fromId;
+          const otherName = formatParticipantName(state, otherId);
+          const lbl = r.fromId === '__SELF__' ? (r.labelAB || r.labelBA) : (r.labelBA || r.labelAB);
+          const sec = r.visibility === 'secret' ? '🤫 ' : '';
+          return `<span class="wb4-ne-rel-pill">
+            <span>${sec}${escapeHtml(otherName)}（${escapeHtml(lbl)}）</span>
+            <button type="button" class="wb4-ne-rel-del" data-wb4-ne-del-rel="${idx}" aria-label="移除关系">×</button>
+          </span>`;
+        }).join('');
+      };
 
       mountModal(
         `<form data-wb4-ne-form>
@@ -185,6 +263,7 @@ export function createModalController(hostRoot, doc) {
              <label>基础设定简述（选填）</label>
              <textarea class="wb4-textarea" data-wb4-ne="summary" placeholder="简要写下这个条目的背景设定，创建后可在右侧继续完善…"></textarea>
            </div>
+           <div class="wb4-ne-rel-box" data-wb4-ne-rel-section style="display:none;"></div>
            <div class="wb4-sub" data-wb4-ne-err style="color:var(--wb4-danger);display:none;margin-bottom:6px;"></div>
            <div class="wb4-modal-actions">
              <button type="button" class="wb4-btn" data-wb4-modal="cancel">取消</button>
@@ -192,10 +271,12 @@ export function createModalController(hostRoot, doc) {
            </div>
          </form>`,
         (bd) => {
+          activeDismiss = () => done(null);
           const form = bd.querySelector('[data-wb4-ne-form]');
           const nameInp = bd.querySelector('[data-wb4-ne="name"]');
           const catSel = bd.querySelector('[data-wb4-ne="catId"]');
           const summaryInp = bd.querySelector('[data-wb4-ne="summary"]');
+          const relSection = bd.querySelector('[data-wb4-ne-rel-section]');
           const errEl = bd.querySelector('[data-wb4-ne-err]');
           const okBtn = bd.querySelector('[data-wb4-modal="ok"]');
           const cancelBtn = bd.querySelector('[data-wb4-modal="cancel"]');
@@ -205,6 +286,263 @@ export function createModalController(hostRoot, doc) {
               errEl.textContent = msg;
               errEl.style.display = '';
             }
+          };
+
+          const renderRelSection = (catId) => {
+            currentRole = getRoleForCat(catId);
+            currentRelGroup = currentRole === 'faction' ? '归属' : '社会';
+            if (!relSection) return;
+            if (currentRole === 'character') {
+              const factionBlock = factions.length
+                ? `<div class="wb4-field">
+                     <label>所属势力（选填）</label>
+                     <div class="wb4-grid-2">
+                       <select class="wb4-select" data-wb4-ne="factionId">
+                         <option value="">— 暂不归属势力 —</option>
+                         ${optList(factions)}
+                       </select>
+                       <input type="text" class="wb4-input" data-wb4-ne="factionRole" placeholder="身份（选填，默认成员）" />
+                     </div>
+                   </div>`
+                : `<div class="wb4-sub" style="margin-bottom:8px;">暂无势力条目，可先创建势力或稍后在档案中补充所属势力。</div>`;
+              const chipsHtml = CHAR_REL_PRESETS
+                .map((p, idx) => `<button type="button" class="wb4-chip" data-wb4-ne-preset="${idx}">${escapeHtml(p.label)}</button>`)
+                .join('');
+              relSection.innerHTML = `
+                <div class="wb4-ne-rel-title">关系与归属（选填，创建时一并绑定）</div>
+                ${factionBlock}
+                <div class="wb4-field" style="margin-bottom:6px;">
+                  <label>初始关系（可加多条）</label>
+                  <div class="wb4-ne-rel-pills" data-wb4-ne-rel-list></div>
+                  <select class="wb4-select" data-wb4-ne="relTarget" style="margin-bottom:6px;">
+                    <option value="">— 选择关系对象 —</option>
+                    <option value="${USER_TOKEN}">${escapeHtml(USER_OPTION_LABEL)}</option>
+                    ${optList(chars)}
+                  </select>
+                  <div class="wb4-chip-row">${chipsHtml}</div>
+                  <div class="wb4-grid-2" style="margin-top:6px;">
+                    <input type="text" class="wb4-input" data-wb4-ne="relAb" placeholder="新角色是TA的（如 朋友 / 徒弟）" />
+                    <input type="text" class="wb4-input" data-wb4-ne="relBa" placeholder="TA是新角色的（如 朋友 / 师父）" />
+                  </div>
+                  <div class="wb4-row" style="justify-content:space-between;margin-top:6px;">
+                    <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-wb4-ne="relSecret" />🤫 仅部分人知晓</label>
+                    <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-ne-add-rel>+ 加入</button>
+                  </div>
+                </div>`;
+              relSection.style.display = '';
+              renderDraftPills(relSection.querySelector('[data-wb4-ne-rel-list]'));
+            } else if (currentRole === 'faction') {
+              const chipsHtml = FACTION_REL_PRESETS
+                .map((p, idx) => `<button type="button" class="wb4-chip" data-wb4-ne-preset="${idx}">${escapeHtml(p.label)}</button>`)
+                .join('');
+              const targetOpts = [
+                `<option value="">— 选择角色或势力 —</option>`,
+                `<optgroup label="玩家"><option value="${USER_TOKEN}">${escapeHtml(USER_OPTION_LABEL)}</option></optgroup>`,
+                chars.length ? `<optgroup label="角色">${optList(chars)}</optgroup>` : '',
+                factions.length ? `<optgroup label="势力组织">${optList(factions)}</optgroup>` : '',
+              ].join('');
+              relSection.innerHTML = `
+                <div class="wb4-ne-rel-title">初始成员与往来势力（选填，可加多条）</div>
+                <div class="wb4-ne-rel-pills" data-wb4-ne-rel-list></div>
+                <select class="wb4-select" data-wb4-ne="relTarget" style="margin-bottom:6px;">${targetOpts}</select>
+                <div class="wb4-chip-row">${chipsHtml}</div>
+                <div class="wb4-grid-2" style="margin-top:6px;">
+                  <input type="text" class="wb4-input" data-wb4-ne="relAb" placeholder="身份/立场（如 成员 / 盟友 / 敌对）" />
+                  <input type="text" class="wb4-input" data-wb4-ne="relBa" placeholder="反向称谓（选填）" />
+                </div>
+                <div class="wb4-row" style="justify-content:space-between;margin-top:6px;">
+                  <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-wb4-ne="relSecret" />🤫 秘密隶属/往来</label>
+                  <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-ne-add-rel>+ 加入</button>
+                </div>`;
+              relSection.style.display = '';
+              renderDraftPills(relSection.querySelector('[data-wb4-ne-rel-list]'));
+            } else if (currentRole === 'item') {
+              const ownerOpts = [
+                `<option value="">无主（暂不归属）</option>`,
+                `<option value="${USER_TOKEN}">${escapeHtml(USER_OPTION_LABEL)}</option>`,
+                chars.length ? `<optgroup label="角色">${optList(chars)}</optgroup>` : '',
+                factions.length ? `<optgroup label="势力组织">${optList(factions)}</optgroup>` : '',
+              ].join('');
+              const chipsHtml = ITEM_OWNER_PRESETS
+                .map((lbl) => `<button type="button" class="wb4-chip" data-wb4-ne-owner-preset="${escapeHtml(lbl)}">${escapeHtml(lbl)}</button>`)
+                .join('');
+              relSection.innerHTML = `
+                <div class="wb4-ne-rel-title">当前归属（选填）</div>
+                <div class="wb4-field" style="margin-bottom:6px;">
+                  <select class="wb4-select" data-wb4-ne="itemOwner">${ownerOpts}</select>
+                </div>
+                <div class="wb4-chip-row" style="margin-bottom:6px;">${chipsHtml}</div>
+                <div class="wb4-field" style="margin-bottom:6px;">
+                  <input type="text" class="wb4-input" data-wb4-ne="itemOwnerNote" placeholder="归属说明，如 持有 / 佩剑（默认持有）" />
+                </div>
+                <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-wb4-ne="itemOwnerSecret" />🤫 秘密持有</label>`;
+              relSection.style.display = '';
+            } else {
+              relSection.innerHTML = '';
+              relSection.style.display = 'none';
+            }
+          };
+
+          renderRelSection((catSel && catSel.value) || selectedCatId);
+
+          if (relSection && typeof relSection.addEventListener === 'function') {
+            relSection.addEventListener('click', (ev) => {
+              const t = resolveEventElement(ev);
+              if (!t || !t.closest) return;
+
+              const presetBtn = t.closest('[data-wb4-ne-preset]');
+              if (presetBtn) {
+                if (ev.preventDefault) ev.preventDefault();
+                if (ev.stopPropagation) ev.stopPropagation();
+                const idx = Number(presetBtn.getAttribute('data-wb4-ne-preset'));
+                const list = currentRole === 'faction' ? FACTION_REL_PRESETS : CHAR_REL_PRESETS;
+                const p = list[idx];
+                if (p) {
+                  const abInp = relSection.querySelector('[data-wb4-ne="relAb"]');
+                  const baInp = relSection.querySelector('[data-wb4-ne="relBa"]');
+                  if (abInp) abInp.value = p.ab;
+                  if (baInp) baInp.value = p.ba;
+                  currentRelGroup = p.group;
+                }
+                return;
+              }
+
+              const ownerPresetBtn = t.closest('[data-wb4-ne-owner-preset]');
+              if (ownerPresetBtn) {
+                if (ev.preventDefault) ev.preventDefault();
+                if (ev.stopPropagation) ev.stopPropagation();
+                const noteInp = relSection.querySelector('[data-wb4-ne="itemOwnerNote"]');
+                if (noteInp) noteInp.value = ownerPresetBtn.getAttribute('data-wb4-ne-owner-preset') || '';
+                return;
+              }
+
+              const delBtn = t.closest('[data-wb4-ne-del-rel]');
+              if (delBtn) {
+                if (ev.preventDefault) ev.preventDefault();
+                if (ev.stopPropagation) ev.stopPropagation();
+                const idx = Number(delBtn.getAttribute('data-wb4-ne-del-rel'));
+                if (Number.isInteger(idx) && idx >= 0 && idx < draftRelations.length) {
+                  draftRelations.splice(idx, 1);
+                  renderDraftPills(relSection.querySelector('[data-wb4-ne-rel-list]'));
+                }
+                return;
+              }
+
+              const addBtn = t.closest('[data-wb4-ne-add-rel]');
+              if (addBtn) {
+                if (ev.preventDefault) ev.preventDefault();
+                if (ev.stopPropagation) ev.stopPropagation();
+                const targetSel = relSection.querySelector('[data-wb4-ne="relTarget"]');
+                const abInp = relSection.querySelector('[data-wb4-ne="relAb"]');
+                const baInp = relSection.querySelector('[data-wb4-ne="relBa"]');
+                const secChk = relSection.querySelector('[data-wb4-ne="relSecret"]');
+                const targetId = targetSel ? String(targetSel.value || '').trim() : '';
+                const ab = abInp ? String(abInp.value || '').trim() : '';
+                const ba = baInp ? String(baInp.value || '').trim() : '';
+                const isSecret = !!(secChk && secChk.checked);
+                if (!targetId) {
+                  showErr('请先选择关系对象');
+                  return;
+                }
+                if (!ab && !ba) {
+                  showErr('请填写关系称谓或点击快捷标签');
+                  return;
+                }
+                if (errEl) errEl.style.display = 'none';
+                if (currentRole === 'faction') {
+                  draftRelations.push(buildFactionDraftRel(targetId, ab, ba, currentRelGroup, isSecret));
+                } else {
+                  draftRelations.push({
+                    fromId: '__SELF__',
+                    toId: targetId,
+                    labelAB: ab || ba,
+                    labelBA: ba || ab,
+                    group: currentRelGroup || '社会',
+                    visibility: isSecret ? 'secret' : 'public',
+                  });
+                }
+                if (targetSel) targetSel.value = '';
+                if (abInp) abInp.value = '';
+                if (baInp) baInp.value = '';
+                if (secChk) secChk.checked = false;
+                currentRelGroup = currentRole === 'faction' ? '归属' : '社会';
+                renderDraftPills(relSection.querySelector('[data-wb4-ne-rel-list]'));
+              }
+            });
+          }
+
+          if (catSel && typeof catSel.addEventListener === 'function') {
+            catSel.addEventListener('change', () => {
+              draftRelations = [];
+              if (errEl) errEl.style.display = 'none';
+              renderRelSection(catSel.value);
+            });
+          }
+
+          const collectRelations = () => {
+            const rels = [...draftRelations];
+            if (!relSection || typeof relSection.querySelector !== 'function') return rels;
+            if (currentRole === 'character') {
+              const facSel = relSection.querySelector('[data-wb4-ne="factionId"]');
+              const facRoleInp = relSection.querySelector('[data-wb4-ne="factionRole"]');
+              const facId = facSel ? String(facSel.value || '').trim() : '';
+              if (facId) {
+                const fRole = (facRoleInp ? String(facRoleInp.value || '').trim() : '') || '成员';
+                rels.push({
+                  fromId: '__SELF__',
+                  toId: facId,
+                  labelAB: fRole,
+                  labelBA: '所属势力',
+                  group: '归属',
+                  visibility: 'public',
+                });
+              }
+              const targetSel = relSection.querySelector('[data-wb4-ne="relTarget"]');
+              const abInp = relSection.querySelector('[data-wb4-ne="relAb"]');
+              const baInp = relSection.querySelector('[data-wb4-ne="relBa"]');
+              const secChk = relSection.querySelector('[data-wb4-ne="relSecret"]');
+              const targetId = targetSel ? String(targetSel.value || '').trim() : '';
+              const ab = abInp ? String(abInp.value || '').trim() : '';
+              const ba = baInp ? String(baInp.value || '').trim() : '';
+              if (targetId && (ab || ba)) {
+                rels.push({
+                  fromId: '__SELF__',
+                  toId: targetId,
+                  labelAB: ab || ba,
+                  labelBA: ba || ab,
+                  group: currentRelGroup || '社会',
+                  visibility: secChk && secChk.checked ? 'secret' : 'public',
+                });
+              }
+            } else if (currentRole === 'faction') {
+              const targetSel = relSection.querySelector('[data-wb4-ne="relTarget"]');
+              const abInp = relSection.querySelector('[data-wb4-ne="relAb"]');
+              const baInp = relSection.querySelector('[data-wb4-ne="relBa"]');
+              const secChk = relSection.querySelector('[data-wb4-ne="relSecret"]');
+              const targetId = targetSel ? String(targetSel.value || '').trim() : '';
+              const ab = abInp ? String(abInp.value || '').trim() : '';
+              const ba = baInp ? String(baInp.value || '').trim() : '';
+              if (targetId && (ab || ba)) {
+                rels.push(buildFactionDraftRel(targetId, ab, ba, currentRelGroup, !!(secChk && secChk.checked)));
+              }
+            } else if (currentRole === 'item') {
+              const ownerSel = relSection.querySelector('[data-wb4-ne="itemOwner"]');
+              const noteInp = relSection.querySelector('[data-wb4-ne="itemOwnerNote"]');
+              const secChk = relSection.querySelector('[data-wb4-ne="itemOwnerSecret"]');
+              const ownerId = ownerSel ? String(ownerSel.value || '').trim() : '';
+              const note = noteInp ? String(noteInp.value || '').trim() : '';
+              if (ownerId) {
+                rels.push({
+                  fromId: '__SELF__',
+                  toId: ownerId,
+                  labelAB: note || '归属',
+                  labelBA: note || '持有',
+                  group: '归属',
+                  visibility: secChk && secChk.checked ? 'secret' : 'public',
+                });
+              }
+            }
+            return rels;
           };
 
           const trySubmit = (ev) => {
@@ -222,7 +560,8 @@ export function createModalController(hostRoot, doc) {
             }
             const catId = (catSel && catSel.value) || selectedCatId;
             const summary = summaryInp ? String(summaryInp.value || '').trim() : '';
-            done({ name, catId, summary });
+            const relations = collectRelations();
+            done({ name, catId, summary, relations });
           };
 
           const cancel = (ev) => {
@@ -257,6 +596,399 @@ export function createModalController(hostRoot, doc) {
     });
   }
 
+  function promptSceneEditor({ scene = {}, state = null } = {}) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        closeAll();
+        resolve(val);
+      };
+      const sc = scene && typeof scene === 'object' ? scene : {};
+      const presentSet = new Set(Array.isArray(sc.presentEntityIds) ? sc.presentEntityIds : []);
+      const chars = Object.values((state && state.entities) || {}).filter((e) => getEntityRole(state, e) === 'character');
+      const charChecksHtml = chars.length
+        ? `<div class="wb4-check-grid">${chars.map((c) => `
+            <label class="wb4-check-item">
+              <input type="checkbox" data-wb4-sc-present="${escapeHtml(c.id)}" ${presentSet.has(c.id) ? 'checked' : ''} />
+              <span>${escapeHtml(c.name)}</span>
+            </label>`).join('')}</div>`
+        : '<div class="wb4-empty-inline">暂无角色条目，可先前往「世界档案」新建角色。</div>';
+
+      mountModal(
+        `<form data-wb4-sc-form>
+           <h3 class="wb4-modal-title">编辑当前场景</h3>
+           <div class="wb4-grid-2">
+             <div class="wb4-field">
+               <label>故事时间</label>
+               <input type="text" class="wb4-input" data-wb4-sc="inWorldTime" value="${escapeHtml(sc.inWorldTime || '')}" placeholder="如：深秋傍晚 / 第三日辰时" />
+             </div>
+             <div class="wb4-field">
+               <label>所在地点</label>
+               <input type="text" class="wb4-input" data-wb4-sc="locationName" value="${escapeHtml(sc.locationName || '')}" placeholder="如：城南旧码头仓库" />
+             </div>
+           </div>
+           <div class="wb4-field">
+             <label>当前局面 / 氛围</label>
+             <textarea class="wb4-textarea" data-wb4-sc="atmosphere" placeholder="如：仓库外响起警笛声，众人气氛紧张">${escapeHtml(sc.atmosphere || '')}</textarea>
+           </div>
+           <div class="wb4-field">
+             <label>当前在场角色</label>
+             ${charChecksHtml}
+           </div>
+           <div class="wb4-modal-actions">
+             <button type="button" class="wb4-btn" data-wb4-modal="cancel">取消</button>
+             <button type="submit" class="wb4-btn wb4-btn-primary" data-wb4-modal="ok">保存场景</button>
+           </div>
+         </form>`,
+        (bd) => {
+          activeDismiss = () => done(null);
+          const form = bd.querySelector('[data-wb4-sc-form]');
+          const timeInp = bd.querySelector('[data-wb4-sc="inWorldTime"]');
+          const locInp = bd.querySelector('[data-wb4-sc="locationName"]');
+          const atmInp = bd.querySelector('[data-wb4-sc="atmosphere"]');
+          const okBtn = bd.querySelector('[data-wb4-modal="ok"]');
+          const cancelBtn = bd.querySelector('[data-wb4-modal="cancel"]');
+
+          const submit = (ev) => {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            const presentEntityIds = [];
+            if (typeof bd.querySelectorAll === 'function') {
+              for (const chk of bd.querySelectorAll('[data-wb4-sc-present]')) {
+                if (chk.checked) presentEntityIds.push(chk.getAttribute('data-wb4-sc-present'));
+              }
+            }
+            done({
+              inWorldTime: timeInp ? String(timeInp.value || '').trim() : '',
+              locationName: locInp ? String(locInp.value || '').trim() : '',
+              atmosphere: atmInp ? String(atmInp.value || '').trim() : '',
+              presentEntityIds,
+            });
+          };
+          const cancel = (ev) => {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            done(null);
+          };
+
+          if (locInp && typeof locInp.focus === 'function') locInp.focus();
+          for (const inp of [timeInp, locInp]) {
+            if (inp && typeof inp.addEventListener === 'function') {
+              inp.addEventListener('keydown', (ev) => {
+                if (ev.key === 'Enter') submit(ev);
+              });
+            }
+          }
+          if (form && typeof form.addEventListener === 'function') form.addEventListener('submit', submit);
+          if (okBtn && typeof okBtn.addEventListener === 'function') okBtn.addEventListener('click', submit);
+          if (cancelBtn && typeof cancelBtn.addEventListener === 'function') cancelBtn.addEventListener('click', cancel);
+          bd.addEventListener('click', (ev) => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            if (ev.target === bd) return done(null);
+            const target = resolveEventElement(ev);
+            const btn = target && target.closest ? target.closest('[data-wb4-modal]') : null;
+            if (!btn) return;
+            if (btn.getAttribute('data-wb4-modal') === 'ok') submit(ev);
+            else cancel(ev);
+          });
+        }
+      );
+    });
+  }
+
+  function promptChronicleEvent({ defaultTime = '' } = {}) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        closeAll();
+        resolve(val);
+      };
+      mountModal(
+        `<form data-wb4-ev-form>
+           <h3 class="wb4-modal-title">新增编年史事件</h3>
+           <div class="wb4-field">
+             <label>事件标题（必填）</label>
+             <input type="text" class="wb4-input" data-wb4-ev="title" placeholder="如：码头仓库起火" />
+           </div>
+           <div class="wb4-field">
+             <label>故事时间（选填）</label>
+             <input type="text" class="wb4-input" data-wb4-ev="inWorldTime" value="${escapeHtml(defaultTime || '')}" placeholder="如：1998年冬 夜" />
+           </div>
+           <div class="wb4-field">
+             <label>事件经过与结果（选填）</label>
+             <textarea class="wb4-textarea" data-wb4-ev="detail" placeholder="记录客观事实与后续影响…"></textarea>
+           </div>
+           <label class="wb4-row" style="gap:6px;font-size:12px;margin-bottom:6px;"><input type="checkbox" data-wb4-ev="secret" />🤫 仅部分人知晓</label>
+           <div class="wb4-sub" data-wb4-ev-err style="color:var(--wb4-danger);display:none;margin-bottom:6px;"></div>
+           <div class="wb4-modal-actions">
+             <button type="button" class="wb4-btn" data-wb4-modal="cancel">取消</button>
+             <button type="submit" class="wb4-btn wb4-btn-primary" data-wb4-modal="ok">记录事件</button>
+           </div>
+         </form>`,
+        (bd) => {
+          activeDismiss = () => done(null);
+          const form = bd.querySelector('[data-wb4-ev-form]');
+          const titleInp = bd.querySelector('[data-wb4-ev="title"]');
+          const timeInp = bd.querySelector('[data-wb4-ev="inWorldTime"]');
+          const detailInp = bd.querySelector('[data-wb4-ev="detail"]');
+          const secChk = bd.querySelector('[data-wb4-ev="secret"]');
+          const errEl = bd.querySelector('[data-wb4-ev-err]');
+          const okBtn = bd.querySelector('[data-wb4-modal="ok"]');
+          const cancelBtn = bd.querySelector('[data-wb4-modal="cancel"]');
+
+          const submit = (ev) => {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            const title = titleInp ? String(titleInp.value || '').trim() : '';
+            if (!title) {
+              if (errEl) {
+                errEl.textContent = '请先输入事件标题';
+                errEl.style.display = '';
+              }
+              if (titleInp && typeof titleInp.focus === 'function') titleInp.focus();
+              return;
+            }
+            const detail = detailInp ? String(detailInp.value || '').trim() : '';
+            done({
+              title,
+              detail: detail || title,
+              inWorldTime: timeInp ? String(timeInp.value || '').trim() : '',
+              visibility: secChk && secChk.checked ? 'secret' : 'public',
+            });
+          };
+          const cancel = (ev) => {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            done(null);
+          };
+
+          if (titleInp && typeof titleInp.focus === 'function') titleInp.focus();
+          if (titleInp && typeof titleInp.addEventListener === 'function') {
+            titleInp.addEventListener('keydown', (ev) => {
+              if (ev.key === 'Enter') submit(ev);
+            });
+            titleInp.addEventListener('input', () => {
+              if (errEl) errEl.style.display = 'none';
+            });
+          }
+          if (form && typeof form.addEventListener === 'function') form.addEventListener('submit', submit);
+          if (okBtn && typeof okBtn.addEventListener === 'function') okBtn.addEventListener('click', submit);
+          if (cancelBtn && typeof cancelBtn.addEventListener === 'function') cancelBtn.addEventListener('click', cancel);
+          bd.addEventListener('click', (ev) => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            if (ev.target === bd) return done(null);
+            const target = resolveEventElement(ev);
+            const btn = target && target.closest ? target.closest('[data-wb4-modal]') : null;
+            if (!btn) return;
+            if (btn.getAttribute('data-wb4-modal') === 'ok') submit(ev);
+            else cancel(ev);
+          });
+        }
+      );
+    });
+  }
+
+  function promptThread() {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        closeAll();
+        resolve(val);
+      };
+      mountModal(
+        `<form data-wb4-th-form>
+           <h3 class="wb4-modal-title">新建伏笔 / 线索 / 任务</h3>
+           <div class="wb4-field">
+             <label>类型</label>
+             <select class="wb4-select" data-wb4-th="kind">
+               <option value="foreshadow">伏笔</option>
+               <option value="clue">线索</option>
+               <option value="quest">任务</option>
+               <option value="mystery">谜团</option>
+             </select>
+           </div>
+           <div class="wb4-field">
+             <label>标题（必填）</label>
+             <input type="text" class="wb4-input" data-wb4-th="title" placeholder="如：失踪的1995年底单" />
+           </div>
+           <div class="wb4-field">
+             <label>详情说明（选填）</label>
+             <textarea class="wb4-textarea" data-wb4-th="detail" placeholder="补充来源、怀疑方向或触发条件…"></textarea>
+           </div>
+           <label class="wb4-row" style="gap:6px;font-size:12px;margin-bottom:6px;"><input type="checkbox" data-wb4-th="secret" />🤫 仅部分人知晓</label>
+           <div class="wb4-sub" data-wb4-th-err style="color:var(--wb4-danger);display:none;margin-bottom:6px;"></div>
+           <div class="wb4-modal-actions">
+             <button type="button" class="wb4-btn" data-wb4-modal="cancel">取消</button>
+             <button type="submit" class="wb4-btn wb4-btn-primary" data-wb4-modal="ok">创建线索</button>
+           </div>
+         </form>`,
+        (bd) => {
+          activeDismiss = () => done(null);
+          const form = bd.querySelector('[data-wb4-th-form]');
+          const kindSel = bd.querySelector('[data-wb4-th="kind"]');
+          const titleInp = bd.querySelector('[data-wb4-th="title"]');
+          const detailInp = bd.querySelector('[data-wb4-th="detail"]');
+          const secChk = bd.querySelector('[data-wb4-th="secret"]');
+          const errEl = bd.querySelector('[data-wb4-th-err]');
+          const okBtn = bd.querySelector('[data-wb4-modal="ok"]');
+          const cancelBtn = bd.querySelector('[data-wb4-modal="cancel"]');
+
+          const submit = (ev) => {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            const title = titleInp ? String(titleInp.value || '').trim() : '';
+            if (!title) {
+              if (errEl) {
+                errEl.textContent = '请先输入标题';
+                errEl.style.display = '';
+              }
+              if (titleInp && typeof titleInp.focus === 'function') titleInp.focus();
+              return;
+            }
+            done({
+              kind: (kindSel && kindSel.value) || 'foreshadow',
+              title,
+              detail: detailInp ? String(detailInp.value || '').trim() : '',
+              visibility: secChk && secChk.checked ? 'secret' : 'public',
+            });
+          };
+          const cancel = (ev) => {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            done(null);
+          };
+
+          if (titleInp && typeof titleInp.focus === 'function') titleInp.focus();
+          if (titleInp && typeof titleInp.addEventListener === 'function') {
+            titleInp.addEventListener('keydown', (ev) => {
+              if (ev.key === 'Enter') submit(ev);
+            });
+            titleInp.addEventListener('input', () => {
+              if (errEl) errEl.style.display = 'none';
+            });
+          }
+          if (form && typeof form.addEventListener === 'function') form.addEventListener('submit', submit);
+          if (okBtn && typeof okBtn.addEventListener === 'function') okBtn.addEventListener('click', submit);
+          if (cancelBtn && typeof cancelBtn.addEventListener === 'function') cancelBtn.addEventListener('click', cancel);
+          bd.addEventListener('click', (ev) => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            if (ev.target === bd) return done(null);
+            const target = resolveEventElement(ev);
+            const btn = target && target.closest ? target.closest('[data-wb4-modal]') : null;
+            if (!btn) return;
+            if (btn.getAttribute('data-wb4-modal') === 'ok') submit(ev);
+            else cancel(ev);
+          });
+        }
+      );
+    });
+  }
+
+  function promptSecret({ state = null } = {}) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        closeAll();
+        resolve(val);
+      };
+      const chars = Object.values((state && state.entities) || {}).filter((e) => getEntityRole(state, e) === 'character');
+      const knowChecksHtml = [
+        `<label class="wb4-check-item"><input type="checkbox" data-wb4-sec-know="${USER_TOKEN}" checked /><span>玩家本人</span></label>`,
+        ...chars.map((c) => `
+          <label class="wb4-check-item">
+            <input type="checkbox" data-wb4-sec-know="${escapeHtml(c.id)}" />
+            <span>${escapeHtml(c.name)}</span>
+          </label>`),
+      ].join('');
+
+      mountModal(
+        `<form data-wb4-sec-form>
+           <h3 class="wb4-modal-title">添加隐秘设定</h3>
+           <div class="wb4-field">
+             <label>秘密内容（必填）</label>
+             <textarea class="wb4-textarea" data-wb4-sec="text" placeholder="写下只有部分人知道的真相…"></textarea>
+           </div>
+           <div class="wb4-field">
+             <label>知情者</label>
+             <div class="wb4-check-grid">${knowChecksHtml}</div>
+           </div>
+           <div class="wb4-field">
+             <label>其他知情者（选填，逗号分隔）</label>
+             <input type="text" class="wb4-input" data-wb4-sec="extra" placeholder="如尚未建档的角色名" />
+           </div>
+           <div class="wb4-sub" data-wb4-sec-err style="color:var(--wb4-danger);display:none;margin-bottom:6px;"></div>
+           <div class="wb4-modal-actions">
+             <button type="button" class="wb4-btn" data-wb4-modal="cancel">取消</button>
+             <button type="submit" class="wb4-btn wb4-btn-primary" data-wb4-modal="ok">添加秘密</button>
+           </div>
+         </form>`,
+        (bd) => {
+          activeDismiss = () => done(null);
+          const form = bd.querySelector('[data-wb4-sec-form]');
+          const textInp = bd.querySelector('[data-wb4-sec="text"]');
+          const extraInp = bd.querySelector('[data-wb4-sec="extra"]');
+          const errEl = bd.querySelector('[data-wb4-sec-err]');
+          const okBtn = bd.querySelector('[data-wb4-modal="ok"]');
+          const cancelBtn = bd.querySelector('[data-wb4-modal="cancel"]');
+
+          const submit = (ev) => {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            const text = textInp ? String(textInp.value || '').trim() : '';
+            if (!text) {
+              if (errEl) {
+                errEl.textContent = '请先输入秘密内容';
+                errEl.style.display = '';
+              }
+              if (textInp && typeof textInp.focus === 'function') textInp.focus();
+              return;
+            }
+            const checkedIds = [];
+            if (typeof bd.querySelectorAll === 'function') {
+              for (const chk of bd.querySelectorAll('[data-wb4-sec-know]')) {
+                if (chk.checked) checkedIds.push(chk.getAttribute('data-wb4-sec-know'));
+              }
+            }
+            const extra = extraInp ? String(extraInp.value || '') : '';
+            done({ text, knownBy: parseKnownByInput(checkedIds, extra) });
+          };
+          const cancel = (ev) => {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            done(null);
+          };
+
+          if (textInp && typeof textInp.focus === 'function') textInp.focus();
+          if (textInp && typeof textInp.addEventListener === 'function') {
+            textInp.addEventListener('input', () => {
+              if (errEl) errEl.style.display = 'none';
+            });
+          }
+          if (form && typeof form.addEventListener === 'function') form.addEventListener('submit', submit);
+          if (okBtn && typeof okBtn.addEventListener === 'function') okBtn.addEventListener('click', submit);
+          if (cancelBtn && typeof cancelBtn.addEventListener === 'function') cancelBtn.addEventListener('click', cancel);
+          bd.addEventListener('click', (ev) => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            if (ev.target === bd) return done(null);
+            const target = resolveEventElement(ev);
+            const btn = target && target.closest ? target.closest('[data-wb4-modal]') : null;
+            if (!btn) return;
+            if (btn.getAttribute('data-wb4-modal') === 'ok') submit(ev);
+            else cancel(ev);
+          });
+        }
+      );
+    });
+  }
+
   function openQuickNoteModal({ state, floorKey = '', floorIndex = -1, onSubmit } = {}) {
     const entities = Object.values((state && state.entities) || {});
     const optionsHtml = entities
@@ -264,8 +996,8 @@ export function createModalController(hostRoot, doc) {
       .join('');
     mountModal(
       `<h3 class="wb4-modal-title">10 秒速记补录（楼层 #${escapeHtml(floorIndex)}）</h3>
-       <div class="wb4-sub" style="margin-bottom:10px;">当副 API 离线或拒答时，直接补记本轮核心变化。</div>
-       <div class="wb4-field"><label>目标实体（可选）</label><select class="wb4-select" data-qn="target"><option value="">— 仅记录事件 —</option>${optionsHtml}</select></div>
+       <div class="wb4-sub" style="margin-bottom:10px;">后台模型离线或拒答时，直接补记本轮核心变化。</div>
+       <div class="wb4-field"><label>目标条目（可选）</label><select class="wb4-select" data-qn="target"><option value="">— 仅记录事件 —</option>${optionsHtml}</select></div>
        <div class="wb4-field"><label>状态更新（可选）</label><input class="wb4-input" data-qn="status" placeholder="如：右臂擦伤、心情紧绷" /></div>
        <div class="wb4-field"><label>当前位置（可选）</label><input class="wb4-input" data-qn="loc" value="${escapeHtml((state && state.scene && state.scene.locationName) || '')}" placeholder="如：城南旧码头" /></div>
        <div class="wb4-field"><label>编年史简记（可选）</label><textarea class="wb4-textarea" data-qn="event" placeholder="一句话记录本轮发生的关键事实"></textarea></div>
@@ -274,6 +1006,7 @@ export function createModalController(hostRoot, doc) {
          <button type="button" class="wb4-btn wb4-btn-primary" data-qn-act="save">写入本层</button>
        </div>`,
       (bd) => {
+        activeDismiss = () => closeAll();
         bd.addEventListener('click', (ev) => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
           if (ev.target === bd) return closeAll();
@@ -366,6 +1099,7 @@ export function createModalController(hostRoot, doc) {
        <div data-cmd-results style="margin-top:10px;max-height:52vh;overflow-y:auto;">${renderRows('')}</div>
        <div class="wb4-modal-actions"><button type="button" class="wb4-btn" data-cmd-close>关闭</button></div>`,
       (bd) => {
+        activeDismiss = () => closeAll();
         const inp = bd.querySelector('[data-cmd-input]');
         const listEl = bd.querySelector('[data-cmd-results]');
         if (inp && typeof inp.focus === 'function') inp.focus();
@@ -402,8 +1136,14 @@ export function createModalController(hostRoot, doc) {
     confirm,
     promptInput,
     promptNewEntity,
+    promptSceneEditor,
+    promptChronicleEvent,
+    promptThread,
+    promptSecret,
     openQuickNoteModal,
     openCommandSearch,
+    hasActiveModal,
+    dismissActive,
     closeAll,
     teardown,
   };

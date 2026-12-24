@@ -4,7 +4,7 @@
  * 所有视图统一使用 escapeHtml() 进行 HTML 文本与属性转义，
  * 严禁拼接未经转义的用户输入或模型输出。
  * ============================================================ */
-import { DEFAULT_BUDGET_RATIOS } from '../core/constants.js';
+import { DEFAULT_BUDGET_RATIOS, USER_TOKEN } from '../core/constants.js';
 
 export function escapeHtml(value) {
   return String(value == null ? '' : value)
@@ -164,3 +164,64 @@ export function resolveEffectiveTheme(themePref, win = null) {
   } catch (e) {}
   return 'dark';
 }
+
+export const USER_LABEL = '玩家本人';
+export const USER_OPTION_LABEL = '玩家本人（我）';
+
+export function formatParticipantName(state, idOrName) {
+  const s = String(idOrName == null ? '' : idOrName).trim();
+  if (!s) return '';
+  if (s === USER_TOKEN) return USER_LABEL;
+  const ent = state && state.entities && state.entities[s];
+  return (ent && ent.name) || s;
+}
+
+export function formatKnownByList(state, knownBy = []) {
+  const arr = Array.isArray(knownBy) ? knownBy : [];
+  return arr.map((x) => formatParticipantName(state, x)).filter(Boolean);
+}
+
+const USER_ALIASES_LOWER = new Set(['玩家', '玩家本人', '玩家本人（我）', '我', USER_TOKEN.toLowerCase()]);
+
+export function normalizeKnownByToken(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return '';
+  if (USER_ALIASES_LOWER.has(s.toLowerCase())) return USER_TOKEN;
+  return s;
+}
+
+export function parseKnownByInput(checkedIds = [], extraCsv = '') {
+  const extra = String(extraCsv || '').split(/[,，、]/).map((x) => x.trim()).filter(Boolean);
+  const rawList = [...(Array.isArray(checkedIds) ? checkedIds : []), ...extra];
+  const out = [];
+  const seen = new Set();
+  for (const item of rawList) {
+    const tok = normalizeKnownByToken(item);
+    if (!tok) continue;
+    const key = tok.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(tok);
+  }
+  return out;
+}
+
+export const CHAR_REL_PRESETS = Object.freeze([
+  Object.freeze({ label: '朋友', ab: '朋友', ba: '朋友', group: '社会' }),
+  Object.freeze({ label: '恋人', ab: '恋人', ba: '恋人', group: '社会' }),
+  Object.freeze({ label: '师徒', ab: '徒弟', ba: '师父', group: '组织' }),
+  Object.freeze({ label: '亲属', ab: '亲属', ba: '亲属', group: '亲属' }),
+  Object.freeze({ label: '宿敌', ab: '宿敌', ba: '宿敌', group: '社会' }),
+  Object.freeze({ label: '上下级', ab: '下属', ba: '上级', group: '组织' }),
+  Object.freeze({ label: '伙伴/宠物', ab: '伙伴', ba: '主人', group: '社会' }),
+]);
+
+export const FACTION_REL_PRESETS = Object.freeze([
+  Object.freeze({ label: '成员', ab: '成员', ba: '所属势力', group: '归属' }),
+  Object.freeze({ label: '首领', ab: '首领', ba: '统领', group: '归属' }),
+  Object.freeze({ label: '盟友', ab: '盟友', ba: '盟友', group: '组织' }),
+  Object.freeze({ label: '敌对', ab: '敌对', ba: '敌对', group: '组织' }),
+  Object.freeze({ label: '下属机构', ab: '下属', ba: '上级', group: '组织' }),
+]);
+
+export const ITEM_OWNER_PRESETS = Object.freeze(['持有', '佩剑', '贴身信物', '镇派之宝', '秘密收藏']);

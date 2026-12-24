@@ -192,7 +192,7 @@ export function render(viewCtx) {
           <h3 class="wb4-card-title" style="margin-bottom:8px;">题材模板、外观与备份</h3>
           <div class="wb4-field"><label>当前聊天题材状态模板</label><select class="wb4-select" data-wb4-change="set:genre">${genreOpts}</select></div>
           <div class="wb4-field"><label>界面主题</label>
-            <select class="wb4-select" data-set="ui.theme">
+            <select class="wb4-select" data-set="ui.theme" data-wb4-change="set:sync_form">
               <option value="dark" ${uiPrefs.theme === 'dark' ? 'selected' : ''}>精致暗色（默认）</option>
               <option value="light" ${uiPrefs.theme === 'light' ? 'selected' : ''}>高对比浅色</option>
               <option value="auto" ${uiPrefs.theme === 'auto' ? 'selected' : ''}>跟随系统明暗</option>
@@ -207,6 +207,10 @@ export function render(viewCtx) {
             <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:import_json">导入 JSON</button>
           </div>
         </div>
+      </div>
+      <div class="wb4-editor-foot wb4-card" style="margin-top:12px;">
+        <span class="wb4-sub" style="margin-right:auto;">修改上方各项配置后请保存</span>
+        <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="set:save">保存全部设置</button>
       </div>
     </div>`;
 }

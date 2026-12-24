@@ -308,6 +308,10 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
         return;
       }
       if (ev.key === 'Escape') {
+        if (modal && modal.hasActiveModal && modal.hasActiveModal()) {
+          modal.dismissActive();
+          return;
+        }
         if (uiState.moreDrawerOpen) {
           uiState.moreDrawerOpen = false;
           syncMoreDrawer(null, 0);
@@ -536,6 +540,7 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
       const inpAct = target.getAttribute('data-wb4-input');
       if (inpAct === 'arch:query') {
         uiState.archiveQuery = target.value;
+        archiveView.refreshEntityList(panelEl, makeViewCtx());
       } else if (inpAct === 'xray:sim') {
         uiState.sandboxInput = target.value;
       }
@@ -816,6 +821,8 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     isOpen = false;
     uiState.moreDrawerOpen = false;
     uiState.tplPickerOpen = false;
+    uiState.tplPickerName = '';
+    uiState.tplPickerChecked = [];
     if (actions && typeof actions.exitTemplateEditMode === 'function') {
       actions.exitTemplateEditMode({ silent: true });
     }

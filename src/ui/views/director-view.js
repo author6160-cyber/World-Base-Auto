@@ -136,7 +136,15 @@ export async function handleAction(action, el, viewCtx) {
   }
   if (action === 'dir:chip') {
     const ta = panelEl && panelEl.querySelector('[data-dir="note"]');
-    if (ta) ta.value = el.getAttribute('data-text') || '';
+    const chipText = String(el.getAttribute('data-text') || '').trim();
+    if (ta && chipText) {
+      const cur = String(ta.value || '').trim();
+      if (!cur) ta.value = chipText;
+      else if (!cur.includes(chipText)) ta.value = `${cur}；${chipText}`;
+      if (viewCtx.modal && typeof viewCtx.modal.toast === 'function') {
+        viewCtx.modal.toast('已填入草稿，点击「设定导演指令」生效', 'info');
+      }
+    }
     return true;
   }
   if (action === 'dir:save') {

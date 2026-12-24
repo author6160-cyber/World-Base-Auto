@@ -31,6 +31,10 @@ export function render(viewCtx) {
           <button type="button" class="wb4-btn wb4-btn-sm ${sub === 'timeline' ? 'active' : ''}" data-wb4-action="review:sub" data-val="timeline">历史回溯 (${patchOrder.length})</button>
         </div>
         <div class="wb4-row">
+          ${sub === 'pending' && pending.length >= 2 ? `
+            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:accept_all">全部采纳</button>
+            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="review:reject_all">全部驳回</button>
+          ` : ''}
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:catchup">补扫未整理楼层</button>
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:snapshot">+ 创建快照</button>
         </div>
@@ -115,6 +119,29 @@ export async function handleAction(action, el, viewCtx) {
   }
   if (action === 'review:accept') {
     actions.resolvePending(el.getAttribute('data-id'), 'accept');
+    return true;
+  }
+  if (action === 'review:accept_all') {
+    const count = (state && Array.isArray(state.pendingQueue)) ? state.pendingQueue.length : 0;
+    if (!count) return true;
+    const ok = await modal.confirm({
+      title: `全部采纳 (${count} 项)`,
+      message: '将依次采纳当前全部待确认变更，随时可在历史回溯中撤销或通过快照恢复。',
+      confirmText: '确认全部采纳',
+    });
+    if (ok && typeof actions.resolveAllPending === 'function') actions.resolveAllPending('accept');
+    return true;
+  }
+  if (action === 'review:reject_all') {
+    const count = (state && Array.isArray(state.pendingQueue)) ? state.pendingQueue.length : 0;
+    if (!count) return true;
+    const ok = await modal.confirm({
+      title: `全部驳回 (${count} 项)`,
+      message: '将驳回并清空当前全部待确认变更。',
+      confirmText: '确认全部驳回',
+      danger: true,
+    });
+    if (ok && typeof actions.resolveAllPending === 'function') actions.resolveAllPending('reject');
     return true;
   }
   if (action === 'review:accept_edit') {

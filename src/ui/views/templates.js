@@ -55,6 +55,8 @@ function formatUpdatedAt(iso) {
 function renderPickerCard(state, uiState) {
   if (!uiState || !uiState.tplPickerOpen) return '';
   const kind = uiState.tplPickerKind === 'snippet' ? 'snippet' : 'full';
+  const draftName = String(uiState.tplPickerName || '');
+  const checkedSet = new Set(Array.isArray(uiState.tplPickerChecked) ? uiState.tplPickerChecked : []);
   const cats = (state && Array.isArray(state.categories)) ? state.categories : [];
   const allEntities = Object.values((state && state.entities) || {});
 
@@ -66,7 +68,7 @@ function renderPickerCard(state, uiState) {
       <div class="wb4-tpl-pick-grid">
         ${items.map((e) => `
           <label class="wb4-tpl-pick-item">
-            <input type="checkbox" data-tpl-pick="${escapeHtml(e.id)}" />
+            <input type="checkbox" data-tpl-pick="${escapeHtml(e.id)}" ${checkedSet.has(e.id) ? 'checked' : ''} />
             <span>${escapeHtml(e.name)}</span>
           </label>`).join('')}
       </div>
@@ -87,7 +89,7 @@ function renderPickerCard(state, uiState) {
       <div class="wb4-grid-2">
         <div class="wb4-field">
           <label>名称</label>
-          <input class="wb4-input" data-tpl-pick-name placeholder="例如：校园日常开局 / 药铺伙计三人组" />
+          <input class="wb4-input" data-tpl-pick-name value="${escapeHtml(draftName)}" placeholder="例如：校园日常开局 / 药铺伙计三人组" />
         </div>
         <div class="wb4-field">
           <label>保存类型</label>
@@ -303,15 +305,31 @@ export async function handleAction(action, el, viewCtx) {
   if (action === 'tpl:open_picker') {
     uiState.tplPickerOpen = true;
     uiState.tplPickerKind = uiState.tplPickerKind || 'full';
+    uiState.tplPickerName = '';
+    uiState.tplPickerChecked = [];
     viewCtx.rerender();
     return true;
   }
   if (action === 'tpl:picker_close') {
     uiState.tplPickerOpen = false;
+    uiState.tplPickerName = '';
+    uiState.tplPickerChecked = [];
     viewCtx.rerender();
     return true;
   }
   if (action === 'tpl:picker_kind') {
+    const root = panelEl && typeof panelEl.querySelector === 'function' ? panelEl.querySelector('[data-tpl-picker]') : null;
+    if (root) {
+      const nameInp = root.querySelector('[data-tpl-pick-name]');
+      if (nameInp) uiState.tplPickerName = nameInp.value || '';
+      const ids = [];
+      if (typeof root.querySelectorAll === 'function') {
+        for (const chk of root.querySelectorAll('[data-tpl-pick]')) {
+          if (chk.checked) ids.push(chk.getAttribute('data-tpl-pick'));
+        }
+      }
+      uiState.tplPickerChecked = ids;
+    }
     uiState.tplPickerKind = el.value === 'snippet' ? 'snippet' : 'full';
     viewCtx.rerender();
     return true;
@@ -348,6 +366,8 @@ export async function handleAction(action, el, viewCtx) {
       : actions.saveCurrentAsTemplate({ name, entityIds: ids });
     if (ok) {
       uiState.tplPickerOpen = false;
+      uiState.tplPickerName = '';
+      uiState.tplPickerChecked = [];
       viewCtx.rerender();
     }
     return true;

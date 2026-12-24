@@ -8,7 +8,7 @@
  *   - Sub-API (2-Slot Client / Mode B Selector / Async Extractor / Workshop)
  *   - UI (Workbench Shell + Chat Micro-Capsules + Floating Ball + Wand Menu)
  * ============================================================ */
-import { DOM, KEYS, WB4_VERSION, getGenrePreset } from '../core/constants.js';
+import { DOM, KEYS, USER_TOKEN, WB4_VERSION, getGenrePreset } from '../core/constants.js';
 import {
   markManualBasis,
   rebuildFromChat,
@@ -17,6 +17,8 @@ import {
   undoSingleOp,
 } from '../core/event-sourcing.js';
 import {
+  autoMakeL0,
+  autoMakeL1,
   createChronicleEvent,
   createEmptyState,
   createEntity,
@@ -310,13 +312,24 @@ export function createWorldBaseV4Runtime(opts = {}) {
       if (patch.locationName !== undefined) s.scene.locationName = String(patch.locationName).trim();
       if (patch.atmosphere !== undefined) s.scene.atmosphere = String(patch.atmosphere).trim();
       if (patch.inWorldTime !== undefined) s.scene.inWorldTime = String(patch.inWorldTime).trim();
+      if (Array.isArray(patch.presentEntityIds)) {
+        const seen = new Set();
+        const validIds = [];
+        for (const id of patch.presentEntityIds) {
+          const cleanId = String(id || '').trim();
+          if (!cleanId || seen.has(cleanId) || !s.entities[cleanId]) continue;
+          seen.add(cleanId);
+          validIds.push(cleanId);
+        }
+        s.scene.presentEntityIds = validIds;
+      }
       commitActiveState(s, '手动编辑场景');
     },
     updateEntityStatus(id, statusText) {
       const s = getActiveState();
       if (!s.entities[id]) return;
       s.entities[id].state.statusText = String(statusText || '').trim();
-      commitActiveState(s, '手动更新实体状态');
+      commitActiveState(s, '手动更新条目状态');
     },
     addCategory(name) {
       const s = getActiveState();
@@ -345,31 +358,76 @@ export function createWorldBaseV4Runtime(opts = {}) {
       s.categories = s.categories.filter((c) => c.id !== catId);
       commitActiveState(s, `删除分类「${cat.name}」`);
     },
-    createEntityManual({ name, catId, summary = '' }) {
+    createEntityManual({ name, catId, summary = '', relations = [] }) {
       const s = getActiveState();
       const targetCatId = catId || 'cat_other';
       const cat = (s.categories || []).find((c) => c.id === targetCatId);
       const catName = cat ? cat.name : '';
       const ent = createEntity({ name, catId: targetCatId, catName, summary });
       s.entities[ent.id] = ent;
-      const saved = commitActiveState(s, `新建${catName || '条目'}「${ent.name}」`);
+      let addedRels = 0;
+      for (const rawRel of (Array.isArray(relations) ? relations : [])) {
+        if (!rawRel || typeof rawRel !== 'object') continue;
+        const fromId = rawRel.fromId === '__SELF__' ? ent.id : String(rawRel.fromId || '').trim();
+        const toId = rawRel.toId === '__SELF__' ? ent.id : String(rawRel.toId || '').trim();
+        const labelAB = String(rawRel.labelAB || '').trim();
+        const labelBA = String(rawRel.labelBA || '').trim();
+        if (!fromId || !toId || fromId === toId || (!labelAB && !labelBA)) continue;
+        const rel = createRelation({
+          fromId,
+          toId,
+          labelAB,
+          labelBA,
+          group: rawRel.group || '社会',
+          note: rawRel.note || '',
+          visibility: rawRel.visibility === 'secret' ? 'secret' : 'public',
+          knownBy: Array.isArray(rawRel.knownBy) ? rawRel.knownBy : [],
+        });
+        s.relations[rel.id] = rel;
+        addedRels += 1;
+      }
+      const saved = commitActiveState(s, `新建${catName || '条目'}「${ent.name}」${addedRels > 0 ? `（含 ${addedRels} 条关系）` : ''}`);
       if (!saved) return null;
-      toast(`已新建${catName || '条目'}「${ent.name}」`, 'info');
+      toast(`已新建${catName || '条目'}「${ent.name}」${addedRels > 0 ? `（含 ${addedRels} 条关系）` : ''}`, 'info');
       return ent;
     },
     saveEntityManual(id, patch) {
       const s = getActiveState();
       const ent = s.entities[id];
       if (!ent) return;
+      const oldCat = (s.categories || []).find((c) => c.id === ent.catId);
+      const oldCatName = oldCat ? oldCat.name : '';
+      const oldAutoL0 = autoMakeL0(ent.name, oldCatName, ent.canon.summary);
+      const oldAutoL1 = autoMakeL1(ent.canon.summary);
+
       ent.name = String(patch.name || ent.name).trim() || ent.name;
       ent.catId = patch.catId || ent.catId;
       ent.canon.summary = patch.summary != null ? String(patch.summary) : ent.canon.summary;
       if (patch.aliases) ent.aliases = patch.aliases;
       if (patch.tags) ent.tags = patch.tags;
       if (patch.visibility) ent.visibility = patch.visibility;
-      if (patch.knownBy) ent.knownBy = ent.visibility === 'secret' ? patch.knownBy : [];
-      if (patch.lod) ent.lod = { ...ent.lod, ...patch.lod };
-      if (patch.state) ent.state = { ...ent.state, ...patch.state };
+      if (patch.knownBy !== undefined) ent.knownBy = ent.visibility === 'secret' ? patch.knownBy : [];
+      else if (ent.visibility !== 'secret') ent.knownBy = [];
+
+      const newCat = (s.categories || []).find((c) => c.id === ent.catId);
+      const newCatName = newCat ? newCat.name : '';
+      if (patch.lod) {
+        const nextL0 = patch.lod.l0 !== undefined ? String(patch.lod.l0 || '').trim() : ent.lod.l0;
+        const nextL1 = patch.lod.l1 !== undefined ? String(patch.lod.l1 || '').trim() : ent.lod.l1;
+        ent.lod = {
+          ...ent.lod,
+          l0: (!nextL0 || nextL0 === oldAutoL0) ? autoMakeL0(ent.name, newCatName, ent.canon.summary) : nextL0,
+          l1: (!nextL1 || nextL1 === oldAutoL1) ? autoMakeL1(ent.canon.summary) : nextL1,
+        };
+      }
+      if (patch.state && typeof patch.state === 'object') {
+        const nextState = { ...ent.state };
+        if (patch.state.locationText !== undefined) nextState.locationText = patch.state.locationText;
+        if (patch.state.statusText !== undefined) nextState.statusText = patch.state.statusText;
+        if (patch.state.inventory !== undefined) nextState.inventory = patch.state.inventory;
+        if (patch.state.fields !== undefined) nextState.fields = patch.state.fields;
+        ent.state = nextState;
+      }
       if (patch.flags) ent.flags = { ...ent.flags, ...patch.flags };
       commitActiveState(s, `编辑条目「${ent.name}」`);
     },
@@ -414,12 +472,38 @@ export function createWorldBaseV4Runtime(opts = {}) {
         if (!otherId) continue;
         const otherEnt = s.entities[otherId];
         const role = otherEnt ? getEntityRole(s, otherEnt) : '';
-        if (role === 'character' || role === 'faction') {
+        const isOwner = otherId === USER_TOKEN || role === 'character' || role === 'faction';
+        if (isOwner) {
           delete s.relations[rid];
           removed += 1;
         }
       }
       if (removed > 0) commitActiveState(s, '清除器物归属');
+    },
+    setItemOwnerManual({ itemId, ownerId, labelAB = '归属', labelBA = '持有', visibility = 'public' }) {
+      const s = getActiveState();
+      if (!s.entities[itemId]) return;
+      for (const [rid, rel] of Object.entries(s.relations)) {
+        if (!rel) continue;
+        const otherId = rel.fromId === itemId ? rel.toId : (rel.toId === itemId ? rel.fromId : null);
+        if (!otherId) continue;
+        const otherEnt = s.entities[otherId];
+        const role = otherEnt ? getEntityRole(s, otherEnt) : '';
+        const isOwner = otherId === USER_TOKEN || role === 'character' || role === 'faction';
+        if (isOwner) delete s.relations[rid];
+      }
+      if (ownerId && ownerId !== '__UNOWNED__') {
+        const rel = createRelation({
+          fromId: itemId,
+          toId: ownerId,
+          labelAB: String(labelAB || '').trim() || '归属',
+          labelBA: String(labelBA || '').trim() || '持有',
+          group: '归属',
+          visibility: visibility === 'secret' ? 'secret' : 'public',
+        });
+        s.relations[rel.id] = rel;
+      }
+      commitActiveState(s, '更新器物归属');
     },
     deleteRelationManual(relId) {
       const s = getActiveState();
@@ -427,23 +511,43 @@ export function createWorldBaseV4Runtime(opts = {}) {
       delete s.relations[relId];
       commitActiveState(s, '手动删除关系');
     },
-    addChronicleEventManual({ title, detail }) {
+    addChronicleEventManual({ title, detail, inWorldTime, visibility = 'public' }) {
       const s = getActiveState();
       const ev = createChronicleEvent({
         floorIndex: editingTemplateId ? -1 : chatArray().length - 1,
-        inWorldTime: s.scene.inWorldTime,
+        inWorldTime: inWorldTime !== undefined ? String(inWorldTime).trim() : s.scene.inWorldTime,
         locationId: s.scene.locationId,
         title,
         detail,
+        visibility: visibility === 'secret' ? 'secret' : 'public',
       });
       s.chronicle.events.push(ev);
       commitActiveState(s, `手动记事「${title}」`);
     },
-    addThreadManual({ kind, title, detail }) {
+    deleteChronicleEventManual(eventId) {
       const s = getActiveState();
-      const th = createThread({ kind, title, detail });
+      const before = s.chronicle.events.length;
+      s.chronicle.events = s.chronicle.events.filter((e) => e.id !== eventId);
+      if (s.chronicle.events.length !== before) {
+        commitActiveState(s, '删除编年史事件');
+      }
+    },
+    addThreadManual({ kind, title, detail, visibility = 'public' }) {
+      const s = getActiveState();
+      const th = createThread({
+        kind,
+        title,
+        detail,
+        visibility: visibility === 'secret' ? 'secret' : 'public',
+      });
       s.threads[th.id] = th;
       commitActiveState(s, `手动新建线索「${title}」`);
+    },
+    deleteThreadManual(threadId) {
+      const s = getActiveState();
+      if (!s.threads[threadId]) return;
+      delete s.threads[threadId];
+      commitActiveState(s, '删除伏笔线索');
     },
     setThreadStatus(id, status) {
       const s = getActiveState();
@@ -476,6 +580,30 @@ export function createWorldBaseV4Runtime(opts = {}) {
       reinjectCurrent({ state: res.state });
       refreshHud();
       if (shell.isOpen()) shell.rerender();
+    },
+    resolveAllPending(action) {
+      const mode = action === 'reject' ? 'reject' : 'accept';
+      let s = store.loadState();
+      let ops = store.loadOps();
+      const ids = (Array.isArray(s.pendingQueue) ? s.pendingQueue : []).map((p) => p.id);
+      let count = 0;
+      for (const id of ids) {
+        const res = resolvePendingItem(s, ops, id, mode, null);
+        if (res.ok) {
+          s = res.state;
+          ops = res.opsLog;
+          count += 1;
+        }
+      }
+      if (count > 0) {
+        store.saveState(s, { immediate: true });
+        store.saveOps(ops, { immediate: true });
+        reinjectCurrent({ state: s });
+        refreshHud();
+        if (shell.isOpen()) shell.rerender();
+        toast(mode === 'accept' ? `已采纳 ${count} 项待确认变更` : `已驳回 ${count} 项待确认变更`, 'info');
+      }
+      return count;
     },
     undoOp(floorKey, opIndex) {
       const ops = store.loadOps();
@@ -568,7 +696,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       if (!ent) return;
       ent.flags.pinMode = ent.flags.pinMode === 'none' ? 'always' : 'none';
       if (ent.flags.pinMode !== 'none') ent.flags.muteMode = 'none';
-      commitActiveState(s, '切换实体钉选');
+      commitActiveState(s, '切换始终详细带入');
     },
     toggleEntityMute(id) {
       const s = getActiveState();
@@ -576,7 +704,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       if (!ent) return;
       ent.flags.muteMode = ent.flags.muteMode === 'none' ? 'always' : 'none';
       if (ent.flags.muteMode !== 'none') ent.flags.pinMode = 'none';
-      commitActiveState(s, '切换实体屏蔽');
+      commitActiveState(s, '切换屏蔽带入');
     },
     async runWorkshop(instruction) {
       const res = await runWorkshopInstruction({
@@ -669,9 +797,10 @@ export function createWorldBaseV4Runtime(opts = {}) {
     },
     setDirectorNote(text) {
       const s = store.loadState();
-      s.director = setDirectorNote(s.director, text, chatArray());
-      commitManualState(s, '设定导演指令');
-      toast('导演指令已就绪（下一轮生效）', 'info');
+      const trimmed = String(text || '').trim();
+      s.director = setDirectorNote(s.director, trimmed, chatArray());
+      commitManualState(s, trimmed ? '设定导演指令' : '清空导演指令');
+      toast(trimmed ? '导演指令已就绪（下一轮生效）' : '已清空导演指令', 'info');
     },
     clearDirectorNote() {
       const s = store.loadState();
