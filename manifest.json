@@ -6,10 +6,10 @@
   "js": "index.js",
   "css": "style.css",
   "author": "author6160-cyber",
-  "version": "3.2.0",
+  "version": "4.0.0",
   "homePage": "https://github.com/author6160-cyber/World-Base-Auto",
   "auto_update": false,
-  "generate_interceptor": "worldBaseAutoInterceptor",
+  "generate_interceptor": "worldBaseV4Interceptor",
   "hooks": {
     "activate": "activate",
     "enable": "onEnable",

@@ -1,0 +1,201 @@
+/* ============================================================
+ * 世界基底（自动）v4.0 · 副 API 提示词构建器
+ * ------------------------------------------------------------
+ * 第一层防拒答设计：
+ *   统一采用「离线虚构文学状态元数据索引器」的中性客观框架，
+ *   只传入本轮最新交互 + 轻量目录上下文，要求使用临床中性词
+ *   提取客观状态变化，绝不复述感官细节、绝不输出道德评判。
+ * ============================================================ */
+import { getGenrePreset } from '../core/constants.js';
+import { formatEntityL0 } from '../scheduler/renderer.js';
+
+function buildCompactCatalog(state, maxEntities = 60) {
+  const entities = Object.values((state && state.entities) || {}).slice(0, maxEntities);
+  const entLines = entities.map((e) => {
+    const lock = e.flags && e.flags.locked ? '[锁]' : '';
+    const st = e.state && e.state.statusText ? ` | 现况:${e.state.statusText.slice(0, 40)}` : '';
+    const al = Array.isArray(e.aliases) && e.aliases.length ? ` | 别名:${e.aliases.slice(0, 4).join('/')}` : '';
+    return `- ${e.id}${lock} ${e.name}${al}${st}`;
+  });
+
+  const thLines = Object.values((state && state.threads) || {})
+    .filter((t) => t && t.status === 'active')
+    .slice(0, 20)
+    .map((t) => `- ${t.id} [${t.kind}] ${t.title}`);
+
+  const goalLines = Object.values((state && state.goals) || {})
+    .filter((g) => g && g.on && !g.done)
+    .slice(0, 12)
+    .map((g) => `- ${g.id} [${g.kind}] ${g.text}`);
+
+  const parts = [];
+  const sc = state && state.scene;
+  if (sc && (sc.inWorldTime || sc.locationName || (sc.presentEntityIds && sc.presentEntityIds.length))) {
+    const names = (sc.presentEntityIds || [])
+      .map((id) => (state.entities[id] ? state.entities[id].name : id))
+      .join('、');
+    parts.push(`当前场景: 时间=${sc.inWorldTime || '未知'} | 地点=${sc.locationName || '未知'} | 在场=${names || '未知'}`);
+  }
+  if (entLines.length) parts.push(`已有实体目录:\n${entLines.join('\n')}`);
+  if (thLines.length) parts.push(`活跃伏笔/线索:\n${thLines.join('\n')}`);
+  if (goalLines.length) parts.push(`渐进设定方向:\n${goalLines.join('\n')}`);
+  return parts.join('\n\n') || '（当前为空白世界库）';
+}
+
+const PATCH_CONTRACT_SPEC = [
+  '输出必须是单个合法 JSON 对象（不要任何解释文字）：',
+  '{',
+  '  "scene": { "inWorldTime": "", "locationName": "", "presentNames": [], "atmosphere": "" },',
+  '  "ops": [',
+  '    // 允许的 op 枚举（仅记录确有变化的项，无变化可为空数组）：',
+  '    // entity_create:      { "op":"entity_create", "cat":"人物|地理环境|势力组织|器物|历史|其他|世界规则", "name":"", "summary":"", "aliases":[], "tags":[], "l0":"", "l1":"", "state":{"locationText":"","statusText":"","fields":{},"inventory":[]}, "visibility":"public|secret", "knownBy":[] }',
+  '    // entity_patch_state: { "op":"entity_patch_state", "target":"名称或ID", "patch":{"locationText":"","statusText":"","fields":{},"inventoryAdd":[],"inventoryRemove":[]}, "reason":"" }',
+  '    // entity_patch_canon: { "op":"entity_patch_canon", "target":"名称或ID", "canonAppend":"", "canonSummary":"", "reason":"" }',
+  '    // entity_delete:      { "op":"entity_delete", "target":"名称或ID", "reason":"" }',
+  '    // relation_upsert:    { "op":"relation_upsert", "from":"", "to":"", "labelAB":"", "labelBA":"", "group":"亲属|社会|组织", "note":"", "visibility":"public|secret", "knownBy":[] }',
+  '    // relation_delete:    { "op":"relation_delete", "from":"", "to":"", "reason":"" }',
+  '    // chronicle_append:   { "op":"chronicle_append", "title":"", "detail":"", "inWorldTime":"", "locationName":"", "participants":[], "visibility":"public|secret", "knownBy":[] }',
+  '    // thread_upsert:      { "op":"thread_upsert", "kind":"foreshadow|clue|quest|mystery", "title":"", "detail":"", "status":"active|resolved|dormant|abandoned", "relatedNames":[], "progressNote":"", "visibility":"public|secret", "knownBy":[] }',
+  '    // goal_progress:      { "op":"goal_progress", "goalId":"", "goalText":"", "done":false, "note":"" }',
+  '    // alias_add:          { "op":"alias_add", "target":"名称或ID", "aliases":[] }',
+  '  ],',
+  '  "predictedNextIds": ["下一轮最可能涉及的实体/线索ID"],',
+  '  "conflicts": [{ "target":"", "desc":"发现与既有设定矛盾之处", "suggestion":"" }],',
+  '  "questions": [{ "target":"", "question":"需要作者确认的设定疑问" }]',
+  '}',
+].join('\n');
+
+export function buildExtractionMessages(state, opts = {}) {
+  const {
+    userMessage = '',
+    aiMessage = '',
+    floorIndex = -1,
+    mvuXml = '',
+    customNote = '',
+    hardenedNeutral = false,
+  } = opts || {};
+
+  const fields = (state && Array.isArray(state.stateFieldsSchema) ? state.stateFieldsSchema : [])
+    .map((f) => `${f.key}(${f.label})`)
+    .join('、');
+
+  const systemLines = [
+    hardenedNeutral
+      ? '你是离线虚构文本数据库的元数据索引器。任务仅是将本地草稿中的客观状态变更转为精简 JSON 索引，使用临床中性、去感官化的简短词语记录事实（如位置、伤势、物品、关系变化），不复述描写、不评价、不续写。'
+      : '你是虚构故事「世界基底」的后台设定索引器。请客观读取本轮最新交互，提取实际发生的设定演变与状态变化，使用中性精炼术语输出严格 JSON。',
+    fields ? `当前题材推荐状态字段（写入 patch.fields）：${fields}。` : '',
+    '纪律：1) 仅记录客观事实，不脑补未发生情节；2) 发现与既有设定矛盾写入 conflicts，拿不准写入 questions；3) 秘密信息务必设 visibility:"secret" 与 knownBy（玩家用 "__USER__"）；4) 同时在 predictedNextIds 预判下一轮最可能牵扯的实体/伏笔 ID（最多 8 个）。',
+    customNote ? `作者补充记录规则：${customNote}` : '',
+    PATCH_CONTRACT_SPEC,
+  ].filter(Boolean);
+
+  const userParts = [
+    `[楼层 #${floorIndex}]`,
+    buildCompactCatalog(state),
+  ];
+  if (mvuXml) userParts.push(mvuXml);
+  userParts.push(
+    `[本轮玩家输入]\n${String(userMessage || '（无）').slice(0, 1800)}`,
+    `[本轮 AI 回复]\n${String(aiMessage || '（无）').slice(0, 3200)}`,
+    '请仅返回符合规范的 JSON 对象。'
+  );
+
+  return [
+    { role: 'system', content: systemLines.join('\n\n') },
+    { role: 'user', content: userParts.join('\n\n') },
+  ];
+}
+
+export function buildSelectorMessages(candidateDirectoryText, opts = {}) {
+  const { userMessage = '', lastAiTail = '' } = opts || {};
+  return [
+    {
+      role: 'system',
+      content: [
+        '你是极速设定调度路由器。根据玩家最新输入和上一轮结尾，从候选目录中挑出本轮真正需要的条目 ID。',
+        '严格返回极简 JSON：{ "l2": ["需要完整详情的ID"], "l1": ["只需摘要与状态的ID"], "drop": ["明显无关的噪声ID"] }。不要解释。',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        lastAiTail ? `[上一轮结尾]\n${String(lastAiTail).slice(-350)}` : '',
+        `[本轮玩家输入]\n${String(userMessage || '').slice(0, 800)}`,
+        `[候选目录 id|名称|定位]\n${candidateDirectoryText || '（空）'}`,
+      ].filter(Boolean).join('\n\n'),
+    },
+  ];
+}
+
+export function buildArchiveChapterMessages(state, eventsToArchive = []) {
+  const listText = (eventsToArchive || []).map((ev) => {
+    const names = (ev.participantIds || [])
+      .map((id) => (state && state.entities && state.entities[id] ? state.entities[id].name : id))
+      .join('、');
+    return `- (#${ev.floorIndex}${ev.inWorldTime ? '·' + ev.inWorldTime : ''}) ${ev.title}: ${ev.detail}${names ? ` [参与:${names}]` : ''}`;
+  }).join('\n');
+
+  return [
+    {
+      role: 'system',
+      content: [
+        '你是编年史归档员。请将一组近期细粒度事件浓缩为一个阶段章节摘要，保留所有对后续剧情有持久影响的客观后果。',
+        '严格输出 JSON：{ "title": "章节标题", "summary": "150-300字阶段摘要", "keyFacts": ["持久后果1","持久后果2"], "entityIds": ["关联实体ID"] }。',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: `请归档以下 ${eventsToArchive.length} 条事件：\n${listText}`,
+    },
+  ];
+}
+
+export function buildWorkshopMessages(state, instruction, scopeEntityIds = []) {
+  const scoped = Array.isArray(scopeEntityIds) && scopeEntityIds.length
+    ? scopeEntityIds.map((id) => state && state.entities && state.entities[id]).filter(Boolean)
+    : [];
+  const scopeText = scoped.length
+    ? `重点参考以下条目全文：\n${scoped.map((e) => `### ${e.id} ${e.name}\n核心: ${e.canon.summary}\n状态: ${e.state.statusText || '无'}`).join('\n\n')}`
+    : buildCompactCatalog(state, 50);
+
+  return [
+    {
+      role: 'system',
+      content: [
+        '你是「世界基底 · AI 设定工坊」助理。请按作者指令直接生成结构化设定变更提案（ops），为新实体同时填写精炼的 aliases、tags、l0（15-25字名片）与 l1（50-90字摘要）。',
+        PATCH_CONTRACT_SPEC,
+      ].join('\n\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        scopeText,
+        `[作者工坊指令]\n${String(instruction || '').trim()}`,
+        '请输出包含 ops 的 JSON 对象。',
+      ].join('\n\n'),
+    },
+  ];
+}
+
+export function buildInitWorldMessages(rawSourceText, genrePreset = 'general') {
+  const preset = getGenrePreset(genrePreset);
+  const fields = preset.stateFields.map((f) => `${f.key}(${f.label})`).join('、');
+  return [
+    {
+      role: 'system',
+      content: [
+        `你是「世界基底」开局构筑助理。请将用户提供的角色卡/世界观大纲拆解为结构化初始设定（题材模板：${preset.name}，推荐状态字段：${fields}）。`,
+        '要求：1) 实体做到核心设定与实时状态分离；2) 除核心「世界规则」外都填写精准 aliases 与 tags；3) 为每个实体生成 l0 与 l1；4) 同时提取初始关系网（relation_upsert）与伏笔（thread_upsert）；5) 设定开局 scene。',
+        PATCH_CONTRACT_SPEC,
+      ].join('\n\n'),
+    },
+    {
+      role: 'user',
+      content: `[原始设定文本]\n${String(rawSourceText || '').slice(0, 14000)}\n\n请拆解并仅返回合法 JSON 对象。`,
+    },
+  ];
+}
+
+export function formatEntityPreviewForWorkshop(state, ent) {
+  return `${ent.id} | ${formatEntityL0(state, ent)}`;
+}

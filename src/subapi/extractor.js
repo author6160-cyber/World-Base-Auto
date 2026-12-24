@@ -1,0 +1,397 @@
+/* ============================================================
+ * 世界基底（自动）v4.0 · 回合后异步提取队列与防拒答重试器
+ * ------------------------------------------------------------
+ * 并发与安全保证：
+ *   1. 非阻塞串行写入队列：用户抢跑发送绝不阻塞，也不会并发覆盖状态；
+ *   2. 同楼层 AbortController 抢占：Swipe / 重生成 / 编辑立即取消旧请求；
+ *   3. 四层防拒答闭环：首轮拒答 → 自动挂包装预设 + 中性加固 Prompt 重试 1 次；
+ *      双次拒答 → 绝不污染状态，标记 FLOOR_STATUS.REFUSED 交由微胶囊兜底；
+ *   4. 支持 batch catch-up、跳过回合与 10 秒手动速记补录。
+ * ============================================================ */
+import { LIMITS } from '../core/constants.js';
+import { applyFloorBatch, compactOpsLog } from '../core/event-sourcing.js';
+import { floorKeyOf } from '../core/schema.js';
+import { extractJsonPayload, validateSubApiExtraction } from '../core/validator.js';
+import { readMvuSnapshot } from '../scheduler/mvu-bridge.js';
+import { normalizeSubApiConfig } from './client.js';
+import { buildExtractionMessages } from './prompts.js';
+
+export const FLOOR_STATUS = Object.freeze({
+  IDLE: 'idle',
+  QUEUED: 'queued',
+  SYNCING: 'syncing',
+  OK: 'ok',
+  PENDING_REVIEW: 'pending_review',
+  REFUSED: 'refused',
+  ERROR: 'error',
+  SKIPPED: 'skipped',
+});
+
+function countAiMessages(chatMessages) {
+  if (!Array.isArray(chatMessages)) return 0;
+  let n = 0;
+  for (const m of chatMessages) if (m && !m.is_user) n += 1;
+  return n;
+}
+
+function findPrevUserMessage(chatMessages, aiFloorIndex) {
+  if (!Array.isArray(chatMessages)) return '';
+  for (let i = aiFloorIndex - 1; i >= 0; i--) {
+    const m = chatMessages[i];
+    if (m && m.is_user && typeof m.mes === 'string') return m.mes;
+  }
+  return '';
+}
+
+export function createExtractionManager(deps = {}) {
+  const { client, store, host = null, onStatusChange = null } = deps;
+  const floorStatuses = new Map();
+  const inFlight = new Map();
+  let writeChain = Promise.resolve();
+
+  function setStatus(floorKey, record) {
+    const next = {
+      floorKey,
+      status: FLOOR_STATUS.IDLE,
+      floorIndex: -1,
+      appliedCount: 0,
+      pendingCount: 0,
+      rejectedCount: 0,
+      summaries: [],
+      refusalReason: '',
+      error: '',
+      retryable: false,
+      usedWrapperRetry: false,
+      updatedAt: Date.now(),
+      ...(floorStatuses.get(floorKey) || {}),
+      ...record,
+    };
+    floorStatuses.set(floorKey, next);
+    if (typeof onStatusChange === 'function') {
+      try { onStatusChange(floorKey, { ...next }); } catch (e) {}
+    }
+    return next;
+  }
+
+  function runSerial(task) {
+    const p = writeChain.then(task, task);
+    writeChain = p.catch(() => {});
+    return p;
+  }
+
+  function shouldAutoExtractOnTurn(config, chatMessages) {
+    const cfg = normalizeSubApiConfig(config);
+    if (!cfg.enabled) return false;
+    if (cfg.cadence === 'manual') return false;
+    if (cfg.cadence === 'every_n_turns') {
+      const depth = countAiMessages(chatMessages);
+      return depth > 0 && depth % cfg.batchIntervalTurns === 0;
+    }
+    return true;
+  }
+
+  function cancelFloor(floorKey) {
+    const ctrl = inFlight.get(floorKey);
+    if (ctrl) {
+      inFlight.delete(floorKey);
+      try { ctrl.abort(new Error('FLOOR_CANCELED')); } catch (e) {}
+      return true;
+    }
+    return false;
+  }
+
+  function cancelAll() {
+    let count = 0;
+    for (const [fk, ctrl] of inFlight.entries()) {
+      inFlight.delete(fk);
+      try { ctrl.abort(new Error('ALL_CANCELED')); } catch (e) {}
+      count += 1;
+    }
+    return count;
+  }
+
+  async function extractFloor({ config, chatMessages, floorIndex, force = false } = {}) {
+    const cfg = normalizeSubApiConfig(config);
+    if (!Array.isArray(chatMessages) || floorIndex < 0 || floorIndex >= chatMessages.length) {
+      return { ok: false, error: '无效楼层下标' };
+    }
+    const aiMsg = chatMessages[floorIndex];
+    if (!aiMsg || aiMsg.is_user) {
+      return { ok: false, error: '目标楼层不是 AI 回复' };
+    }
+    if (!cfg.enabled && !force) {
+      return { ok: false, skipped: true, error: '副 API 未启用' };
+    }
+    if (!client || typeof client.sendSlotRequest !== 'function') {
+      return { ok: false, error: '缺少副 API 客户端' };
+    }
+
+    const floorKey = floorKeyOf(aiMsg);
+    const prevRec = floorStatuses.get(floorKey);
+    if (!force && prevRec && prevRec.status === FLOOR_STATUS.SKIPPED) {
+      return { ok: false, skipped: true, floorKey };
+    }
+
+    // 同楼层抢占取消旧请求
+    cancelFloor(floorKey);
+    const controller = new AbortController();
+    inFlight.set(floorKey, controller);
+
+    setStatus(floorKey, {
+      status: FLOOR_STATUS.SYNCING,
+      floorIndex,
+      refusalReason: '',
+      error: '',
+      retryable: false,
+      usedWrapperRetry: false,
+    });
+
+    try {
+      const stateSnapshot = store.loadState();
+      const userMessage = findPrevUserMessage(chatMessages, floorIndex);
+      const aiMessage = typeof aiMsg.mes === 'string' ? aiMsg.mes : '';
+      const ctx = host && typeof host.getContext === 'function' ? host.getContext() : null;
+      const mvu = readMvuSnapshot(ctx, { enabled: cfg.mvuReadOnlyBridge });
+
+      const messages1 = buildExtractionMessages(stateSnapshot, {
+        userMessage,
+        aiMessage,
+        floorIndex,
+        mvuXml: mvu.xmlBlock,
+        customNote: cfg.customExtractionNote,
+        hardenedNeutral: false,
+      });
+
+      let usedWrapperRetry = false;
+      let resp = await client.sendSlotRequest(cfg, 'primary', messages1, {
+        signal: controller.signal,
+        isRetry: false,
+        applyPrefill: true,
+      });
+
+      if (controller.signal.aborted || resp.aborted) {
+        if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
+        return { ok: false, aborted: true, floorKey };
+      }
+
+      // 第四层防拒答：首次拒答 → 自动挂载包装预设 + 中性加固模板静默重试 1 次
+      if (resp.refusal && resp.refusal.refused) {
+        usedWrapperRetry = true;
+        const messages2 = buildExtractionMessages(stateSnapshot, {
+          userMessage,
+          aiMessage,
+          floorIndex,
+          mvuXml: mvu.xmlBlock,
+          customNote: cfg.customExtractionNote,
+          hardenedNeutral: true,
+        });
+        resp = await client.sendSlotRequest(cfg, 'primary', messages2, {
+          signal: controller.signal,
+          isRetry: true,
+          applyPrefill: true,
+        });
+
+        if (controller.signal.aborted || resp.aborted) {
+          if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
+          return { ok: false, aborted: true, floorKey };
+        }
+      }
+
+      if (resp.refusal && resp.refusal.refused) {
+        const reason = resp.refusal.reason || '副 API 拒绝生成';
+        setStatus(floorKey, {
+          status: FLOOR_STATUS.REFUSED,
+          floorIndex,
+          refusalReason: reason,
+          error: reason,
+          retryable: true,
+          usedWrapperRetry,
+        });
+        return { ok: false, refused: true, refusal: resp.refusal, floorKey, usedWrapperRetry };
+      }
+
+      if (!resp.ok) {
+        const errText = resp.error || '副 API 请求失败';
+        setStatus(floorKey, {
+          status: FLOOR_STATUS.ERROR,
+          floorIndex,
+          error: errText,
+          retryable: true,
+          usedWrapperRetry,
+        });
+        return { ok: false, error: errText, floorKey, usedWrapperRetry };
+      }
+
+      const extracted = extractJsonPayload(resp.content);
+      if (!extracted.ok) {
+        const errText = `JSON 解析失败：${extracted.error}`;
+        setStatus(floorKey, {
+          status: FLOOR_STATUS.ERROR,
+          floorIndex,
+          error: errText,
+          retryable: true,
+          usedWrapperRetry,
+        });
+        return { ok: false, error: errText, floorKey, usedWrapperRetry };
+      }
+
+      const validated = validateSubApiExtraction(extracted.data);
+      if (!validated.ok) {
+        const errText = `结构校验失败：${validated.error}`;
+        setStatus(floorKey, {
+          status: FLOOR_STATUS.ERROR,
+          floorIndex,
+          error: errText,
+          retryable: true,
+          usedWrapperRetry,
+        });
+        return { ok: false, error: errText, floorKey, usedWrapperRetry };
+      }
+
+      // 串行提交，绝不与其他在途提取竞态覆盖
+      return await runSerial(() => {
+        if (controller.signal.aborted) {
+          return { ok: false, aborted: true, floorKey };
+        }
+        const curState = store.loadState();
+        const curOps = store.loadOps();
+        const applied = applyFloorBatch(curState, curOps, {
+          floorKey,
+          floorIndex,
+          scene: validated.scene,
+          ops: validated.ops,
+          predictedNextIds: validated.predictedNextIds,
+          conflicts: validated.conflicts,
+          questions: validated.questions,
+          autoGovernance: true,
+          aiCreated: true,
+        });
+
+        const { opsLog: compacted } = compactOpsLog(applied.opsLog, chatMessages, LIMITS.MAX_OPS_WINDOW);
+        store.saveState(applied.state);
+        store.saveOps(compacted);
+
+        const status = applied.pendingAdded.length > 0 ? FLOOR_STATUS.PENDING_REVIEW : FLOOR_STATUS.OK;
+        setStatus(floorKey, {
+          status,
+          floorIndex,
+          appliedCount: applied.appliedOps.length,
+          pendingCount: applied.pendingAdded.length,
+          rejectedCount: validated.rejectedOps.length,
+          summaries: applied.auditEntry.summaries || [],
+          refusalReason: '',
+          error: '',
+          retryable: false,
+          usedWrapperRetry,
+        });
+
+        return {
+          ok: true,
+          floorKey,
+          status,
+          appliedCount: applied.appliedOps.length,
+          pendingCount: applied.pendingAdded.length,
+          rejectedOps: validated.rejectedOps,
+          usedWrapperRetry,
+          state: applied.state,
+          opsLog: compacted,
+        };
+      });
+    } catch (err) {
+      if (controller.signal.aborted) {
+        return { ok: false, aborted: true, floorKey };
+      }
+      const msg = String((err && err.message) || err || '提取异常');
+      setStatus(floorKey, {
+        status: FLOOR_STATUS.ERROR,
+        floorIndex,
+        error: msg,
+        retryable: true,
+      });
+      return { ok: false, error: msg, floorKey };
+    } finally {
+      if (inFlight.get(floorKey) === controller) {
+        inFlight.delete(floorKey);
+      }
+    }
+  }
+
+  async function catchUpUnsyncedFloors({ config, chatMessages, maxFloors = 10 } = {}) {
+    if (!Array.isArray(chatMessages)) return { ok: true, results: [] };
+    const ops = store.loadOps();
+    const missing = [];
+    for (let i = 0; i < chatMessages.length; i++) {
+      const m = chatMessages[i];
+      if (!m || m.is_user) continue;
+      const fk = floorKeyOf(m);
+      const st = floorStatuses.get(fk);
+      if (st && st.status === FLOOR_STATUS.SKIPPED) continue;
+      if (!ops.patches || !ops.patches[fk]) {
+        missing.push(i);
+      }
+    }
+    const targetIndices = missing.slice(-Math.max(1, maxFloors));
+    const results = [];
+    for (const idx of targetIndices) {
+      const r = await extractFloor({ config, chatMessages, floorIndex: idx, force: true });
+      results.push(r);
+    }
+    return { ok: true, results };
+  }
+
+  function skipFloor(floorKey) {
+    cancelFloor(floorKey);
+    return setStatus(floorKey, {
+      status: FLOOR_STATUS.SKIPPED,
+      error: '',
+      refusalReason: '',
+      retryable: false,
+    });
+  }
+
+  function applyQuickNote({ floorKey, floorIndex = -1, scenePatch = null, ops = [] } = {}) {
+    const curState = store.loadState();
+    const curOps = store.loadOps();
+    const applied = applyFloorBatch(curState, curOps, {
+      floorKey: String(floorKey || ''),
+      floorIndex,
+      scene: scenePatch,
+      ops,
+      autoGovernance: false,
+      aiCreated: false,
+    });
+    store.saveState(applied.state, { immediate: true });
+    store.saveOps(applied.opsLog, { immediate: true });
+    if (floorKey) {
+      setStatus(floorKey, {
+        status: FLOOR_STATUS.OK,
+        floorIndex,
+        appliedCount: applied.appliedOps.length,
+        pendingCount: 0,
+        summaries: applied.auditEntry.summaries || [],
+        refusalReason: '',
+        error: '',
+        retryable: false,
+      });
+    }
+    return {
+      ok: true,
+      state: applied.state,
+      opsLog: applied.opsLog,
+      appliedCount: applied.appliedOps.length,
+    };
+  }
+
+  return {
+    shouldAutoExtractOnTurn,
+    extractFloor,
+    catchUpUnsyncedFloors,
+    skipFloor,
+    applyQuickNote,
+    cancelFloor,
+    cancelAll,
+    getFloorStatus: (fk) => (floorStatuses.has(fk) ? { ...floorStatuses.get(fk) } : null),
+    getAllStatuses: () => Object.fromEntries(Array.from(floorStatuses.entries()).map(([k, v]) => [k, { ...v }])),
+    isBusy: () => inFlight.size > 0,
+  };
+}

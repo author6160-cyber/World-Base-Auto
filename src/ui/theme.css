@@ -1,0 +1,767 @@
+/* ============================================================
+ * 世界基底（自动）v4.0 · 双主题多栏工作台与 HUD 样式
+ * ------------------------------------------------------------
+ * 全部规则严格限定在 #wb4-panel / #wb4-hud-ball / #wb4-ext-settings / .wb4-*
+ * 移动端采用第 3 代 #sheld.getBoundingClientRect().bottom -> --wb4-h 策略，
+ * 零焦点高度跳变（绝不使用 55vh 骤缩）。
+ * ============================================================ */
+
+/* ---------- 1. 暗 / 浅双主题令牌 ---------- */
+#wb4-panel,
+#wb4-hud-ball,
+.wb4-capsule,
+.wb4-toast-host {
+  --wb4-bg: #12141a;
+  --wb4-surface: #191c24;
+  --wb4-surface-2: #202430;
+  --wb4-surface-hover: #272c3a;
+  --wb4-border: rgba(255, 255, 255, 0.09);
+  --wb4-border-strong: rgba(255, 255, 255, 0.17);
+  --wb4-text: #e6e8ee;
+  --wb4-text-muted: #98a0b3;
+  --wb4-accent: #10b981;
+  --wb4-accent-soft: rgba(16, 185, 129, 0.15);
+  --wb4-warn: #f59e0b;
+  --wb4-warn-soft: rgba(245, 158, 11, 0.16);
+  --wb4-danger: #ef4444;
+  --wb4-danger-soft: rgba(239, 68, 68, 0.16);
+  --wb4-info: #3b82f6;
+  --wb4-info-soft: rgba(59, 130, 246, 0.16);
+  --wb4-purple: #a78bfa;
+  --wb4-purple-soft: rgba(167, 139, 250, 0.16);
+  --wb4-radius: 10px;
+  --wb4-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  color: var(--wb4-text);
+  box-sizing: border-box;
+}
+
+#wb4-panel[data-wb4-theme="light"],
+#wb4-hud-ball[data-wb4-theme="light"],
+.wb4-capsule[data-wb4-theme="light"],
+.wb4-toast-host[data-wb4-theme="light"] {
+  --wb4-bg: #f4f6f9;
+  --wb4-surface: #ffffff;
+  --wb4-surface-2: #f0f2f6;
+  --wb4-surface-hover: #e5e9f0;
+  --wb4-border: rgba(15, 23, 42, 0.11);
+  --wb4-border-strong: rgba(15, 23, 42, 0.22);
+  --wb4-text: #18202c;
+  --wb4-text-muted: #5a6578;
+  --wb4-accent: #0f766e;
+  --wb4-accent-soft: rgba(15, 118, 110, 0.12);
+  --wb4-warn: #b45309;
+  --wb4-warn-soft: rgba(217, 119, 6, 0.14);
+  --wb4-danger: #dc2626;
+  --wb4-danger-soft: rgba(220, 38, 38, 0.12);
+  --wb4-info: #2563eb;
+  --wb4-info-soft: rgba(37, 99, 235, 0.12);
+  --wb4-purple: #6d28d9;
+  --wb4-purple-soft: rgba(109, 40, 217, 0.12);
+  --wb4-shadow: 0 18px 48px rgba(15, 23, 42, 0.18);
+}
+
+#wb4-panel *,
+#wb4-panel *::before,
+#wb4-panel *::after,
+.wb4-capsule *,
+#wb4-hud-ball * {
+  box-sizing: border-box;
+}
+
+/* ---------- 2. 工作台遮罩与三栏桌面壳 ---------- */
+#wb4-panel {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--wb4-h, 100vh);
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 8, 14, 0.62);
+  backdrop-filter: blur(5px);
+  padding: 16px;
+}
+
+#wb4-panel.wb4-hidden {
+  display: none;
+}
+
+#wb4-panel .wb4-shell {
+  width: min(1240px, 96vw);
+  height: min(86vh, 880px);
+  max-height: calc(var(--wb4-h, 100vh) - 32px);
+  background: var(--wb4-bg);
+  border: 1px solid var(--wb4-border-strong);
+  border-radius: 14px;
+  box-shadow: var(--wb4-shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#wb4-panel .wb4-topbar {
+  flex: 0 0 auto;
+  height: 50px;
+  padding: 0 14px;
+  background: var(--wb4-surface);
+  border-bottom: 1px solid var(--wb4-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#wb4-panel .wb4-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+#wb4-panel .wb4-brand-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--wb4-accent);
+  box-shadow: 0 0 10px var(--wb4-accent);
+}
+
+#wb4-panel .wb4-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+#wb4-panel .wb4-banner {
+  flex: 0 0 auto;
+  padding: 8px 14px;
+  background: var(--wb4-warn-soft);
+  border-bottom: 1px solid var(--wb4-warn);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#wb4-panel .wb4-workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+#wb4-panel .wb4-nav {
+  flex: 0 0 184px;
+  background: var(--wb4-surface);
+  border-right: 1px solid var(--wb4-border);
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+}
+
+#wb4-panel .wb4-nav-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wb4-text-muted);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+#wb4-panel .wb4-nav-item:hover {
+  background: var(--wb4-surface-hover);
+  color: var(--wb4-text);
+}
+
+#wb4-panel .wb4-nav-item.active {
+  background: var(--wb4-accent-soft);
+  color: var(--wb4-accent);
+  border-color: rgba(16, 185, 129, 0.28);
+  font-weight: 600;
+}
+
+#wb4-panel .wb4-nav-badge {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--wb4-danger);
+  color: #fff;
+}
+
+#wb4-panel .wb4-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 16px;
+}
+
+/* ---------- 3. 通用组件 ---------- */
+#wb4-panel .wb4-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+#wb4-panel .wb4-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+#wb4-panel .wb4-split {
+  display: grid;
+  grid-template-columns: minmax(220px, 290px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+#wb4-panel .wb4-archive-layout {
+  display: grid;
+  grid-template-columns: 168px minmax(220px, 310px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+#wb4-panel .wb4-card {
+  background: var(--wb4-surface);
+  border: 1px solid var(--wb4-border);
+  border-radius: var(--wb4-radius);
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+#wb4-panel .wb4-card:last-child {
+  margin-bottom: 0;
+}
+
+#wb4-panel .wb4-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+#wb4-panel .wb4-card-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#wb4-panel .wb4-card-acts {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#wb4-panel .wb4-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--wb4-text);
+  margin: 0;
+}
+
+#wb4-panel .wb4-sub {
+  font-size: 12px;
+  color: var(--wb4-text-muted);
+  margin-top: 2px;
+  line-height: 1.45;
+}
+
+#wb4-panel .wb4-btn,
+.wb4-capsule .wb4-btn,
+.wb4-modal .wb4-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--wb4-border-strong);
+  background: var(--wb4-surface-2);
+  color: var(--wb4-text);
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#wb4-panel .wb4-btn:hover,
+.wb4-capsule .wb4-btn:hover,
+.wb4-modal .wb4-btn:hover {
+  background: var(--wb4-surface-hover);
+}
+
+#wb4-panel .wb4-btn-primary,
+.wb4-modal .wb4-btn-primary {
+  background: var(--wb4-accent);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 600;
+}
+
+#wb4-panel .wb4-btn-primary:hover,
+.wb4-modal .wb4-btn-primary:hover {
+  filter: brightness(1.08);
+}
+
+#wb4-panel .wb4-btn-danger,
+.wb4-modal .wb4-btn-danger {
+  background: var(--wb4-danger-soft);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: var(--wb4-danger);
+}
+
+#wb4-panel .wb4-btn-sm {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+#wb4-panel .wb4-btn.active {
+  background: var(--wb4-accent-soft);
+  border-color: var(--wb4-accent);
+  color: var(--wb4-accent);
+}
+
+#wb4-panel .wb4-input,
+#wb4-panel .wb4-textarea,
+#wb4-panel .wb4-select,
+.wb4-modal .wb4-input,
+.wb4-modal .wb4-textarea,
+.wb4-modal .wb4-select {
+  width: 100%;
+  background: var(--wb4-bg);
+  color: var(--wb4-text);
+  border: 1px solid var(--wb4-border-strong);
+  border-radius: 7px;
+  padding: 7px 9px;
+  font-size: 13px;
+  line-height: 1.45;
+  outline: none;
+}
+
+#wb4-panel .wb4-input:focus,
+#wb4-panel .wb4-textarea:focus,
+#wb4-panel .wb4-select:focus,
+.wb4-modal .wb4-input:focus,
+.wb4-modal .wb4-textarea:focus {
+  border-color: var(--wb4-accent);
+}
+
+#wb4-panel .wb4-textarea,
+.wb4-modal .wb4-textarea {
+  resize: vertical;
+  min-height: 76px;
+}
+
+#wb4-panel .wb4-field {
+  margin-bottom: 10px;
+}
+
+#wb4-panel .wb4-field label {
+  display: block;
+  font-size: 12px;
+  color: var(--wb4-text-muted);
+  margin-bottom: 4px;
+}
+
+#wb4-panel .wb4-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#wb4-panel .wb4-badge,
+.wb4-capsule .wb4-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--wb4-surface-2);
+  color: var(--wb4-text-muted);
+  border: 1px solid var(--wb4-border);
+}
+
+#wb4-panel .wb4-badge-accent { background: var(--wb4-accent-soft); color: var(--wb4-accent); border-color: rgba(16, 185, 129, 0.35); }
+#wb4-panel .wb4-badge-warn { background: var(--wb4-warn-soft); color: var(--wb4-warn); border-color: rgba(245, 158, 11, 0.35); }
+#wb4-panel .wb4-badge-danger { background: var(--wb4-danger-soft); color: var(--wb4-danger); border-color: rgba(239, 68, 68, 0.35); }
+#wb4-panel .wb4-badge-info { background: var(--wb4-info-soft); color: var(--wb4-info); border-color: rgba(59, 130, 246, 0.35); }
+#wb4-panel .wb4-badge-purple { background: var(--wb4-purple-soft); color: var(--wb4-purple); border-color: rgba(167, 139, 250, 0.35); }
+
+#wb4-panel .wb4-empty,
+#wb4-panel .wb4-empty-inline {
+  padding: 16px;
+  text-align: center;
+  color: var(--wb4-text-muted);
+  font-size: 12px;
+}
+
+#wb4-panel .wb4-list-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--wb4-border);
+  background: var(--wb4-bg);
+  color: var(--wb4-text);
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+
+#wb4-panel .wb4-list-item:hover {
+  background: var(--wb4-surface-hover);
+}
+
+#wb4-panel .wb4-list-item.active {
+  border-color: var(--wb4-accent);
+  background: var(--wb4-accent-soft);
+}
+
+#wb4-panel .wb4-pre {
+  background: var(--wb4-bg);
+  border: 1px solid var(--wb4-border);
+  border-radius: 8px;
+  padding: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 360px;
+  overflow: auto;
+}
+
+/* ---------- 4. Diff / Token 条 / 图谱 / 表格 ---------- */
+#wb4-panel .wb4-diff {
+  border: 1px solid var(--wb4-border);
+  border-radius: 8px;
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+#wb4-panel .wb4-diff-line {
+  display: flex;
+  gap: 8px;
+  padding: 2px 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+#wb4-panel .wb4-diff-same { background: var(--wb4-bg); color: var(--wb4-text-muted); }
+#wb4-panel .wb4-diff-del { background: var(--wb4-danger-soft); color: var(--wb4-danger); }
+#wb4-panel .wb4-diff-add { background: var(--wb4-accent-soft); color: var(--wb4-accent); }
+#wb4-panel .wb4-diff-sign { flex: 0 0 12px; user-select: none; }
+
+#wb4-panel .wb4-stacked-bar {
+  display: flex;
+  height: 14px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--wb4-bg);
+  border: 1px solid var(--wb4-border);
+  margin: 8px 0;
+}
+
+#wb4-panel .wb4-bar-seg { height: 100%; }
+#wb4-panel .wb4-seg-archive { background: #10b981; }
+#wb4-panel .wb4-seg-chronicle { background: #3b82f6; }
+#wb4-panel .wb4-seg-threads { background: #f59e0b; }
+#wb4-panel .wb4-seg-index { background: #a78bfa; }
+#wb4-panel .wb4-seg-reserved { background: #64748b; }
+
+#wb4-panel .wb4-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--wb4-border);
+  border-radius: 8px;
+}
+
+#wb4-panel .wb4-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+#wb4-panel .wb4-table th,
+#wb4-panel .wb4-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--wb4-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+#wb4-panel .wb4-table th {
+  background: var(--wb4-surface-2);
+  color: var(--wb4-text-muted);
+  font-weight: 600;
+}
+
+#wb4-panel .wb4-graph-wrap {
+  background: var(--wb4-bg);
+  border: 1px solid var(--wb4-border);
+  border-radius: 10px;
+  overflow: hidden;
+  min-height: 400px;
+  position: relative;
+}
+
+#wb4-panel .wb4-graph-svg {
+  width: 100%;
+  height: 440px;
+  display: block;
+}
+
+#wb4-panel .wb4-graph-node {
+  cursor: pointer;
+}
+
+#wb4-panel .wb4-graph-node text {
+  fill: var(--wb4-text);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+/* ---------- 5. 自绘模态弹窗 / Toast / 命令搜索 ---------- */
+#wb4-panel .wb4-modal-backdrop,
+.wb4-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483050;
+  background: rgba(5, 7, 12, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.wb4-modal {
+  width: min(500px, 100%);
+  max-height: 82vh;
+  overflow-y: auto;
+  background: var(--wb4-surface, #191c24);
+  color: var(--wb4-text, #e6e8ee);
+  border: 1px solid var(--wb4-border-strong, rgba(255,255,255,0.18));
+  border-radius: 12px;
+  padding: 16px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.5);
+}
+
+.wb4-modal-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.wb4-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.wb4-toast-host {
+  position: fixed;
+  right: 16px;
+  bottom: 20px;
+  z-index: 2147483100;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.wb4-toast {
+  background: var(--wb4-surface);
+  color: var(--wb4-text);
+  border: 1px solid var(--wb4-border-strong);
+  border-left: 3px solid var(--wb4-accent);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+
+.wb4-toast-warn { border-left-color: var(--wb4-warn); }
+.wb4-toast-error { border-left-color: var(--wb4-danger); }
+
+/* ---------- 6. 聊天区楼层微胶囊 & 悬浮状态球 ---------- */
+.wb4-capsule {
+  margin-top: 8px;
+  border: 1px solid var(--wb4-border);
+  border-radius: 8px;
+  background: var(--wb4-surface);
+  font-size: 11px;
+  overflow: hidden;
+}
+
+.wb4-capsule-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--wb4-text-muted);
+  cursor: pointer;
+  text-align: left;
+  font-size: 11px;
+}
+
+.wb4-capsule-bar:hover {
+  background: var(--wb4-surface-hover);
+  color: var(--wb4-text);
+}
+
+.wb4-capsule-detail {
+  padding: 8px;
+  border-top: 1px solid var(--wb4-border);
+  background: var(--wb4-bg);
+}
+
+.wb4-capsule-syncing { border-color: rgba(59, 130, 246, 0.45); }
+.wb4-capsule-pending_review { border-color: rgba(245, 158, 11, 0.5); }
+.wb4-capsule-refused,
+.wb4-capsule-error { border-color: rgba(239, 68, 68, 0.55); }
+.wb4-capsule-ok { border-color: rgba(16, 185, 129, 0.32); }
+
+#wb4-hud-ball {
+  position: fixed;
+  z-index: 2147482000;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--wb4-surface);
+  border: 1px solid var(--wb4-border-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  user-select: none;
+  font-size: 18px;
+  touch-action: none;
+}
+
+#wb4-hud-ball:hover {
+  border-color: var(--wb4-accent);
+}
+
+#wb4-hud-ball .wb4-hud-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--wb4-danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ---------- 7. ST 原生扩展设置抽屉 ---------- */
+#wb4-ext-settings .wb4-exts-meta {
+  font-size: 12px;
+  opacity: 0.85;
+  margin: 4px 0 8px;
+}
+
+#wb4-ext-settings .wb4-exts-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+/* ---------- 8. 移动端自适应（<960px，遵循 #sheld 策略，零 55vh 骤缩） ---------- */
+@media (max-width: 960px) {
+  #wb4-panel {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  #wb4-panel .wb4-shell {
+    width: 100%;
+    height: var(--wb4-h, 100vh);
+    max-height: var(--wb4-h, 100vh);
+    border-radius: 14px 14px 0 0;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  #wb4-panel .wb4-workspace {
+    flex-direction: column-reverse;
+  }
+
+  #wb4-panel .wb4-nav {
+    flex: 0 0 auto;
+    flex-direction: row;
+    border-right: 0;
+    border-top: 1px solid var(--wb4-border);
+    padding: 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  #wb4-panel .wb4-nav-item {
+    flex: 0 0 auto;
+    width: auto;
+    padding: 7px 10px;
+    white-space: nowrap;
+  }
+
+  #wb4-panel .wb4-grid-2,
+  #wb4-panel .wb4-grid-3,
+  #wb4-panel .wb4-split,
+  #wb4-panel .wb4-archive-layout {
+    grid-template-columns: 1fr;
+  }
+
+  #wb4-panel .wb4-card-head {
+    flex-direction: column;
+  }
+
+  #wb4-panel .wb4-card-acts {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  #wb4-panel .wb4-input,
+  #wb4-panel .wb4-textarea,
+  #wb4-panel .wb4-select,
+  .wb4-modal .wb4-input,
+  .wb4-modal .wb4-textarea,
+  .wb4-modal .wb4-select {
+    font-size: 16px;
+  }
+}
