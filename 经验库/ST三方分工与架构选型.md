@@ -185,6 +185,20 @@
 
 ---
 
+## 九之二、ST 原生第三方扩展形态（彻底不依赖酒馆助手）
+
+当需要给用户「贴 GitHub 链接一键安装 + 零手工配置」体验时，可将三件套收拢为标准 ST 原生扩展（根目录 `manifest.json` + `index.js` + `style.css`）：
+
+1. **避免脆弱相对导入**：第三方扩展在不同安装模式（单用户 `data/<user>/extensions` vs 全局 `/scripts/extensions/third-party`）下目录深度可能不同，入口应直接用 `SillyTavern.getContext()` 与基于 `import.meta.url` 的纯 ASCII 相对模块（如 `./ext/rules.js`）。
+2. **规则内置自动注入**：由构建脚本将 `books/frag/*.md` 编译为 ESM 模块，扩展通过 `setExtensionPrompt` 按原位置注入（持久区 `IN_PROMPT` / 贴身区 `IN_CHAT d1`），彻底告别漏点 `Import Card Lore` 与世界书 `tokenBudget` 静默丢弃；同时检测旧世界书是否仍被勾选并提醒防重复。
+3. **区块内置双层隐藏（零全局正则）**：
+   - **提示词层**：在 `manifest.json` 注册 `generate_interceptor`。⚠️ **官方硬约束**：`chat` 数组里的消息对象是可变的，**绝不能原地改 `chat[i].mes`**，必须浅克隆替换 `chat[i] = { ...m, mes: cleaned }`，确保磁盘/内存中的原始 `ctx().chat` 完好无损供脚本消费与重放。
+   - **显示层**：监听 `CHARACTER_MESSAGE_RENDERED` / `MESSAGE_UPDATED` / `MESSAGE_EDITED` / `MESSAGE_SWIPED` / `CHAT_CHANGED` / `MORE_MESSAGES_LOADED` / `STREAM_TOKEN_RECEIVED`（流式传参 `streamedText` 优先，并隐藏未闭合尾部正则 `/(^[ \t]*|\n[ \t]*|<\/tableEdit>[ \t]*)<world_edit>[\s\S]*$/i`），调用 `ctx().messageFormatting(cleanMes, ...)` 重绘 `.mes_text`，辅以 CSS `world_edit, custom-world_edit { display: none !important; }` 防首帧闪烁。
+4. **生命周期清理**：在 `manifest.json` 声明 `hooks`（`activate` / `enable` / `disable` / `delete`）并兼容无 hook 自动启动（幂等守卫）；热停用时清掉所有注入槽、魔棒菜单、设置抽屉、定时器与 `window`/`document` 事件监听。
+5. **私有仓库安装**：ST 扩展安装本质是后台 `git clone`；私有仓库可通过仅限该仓 `Contents: Read-only` 的 Fine-grained PAT URL 自用安装，或手动 `git clone` 至 `data/<user>/extensions/third-party/<name>`。
+
+---
+
 ## 十、三件套交付检查与已知缺陷模式
 
 ### 交付清单

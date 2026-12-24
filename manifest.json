@@ -1,0 +1,19 @@
+{
+  "display_name": "世界基底（自动）",
+  "loading_order": 50,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "author6160-cyber",
+  "version": "3.2.0",
+  "homePage": "https://github.com/author6160-cyber/World-Base-Auto",
+  "auto_update": false,
+  "generate_interceptor": "worldBaseAutoInterceptor",
+  "hooks": {
+    "activate": "activate",
+    "enable": "onEnable",
+    "disable": "onDisable",
+    "delete": "onDelete"
+  }
+}

@@ -5,6 +5,21 @@
 > 面板：设定 / 设定方向 / 反馈 / 注入 四页（另有一个独立的「特殊系统」面板脚本：通用 / 角色扮演 / 注入）。
 > 特殊系统说明见 [`_docs/特殊系统-说明.md`](_docs/特殊系统-说明.md)。
 
+## 快速安装：SillyTavern 原生扩展（推荐 · 零配置，不依赖酒馆助手）
+
+本仓库根目录已内置 `manifest.json` + `index.js` + `style.css` + `ext/*`，可直接作为 SillyTavern 原生第三方扩展安装：
+- **零外部依赖**：无需安装酒馆助手（Tavern Helper），**无需手动导入全局世界书、脚本或正则**。
+- **内置全自动接管**：
+  1. **5 条常驻规则内置自动注入**（`sjda_rule_top` / `sjda_rule_d1` / `tsxt_rule_top` / `tsxt_rule_d1`，逐字与 `books/frag/*.md` 同源，免疫世界书 `tokenBudget` 丢弃）；
+  2. **`<world_edit>` 内置双层隐藏**：提示词层通过 `generate_interceptor` 浅克隆去块（绝不改动原始 `chat[i].mes`），显示层在渲染/编辑/滑动/流式输出时实时隐藏；
+  3. **双面板内置**：魔棒菜单直接挂载「编辑世界基底（自动）」与「编辑特殊系统」，同时在酒馆「扩展」抽屉提供原生设置面板（4 个独立热启停开关 + 快捷打开按钮 + 旧世界书冲突提醒）。
+- **安装方式**：
+  - **公开仓库**：在酒馆「扩展 → 安装扩展」粘贴 `https://github.com/author6160-cyber/World-Base-Auto.git`。
+  - **私有仓库（自己用）**：① 在 GitHub 生成仅限本仓库 `Contents: Read-only` 的 Fine-grained PAT，填入 `https://<PAT>@github.com/author6160-cyber/World-Base-Auto.git`（⚠️ 含令牌地址仅限自用，勿分享）；或 ② 手动 `git clone` 到酒馆 `data/<用户名>/extensions/third-party/World-Base-Auto` 后刷新页面。
+- **从旧版工具卡/酒馆助手迁移**：老聊天的 `sjda_*` / `tsxt_*` 设定与全局模板 **100% 无缝继承**；装完原生扩展后请**取消勾选旧的全局世界书 `【世界基底（自动）】` / `【特殊系统】`，并停用旧的酒馆助手脚本与旧 `<world_edit>` 全局正则**，避免重复注入或重复监听。
+
+> 仍需在禁用第三方 GitHub 扩展的托管环境使用时，原有双轨产物（独立脚本 / 世界书 / 正则 / 工具卡）继续保留并同步构建。
+
 ## 编辑器 v3.2.0 + 特殊系统脚本 v2.3.0 改了什么（2026-12-22 / 12-23）
 
 | # | 改动 | 说明 |
@@ -218,16 +233,19 @@ AI 在每轮回复**最后**输出一个区块（被正则隐藏，不进显示�
 
 ```
 世界基底（自动）/
+├── manifest.json / index.js / style.css  SillyTavern 原生扩展入口（零配置，不依赖酒馆助手）
+├── ext/                    原生扩展构建器 build-ext.mjs 与自动生成模块（rules.js / editor.js / special.js）
 ├── books/                  世界书源（5 条：世界基底 3 + 特殊系统 2）与构建器
 ├── script/                 两个脚本源（编辑器.src.js / 特殊系统.src.js）+ build-scripts.mjs
 ├── _card/                  工具卡打包器（合并卡：5 条书 + 2 个脚本）+ 卡校验
-├── _test/                  全部测试（世界基底 + 特殊系统 等 25 支）
+├── _test/                  全部测试（世界基底 + 特殊系统 + 原生扩展 等 26 支）
 ├── _docs/                  文档（生成协议、特殊系统说明、剥离功能总结、样例）
 ├── agent/                  AI 世界观生成器作业区（构建期）
+├── 经验库/                 ST 实战通用经验库（9 篇模块化文档）
 ├── 桌面编辑器.html          离线单文件编辑器（独立老工具，不再同步新功能）
 ├── 世界基底-自动-世界书.json        产物（5 条常驻 · 2417 字）
-├── 世界基底-自动-设定编辑器脚本.js   产物（7786 行 · 3.2.0）
-├── 特殊系统-面板脚本.js              产物（847 行 · 2.3.0）
+├── 世界基底-自动-设定编辑器脚本.js   产物（3.2.0）
+├── 特殊系统-面板脚本.js              产物（2.3.0）
 ├── 世界基底-自动-卡内正则.json      产物（1 条：藏 <world_edit>）
 ├── 世界基底-自动-工具卡.json/.png   产物（卡 2.1.4：书 5 条 + 正则 1 条 + 脚本 2 个）
 └── README.md
@@ -237,8 +255,9 @@ AI 在每轮回复**最后**输出一个区块（被正则隐藏，不进显示�
 
 ```bash
 node books/build.mjs              # 世界书（5 条）
-node script/build-scripts.mjs     # 两个脚本一起（--check 只比对）
-node _test/render-panel.mjs       # ⚠️ 改了脚本/ CSS 后必跑（内嵌 CSS 渲染）
+node script/build-scripts.mjs     # 两个酒馆助手脚本（--check 只比对）
+node ext/build-ext.mjs            # ST 原生扩展模块 ext/*.js + 校验 manifest 版本（--check 只比对）
+node _test/render-panel.mjs       # ⚠️ 改了脚本/ CSS 后可选生成本地预览缓存（已 .gitignore）
 node _card/build-card.mjs         # 工具卡（⚠️ 必须在 build-scripts 之后）
 
 for f in _test/test-*.mjs; do node "$f"; done

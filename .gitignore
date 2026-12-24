@@ -1,0 +1,8 @@
+# 生成的布局预览缓存（运行 node _test/render-panel.mjs 可随时重新生成）
+_test/_preview/
+_test/_tmp_head.png
+
+# 依赖与系统杂项
+node_modules/
+.DS_Store
+*.log

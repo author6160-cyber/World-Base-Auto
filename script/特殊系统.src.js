@@ -786,7 +786,13 @@
   }
 
   /* ---------- 14. 卸载清理 ---------- */
+  let tornDown = false;
+  const flushOnLeave = () => { try { if (!flushPersist()) persist(); } catch (e) {} };
+  const onVisChange = () => { if (typeof document !== 'undefined' && document.visibilityState === 'hidden') flushOnLeave(); };
+
   function teardown() {
+    if (tornDown) return;
+    tornDown = true;
     try {
       flushPersist();
       const c = ctx();
@@ -816,6 +822,14 @@
           win.removeEventListener('click', win.__tsxtEntryHandler, true);
           win.__tsxtEntryHandler = null;
         }
+        if (win && win.__tsxtOpen) win.__tsxtOpen = null;
+        if (win && win.removeEventListener) win.removeEventListener('resize', syncPanelH);
+      } catch (e) {}
+      try {
+        if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
+        else if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('pagehide', teardown);
+        if (typeof document !== 'undefined' && document.removeEventListener) document.removeEventListener('visibilitychange', onVisChange);
+        if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('beforeunload', flushOnLeave);
       } catch (e) {}
       extMenuMounted = false;
       log('已卸载清理。');
@@ -827,11 +841,10 @@
     else window.addEventListener('pagehide', teardown);
   } catch (e) { warn('注册卸载钩子失败', e); }
   try {
-    const flush = () => { try { if (!flushPersist()) persist(); } catch (e) {} };
     if (typeof document !== 'undefined' && document.addEventListener) {
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+      document.addEventListener('visibilitychange', onVisChange);
     }
-    window.addEventListener('beforeunload', flush);
+    window.addEventListener('beforeunload', flushOnLeave);
   } catch (e) { warn('注册落盘钩子失败', e); }
   try { const w = hostWin(); if (w && w.addEventListener) w.addEventListener('resize', syncPanelH); } catch (e) {}
 

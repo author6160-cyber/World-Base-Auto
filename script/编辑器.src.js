@@ -5534,6 +5534,7 @@
   ];
   function hideRegexState() {
     try {
+      if (globalThis.__sjdaExtBuiltinHide) return 'OK（插件内置隐藏，无需全局正则）';
       const es = ctx().extensionSettings;
       const arr = es && Array.isArray(es.regex) ? es.regex : null;
       if (!arr) return '查不到（当前 ST 没暴露 extensionSettings.regex）';
@@ -7648,8 +7649,18 @@
   }
 
   /* ---------- 10. 卸载清理 ---------- */
+  let bootPollTimer = null;
+  let bootToastTimer = null;
+  let tornDown = false;
+  const flushOnLeave = () => { try { if (!flushPersist()) persist(); } catch (e) {} };
+  const onVisChange = () => { if (typeof document !== 'undefined' && document.visibilityState === 'hidden') flushOnLeave(); };
+
   function teardown() {
+    if (tornDown) return;
+    tornDown = true;
     try {
+      if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
+      if (bootToastTimer) { clearTimeout(bootToastTimer); bootToastTimer = null; }
       flushPersist();     // 卸载前把待写的一次性结清（先于清注入/关面板）
       const c = ctx();
       for (const [ev, cb] of hooked) {
@@ -7671,7 +7682,7 @@
         /* v1.9.0：请求通道已删，这里不再需要清 REQ_KEY。
          * 但**老版本残留**仍可能挂在提示词里（升级前登记过一条请求、之后没生成过）——
          * 用字面量清一次，避免"升级后还在被一条幽灵请求干扰"。 */
-        try { c.setExtensionPrompt('sjda_req', '', none, 0, false); } catch (e) {}
+        try { c.setExtensionPrompt('sjda_req', '', none, 0, false); } catch (e2) {}
       }
       closePanel();
       /* 魔棒菜单项是我们注入到宿主页面的节点，卸载时得自己收走 ——
@@ -7691,6 +7702,13 @@
           win.removeEventListener('click', win.__sjdaEntryHandler, true);
           win.__sjdaEntryHandler = null;
         }
+        if (win && win.__sjdaOpen) win.__sjdaOpen = null;
+      } catch (e) {}
+      try {
+        if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
+        else if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('pagehide', teardown);
+        if (typeof document !== 'undefined' && document.removeEventListener) document.removeEventListener('visibilitychange', onVisChange);
+        if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('beforeunload', flushOnLeave);
       } catch (e) {}
       extMenuMounted = false;
       log('已卸载清理。');
@@ -7706,11 +7724,10 @@
 
   // 再补一层保险：切到后台/关标签页前，把待落的改动结清（不等防抖计时器）。
   try {
-    const flush = () => { try { if (!flushPersist()) persist(); } catch (e) {} };
     if (typeof document !== 'undefined' && document.addEventListener) {
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+      document.addEventListener('visibilitychange', onVisChange);
     }
-    window.addEventListener('beforeunload', flush);
+    window.addEventListener('beforeunload', flushOnLeave);
   } catch (e) { warn('注册落盘钩子失败', e); }
 
   /* ---------- 11. 启动 ---------- */
@@ -7752,6 +7769,7 @@
   }
 
   function bootAfterChatReady() {
+    if (tornDown) return true;
     if (!chatReady()) return false;
     // 先看有没有「默认模板」可带入（只在完全没有设定时才动），没有才退回"预置默认分类"
     if (!applyTemplateIfEmpty()) seedIfEmpty();
@@ -7767,13 +7785,15 @@
   // 没就绪就等 CHAT_CHANGED（切聊天/首次载入完成都会触发），再补一次
   if (!booted) {
     let tries = 0;
-    const t = setInterval(() => {
+    bootPollTimer = setInterval(() => {
       tries++;
-      if (bootAfterChatReady() || tries > 40) { clearInterval(t); if (tries > 40) warn('等待聊天就绪超时，跳过一次预置（不影响已有设定）。'); }
+      if (bootAfterChatReady() || tries > 40) { clearInterval(bootPollTimer); bootPollTimer = null; if (tries > 40) warn('等待聊天就绪超时，跳过一次预置（不影响已有设定）。'); }
     }, 250);
   }
 
-  setTimeout(() => {
+  bootToastTimer = setTimeout(() => {
+    bootToastTimer = null;
+    if (tornDown) return;
     const n = countItems(readBase());
     // 存储自检：确认「读到的元数据对象」可用，并提示落盘能力
     let metaOk = false, saveOk = false;
@@ -7781,5 +7801,5 @@
     log('存储自检：元数据对象 =', metaOk ? '就绪' : '不可用', '｜落盘接口 =', saveOk ? 'saveMetadata' : '缺失');
     toast('success', `世界基底（自动）已加载${TH_OK ? '，点「' + BTN_NAME + '」编辑设定' : ''}（当前 ${n} 条设定）`);
   }, 300);
-  if (typeof globalThis.$ === 'function') { try { globalThis.$(() => inject()); } catch (e) {} }
+  if (typeof globalThis.$ === 'function') { try { globalThis.$(() => { if (!tornDown) inject(); }); } catch (e) {} }
 })();
