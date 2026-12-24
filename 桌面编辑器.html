@@ -1,0 +1,2912 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>世界基底（自动） · 桌面编辑器</title>
+<style>
+  :root{--fg:#1f2328;--muted:#6b7280;--line:#e6e8eb;--bg:#f6f7f9;--green:#0f6e56;--red:#b3261e;--amber:#8a5a00;}
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font-family:-apple-system,"Segoe UI","Microsoft YaHei",system-ui,sans-serif;font-size:14px;}
+
+  /* ---------- 顶栏 ---------- */
+  .appbar{position:sticky;top:0;z-index:50;background:#fff;border-bottom:1px solid var(--line);
+          padding:10px 16px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;}
+  .brand{font-size:15px;font-weight:600;white-space:nowrap;}
+  .brandsub{font-size:12px;font-weight:400;color:var(--muted);margin-left:6px;}
+  .ops{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
+  .ops .sep{width:1px;height:20px;background:var(--line);margin:0 4px;}
+  button{font:inherit;}
+  .tbtn{border:1px solid #d5d8dc;background:#fff;color:var(--fg);border-radius:7px;padding:5px 11px;
+        font-size:13px;cursor:pointer;white-space:nowrap;}
+  .tbtn:hover{background:#f4f5f7;}
+  .tbtn.primary{background:var(--green);color:#fff;border-color:var(--green);}
+  .tbtn.primary:hover{background:#0d5c48;}
+  .tbtn.ghost{border-color:#e6e8eb;color:var(--muted);}
+  .status{margin-left:auto;font-size:12px;color:var(--muted);display:flex;gap:12px;align-items:center;white-space:nowrap;}
+  .status b{color:var(--fg);font-weight:600;}
+  .status #fileLabel{color:var(--fg);}
+  .status .bind{font-size:11px;border:1px solid var(--line);border-radius:9px;padding:1px 7px;background:#f1f2f4;}
+  .status .bind.on{color:var(--green);border-color:#b9e3d5;background:#e1f5ee;}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--green);display:inline-block;margin-right:5px;}
+  .dot.dirty{background:var(--amber);}
+
+  /* ---------- 提示条 ---------- */
+  .banner{margin:10px 16px 0;border-radius:10px;padding:10px 14px;font-size:13px;line-height:1.7;display:none;}
+  .banner.show{display:block;}
+  .banner.info{background:#eef4ff;border:1px solid #c9dbff;color:#1b3f87;}
+  .banner.ok{background:#e9f6f1;border:1px solid #b9e3d5;color:var(--green);}
+  .banner.warn{background:#fff6e5;border:1px solid #f0d9a8;color:var(--amber);}
+  .banner.err{background:#fbeceb;border:1px solid #e8c9c6;color:var(--red);}
+  .banner .brow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;}
+
+  /* ---------- 主区两栏 ---------- */
+  .grid{display:grid;grid-template-columns:300px minmax(0,1fr);gap:14px;padding:14px 16px 24px;align-items:start;}
+  @media (max-width:820px){ .grid{grid-template-columns:1fr;} }
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;}
+  .colhead{font-size:12px;color:var(--muted);padding:11px 14px;border-bottom:1px solid var(--line);
+           display:flex;justify-content:space-between;align-items:center;letter-spacing:.02em;}
+
+  /* 分类列表 */
+  .catlist{padding:8px;display:flex;flex-direction:column;gap:4px;max-height:56vh;overflow:auto;}
+  .catitem{border:1px solid transparent;border-radius:8px;padding:8px 10px;cursor:pointer;
+           display:flex;align-items:center;gap:8px;}
+  .catitem:hover{background:#f6f7f9;}
+  .catitem.on{background:#e1f5ee;border-color:#b9e3d5;}
+  .catitem .nm{flex:1 1 auto;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .catitem .bd{font-size:11px;color:var(--muted);background:#f1f2f4;border-radius:9px;padding:1px 7px;flex:0 0 auto;}
+  .catitem.on .bd{background:#fff;}
+  .catfoot{padding:8px;border-top:1px solid var(--line);}
+
+  /* 右栏 */
+  .colbody{padding:14px;}
+  .empty{color:var(--muted);font-size:13px;line-height:1.9;text-align:center;padding:28px 10px;}
+  .hd{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px;}
+  .hd .nm{font-size:16px;font-weight:600;flex:1 1 auto;min-width:0;word-break:break-word;}
+  .mini{border:1px solid #d5d8dc;background:#fff;color:#374151;border-radius:6px;padding:3px 10px;
+        font-size:12px;cursor:pointer;white-space:nowrap;}
+  .mini:hover{background:#eef0f2;}
+  .mini:disabled{opacity:.35;cursor:not-allowed;}
+  .mini.danger{color:var(--red);border-color:#e8c9c6;}
+  .mini.danger:hover{background:#fbeceb;}
+
+  .items{display:flex;flex-direction:column;gap:8px;margin-bottom:16px;}
+  .item{border:1px solid var(--line);border-radius:9px;padding:10px 12px;}
+  .item.on{border-color:#b9e3d5;background:#f4fbf8;}
+  /* 条目「开 / 关」：停用的不注入，但数据留着（与世界书条目的开关同一套直觉） */
+  .item.off{background:#f8f9fa;border-style:dashed;}
+  .item.off .itemtitle{color:#8a9099;font-weight:500;}
+  .item.off .itembody{color:#9aa0a6;}
+  .mini.tgl{font-weight:600;color:#8a9099;}
+  .mini.tgl-on{color:#0f6e56;border-color:#b9e3d5;background:#f2fbf8;}
+  .offbadge{font-size:11px;color:#6b7280;background:#eef0f2;border-radius:9px;padding:1px 7px;flex:0 0 auto;}
+  .trigbadge{font-size:11px;color:#0f6e56;background:#e1f5ee;border:1px solid #b9e3d5;border-radius:9px;padding:0 7px;flex:0 0 auto;}
+  .frow{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;}
+  .frow #fTrigger{flex:1 1 58%;min-width:0;}
+  .frow #fSticky{flex:0 1 32%;min-width:0;}
+  .itemhead{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:5px;}
+  .itemtitle{font-size:13px;font-weight:600;flex:1 1 auto;min-width:0;word-break:break-word;}
+  .itembody{font-size:13px;color:#374151;line-height:1.75;white-space:pre-wrap;word-break:break-word;}
+
+  /* 关系类型库（v1.13） */
+  .rtmsg{margin:8px 0 2px;padding:7px 9px;border-radius:7px;font-size:12.5px;line-height:1.6;
+         background:#f7f8f9;border:1px solid #eef0f2;color:#4b5563;}
+  .rtmsg.ok{background:#f2fbf8;border-color:#b9e3d5;color:#0f6e56;}
+  .rtmsg.warn{background:#fdf9ef;border-color:#f0e0bd;color:#7a4f0b;}
+  .rtgroups{margin-top:10px;max-height:46vh;overflow:auto;}
+  .rtgroup{margin:12px 0 6px;font-size:12px;font-weight:600;color:var(--muted);}
+  .rtgroup:first-child{margin-top:0;}
+  .rtrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid #eef0f2;border-radius:7px;background:#fff;}
+  .rtrow+.rtrow{margin-top:5px;}
+  .rtpair{flex:1 1 auto;min-width:0;font-size:13px;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .rtpair i{color:#9aa0a6;font-style:normal;margin:0 5px;}
+  .rtpair em{font-style:normal;font-size:11px;color:#9aa0a6;margin-left:6px;}
+  .rtform{margin-top:10px;padding:10px;border:1px solid #e6e8eb;border-radius:9px;background:#fafbfc;}
+  .rtcheck{display:flex;align-items:center;gap:6px;font-size:12.5px;color:#374151;margin:8px 0 2px;}
+
+  /* 目标 / 限制的小标签（v1.18） */
+  .gk{font-size:11px;border-radius:9px;padding:1px 7px;border:1px solid var(--line);background:#f1f2f4;color:#374151;}
+  .gk-want{color:var(--green);border-color:#b9e3d5;background:#f2fbf8;}
+  .gk-thorn{color:var(--red);border-color:#e8c9c6;background:#fbeceb;}
+  .gk-short{color:#1f5fa8;border-color:#b7cdea;background:#eef4fc;}
+  .gk-pr{color:#6b7280;}
+  /* 「密」徽标（v1.21）：暖灰、比栏目标签小 —— 标注「这条不能说」，不是第四种栏目。
+     不用红色：红色已被逆鳞占用，混在一起会看不出是哪一栏。 */
+  .gk-sec{color:#8a6d3b;border-color:#ddd3bb;background:#f4f0e6;font-size:10px;padding:0 5px;}
+  .seclabel{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);
+    margin-top:6px;cursor:pointer;user-select:none;}
+  .seclabel input{margin:0;width:14px;height:14px;}
+  .seclabel i{font-style:normal;font-size:11px;color:#9aa0a6;}
+
+  .form{border:1px dashed #cfd3d8;border-radius:10px;padding:12px;background:#fafbfc;}
+  .formtitle{font-size:12px;color:var(--muted);margin-bottom:8px;}
+  .inp,.ta{width:100%;border:1px solid #d5d8dc;border-radius:7px;padding:8px 10px;font:inherit;
+           background:#fff;color:var(--fg);margin-bottom:8px;display:block;}
+  .ta{min-height:96px;line-height:1.6;resize:vertical;}
+  /* 条目的「内容」字段：设定常常要写好几行（字段清单、多段描述），
+     默认那条 96px 的细缝不够用。放大默认高度，仍保留右下角可拖拽调整。 */
+  #fBody{min-height:260px;}
+  .inp:focus,.ta:focus{outline:none;border-color:var(--green);}
+  .formfoot{display:flex;gap:8px;flex-wrap:wrap;}
+  .pbtn{border:1px solid #d5d8dc;background:#fff;border-radius:7px;padding:6px 14px;font-size:13px;cursor:pointer;}
+  .pbtn.p{background:var(--green);color:#fff;border-color:var(--green);}
+  .pbtn:hover{filter:brightness(.97);}
+  .hint{font-size:12px;color:var(--muted);line-height:1.7;margin:6px 0 0;}
+
+  /* 注入原文 / 统计 */
+  .rawbox{margin:0 16px 14px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;}
+  .rawbox summary{cursor:pointer;font-size:13px;color:#374151;}
+  .stats{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:10px;}
+  .stats b{color:var(--fg);font-size:13px;}
+  pre{margin:10px 0 0;background:#f6f7f9;border:1px solid var(--line);border-radius:8px;padding:11px;
+      font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.7;white-space:pre-wrap;
+      word-break:break-word;color:#374151;max-height:260px;overflow:auto;}
+
+  /* 弹层 */
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:24px;z-index:100;}
+  .modal[hidden]{display:none;}
+  .mbox{background:#fff;border-radius:12px;width:min(660px,100%);max-height:84vh;display:flex;flex-direction:column;overflow:hidden;}
+  .mtitle{font-size:15px;font-weight:600;padding:13px 16px;border-bottom:1px solid var(--line);}
+  .mbody{padding:14px 16px;overflow:auto;font-size:13px;line-height:1.75;color:#374151;}
+  .mfoot{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;}
+  .merr{display:none;margin-top:9px;font-size:12px;line-height:1.7;color:var(--red);
+        background:#fbeceb;border:1px solid #e8c9c6;border-radius:7px;padding:8px 10px;white-space:pre-wrap;}
+  .mmodes{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+  @media (max-width:560px){ .mmodes{grid-template-columns:1fr;} }
+  .mmodes>div{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#fafbfc;}
+  /* ⚠️ 只限定直接子元素的 <b>：写 `.mmodes b` 会连说明里的 <b> 也变块级，把句子拆行 */
+  .mmodes>div>b{display:block;font-size:13px;color:var(--fg);margin-bottom:2px;}
+  .mmodes span{font-size:12px;line-height:1.6;color:var(--muted);}
+  .mmodes span b{color:#374151;font-weight:600;}
+
+  /* 拖拽高亮 */
+  body.dragging::after{content:"松手即打开这个 .json";position:fixed;inset:10px;border:2px dashed var(--green);
+    border-radius:14px;background:rgba(15,110,86,.06);display:flex;align-items:center;justify-content:center;
+    font-size:16px;color:var(--green);z-index:200;pointer-events:none;}
+
+  .notes{margin:0 16px 40px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px;}
+  .notes h2{font-size:14px;font-weight:600;margin:0 0 12px;}
+  .notes h3{font-size:13px;font-weight:600;margin:18px 0 8px;color:#374151;}
+  .notes p,.notes li{font-size:13px;line-height:1.85;color:#374151;}
+  .notes table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px;}
+  .notes th,.notes td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top;}
+  .notes th{font-weight:600;background:#fafbfc;}
+  .notes td:first-child{white-space:nowrap;}
+  code{background:#eceef1;border-radius:4px;padding:1px 5px;font-size:12px;font-family:ui-monospace,Consolas,monospace;}
+  .no{color:var(--red);font-weight:500;}
+  /* 模板库（v1.14） */
+  .tplhint{font-size:12px;color:var(--muted);line-height:1.7;}
+  .tplbkacts{display:flex;align-items:center;gap:8px;margin:10px 0 4px;flex-wrap:wrap;}
+  .tplbkcount{font-size:12px;color:var(--muted);margin-left:auto;}
+  .tplbkrow{display:flex;align-items:flex-start;gap:8px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;margin-top:6px;cursor:pointer;}
+  .tplbkrow input{margin-top:2px;flex:0 0 auto;}
+  .tplbkmain{display:flex;flex-direction:column;min-width:0;}
+  .tplbkmain b{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .tplbksub{font-size:11px;color:var(--muted);margin-top:1px;}
+  .tplsec{margin:14px 0 6px;font-size:12.5px;font-weight:600;color:var(--fg);display:flex;align-items:baseline;gap:8px;}
+  .tplsec span{font-weight:400;font-size:11.5px;color:var(--muted);}
+  .tplrow{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:8px;padding:7px 9px;margin-top:6px;background:#fff;}
+  .tplmain{flex:1 1 auto;min-width:0;}
+  .tplmain b{font-size:13px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .tplmeta{font-size:11.5px;color:var(--muted);}
+  .tplacts{flex:0 0 auto;display:flex;gap:5px;}
+  .tplempty{font-size:12px;color:var(--muted);padding:6px 2px;}
+</style>
+</head>
+<body>
+
+<header class="appbar">
+  <div class="brand">世界基底（自动）<span class="brandsub">桌面编辑器 · v1.25</span></div>
+  <div class="ops">
+    <button class="tbtn" data-op="new">新建</button>
+    <button class="tbtn" data-op="open">打开…</button>
+    <button class="tbtn primary" data-op="save" title="写回当前文件；还没绑定文件时会弹一次系统保存对话框">保存</button>
+    <button class="tbtn" data-op="saveas" title="总是弹系统对话框，换新名字/新位置">另存为…</button>
+    <button class="tbtn" data-op="rename" title="只改文档名（不写盘）：下次「保存」会用这个名字">重命名…</button>
+    <button class="tbtn ghost" data-op="sample">载入示例</button>
+    <button class="tbtn" data-op="restorecats" title="把缺失的默认分类补回来（不动你已有的分类和条目）">补齐默认分类</button>
+    <button class="tbtn" data-op="rels" title="人物关系：跟随两端条目注入；在条目卡里点「关系」可直接加（A 固定）">关系 <b id="relBadge">0</b></button>
+    <button class="tbtn" data-op="hearts" title="心气：他要什么（长期目标 / 短期目标）与逆鳞（一碰就有反应）；常驻注入、不看在场（平行故事里的人也照这个活）；跟着设定文件一起导出导入">心气 <b id="heartBadge">0</b></button>
+    <button class="tbtn" data-op="tpls" title="本机模板：把整套设定存成模板、载入、整份导出/导入（与手机端「设置 → 模板备份」同一个格式）">模板库</button>
+    <span class="sep"></span>
+    <button class="tbtn" data-op="copy">复制 JSON</button>
+    <button class="tbtn" data-op="import" title="选文件或粘贴 JSON，然后**合并进来**或**导入并替换**">导入 JSON…</button>
+    <button class="tbtn" data-op="md">导出 Markdown</button>
+    <button class="tbtn" data-op="txt">导出纯文本</button>
+  </div>
+  <div class="status">
+    <span id="fileLabel">世界基底（自动）.json</span>
+    <span class="bind" id="bindLabel"></span>
+    <span id="dirtyLabel"><span class="dot" id="dot"></span><span id="dirtyText">已保存</span></span>
+  </div>
+</header>
+
+<div class="banner" id="banner"></div>
+
+<main class="grid">
+  <aside class="card">
+    <div class="colhead"><span>分类</span><span id="catCount"></span></div>
+    <div class="catlist" id="catlist"></div>
+    <div class="catfoot"><button class="tbtn" data-op="addcat" style="width:100%">+ 新建分类</button></div>
+  </aside>
+  <section class="card">
+    <div class="colbody" id="colbody"></div>
+  </section>
+</main>
+
+<details class="rawbox">
+  <summary>查看注入原文（每轮真正发给 AI 的文本，所见即所得）</summary>
+  <pre id="rawpre"></pre>
+  <div class="stats">
+    <span>分类 <b id="sCats">0</b></span>
+    <span>条目 <b id="sItems">0</b></span>
+    <span>注入 <b id="sBytes">0</b> 字节</span>
+    <span>注入行数 <b id="sLines">0</b></span>
+  </div>
+</details>
+
+<div class="notes">
+  <h2>这个工具是什么</h2>
+  <p>「世界基底（自动）」的<b>桌面端可视化编辑器</b>。在这里写好设定 → 存成 <code>.json</code> 文件 → 传到手机上，在酒馆的「编辑世界基底（自动）」面板里 <b>导入</b> 即可。手机端负责"用"，桌面端负责"好写"。</p>
+  <p><b>打开就是 7 个默认分类</b>（世界规则 / 地理环境 / 势力组织 / 人物 / 器物 / 历史 / 其他），与手机端脚本<b>完全一致</b>，不用每次手动一个个建；删掉哪几个，点顶栏 <b>「补齐默认分类」</b> 就能补回（只补缺失的，不动你已有的分类和条目）。想看一份写满的样例，点 <b>「载入示例」</b>。</p>
+
+  <h3>「保存 / 另存为 / 重命名」怎么分工（重要）</h3>
+  <table>
+    <thead><tr><th>按钮</th><th>行为</th></tr></thead>
+    <tbody>
+      <tr><td><b>保存</b></td><td>写回<b>当前那个文件</b>，<b>就地覆盖</b>，不产生 <code>(1)(2)</code> 副本。<br>还没绑定文件时（刚打开、或刚点过「新建」），会弹<b>一次</b>系统「保存」对话框让你选位置 —— 默认名就是当前文件名，可以当场改名，也可以直接选中已有文件覆盖。选定之后，之后再点「保存」就<b>不再弹框</b>了。</td></tr>
+      <tr><td><b>另存为…</b></td><td><b>总是</b>弹系统对话框，换新名字 / 新位置 —— <b>新名字直接在系统对话框的文件名栏里改</b>。这里<b>故意不再先弹一个小框问名字</b>：原生弹框会吃掉浏览器的"用户手势"，紧跟着的系统对话框会直接报 <code>Must be handling a user gesture</code>。之后「保存」就指向这个新文件。</td></tr>
+      <tr><td><b>重命名…</b></td><td>只改<b>文档名</b>（不立刻写盘）。因为换了名字，下次「保存」会再问一次保存位置（之后又直接覆盖）。</td></tr>
+    </tbody>
+  </table>
+  <p>右上角会显示当前状态：<b>「保存即覆盖」</b>＝已绑定文件，点「保存」直接覆盖；<b>「首次保存选位置」</b>＝还没绑定；<b>「保存将下载副本」</b>＝此浏览器不支持就地保存（Firefox / Safari 没有这个能力），只能生成新文件。</p>
+  <p>⚠️ 一个必须知道的限制：绑定关系<b>只活在本次页面</b>。刷新页面或重新打开后，第一次「保存」会再问一次位置，之后就又是静默覆盖。另外<b>用「打开…」或把 <code>.json</code> 拖进来</b>打开的文件，会自动绑定，改完直接「保存」就是覆盖它。</p>
+
+  <h3>文件放哪儿（重要）</h3>
+  <p>本工具是<b>单个自包含 HTML</b>（没有任何外部依赖），<b>可以直接放 U 盘</b>，插到任何电脑双击用浏览器打开就能跑。</p>
+  <p>⚠️ 但<b>世界本身必须存成 U 盘上的 <code>.json</code> 文件</b>：浏览器自带的那点本地存储只认"这台电脑的这个浏览器"，<b>不跟着 U 盘走</b>。所以换电脑时，一定要带着你的 <code>.json</code> 文件。</p>
+  <p>另外：<code>file://</code> 下浏览器不允许网页自己读取本地文件，所以打开文件只能靠<b>点「打开…」</b>或<b>把 .json 拖进这个页面</b>（不能自动扫描文件夹，这是浏览器安全限制，不是工具的问题）。<b>但写入不受这个限制</b>：只要你在「保存」弹出的对话框里选一次文件，之后就能原地覆盖它。</p>
+
+  <h3>导入有两种：「合并进来」和「导入并替换」</h3>
+  <p>点顶栏 <b>「导入 JSON…」</b>（选文件或粘 JSON），核对后二选一：</p>
+  <table>
+    <thead><tr><th>方式</th><th>判重规则</th></tr></thead>
+    <tbody>
+      <tr><td><b>合并进来</b><br><span style="color:#6b7280">（把新内容并进当前世界）</span></td>
+          <td>只认一条原则：<b>正文一字不差的，就是同一段设定</b>（留着两份 = 每轮注入都发两遍）。<br>
+          同分类 · 同标题 · 同正文 → <b>跳过</b>；不同分类但正文相同 → <b>跳过</b>；标题不同但正文相同 → <b>跳过并告诉你原有的是哪条</b>；<br>
+          <b>同分类 · 同标题 · 正文不同 → 两条都留下并提醒你核对</b>（这是同一条设定的两个版本，工具不替你选）。<br>
+          其余一律追加：新分类排最后，新条目排所属分类末尾。<b>已有分类/条目的 id、顺序、内容一字不动。</b></td></tr>
+      <tr><td><b>导入并替换</b></td><td>用文件<b>整体换掉</b>当前编辑中的全部内容（建议先「保存」留一份）。</td></tr>
+    </tbody>
+  </table>
+  <p>两种方式都会先给你一个<b>预览确认</b>（新增几条第 / 跳过几条重复），确认后才动手。合并完成后，如果有"同名但正文不同"的条目，右上角会列出来提醒你核对。</p>
+
+  <h3>完整流程</h3>
+  <table>
+    <thead><tr><th>步骤</th><th>做什么</th></tr></thead>
+    <tbody>
+      <tr><td>① 桌面写</td><td>打开即自带 7 个默认分类。左边建分类，右边加条目——标题 + 内容就是这条设定本身。</td></tr>
+      <tr><td>② 存文件</td><td>点「保存」→ 第一次选个位置和名字（如 <code>雾港世界.json</code>，放 U 盘或网盘）→ 之后的「保存」都直接覆盖它。</td></tr>
+      <tr><td>③ 传到手机</td><td>微信／QQ「文件传输助手」发给自己，或网盘 / 数据线。也行：点「复制 JSON」，用输入法的云剪贴板跨设备粘。</td></tr>
+      <tr><td>④ 手机导入</td><td>酒馆里开「编辑世界基底（自动）」→ 点「导入」→ <b>点「选择 .json 文件」直接选</b>（或把 JSON 粘进多行框）→ 导入并替换。</td></tr>
+    </tbody>
+  </table>
+
+  <h3>写什么样的设定</h3>
+  <p>任何"这个世界本来就如此"的事：<code>世界规则</code>（这里没有手机／魔法公开存在）、<code>地理</code>（雾港终年有雾）、<code>势力</code>（黑潮商会把持码头）、<code>人物</code>（主角的妹妹经营街角书店）、<code>历史</code>（二十年前那场大火）……中立通用，不限定题材。</p>
+  <p><b>内容可以写多行</b>：在「内容」框里直接回车换行就行。注入时——<b>内容只有一行</b>写成 <code>- 标题：内容</code>；<b>内容是多行</b>（比如"组织目的／代表成员／禁令"这种字段清单）则标题独占一行、正文每行缩进两格。这样条目边界清楚，AI 不会把续行当成新的一条。下方「查看注入原文」里所见即所得。</p>
+
+  <h3>AI 会怎么对待这些设定</h3>
+  <table>
+    <thead><tr><th>它会做</th><th>它不会做</th></tr></thead>
+    <tbody>
+      <tr><td>当作「一向如此」的既有事实来演绎</td><td class="no">不写「世界忽然变了 / 规则被改写」</td></tr>
+      <tr><td>设定落在具体情节里，自然发生</td><td class="no">不解释设定「是怎么来的」</td></tr>
+      <tr><td>在设定框架内保留各人原有性格、动机</td><td class="no">不因设定出现而惊讶、围观、感叹</td></tr>
+      <tr><td>设定未写到的地方，按常理正常运转</td><td class="no">不擅自替你写入、修改、撤销设定</td></tr>
+    </tbody>
+  </table>
+
+  <h3>人物关系（v1.12）</h3>
+  <p>条目卡 <b>「关系 N」</b>：先看这一条的关系，再从那里「＋ 给这条添加关系」（A 固定为这一条）；选一个关系类型（内置 14 类），两句称谓自动生成；
+  方向反了按<b>「⇄ 交换方向」</b>（只对调两个称谓，不动 A/B 是谁）；类型表里没有就选「自定义」自己写，第二句可留空。
+  关系<b>不单独注入</b>：跟着两端的条目走 —— 任一端被注入时，以「<b>关系：对方（称谓）</b>」出现在那个条目下面；两端都在也只出现一次。
+  新增入口在<b>条目卡的「关系」按钮</b>里（A 固定为那一条）；它存在保留分类「人物关系」里，但<b>不在左边分类列表显示</b>。改名会自动跟随；端点被删则标「对方已删除 · 不生效」。
+  导出 JSON 时关系会带上 `关系` 字段（按「分类 + 标题」记两端），在手机端导入后仍是关系，不会退化成普通条目。</p>
+
+<h3>快捷键 / 小技巧</h3>
+  <p><code>Ctrl/Cmd + S</code> 保存（就地覆盖当前文件）；条目表单里 <code>Ctrl/Cmd + Enter</code> 直接添加；<code>拖 .json 到页面上</code>即打开并绑定它（之后「保存」就是覆盖它）；改动会自动存一份<b>本机草稿</b>（防手滑刷新丢数据，但它不跟 U 盘走，仍请「保存」到文件）。</p>
+</div>
+
+<input type="file" id="fileInput" accept=".json,application/json" hidden>
+<div class="modal" id="modal" hidden>
+  <div class="mbox">
+    <div class="mtitle" id="mtitle"></div>
+    <div class="mbody" id="mbody"></div>
+    <div class="mfoot" id="mfoot"></div>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+ * 共享核心 · 开始
+ * 下面这些函数与 世界基底-自动-设定编辑器脚本.js 里的实现**同源**，
+ * 由 _test/test-drift.mjs 逐条比对守护 —— 改一边忘了另一边会立刻红。
+ * 它们只依赖注入进来的 newId / readBase / BEGIN / END。
+ * ============================================================ */
+let uidSeq = 0;
+const newId = () => 'i' + (Date.now().toString(36)) + (uidSeq++).toString(36);
+
+function emptyBase() { return { v: 1, cats: [] }; }
+
+/* 「一行一条」的文本字段（v2.12.0：目标 / 限制）。数组或换行分隔都收；
+ * trim、去空、去重、单条 120 字上限。空数组 → 调用方删字段（老数据零改动）。
+ * 与手机端 normItem 同一套规则（test-drift 的语料比对会盯住它）。 */
+function normLines(v) {
+  const arr = Array.isArray(v) ? v : (typeof v === 'string' ? v.split(/\r?\n/) : []);
+  const out = [];
+  for (const x of arr) {
+    const t = String(x == null ? '' : x).trim().slice(0, 120);
+    if (t && out.indexOf(t) < 0) out.push(t);
+  }
+  return out;
+}
+
+function normItem(it) {
+  if (!it || typeof it !== 'object') return null;
+  /* v1.13：读取时把 [[名字]] 剥成纯文字（与手机端 normItem 同一套）。
+   * 老文件里残留的引用不会变成字面方括号，也不会在下次保存时又写回去。 */
+  const title = stripRefs(it.title);
+  const body  = stripRefs(it.body);
+  if (!title.trim() && !body.trim()) return null;   // 全空条目丢弃
+  const out = { id: it.id || newId(), title, body };
+  // 「停用」开关：**只有停用的才写这个字段**。
+  // 为什么稀疏写：① 老数据（没有该字段）保存后逐字不变，不给用户添无谓的改动；
+  // ② 导出的 diff 干净；③ 缺字段 == 启用，向后兼容。
+  if (it.on === false) out.on = false;
+  // 「触发词」：**空数组同样不写字段**（缺字段 == 常驻 == 老数据的行为）。
+  // 数组、或逗号/顿号分隔的字符串都收；trim + 去重 + 去空。
+  const rawTr = Array.isArray(it.trigger) ? it.trigger
+              : (typeof it.trigger === 'string' ? it.trigger.split(/[,，、]/) : []);
+  const tr = [];
+  for (const x of rawTr) {
+    const t = String(x == null ? '' : x).trim();
+    if (t && tr.indexOf(t) < 0) tr.push(t);
+  }
+  if (tr.length) out.trigger = tr;
+  // 「粘性」：命中后继续注入的轮数。缺字段 = 用默认值；显式 0 = 只本轮。
+  // 空字符串/非法值一律视作「没设」→ 不写字段（保持老数据和干净 diff）。
+  const stRaw = it.sticky;
+  const st = Math.floor(Number(stRaw));
+  if (stRaw != null && stRaw !== '' && Number.isFinite(st) && st >= 0) out.sticky = Math.min(st, 9);
+  /* v2.31：「跟随关系」—— 有关系的人在场时这条也跟着注入（家庭 / 组织这类整体条目用）。
+   * 稀疏写：只有显式勾选才落字段，老文件一字不改。 */
+  if (it.follow === true) out.follow = true;
+  /* 「关系」标记（v1.12）：两端 id + 两个称谓。
+   * ⚠️ 不认这个字段的编辑器（老版本）会在保存时把关系降级成普通条目 —— 静默丢数据。
+   * 没有 ab/ba 的（旧格式）不写 rel：它已经退化成普通设定。 */
+  if (it.rel && typeof it.rel === 'object') {
+    const ra = String(it.rel.a == null ? '' : it.rel.a).trim();
+    const rb = String(it.rel.b == null ? '' : it.rel.b).trim();
+    const ab = String(it.rel.ab == null ? '' : it.rel.ab).trim();
+    const ba = String(it.rel.ba == null ? '' : it.rel.ba).trim();
+    if (ra && rb && ra !== rb && (ab || ba)) out.rel = { a: ra, b: rb, ab: ab, ba: ba };
+  }
+  return out;
+}
+// 条目是否参与注入（缺字段视为启用）
+function isItemOn(it) { return !(it && it.on === false); }
+// 停用的条目数（表头展示用；countItems 仍按"全部条目"算）
+function countDisabled(base) {
+  return ((base && base.cats) || []).reduce(
+    (n, c) => n + ((c.items || []).filter((it) => it && it.on === false).length), 0);
+}
+function normCat(c) {
+  if (!c || typeof c !== 'object') return null;
+  const name = String(c.name == null ? '' : c.name).trim();
+  if (!name) return null;
+  const items = Array.isArray(c.items) ? c.items.map(normItem).filter(Boolean) : [];
+  return { id: c.id || newId(), name, items };
+}
+/* v1.13：名词库整块下线（与手机端 v1.9 对齐）。
+ * 旧文件里的 `nouns` 字段被静默丢弃；正文里的 `[[名字]]` 在 normItem 读取时剥成纯文字，
+ * 不丢内容，也不会把方括号漏进 prompt。 */
+/* ---------- 心气（v1.21，与手机端同构） ----------
+ * 存 base.hearts：{v:1, list:[{id,who,long[],short[],thorn[],openLong?,openShort?,openThorn?}]}。
+ * 每人**一组**、三栏：长期目标 / 短期目标 / 逆鳞 —— 前两栏都可以写多条。
+ *   长期 = 这一阶段要办成的大事（办得完、但不急着这一轮）；短期 = 此刻急着要办成的（会变，但要有理由）。
+ * v2.25（与手机端同步）：「渴望」改名「目标」—— 渴望太抽象，模型没有可执行的动作可演。
+ * v1.21：三栏各一个「保密」开关，**缺字段 = 保密**（稀疏保存，老文件一字不改）。
+ *   保密管嘴不管手：他照样为它做事，只是绝不承认。
+ * 跟着设定文件一起导出/导入（和关系一样按「分类 + 标题」回填两端），
+ * 于是「桌面写一整套角色的心气 → 传到手机 → 导入」这条路是通的。 */
+function heartLinesD(v) {
+  const arr = Array.isArray(v) ? v : (typeof v === 'string' ? v.split(/\r?\n/) : []);
+  const out = [];
+  for (const x of arr) {
+    const t = String(x == null ? '' : x).trim().slice(0, 120);
+    if (t && out.indexOf(t) < 0) out.push(t);
+  }
+  return out;
+}
+function normHeartD(x) {
+  if (!x || typeof x !== 'object') return null;
+  /* 兼容 v1.19 的单条 want：那时没有长短之分，一律当长期。 */
+  const lg = heartLinesD(x.long != null ? x.long : x.want);
+  const sh = heartLinesD(x.short);
+  const thorn = String(x.thorn == null ? '' : x.thorn).trim().slice(0, 80);
+  if (!lg.length && !sh.length && !thorn) return null;
+  const out = {
+    id: String(x.id == null ? '' : x.id).trim() || newId(),
+    who: String(x.who == null ? '' : x.who).trim(),
+    long: lg,
+    short: sh,
+    thorn: thorn,
+  };
+  /* 只在「可以承认」时写字段；缺字段 = 保密（与手机端同一做法） */
+  if (x.openLong === true) out.openLong = true;
+  if (x.openShort === true) out.openShort = true;
+  if (x.openThorn === true) out.openThorn = true;
+  return out;
+}
+function normHeartsD(o) {
+  const src = (o && Array.isArray(o.list)) ? o.list : [];
+  const seen = {}, list = [];
+  for (const x of src) {
+    const h = normHeartD(x);
+    if (!h || seen[h.id]) continue;
+    /* 一个人只留一组：写两组，模型会当成两个人格来演 */
+    if (h.who && list.some((y) => y.who === h.who)) continue;
+    seen[h.id] = 1;
+    list.push(h);
+  }
+  return { v: 1, list: list };
+}
+function readHeartsD() { return normHeartsD(base.hearts); }
+/* 心气按「人物名 + 分类名」写出去（便携格式不带 id，像关系一样靠名字回填）。
+ * 没有心气时返回 undefined → 字段被 JSON 丢掉，老文件导出结果逐字不变。 */
+function heartsForExportD(b) {
+  const lib = normHeartsD(b && b.hearts);
+  if (!lib.list.length) return undefined;
+  const out = [];
+  for (const x of lib.list) {
+    const loc = findItemAnywhere(x.who);
+    if (!loc) continue;                        // 人物已删 → 不带（导过去也是孤儿）
+    const who = String(loc.item.title || '').trim();
+    if (!who) continue;
+    /* 目标写成**数组**（可以多条）；只有一条时也写数组 —— 导入端统一按数组读。 */
+    const o = { 人物: who, 人物分类: loc.cat.name };
+    if (x.long.length) o.长期目标 = x.long.slice();
+    if (x.short.length) o.短期目标 = x.short.slice();
+    if (x.thorn) o.逆鳞 = x.thorn;
+    /* 只列「可以承认」的栏；缺这个键 = 三栏全保密（与手机端同构） */
+    const open = [];
+    if (x.openLong === true && x.long.length) open.push('长期目标');
+    if (x.openShort === true && x.short.length) open.push('短期目标');
+    if (x.openThorn === true && x.thorn) open.push('逆鳞');
+    if (open.length) o.可承认 = open;
+    out.push(o);
+  }
+  return out.length ? out : undefined;
+}
+/* 便携格式 → 内部条目 id。找不到人（分类+标题都对不上）就跳过，不造孤儿。 */
+function heartsFromSpecsD(b, arr) {
+  const out = [];
+  for (const x of (Array.isArray(arr) ? arr : [])) {
+    if (!x || typeof x !== 'object') continue;
+    const who = String(x.人物 == null ? '' : x.人物).trim();
+    /* 兼容三档旧名：v1.19「内心渴望」→ v2.23「长期渴望/短期渴望」→ v2.25「长期目标/短期目标」。 */
+    const lg = heartLinesD(x.长期目标 != null ? x.长期目标 : (x.长期渴望 != null ? x.长期渴望 : x.内心渴望));
+    const sh = heartLinesD(x.短期目标 != null ? x.短期目标 : x.短期渴望);
+    const thorn = String(x.逆鳞 == null ? '' : x.逆鳞).trim();
+    if (!who || (!lg.length && !sh.length && !thorn)) continue;
+    /* 「可承认」：数组或单个字符串都收；不写 = 全保密。 */
+    const opRaw = x.可承认;
+    const op = Array.isArray(opRaw) ? opRaw.map((s) => String(s).trim())
+      : (typeof opRaw === 'string' ? [opRaw.trim()] : []);
+    const can = (n) => op.indexOf(n) >= 0;
+    let hit = null;
+    for (const c of ((b && b.cats) || [])) {
+      if (x.人物分类 && String(c.name || '') !== String(x.人物分类)) continue;
+      const it = (c.items || []).find((y) => y && !y.rel && String(y.title || '').trim() === who);
+      if (it) { hit = it; break; }
+    }
+    if (!hit) continue;
+    if (out.some((z) => z.who === hit.id)) continue;
+    out.push({ id: newId(), who: hit.id, long: lg, short: sh, thorn: thorn,
+      openLong: can('长期目标') || can('长期'),
+      openShort: can('短期目标') || can('短期'),
+      openThorn: can('逆鳞') });
+  }
+  return out;
+}
+
+function normBase(o) {
+  if (!o || typeof o !== 'object' || !Array.isArray(o.cats)) return emptyBase();
+  const cats = o.cats.map(normCat).filter(Boolean);
+  const out = { v: 1, cats: cats };
+  /* 内部格式（带 hearts 的那种）也要认；没有就保持老形状（多一个空字段会让 diff 变脏） */
+  const h = normHeartsD(o.hearts);
+  if (h.list.length) out.hearts = h;
+  return out;
+}
+
+// 缺哪几个默认分类（只按"名字"算，不碰任何已有数据）。
+// 与手机端脚本共用同一份实现 —— 两边必须给出同一个答案（_test/test-drift.mjs 守着）。
+function missingDefaultCats(base) {
+  const existing = new Set(((base && base.cats) || []).map((c) => c.name));
+  return DEFAULT_CATS.filter((n) => !existing.has(n));
+}
+
+/* ---------- 人物关系（v1.13，与手机端同构） ----------
+ * 关系 = 带 rel:{a,b,ab,ba} 的普通条目，放在保留分类「人物关系」里。
+ * 桌面端不显示这个分类，而是从工具栏「关系」进 —— 和手机端保持同一个心智模型。
+ * 类型库：内置 14 类只是骨架，自建 / 隐藏存在**这台电脑的浏览器**里（localStorage）。
+ * 手机端那份存在酒馆全局，两边读不到对方的存储 —— 要一致就各自加一次，或选「自定义」。 */
+const REL_CAT_NAME = '人物关系';
+const REL_TYPES_BUILTIN = [
+  { g: '亲属', a: '父母', b: '子女' },
+  { g: '亲属', a: '爷爷奶奶', b: '孙子' },
+  { g: '亲属', a: '夫妻', b: '夫妻', sym: true },
+
+  { g: '社会', a: '老师', b: '学生' },
+  { g: '社会', a: '同学', b: '同学', sym: true },
+  { g: '社会', a: '朋友', b: '朋友', sym: true },
+  { g: '社会', a: '老板', b: '员工' },
+  { g: '社会', a: '上级领导', b: '员工' },
+  { g: '社会', a: '雇主', b: '雇员' },
+  { g: '社会', a: '同事', b: '同事', sym: true },
+  { g: '社会', a: '恋人', b: '恋人', sym: true },
+  { g: '社会', a: '仇人', b: '仇人', sym: true },
+  { g: '社会', a: '房东', b: '租客' },
+
+  { g: '组织', a: '成员', b: '所属组织' },
+];
+
+/* 类型库的本地存储。localStorage 在 file:// 下通常可用；隐私模式会抛 ——
+ * 那就退化成「本次会话内有效」（relTypesMem），库页顶部会明确提示不会保存。 */
+const REL_TYPES_KEY = 'sjda_reltypes';
+let relTypesMem = null;
+let rtStoreOk = null;
+function rtStorageOk() {
+  if (rtStoreOk != null) return rtStoreOk;
+  try { localStorage.setItem('__sjda_t', '1'); localStorage.removeItem('__sjda_t'); rtStoreOk = true; }
+  catch (e) { rtStoreOk = false; }
+  return rtStoreOk;
+}
+function rtKey(t) { return String(t.a) + '|' + String(t.b); }
+function rtVal(t) { return t.sym ? (t.a + '|' + t.a) : (t.a + '/' + t.b); }
+const relLabel = (t) => (t.sym ? (t.a + '（对称）') : (t.a + ' — ' + t.b));
+function rtNorm(t) {
+  if (!t || typeof t !== 'object') return null;
+  const a = String(t.a == null ? '' : t.a).trim();
+  const b = String(t.b == null ? '' : t.b).trim();
+  if (!a || !b) return null;
+  return { g: String(t.g == null ? '' : t.g).trim() || '自定义', a: a, b: b, sym: !!t.sym };
+}
+function rtRead() {
+  const out = { custom: [], hidden: [] };
+  let raw = null;
+  try { raw = localStorage.getItem(REL_TYPES_KEY); } catch (e) { raw = null; }
+  if (raw == null) {
+    if (relTypesMem) return { custom: relTypesMem.custom.slice(), hidden: relTypesMem.hidden.slice() };
+    return out;
+  }
+  try {
+    const o = JSON.parse(raw);
+    if (!o || typeof o !== 'object') return out;
+    out.custom = (Array.isArray(o.custom) ? o.custom : []).map(rtNorm).filter(Boolean);
+    out.hidden = (Array.isArray(o.hidden) ? o.hidden : []).map((x) => String(x)).filter(Boolean);
+  } catch (e) { /* 坏数据当空库，别让它把整个编辑器卡死 */ }
+  return out;
+}
+function rtWrite(o) {
+  const data = { v: 1, custom: o.custom || [], hidden: o.hidden || [] };
+  relTypesMem = data;
+  try { localStorage.setItem(REL_TYPES_KEY, JSON.stringify(data)); rtStoreOk = true; return true; }
+  catch (e) { rtStoreOk = false; return false; }
+}
+/* 有效表 = 内置 − 隐藏 + 自加（同键以内置优先） */
+function rtActive() {
+  const lib = rtRead();
+  const hid = {};
+  for (const k of lib.hidden) hid[k] = 1;
+  const out = REL_TYPES_BUILTIN.filter((t) => !hid[rtKey(t)]);
+  const seen = {};
+  for (const t of out) seen[rtKey(t)] = 1;
+  for (const t of lib.custom) {
+    const k = rtKey(t);
+    if (seen[k]) continue;
+    seen[k] = 1; out.push(t);
+  }
+  return out;
+}
+function rtGroups(list) {
+  const gs = [];
+  for (const t of (list || rtActive())) if (gs.indexOf(t.g) < 0) gs.push(t.g);
+  return gs;
+}
+function rtFind(val) {
+  for (const t of rtActive()) if (rtVal(t) === val) return t;
+  return null;
+}
+function rtHide(key) {
+  const lib = rtRead();
+  const isCustom = lib.custom.some((x) => rtKey(x) === key);
+  if (isCustom) lib.custom = lib.custom.filter((x) => rtKey(x) !== key);
+  else if (lib.hidden.indexOf(key) < 0) lib.hidden.push(key);
+  return rtWrite(lib);
+}
+function rtReset() {
+  const lib = rtRead();
+  lib.hidden = [];
+  return rtWrite(lib);
+}
+const isRelCat = (c) => !!c && c.name === REL_CAT_NAME;
+const visibleCats = () => (base.cats || []).filter((c) => !isRelCat(c));
+function relBodyText(na, nb, ab, ba) {
+  const x = String(ab || '').trim(), y = String(ba || '').trim();
+  if (!x && !y) return '';
+  if (x && y && x === y) return na + ' 与 ' + nb + ' 是' + x + '。';
+  const parts = [];
+  if (x) parts.push(na + ' 是 ' + nb + ' 的' + x);
+  if (y) parts.push(nb + ' 是 ' + na + ' 的' + y);
+  return parts.join('；') + '。';
+}
+function relItemsIn(b) {
+  const out = [];
+  for (const c of ((b && b.cats) || [])) for (const it of (c.items || [])) if (it && it.rel) out.push(it);
+  return out;
+}
+function findItemAnywhere(id) {
+  for (const c of (base.cats || [])) for (const it of (c.items || [])) {
+    if (it && it.id === id) return { cat: c, item: it };
+  }
+  return null;
+}
+function ensureRelCat() {
+  let c = (base.cats || []).find(isRelCat);
+  if (!c) { c = { id: newId(), name: REL_CAT_NAME, items: [] }; base.cats.push(c); }
+  return c;
+}
+/* 改名跟随：关系的标题 / 触发词 / 正文都由两端条目名字生成。
+ * 桌面端在"打开文件 / 保存条目 / 保存关系"时各跑一次（低频，不能放进 render）。 */
+function syncRelsDesktop() {
+  let changed = false;
+  for (const it of relItemsIn(base)) {
+    const a = findItemAnywhere(it.rel.a), b = findItemAnywhere(it.rel.b);
+    const na = a ? String(a.item.title || '').trim() : '';
+    const nb = b ? String(b.item.title || '').trim() : '';
+    if (na && nb) {
+      const title = na + ' ↔ ' + nb;
+      if (String(it.title || '') !== title) { it.title = title; changed = true; }
+    }
+    // v1.14：关系不再自己触发，也不再单独成块 —— 这些旧字段一律清掉
+    if (it.trigger != null) { delete it.trigger; changed = true; }
+    if (it.sticky != null) { delete it.sticky; changed = true; }
+    if (it.body) { it.body = ''; changed = true; }
+  }
+  return changed;
+}
+
+/* 合并导入：把 src 并进 dst。**不修改 dst**，返回新对象 { base, report }。
+ * 只认一条判重原则：**正文一字不差的，就是同一段设定**（留着两份 = 每轮注入都发两遍，
+ * 既费位置又反复强化同一句）。于是：
+ *   ③ 同分类 · 同标题 · 同正文      → 跳过（纯重复）
+ *   ① 不同分类 · 同标题 · 同正文    → 跳过（同一段设定挂在两个分类下）
+ *   ④ 同分类 · 标题不同 · 同正文    → 跳过，但在 report 里说明"原有的是哪条"
+ *   ② 同分类 · 同标题 · 正文不同    → **两条都留**（这是同一条设定的两个版本，不替用户选）
+ * 其余一律追加：新分类排最后，新条目排所属分类末尾。已有条目的 id / 顺序 / 内容一字不动。
+ * 与手机端脚本共用同一份实现（_test/test-drift.mjs 逐条比对）。 */
+function mergeBase(dst, src) {
+  const d = (dst && Array.isArray(dst.cats)) ? dst : emptyBase();
+  // 条目上的「开关类字段」原样带走（停用 / 触发词 / 粘性）。
+  // 以前这里只拷 id/title/body —— 合并或套模板后这些标记会**静默丢失**（停用的条目变回启用），
+  // 属于隐性数据损失，顺手修掉。用箭头函数而不写成具名函数声明，是为了不触发
+  // test-drift 的「漏登记」守卫（它按行首的函数声明自动发现「两端共享」的函数）。
+  const carryFlags = (o, from) => {
+    if (from.on === false) o.on = false;
+    if (Array.isArray(from.trigger) && from.trigger.length) o.trigger = from.trigger.slice();
+    if (from.sticky != null && from.sticky !== '') o.sticky = from.sticky;
+    if (from.follow === true) o.follow = true;      // v2.31：跟随关系，合并/套模板不能丢
+    // v1.12：关系标记也要带走，否则"合并/套模板"会把关系降级成普通条目
+    if (from.rel && typeof from.rel === 'object') {
+      const r = normItem({ title: 'x', body: 'y', rel: from.rel });
+      if (r && r.rel) o.rel = r.rel;
+    }
+    return o;
+  };
+  const out = { v: 1, cats: (d.cats || []).map((c) => ({
+    id: c.id || newId(), name: c.name,
+    items: (c.items || []).map((it) => carryFlags({ id: it.id || newId(), title: it.title, body: it.body }, it)),
+  })) };
+  const add = normBase(src);
+  const report = { addedCats: [], addedItems: 0, skipped: [], conflicts: [] };
+  const byName = new Map();
+  for (const c of out.cats) byName.set(String(c.name).trim(), c);
+  // 全库正文索引 —— 跨分类也判重（同一段正文不该在注入里出现两遍）
+  const bodyIdx = new Map();
+  for (const c of out.cats) for (const it of (c.items || [])) {
+    const b = String(it.body == null ? '' : it.body).trim();
+    if (b) bodyIdx.set(b, { title: String(it.title == null ? '' : it.title), cat: String(c.name) });
+  }
+  for (const sc of add.cats) {
+    let tgt = byName.get(sc.name);
+    // 分类**按需新建**：只有当真有条目落进来时才建。否则"整个分类都是重复条目"会留下一个空壳分类
+    const ensureCat = () => {
+      if (tgt) return;
+      tgt = { id: newId(), name: sc.name, items: [] };
+      out.cats.push(tgt); byName.set(sc.name, tgt);
+      report.addedCats.push(sc.name);
+    };
+    for (const it of (sc.items || [])) {
+      const title = String(it.title == null ? '' : it.title);
+      const body = String(it.body == null ? '' : it.body);
+      const tt = title.trim(), bt = body.trim();
+      if (!tt && !bt) continue;                       // 全空条目，丢掉
+      // 同分类内所有同名条目（空标题不参与"同名"判定，避免把所有无标题的都算成同一条）
+      const same = tt ? ((tgt ? tgt.items : []) || []).filter((x) => String(x.title == null ? '' : x.title).trim() === tt) : [];
+      if (same.length) {
+        // 只要其中**任一条**正文和它一字不差，就算重复（否则"同名不同正文"的条目
+        // 每合并一次就会再长出一份 —— 同一个文件合并两次必须幂等）
+        if (same.some((x) => String(x.body == null ? '' : x.body).trim() === bt)) {
+          report.skipped.push({ kind: 'identical', cat: sc.name, title });
+          continue;                                    // ③ 完全一样 → 跳过
+        }
+        ensureCat();
+        tgt.items.push(carryFlags({ id: newId(), title, body }, it));   // ② 同名但正文都不同 → 两条都留
+        if (bt) bodyIdx.set(bt, { title, cat: sc.name });
+        report.conflicts.push({ cat: sc.name, title });
+        report.addedItems++;
+        continue;
+      }
+      if (bt && bodyIdx.has(bt)) {
+        const hit = bodyIdx.get(bt);
+        report.skipped.push({ kind: 'body', cat: sc.name, title, dupTitle: hit.title, dupCat: hit.cat });
+        continue;                                      // ① / ④ 正文重复 → 跳过
+      }
+      ensureCat();
+      tgt.items.push(carryFlags({ id: newId(), title, body }, it));
+      if (bt) bodyIdx.set(bt, { title, cat: sc.name });
+      report.addedItems++;
+    }
+  }
+  return { base: out, report };
+}
+
+/* ---------- [[ ]] 引用已下线（v1.13）----------
+ * 名词库在 v1.9 就从手机端删了，桌面端一直留着 → "桌面写的引用到了手机是死的"。
+ * 现在两端一致：**读取时剥成纯文字**，内容不丢、方括号不会漏给 AI。
+ * stripRefs / resolveRefs 仍是共享函数（_test/test-drift.mjs 守着）。 */
+function stripRefs(s) {
+  return String(s == null ? '' : s).replace(/\[\[([^\[\]]{1,200})\]\]/g, '$1');
+}
+function resolveRefs(text) { return stripRefs(text); }
+
+function countItems(base) {
+  return (base.cats || []).reduce((n, c) => n + (c.items ? c.items.length : 0), 0);
+}
+/* 渲染规则（与手机端脚本同源，_test/test-drift.mjs 守着）：
+ *   内容只有一行 → 保持 `- 标题：内容`（不增加行数，短条目照旧）
+ *   内容含换行   → 标题独占一行并以「：」收尾，正文每行缩进两格
+ * 理由：以前标题和正文首行粘在一起、续行又顶到第一列，续行长得像"新的一条"，
+ * 人和 AI 都分不清条目边界。无标题的多行条目：首行跟在 `- ` 后，其余缩进。 */
+function renderText(base, extra) {
+  const blocks = [];
+  for (const c of (base.cats || [])) {
+    if (!c.items || !c.items.length) continue;   // 空分类不注入
+    const lines = [];
+    for (const it of c.items) {
+      if (!isItemOn(it)) continue;            // 停用的条目：不注入（数据留着，随时可开回来）
+      if (it.rel) continue;                   // 关系折进端点条目，不单独占一行
+      // 标题也解析命名引用（标题里写 [[名词]] 同样有效）
+      const t = resolveRefs(String(it.title || '')).trim();
+      // 先解析命名引用（[[名字]] → 名字），再统一换行符（用户可能粘进带 \r\n 的文本）
+      const b = resolveRefs(String(it.body == null ? '' : it.body)).replace(/\r\n?/g, '\n').trim();
+      let rels = ((extra && extra[it.id]) || []).slice();
+      if (!t && !b && !rels.length) continue;   // 全空条目跳过
+      const tail = (t && b && !(t.endsWith('：') || t.endsWith(':'))) ? '：' : '';
+      /* 单行正文 + 关系行：保持 `- 标题：内容`，关系挂在下面缩进两格。
+       * 只有**正文自己多行**时才让标题独占一行 —— 关系行不值得把条目撑成三行。 */
+      if (b.indexOf('\n') < 0) {
+        if (b) lines.push((t ? '- ' + t + tail : '- ') + b);
+        else if (t) lines.push('- ' + t);
+        else if (rels.length) lines.push('- ' + rels.shift());
+        for (const rl of rels) lines.push('  ' + rl);
+        continue;
+      }
+      const parts = b.split('\n');
+      if (t) {
+        lines.push('- ' + t + tail);                       // 标题独占一行
+        for (const ln of parts) lines.push(ln ? '  ' + ln : '');
+      } else {
+        lines.push('- ' + parts[0]);                       // 无标题：首行跟着 `- `
+        for (let i = 1; i < parts.length; i++) lines.push(parts[i] ? '  ' + parts[i] : '');
+      }
+      for (const rl of rels) lines.push('  ' + rl);
+    }
+    if (!lines.length) continue;
+    blocks.push('【' + c.name + '】\n' + lines.join('\n'));
+  }
+  // 分类之间空一行；整体首尾不留空白（避免连续空行与尾部空行）
+  return blocks.join('\n\n');
+}
+
+function relationLines(base, nameBase) {
+  const out = {};
+  const pos = {}, name = {};
+  let n = 0;
+  /* 名字从**完整设定**里取（nameBase）：手机端传进来的是分流后的 base，
+   * 对方条目很可能不在里面 —— 但「关系：XX」仍然要把名字写出来。 */
+  for (const c of (((nameBase || base) && (nameBase || base).cats) || [])) {
+    for (const it of (c.items || [])) {
+      if (!it || it.rel) continue;
+      name[it.id] = String(it.title == null ? '' : it.title).trim();
+    }
+  }
+  for (const c of ((base && base.cats) || [])) {
+    for (const it of (c.items || [])) {
+      if (!it || it.rel) continue;
+      if (!isItemOn(it)) continue;
+      pos[it.id] = n++;
+    }
+  }
+  /* v2.6.2：**同一个人对同一个人可以有多条关系**（同学 + 恋人）→ 按 (host, other) 聚合，
+   * 称谓用「、」并进同一行：`关系：沈砚（同学、恋人）`。
+   * 不合并就会输出两行同名关系 —— 模型容易读成"两个沈砚"，也白占体量。
+   *
+   * v2.6.9：**回到"单边挂"**（v2.6.8 曾改成两端都挂，已回退）。
+   * 用户明确说「单边挂其实没事」—— 他要修的是「两端都不挂」，那是配额分配的问题
+   * （见 activeBase：以前按全局上限一刀切，排在后面的人整片被砍掉）。
+   * 单边挂到"这一轮被注入的、文档顺序靠前"的那一端就够了：模型读到一次即可。
+   * 另一边被注入时会重新算一次，那一次就挂到它名下。 */
+  const rows = {}, at = {};
+  for (const c of ((base && base.cats) || [])) {
+    for (const it of (c.items || [])) {
+      if (!it || !it.rel || !isItemOn(it)) continue;
+      const a = String(it.rel.a == null ? '' : it.rel.a);
+      const b = String(it.rel.b == null ? '' : it.rel.b);
+      const aOn = Object.prototype.hasOwnProperty.call(pos, a);
+      const bOn = Object.prototype.hasOwnProperty.call(pos, b);
+      if (!aOn && !bOn) continue;
+      const host = (!aOn) ? b : (!bOn) ? a : (pos[a] <= pos[b] ? a : b);
+      const other = (host === a) ? b : a;
+      const role = (host === a)
+        ? String(it.rel.ba == null ? '' : it.rel.ba).trim()
+        : String(it.rel.ab == null ? '' : it.rel.ab).trim();
+      /* v2.6.9：对方**条目不存在**（被删了）→ 不注入，这是对的；
+       * 但"条目在、标题为空"以前也走同一条 `continue`，整条关系就静默消失了 ——
+       * 用户报的"两端都不挂"里可能就有这一种。给个占位名，至少看得见。 */
+      if (!Object.prototype.hasOwnProperty.call(name, other)) continue;
+      const nm = name[other] || '（未命名条目）';
+      const key = host + '\u0001' + other;
+      if (at[key] == null) {
+        at[key] = (rows[host] = rows[host] || []).length;
+        rows[host].push({ nm: nm, roles: [] });
+      }
+      const row = rows[host][at[key]];
+      if (role && row.roles.indexOf(role) < 0) row.roles.push(role);
+    }
+  }
+  for (const hid of Object.keys(rows)) {
+    out[hid] = rows[hid].map((x) => '关系：' + x.nm
+      + (x.roles.length ? '（' + x.roles.join('、') + '）' : ''));
+  }
+  return out;
+}
+
+const BEGIN = '<world_auto>';
+const END = '</world_auto>';
+/* 触发分流判据（纯函数）。只依赖传入的参数、不碰任何全局状态 —— 这样手机脚本与桌面编辑器
+ * 能用**同一份实现**，测试也才能喂"历史"来复现。
+ *   it      条目
+ *   texts   **最近 SCAN_DEPTH 条**消息的正文（调用方切好传进来，索引 0 = 最旧那条）
+ *   hits    { 条目id: 最后一次命中的消息索引 }
+ *   chatLen 当前消息总数（= ctx.chat.length）
+ * 三条语义：
+ *   ① 没填触发词 → 常驻，永远注入；
+ *   ② 窗口内出现任一触发词 → 注入；
+ *   ③ 距「最后一次命中」不超过 sticky 轮 → 仍注入（避免话题刚移开、这条就整条消失）。
+ * ⚠️ 粘性**不用递减计数器**：swipe / 重新生成会重放事件，减法会漂移且无法自愈；
+ *    这里只读「最后一次命中的索引」，是当前聊天状态的纯函数 → 天然自愈。
+ */
+function isEntryActive(it, hits, chatLen) {
+  const tr = (it && Array.isArray(it.trigger)) ? it.trigger : [];
+  if (!tr.length) return true;
+  const at = (hits && typeof hits[it.id] === 'number') ? hits[it.id] : null;
+  if (at == null) return false;
+  const sticky = (it.sticky != null) ? it.sticky : 1;   // 默认：命中后再多保持 1 轮
+  return (chatLen - 1 - at) <= sticky;
+}
+
+/* 扫描窗口 → 算出新的命中记录（纯函数，不碰任何全局状态）。
+ *   base    全部设定
+ *   texts   **最近 SCAN_DEPTH 条**消息的正文（索引 0 = 最旧那条）
+ *   chatLen 当前消息总数（于是 texts[0] 对应的消息索引 = chatLen - texts.length）
+ *   prev    上一轮的命中记录
+ * 返回 { hits, changed }。changed=false 时调用方**不要写盘**（避免每轮都触发一次落盘）。
+ * 顺手清理已删除条目的脏键，否则改设定后 hits 会无限堆积。 */
+function computeHits(base, texts, chatLen, prev) {
+  const hits = Object.assign({}, prev || {});
+  const alive = {};
+  const from = chatLen - ((texts || []).length);
+  let changed = false;
+  for (const c of ((base && base.cats) || [])) for (const it of (c.items || [])) {
+    if (!isItemOn(it)) continue;
+    const tr = Array.isArray(it.trigger) ? it.trigger : [];
+    if (!tr.length) continue;                       // 常驻条目不需要命中记录
+    alive[it.id] = 1;
+    let at = null;
+    for (let k = (texts || []).length - 1; k >= 0; k--) {
+      const s = String(texts[k] == null ? '' : texts[k]);
+      let hit = false;
+      for (const kw of tr) if (kw && s.indexOf(kw) >= 0) { hit = true; break; }
+      if (hit) { at = from + k; break; }            // 记「最靠近当前」的那条命中消息
+    }
+    if (at != null && hits[it.id] !== at) { hits[it.id] = at; changed = true; }
+  }
+  for (const k of Object.keys(hits)) if (!alive[k]) { delete hits[k]; changed = true; }
+  return { hits, changed };
+}
+
+// 真正会注入的完整文本（预览与注入共用，保证所见即所得）
+//
+// 为什么**不加**任何自造的说明行：
+//   「这是什么、该怎么对待」已由世界书 <world_auto_rule>（常驻）讲清楚；
+//   注入里再写一遍属于**每轮重复的冗余**，只会稀释真正有用的设定内容。
+//   所以这里只包一层最小标签，内容**完全来自用户**。
+// baseOverride：传入"分流后的 base"就注入分流结果；不传则用全部设定（桌面编辑器预览用）。
+function injectBody(baseOverride) {
+  const full = readBase();
+  const base = baseOverride || full;
+  const text = renderText(base, relationLines(base, full));
+  if (!text) return '';                 // 空设定 → 注入空串，不污染上下文
+  return BEGIN + '\n' + text + '\n' + END;
+}
+
+function exportText() {
+  const base = readBase();
+  const portable = {
+    版本: 1,
+    分类: (base.cats || []).map((c) => ({
+      名称: c.name,
+      条目: (c.items || []).map((it) => {
+        const o = { 标题: it.title, 内容: it.body };
+        if (it.on === false) o.停用 = true;      // 只给停用的加标记，导出文件保持干净
+        // 只给"设过的"加字段：常驻条目（无触发词）在老文件里也长这样 → diff 保持干净
+        if (Array.isArray(it.trigger) && it.trigger.length) o.触发词 = it.trigger.slice();
+        if (it.sticky != null && it.sticky !== '') o.粘性 = it.sticky;
+        if (it.follow === true) o.跟随 = true;     // v2.31：跟随关系（家庭 / 组织条目）
+        /* v1.12：关系跟着导出走（便携格式不带 id → 记「分类 + 标题」，导入时回填） */
+        if (it.rel) {
+          const A = findItemAnywhere(it.rel.a), B = findItemAnywhere(it.rel.b);
+          const na = A ? String(A.item.title || '').trim() : '';
+          const nb = B ? String(B.item.title || '').trim() : '';
+          if (na && nb) {
+            o.关系 = { 甲: na, 甲分类: A.cat.name, 乙: nb, 乙分类: B.cat.name,
+              甲称: String(it.rel.ab || ''), 乙称: String(it.rel.ba || '') };
+          }
+        }
+        return o;
+      }),
+    })),
+  };
+  /* v1.19：心气跟着走 —— 桌面写好的一整套心气得能一次搬到手机上。
+   * 用 undefined 表达「没写心气」，JSON 会把这个键整个丢掉 → 老文件导出结果不变。 */
+  const h = heartsForExportD(base);
+  if (h) portable.心气 = h;
+  return JSON.stringify(portable, null, 2);
+}
+
+function parseImport(text) {
+  const r = parseImportEx(text);
+  return r.ok ? r.base : null;
+}
+const FMT_VER = 1;
+function parseImportEx(text) {
+  const s = String(text == null ? '' : text).trim();
+  if (!s) return { ok: false, error: '内容为空。先把导出的 JSON 粘贴进来。' };
+  let raw;
+  try { raw = JSON.parse(s); }
+  catch (e) {
+    const m = String(e && e.message || e);
+    return { ok: false, error: '不是合法的 JSON：' + m + '\n（常见原因：粘贴时被截断、或混进了说明文字。请完整复制导出的全部内容）' };
+  }
+
+  // 纯数组 → 当作分类数组（无版本号，属向后兼容的老写法）
+  if (Array.isArray(raw)) return { ok: true, base: normBase({ cats: raw }) };
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: '顶层既不是对象也不是数组（拿到的是 ' + (raw === null ? 'null' : typeof raw) + '）。' };
+  }
+
+  // 版本校验：只认 FMT_VER；缺版本号的老文件仍放行（向后兼容）
+  const rawVer = (raw.版本 != null) ? raw.版本 : ((raw.v != null) ? raw.v : null);
+  if (rawVer != null && rawVer !== FMT_VER) {
+    return { ok: false, error: '格式版本不认识：文件是「' + rawVer + '」，本工具只支持「' + FMT_VER + '」。\n请用导出它的那个版本的工具打开，或手动把 版本 改成 ' + FMT_VER + ' 并核对结构。' };
+  }
+
+  // 可移植格式：{分类:[{名称,条目:[{标题,内容}]}]}（v1.13 起不再有 名词 字段）
+  /* v2.32：模板备份被当成设定塞进来时给指路 —— 老提示「顶层没有分类」读不出"拿错了文件" */
+  if (Array.isArray(raw.基础模板) || Array.isArray(raw.条目模板)) {
+    return { ok: false, error: '这是一份**模板备份**（里面有「基础模板 / 条目模板」），不是单份设定。\n请用「模板库 → 导入备份」。' };
+  }
+  if (Array.isArray(raw.分类)) {
+    const relSpecs = [];
+    const cats = raw.分类.map((c) => {
+      const cname = c && (c.名称 != null ? c.名称 : c.name);
+      return {
+        name: cname,
+        items: Array.isArray(c && c.条目) ? c.条目.map((it) => {
+          const o = {
+            title: it && (it.标题 != null ? it.标题 : it.title),
+            body:  it && (it.内容 != null ? it.内容 : it.body),
+            // 停用标记：认得导出的「停用: true」，也认得内部格式的 on:false；其余情况不写字段（=启用）
+            on: (it && (it.停用 === true || it.停用 === 'true' || it.on === false)) ? false : undefined,
+            // 触发词 / 粘性：中文导出名与内部字段名都认；非法值交给 normItem 归一丢弃
+            trigger: it ? (it.触发词 != null ? it.触发词 : it.trigger) : undefined,
+            sticky:  it ? (it.粘性   != null ? it.粘性   : it.sticky)  : undefined,
+            follow:  it ? ((it.跟随 === true || it.跟随 === 'true' || it.follow === true) ? true : undefined) : undefined,
+          };
+          if (it && it.关系 && typeof it.关系 === 'object') {
+            relSpecs.push({ cat: cname, title: String(o.title || ''), spec: it.关系 });
+          }
+          return o;
+        }) : [],
+      };
+    });
+    const baseR = normBase({ cats });
+    /* v1.12：关系回填（便携格式不带 id → 按「分类 + 标题」找两端） */
+    for (const sp of relSpecs) {
+      const cat = (baseR.cats || []).find((c) => c.name === sp.cat);
+      const host = cat && (cat.items || []).find((x) => String(x.title || '') === sp.title);
+      if (!host || host.rel) continue;
+      const pick = (nm, cn) => {
+        for (const c of (baseR.cats || [])) {
+          if (cn && c.name !== cn) continue;
+          const hit = (c.items || []).find((x) => String(x.title || '') === String(nm == null ? '' : nm) && !x.rel);
+          if (hit) return hit;
+        }
+        return null;
+      };
+      const A = pick(sp.spec.甲, sp.spec.甲分类), B = pick(sp.spec.乙, sp.spec.乙分类);
+      const ab = String(sp.spec.甲称 == null ? '' : sp.spec.甲称).trim();
+      const ba = String(sp.spec.乙称 == null ? '' : sp.spec.乙称).trim();
+      if (A && B && A !== B && (ab || ba)) host.rel = { a: A.id, b: B.id, ab: ab, ba: ba };
+    }
+    /* v1.19：心气回填（同样按「分类 + 标题」找 id）。 */
+    if (Array.isArray(raw.心气)) {
+      const hl = heartsFromSpecsD(baseR, raw.心气);
+      if (hl.length) baseR.hearts = { v: 1, list: hl };
+    }
+    /* 把**原始**心气一起返回：merge 分支要靠它按「名字」在合并后的新 base 里重新回填 id
+     * （mergeBase 会给 src 侧的条目换新 id，baseR.hearts 里的 id 到那边就失效了）。
+     * 不返回的话「合并进来」永远带不进心气 —— r.hearts 恒为 undefined，而替换分支
+     * 用的是 r.base.hearts 所以看不出问题，这个缺口就这样一直藏着。 */
+    return { ok: true, base: baseR, hearts: Array.isArray(raw.心气) ? raw.心气 : null };
+  }
+  // 内部格式：{v,cats:[...]}
+  if (Array.isArray(raw.cats)) return { ok: true, base: normBase(raw) };
+  return { ok: false, error: '结构不对：既没有「分类」数组，也没有「cats」数组。\n期望形如 {"版本":1,"分类":[{"名称":"…","条目":[{"标题":"…","内容":"…"}]}]}' };
+}
+
+function byteLen(s) {
+  const str = String(s == null ? '' : s);
+  try { if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str).length; } catch (e) {}
+  let n = 0;
+  for (const ch of str) {
+    const c = ch.codePointAt(0);
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+function stamp() {
+  const d = new Date();
+  const p = (n) => (n < 10 ? '0' + n : '' + n);
+  return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
+}
+/* ============================================================
+ * 共享核心 · 结束
+ * ============================================================ */
+
+
+/* ===================== 桌面外壳 ===================== */
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = (id) => document.getElementById(id);
+
+const DEFAULT_CATS = ['世界规则', '地理环境', '势力组织', '人物', '器物', '历史', '其他'];
+const SAMPLE = { v: 1, cats: [
+  { id: 'c1', name: '世界规则', items: [
+    { id: 'a1', title: '没有手机', body: '这个世界从未发明手机，远程靠信鸽与电报。' },
+    { id: 'a2', title: '魔法公开存在', body: '魔法是中产以上的日常技能，街头有廉价符纸店。' },
+  ]},
+  { id: 'c2', name: '地理环境', items: [
+    { id: 'b1', title: '雾港', body: '终年不散的浓雾笼罩的海港城市，灯塔以鲸油为燃料。' },
+  ]},
+  { id: 'c3', name: '人物', items: [
+    { id: 'd1', title: '主角的妹妹', body: '经营一家街角书店，怕生但嘴硬。' },
+  ]},
+]};
+const DRAFT_KEY = 'sjda_desktop_draft_v1';
+
+// 默认骨架 = 与手机端脚本**同一套** DEFAULT_CATS：打开就是这 7 个空分类，
+// 不必再手动一个个补。示例改由「载入示例」按钮载入（SAMPLE 仍保留）。
+let base = { v: 1, cats: DEFAULT_CATS.map((n) => ({ id: newId(), name: n, items: [] })) };
+// 桌面侧的数据来源就是本地变量；手机端脚本里这一步是「从 chatMetadata 读 + 解析」。
+// 共享核心（renderText/injectBody/exportText）都通过 readBase() 取数据，所以名字必须一致。
+function readBase() { return base; }
+let selCatId = base.cats.length ? base.cats[0].id : null;
+let editingItemId = null;
+let fileName = '世界基底（自动）.json';   // 「保存 / 另存为」默认用的名字（可随时「重命名…」）
+let dirty = false;
+let fileHandle = null;          // 已绑定的文件句柄：有它 = 「保存」直接原地覆盖，不再弹框
+const JSON_PICKER_TYPE = [{ description: '世界基底（自动） JSON', accept: { 'application/json': ['.json'] } }];
+// 能不能拿到可写句柄（= 能不能「保存即覆盖同一个文件」）。
+// 实测 Edge 154：file:// 下 isSecureContext=true 且 showSaveFilePicker 存在；
+// 非安全 http 源（局域网 IP）才会退化成 undefined。Firefox / Safari 桌面版没有。
+const canSaveInPlace = () => typeof window.showSaveFilePicker === 'function';
+
+/* ---------- 状态 / 横幅 ---------- */
+function setBanner(kind, html, buttons) {
+  const el = $('banner');
+  el.className = 'banner show ' + kind;
+  el.innerHTML = html + (buttons ? '<div class="brow">' + buttons + '</div>' : '');
+}
+function clearBanner() { const el = $('banner'); el.className = 'banner'; el.innerHTML = ''; }
+function markDirty(v) {
+  dirty = v;
+  $('dot').className = 'dot' + (v ? ' dirty' : '');
+  $('dirtyText').textContent = v ? '未保存' : '已保存';
+  $('fileLabel').textContent = fileName;
+  const b = $('bindLabel');
+  if (b) {
+    b.textContent = fileHandle
+      ? '保存即覆盖'
+      : (canSaveInPlace() ? '首次保存选位置' : '保存将下载副本');
+    b.className = 'bind' + (fileHandle ? ' on' : '');
+  }
+}
+function toast(msg, kind) {
+  setBanner(kind || 'info', esc(msg));
+  if (!kind || kind === 'info') setTimeout(() => { if ($('banner').textContent.includes(msg.slice(0, 12))) clearBanner(); }, 2600);
+}
+
+/* ---------- 渲染 ---------- */
+const findCat = (id) => base.cats.find((c) => c.id === id);
+
+function renderCats() {
+  const cats = visibleCats();                 // 「人物关系」不在这里出现（走工具栏「关系」）
+  $('catCount').textContent = cats.length + ' 个';
+  if (!cats.length) { $('catlist').innerHTML = '<div class="empty">还没有分类</div>'; return; }
+  $('catlist').innerHTML = cats.map((c) => {
+    const n = (c.items || []).length;
+    return '<div class="catitem' + (c.id === selCatId ? ' on' : '') + '" data-op="selcat" data-id="' + esc(c.id) + '">'
+      + '<span class="nm">' + esc(c.name) + '</span><span class="bd">' + n + '</span></div>';
+  }).join('');
+}
+
+function renderEditor() {
+  let c = selCatId ? findCat(selCatId) : null;
+  if (c && isRelCat(c)) { c = null; selCatId = null; }   // 关系分类不开放编辑
+  if (!c) {
+    $('colbody').innerHTML = '<div class="empty">左边选一个分类开始编辑。<br>没有分类就点左下「+ 新建分类」。</div>';
+    return;
+  }
+  const vis = visibleCats();
+  const ci = vis.indexOf(c);
+  const arr = c.items || [];
+  const editing = editingItemId ? arr.find((i) => i.id === editingItemId) : null;
+  const off = arr.filter((it) => !isItemOn(it)).length; // 本分类里有几条被停用
+  const items = arr.map((it, ii) => {
+    const upD = ii === 0 ? ' disabled' : '', dnD = ii === arr.length - 1 ? ' disabled' : '';
+    const on = isItemOn(it);
+    return '<div class="item' + (it.id === editingItemId ? ' on' : '') + (on ? '' : ' off') + '">'
+      + '<div class="itemhead">'
+      + '<button class="mini tgl' + (on ? ' tgl-on' : '') + '" data-op="itemtoggle" data-id="' + esc(it.id) + '"'
+      + ' title="' + (on ? '这一条会注入给 AI。点一下停用（内容保留，随时开回来）' : '已停用：不注入给 AI。点一下启用') + '">' + (on ? '开' : '关') + '</button>'
+      + '<span class="itemtitle">' + (it.title ? esc(it.title) : '（无标题）') + '</span>'
+      + (on ? '' : '<span class="offbadge">已停用</span>')
+      + (on && Array.isArray(it.trigger) && it.trigger.length ? '<span class="trigbadge" title="触发词：' + esc(it.trigger.join('，')) + '">触发</span>' : '')
+      + (on && it.follow === true ? '<span class="trigbadge" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : '')
+      + (() => {
+        const rc = relItemsIn(base).filter((x) => x.rel.a === it.id || x.rel.b === it.id).length;
+        return '<button class="mini" data-op="itemrel" data-id="' + esc(it.id) + '" title="关系：A 固定为这一条">关系' + (rc ? ' ' + rc : '') + '</button>';
+      })()
+      + '<button class="mini" data-op="itemup" data-id="' + esc(it.id) + '"' + upD + ' title="上移">↑</button>'
+      + '<button class="mini" data-op="itemdown" data-id="' + esc(it.id) + '"' + dnD + ' title="下移">↓</button>'
+      + '<button class="mini" data-op="edititem" data-id="' + esc(it.id) + '">改</button>'
+      + '<button class="mini danger" data-op="delitem" data-id="' + esc(it.id) + '">删</button></div>'
+      + '<div class="itembody">' + esc(it.body || '') + '</div></div>';
+  }).join('') || '<div class="empty">这个分类还没有条目</div>';
+
+  $('colbody').innerHTML =
+    '<div class="hd"><span class="nm">' + esc(c.name) + '</span><span class="bd">' + arr.length + ' 条'
+    + (off ? '（' + off + ' 停用）' : '') + '</span>'
+    + '<button class="mini" data-op="catup" data-id="' + esc(c.id) + '"' + (ci === 0 ? ' disabled' : '') + '>↑ 分类上移</button>'
+    + '<button class="mini" data-op="catdown" data-id="' + esc(c.id) + '"' + (ci === vis.length - 1 ? ' disabled' : '') + '>↓ 分类下移</button>'
+    + '<button class="mini" data-op="renamecat" data-id="' + esc(c.id) + '">重命名</button>'
+    + '<button class="mini danger" data-op="delcat" data-id="' + esc(c.id) + '">删除分类</button></div>'
+    + '<div class="items">' + items + '</div>'
+    + '<div class="form"><div class="formtitle">' + (editing ? '修改条目' : '新增条目') + '</div>'
+    + '<input class="inp" id="fTitle" placeholder="标题（如：主角的妹妹）" value="' + (editing ? esc(editing.title) : '') + '">'
+    + '<textarea class="ta" id="fBody" placeholder="内容（如：经营一家街角书店，性格怕生但嘴硬）">' + (editing ? esc(editing.body) : '') + '</textarea>'
+    + '<div class="frow"><input class="inp" id="fTrigger" placeholder="触发词（留空 = 常驻）" value="' + (editing && Array.isArray(editing.trigger) ? esc(editing.trigger.join('，')) : '') + '">'
+    + '<input class="inp" id="fSticky" type="number" min="0" max="9" inputmode="numeric" placeholder="粘性轮数" value="' + (editing && editing.sticky != null ? esc(String(editing.sticky)) : '') + '"></div>'
+    + '<p class="hint"><b>留空 = 常驻</b>（每轮都注入，用于世界的底色）。填了<b>触发词</b>（逗号分隔）→ 这条只在最近几条消息里出现该词、或还在<b>粘性轮数</b>内时才注入——适合只在特定情境才相关的细节。</p>'
+    + '<label class="seclabel" style="margin-top:4px"><input type="checkbox" id="fFollow"' + (editing && editing.follow === true ? ' checked' : '') + '> 跟随关系'
+    + ' <i>与它有关系的人在场时，这条也跟着注入（家庭 / 家族 / 组织这类"整体"条目用）。<b>仍需填触发词</b>，否则就是常驻。</i></label>'
+    + '<div class="formfoot"><button class="pbtn p" data-op="saveitem">' + (editing ? '保存修改' : '添加') + '</button>'
+    + (editing ? '<button class="pbtn" data-op="canceledit">取消</button>' : '')
+    + '</div><p class="hint">提示：<code>Ctrl/Cmd + Enter</code> 直接' + (editing ? '保存' : '添加') + '；<code>Ctrl/Cmd + S</code> 保存文件。</p></div>';
+
+  const t = $('fTitle');
+  if (t && !editing) { try { t.focus(); } catch (e) {} }
+}
+
+function renderRaw() {
+  const body = injectBody();
+  $('rawpre').textContent = body || '（暂无设定，不会注入任何内容）';
+  $('sCats').textContent = base.cats.length;
+  $('sItems').textContent = countItems(base);
+  $('sBytes').textContent = byteLen(body);
+  $('sLines').textContent = body ? body.split('\n').length : 0;
+  const rb = $('relBadge');
+  if (rb) rb.textContent = relItemsIn(base).length;
+  const hb = $('heartBadge');
+  if (hb) hb.textContent = normHeartsD(base.hearts).list.length;
+}
+
+function render() { renderCats(); renderEditor(); renderRaw(); saveDraft(); }
+
+/* ---------- 心气：弹层（v1.19，与手机端同构） ----------
+ * 每人**一组**、三栏：长期目标 / 短期目标 / 逆鳞。
+ * 桌面端用宽屏表单、手机端用浮层 —— 但数据和导出格式完全一致，文件可以互导。 */
+let heartEditId = null;     // null = 列表；'' = 新建；其它 = 正在编辑的 id
+let heartDraft = null;      // { who, want, thorn }
+
+function heartCandidates() {
+  const used = {};
+  readHeartsD().list.forEach((x) => { if (x.who) used[x.who] = 1; });
+  const out = [];
+  for (const c of (base.cats || [])) {
+    if (String(c.name || '') === REL_CAT_NAME) continue;
+    for (const it of (c.items || [])) {
+      if (!it || it.rel) continue;
+      if (used[it.id]) continue;            // 一人一组：写过心气的人不再出现在新建里
+      out.push({ id: it.id, name: String(it.title || '').trim() || '（无标题）', cat: c.name, on: isItemOn(it) });
+    }
+  }
+  return out;
+}
+function openHeartModal() {
+  heartEditId = null; heartDraft = null;
+  paintHeartModal();
+  $('modal').hidden = false;
+}
+function paintHeartModal() {
+  if (heartEditId === null) paintHeartList(); else paintHeartForm();
+  $('modal').hidden = false;
+}
+function heartLineD(cls, label, arr, open) {
+  if (!arr || !arr.length) return '';
+  return '<div class="itembody"><span class="gk ' + cls + '">' + label + '</span>'
+    + (open ? '' : '<span class="gk gk-sec" title="保密：绝不承认，但仍会为它做事">密</span>')
+    + ' ' + esc(arr.join(' / ')) + '</div>';
+}
+function paintHeartList() {
+  const lib = readHeartsD();
+  $('mtitle').textContent = '心气 · 目标与逆鳞（' + lib.list.length + ' 人）';
+  const intro = '<div class="hint" style="margin-top:0">'
+    + '心气 = <b>他要什么</b>。写他能说出口的"要办成什么"就行，不用绕成抽象的状态。<br>'
+    + '<b>长期目标</b>：这一阶段要办成的大事，<b>办得完但不急着这一轮</b> —— 「查清师父的死因」✅ ／「今晚混进宴会」❌（那是短期）<br>'
+    + '<b>短期目标</b>：他此刻急着要办成的，会推着他去拿 —— 「这个月把药钱凑齐」✅。⚠️ 它会变，但必须变得有理由<br>'
+    + '<b>逆鳞</b>：一碰就有反应的地方，具体到一个人、一句话、一个动作 —— 「有人当他的面叫他瘸子」✅ ／「被人看不起」❌（太泛）<br>'
+    + '<b>保密</b>（<b>默认</b>）：绝不承认 —— 被问起就否认、岔开、反咬；但他照样会为它做事、冒险、伤人。<b>保密的是嘴，不是手</b>。'
+    + '建议至少留一条不保密的，让对手有得问；三条全保密的人会显得很难读。<br>'
+    + '前三栏都可以写<b>多条</b>（一行一条）；<b>常驻注入、不看在场</b>（平行故事里的人也照自己的目标活）；一个人只写一组。<br>'
+    + '⚠️ 目标<b>办完不会自动消失</b>，要回来自己改 —— 不然模型会一直去办一件已经办完的事。'
+    + '</div>';
+  if (!lib.list.length) {
+    $('mbody').innerHTML = intro
+      + '<div class="empty">还没有写过任何人的心气。<br>点下面「＋ 新增」，挑一个人，写下他这一阶段要办成什么、此刻急着办什么、哪句话会让他翻脸。</div>';
+    $('mfoot').innerHTML = '<button class="tbtn" data-op="mclose">关闭</button>'
+      + '<button class="tbtn primary" data-op="hnew">＋ 新增</button>';
+    return;
+  }
+  const rows = lib.list.map((x) => {
+    const loc = findItemAnywhere(x.who);
+    const nm = loc ? (String(loc.item.title || '').trim() || '（无标题）') : '（人物已删除 · 不导出）';
+    return '<div class="item" style="margin-top:8px">'
+      + '<div class="itemhead"><b style="color:#1f2328;font-size:13px">' + esc(nm) + '</b>'
+      + '<button class="mini" data-op="hedit" data-id="' + esc(x.id) + '">改</button>'
+      + '<button class="mini danger" data-op="hdel" data-id="' + esc(x.id) + '">删</button></div>'
+      + heartLineD('gk-want', '长期目标', x.long, x.openLong === true)
+      + heartLineD('gk-short', '短期目标', x.short, x.openShort === true)
+      + (x.thorn ? '<div class="itembody"><span class="gk gk-thorn">逆鳞</span>'
+        + (x.openThorn === true ? '' : '<span class="gk gk-sec" title="保密：绝不承认，但仍会被踩就炸">密</span>')
+        + ' ' + esc(x.thorn) + '</div>' : '')
+      + '</div>';
+  }).join('');
+  $('mbody').innerHTML = intro + rows;
+  $('mfoot').innerHTML = '<button class="tbtn" data-op="mclose">关闭</button>'
+    + '<button class="tbtn primary" data-op="hnew">＋ 新增</button>';
+}
+function paintHeartForm() {
+  const d = heartDraft || { who: '', long: [], short: [], thorn: '', openLong: false, openShort: false, openThorn: false };
+  const isNew = (heartEditId === '');
+  const cand = heartCandidates();
+  const opts = cand.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === d.who ? ' selected' : '') + '>'
+    + esc(x.name) + '（' + esc(x.cat) + '）' + (x.on ? '' : '（已停用）') + '</option>').join('');
+  const loc = d.who ? findItemAnywhere(d.who) : null;
+  const nm = loc ? (String(loc.item.title || '').trim() || '（无标题）') : '';
+  $('mtitle').textContent = isNew ? '新增心气' : '修改心气';
+  $('mbody').innerHTML =
+    (isNew && !cand.length ? '<div class="banner show warn" style="position:static;margin-bottom:10px">'
+      + '没有可选的条目 —— 要么还没建人物，要么每个人都已经写过心气了。</div>' : '')
+    + '<div class="form">'
+    + '<div class="formtitle">是谁</div>'
+    + (isNew
+      ? '<select class="inp" id="hWho"><option value="">（选一个人物条目）</option>' + opts + '</select>'
+      : '<div class="inp" style="background:#f7f8f9;color:#6b7280">' + esc(nm || '（人物已删除）') + '</div>'
+        + '<div class="hint">一人一组 —— 要换人就从列表删掉重写。</div>')
+    + '<div class="formtitle">长期目标<span style="color:#9aa0a6">（这一阶段要办成的大事；办得完，但不急着这一轮 · 一行一条，可以多条）</span></div>'
+    + '<textarea class="ta" id="hLong" style="min-height:72px" placeholder="查清师父的死因&#10;把药铺盘回来">' + esc(d.long.join('\n')) + '</textarea>'
+    + '<label class="seclabel"><input type="checkbox" id="hSecLong"' + (d.openLong === true ? '' : ' checked') + '> 保密 <i>不勾 = 他肯承认这条；勾上 = 绝不承认，但仍会为它做事</i></label>'
+    + '<div class="formtitle">短期目标<span style="color:#9aa0a6">（此刻急着要办成的，会推着他去拿；会变，但要有理由 · 一行一条）</span></div>'
+    + '<textarea class="ta" id="hShort" style="min-height:62px" placeholder="这个月把药钱凑齐&#10;找到当年那个告密的人">' + esc(d.short.join('\n')) + '</textarea>'
+    + '<label class="seclabel"><input type="checkbox" id="hSecShort"' + (d.openShort === true ? '' : ' checked') + '> 保密 <i>不勾 = 他肯承认这条；勾上 = 绝不承认，但仍会为它做事</i></label>'
+    + '<div class="formtitle">逆鳞<span style="color:#9aa0a6">（具体到人、话、动作；被踩不一定炸，但一定有反应）</span></div>'
+    + '<textarea class="ta" id="hThorn" style="min-height:50px" placeholder="有人当他的面叫他瘸子">' + esc(d.thorn) + '</textarea>'
+    + '<label class="seclabel"><input type="checkbox" id="hSecThorn"' + (d.openThorn === true ? '' : ' checked') + '> 保密 <i>勾上只表示旁人不知道这条线在哪 —— 被踩仍然必须有反应</i></label>'
+    + '<div class="hint">长期与短期最好能<b>互相拉扯</b>（短期走捷径会伤长期，或长期逼他放掉短期）—— 那才是戏。<br>'
+    + '⚠️ 写<b>能办成的事</b>（「查清师父的死因」）；别写形容词（「他很重情义」）或空泛的大词（「想变强」）—— 后者 AI 演不出来。<br>'
+    + '⚠️ <b>办完的目标要回来改</b>，否则模型会一直去办一件已经办完的事。</div>';
+    + '</div>';
+  $('mfoot').innerHTML = '<button class="tbtn" data-op="hback">返回列表</button>'
+    + '<button class="tbtn primary" data-op="hsave">保存</button>';
+}
+function heartSaveForm() {
+  const isNew = (heartEditId === '');
+  const whoEl = $('hWho');
+  const who = isNew ? (whoEl ? String(whoEl.value || '').trim() : '') : String((heartDraft && heartDraft.who) || '');
+  const g = (id) => { const el = $(id); return el ? String(el.value || '') : ''; };
+  const lg = heartLinesD(g('hLong'));
+  const sh = heartLinesD(g('hShort'));
+  const thorn = g('hThorn').trim().slice(0, 80);
+  /* 勾上 = 保密，不勾 = 可以承认。取不到勾选框时按**保密**处理：
+   * 失败方向必须收紧 —— 反过来会把底牌当成可以承认的放出去。 */
+  const openOf = (id) => { const el = $(id); return !!(el && !el.checked); };
+  if (!who) { toast('先选这个人是谁。', 'warn'); return; }
+  if (!lg.length && !sh.length && !thorn) { toast('至少写一条 —— 长期、短期或逆鳞都行。', 'warn'); return; }
+  const lib = readHeartsD();
+  const prev = heartEditId ? lib.list.find((y) => y.id === heartEditId) : null;
+  lib.list = lib.list.filter((y) => y.who !== who);
+  lib.list.push({ id: (prev && prev.id) || newId(), who: who, long: lg, short: sh, thorn: thorn,
+    openLong: openOf('hSecLong'), openShort: openOf('hSecShort'), openThorn: openOf('hSecThorn') });
+  base.hearts = normHeartsD(lib);
+  heartEditId = null; heartDraft = null;
+  render(); markDirty(true); paintHeartModal();
+  toast('已保存。');
+}
+
+/* ---------- 人物关系：弹层（桌面端 = 宽屏表单，不用手机那套选择器） ---------- */
+let relEditId = null;            // null = 列表；'' = 新建；其它 = 正在编辑的条目 id
+let relLockItem = null;          // 非空 = 从条目卡「关系」进来，A 固定为这个条目
+let relDraft = null;
+let relFilterItem = null;   // 只看这一条的关系（从条目卡「关系 N」进来时）
+
+function relTypeFor(ab, ba) {
+  return rtActive().find((t) => (t.sym
+    ? (ab === t.a && ba === t.a)
+    : ((ab === t.a && ba === t.b) || (ab === t.b && ba === t.a)))) || null;
+}
+function relCandidates() {
+  const out = [];
+  for (const c of visibleCats()) {
+    for (const it of (c.items || [])) {
+      if (!it || it.rel) continue;
+      out.push({ id: it.id, name: String(it.title || '').trim() || '（无标题）', cat: c.name });
+    }
+  }
+  return out;
+}
+/* 不预填类型：默认值会被当成"已经选好了"，存出来是一条错关系。 */
+function relBlankDraft() {
+  const gs = rtGroups();
+  return { a: '', b: '', ab: '', ba: '', custom: false, group: gs[0] || '' };
+}
+function openRelModal(id) {
+  relTypesView = false;
+  relTypeFormOpen = false;
+  relLockItem = null;
+  /* 只有工具栏入口（不带 id）才清过滤。带 id 的是「改某条关系」——
+   * 从条目卡进来看这一条的关系、点「改」，改完回来还得停在这一条，不能被甩到全部列表。 */
+  if (id === undefined) relFilterItem = null;
+  relEditId = (id === undefined ? null : id);
+  if (relEditId === '') relDraft = relBlankDraft();
+  else if (relEditId) {
+    const loc = findItemAnywhere(relEditId);
+    if (loc && loc.item.rel) {
+      const r = loc.item.rel;
+      const t = relTypeFor(r.ab, r.ba);
+      relDraft = {
+        a: r.a, b: r.b, ab: String(r.ab || ''), ba: String(r.ba || ''),
+        custom: !t, group: t ? t.g : (rtGroups()[0] || ''),
+      };
+    } else { relEditId = null; relDraft = null; }
+  } else relDraft = null;
+  paintRelModal();
+  $('modal').hidden = false;
+}
+function paintRelModal() {
+  if (relTypesView) { paintRelTypeView(); return; }
+
+
+  /* relFilterItem：只看某一条的关系（从条目卡「关系 N」进来）。
+   * 认 A 端也认 B 端 —— 从「白鹭」进来看，白鹭 ↔ 沈砚 那条要出现，不管她是甲还是乙。 */
+  const all = relItemsIn(base);
+  const list = relFilterItem
+    ? all.filter((it) => it.rel && (it.rel.a === relFilterItem || it.rel.b === relFilterItem))
+    : all;
+  if (relEditId === null) {
+    const filterName = relFilterItem
+      ? String(((findItemAnywhere(relFilterItem) || { item: {} }).item.title) || '（这条已删除）')
+      : '';
+    $('mtitle').textContent = relFilterItem
+      ? (filterName + ' 的关系（' + list.length + ' 条）')
+      : ('人物关系（' + list.length + ' 条）');
+    const rows = list.map((it) => {
+      const on = isItemOn(it);
+      const a = findItemAnywhere(it.rel.a), b = findItemAnywhere(it.rel.b);
+      const dead = !a || !b;
+      const ab = String(it.rel.ab || ''), ba = String(it.rel.ba || '');
+      const A = a ? String(a.item.title || '') : '（已删除）';
+      const B = b ? String(b.item.title || '') : '（已删除）';
+      const lines = (ab && ba && ab === ba)
+        ? '<div>' + esc(A) + ' 与 ' + esc(B) + ' 是' + esc(ab) + '</div>'
+        : '<div>' + esc(A) + ' 是 ' + esc(B) + ' 的' + esc(ab || '—') + '</div>'
+          + (ba ? '<div>' + esc(B) + ' 是 ' + esc(A) + ' 的' + esc(ba) + '</div>' : '');
+      return '<div class="item' + (on ? '' : ' off') + '">'
+        + '<div class="itemhead"><span class="itemtitle">' + esc(String(it.title || '')) + '</span>'
+        + (on ? '' : '<span class="offbadge">已停用</span>')
+        + (dead ? '<span class="offbadge" style="color:#a86b12;border-color:#e8cf9a;background:#fdf6e7">对方已删除 · 不生效</span>' : '')
+        + '<button class="mini" data-op="reledit" data-id="' + esc(it.id) + '">改</button>'
+        + '<button class="mini" data-op="reltoggle" data-id="' + esc(it.id) + '">' + (on ? '停用' : '启用') + '</button>'
+        + '<button class="mini danger" data-op="reldel" data-id="' + esc(it.id) + '">删</button></div>'
+        + '<div class="itembody">' + lines + '</div></div>';
+    }).join('') || (relFilterItem
+      ? '<div class="empty">这条还没有关系。<br>点下面「＋ 给这条添加关系」，A 端已经固定为它，只要挑对方和称谓。</div>'
+      : '<div class="empty">还没有配置任何关系。<br>点下面「＋ 新建关系」：选两个设定、选一个称谓 —— 只记「谁是谁的谁」，不写经历。</div>');
+    $('mbody').innerHTML = '<div class="hint" style="margin-top:0">'
+      + (relFilterItem
+        ? '只显示<b>' + esc(filterName) + '</b>参与的关系（不管它是甲方还是乙方）。'
+        : '关系<b>不单独注入</b>：跟着两端条目走 —— 任一端被注入时，以「关系：对方（称谓）」出现在那个条目下面；两端都在也只出现一次。')
+      + '<br>这里做查看 / 修改 / 停用 / 删除。</div>' + rows;
+    $('mfoot').innerHTML = '<button class="tbtn" data-op="mclose">关闭</button>'
+      + '<button class="tbtn" data-op="reltypes">关系类型库</button>'
+      + (relFilterItem
+        ? '<button class="tbtn primary" data-op="relnewitem">＋ 给这条添加关系</button>'
+        : '<button class="tbtn primary" data-op="relnew">＋ 新建关系</button>');
+    return;
+  }
+
+  const d = relDraft || relBlankDraft();
+  const cand = relCandidates().filter((x) => !relLockItem || x.id !== relLockItem);
+  const opts = (sel) => cand.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === sel ? ' selected' : '') + '>'
+    + esc(x.name) + '（' + esc(x.cat) + '）</option>').join('');
+  /* v1.13：先选分类、再选类型（与手机端两步选择对应；桌面用两个下拉最省事）。 */
+  const groups = rtGroups();
+  const g = (d.group && groups.indexOf(d.group) >= 0) ? d.group : (groups[0] || '');
+  const cur = d.custom ? null : relTypeFor(d.ab, d.ba);
+  const groupOpts = groups.map((x) => '<option value="' + esc(x) + '"' + (x === g ? ' selected' : '') + '>'
+    + esc(x) + '</option>').join('');
+  /* 空选项必须有：否则浏览器会把第一条（父母—子女）**显示成已选中**，
+   * 用户以为选好了，保存时才被拦下 —— 视觉与状态不一致。 */
+  const typeOpts = '<option value=""' + (!d.custom && !d.ab && !d.ba ? ' selected' : '') + '>（还没选类型）</option>'
+    + (g ? rtActive().filter((t) => t.g === g) : []).map((t) =>
+      '<option value="' + esc(rtVal(t)) + '"' + (cur === t ? ' selected' : '') + '>'
+      + esc(relLabel(t)) + '</option>').join('')
+    + '<option value="custom"' + (d.custom ? ' selected' : '') + '>（自定义…）</option>';
+  const na = (findItemAnywhere(d.a) || { item: {} }).item.title || '（选 A）';
+  const nb = (findItemAnywhere(d.b) || { item: {} }).item.title || '（选 B）';
+  const preview = d.custom
+    ? '<div class="frow"><span>' + esc(na) + ' 是 ' + esc(nb) + ' 的 <input class="inp" id="rAb" style="width:120px" value="' + esc(d.ab) + '"></span>'
+      + '<span>' + esc(nb) + ' 是 ' + esc(na) + ' 的 <input class="inp" id="rBa" style="width:120px" value="' + esc(d.ba) + '"></span></div>'
+    : (d.ab && d.ba && d.ab === d.ba)
+      ? '<div><b>' + esc(na) + '</b> 与 <b>' + esc(nb) + '</b> 是' + esc(d.ab) + '</div>'
+      : '<div><b>' + esc(na) + '</b> 是 <b>' + esc(nb) + '</b> 的' + esc(d.ab || '—') + '</div>'
+        + '<div><b>' + esc(nb) + '</b> 是 <b>' + esc(na) + '</b> 的' + esc(d.ba || '—') + '</div>';
+
+  $('mtitle').textContent = relEditId ? '修改关系' : '新建关系';
+  $('mbody').innerHTML = (cand.length ? '' : '<div class="banner show warn" style="position:static;margin-bottom:10px">还没有可以配关系的条目。先去分类里建几条人物或势力，再回来。</div>')
+    + '<div class="frow"><label>设定 A '
+      + (relLockItem
+        ? '<span class="inp" style="display:block;background:#f7f8f9;color:#4b5563">' + esc(na) + ' · A 固定为当前条目</span>'
+        : '<select class="inp" id="rA" style="width:100%">' + opts(d.a) + '</select>')
+      + '</label></div>'
+    + '<div class="frow" style="margin-top:8px"><label>设定 B <select class="inp" id="rB" style="width:100%">' + opts(d.b) + '</select></label></div>'
+    + '<div class="frow" style="margin-top:8px"><label>关系分类 <select class="inp" id="rGroup" style="width:100%">' + groupOpts + '</select></label></div>'
+    + '<div class="frow" style="margin-top:8px"><label>关系类型 <select class="inp" id="rType" style="width:100%">' + typeOpts + '</select></label></div>'
+    + '<p class="hint" style="margin-top:2px">先选分类，再选类型；类型库不够用就点底部「关系类型库」自己加。</p>'
+    + '<div class="form" style="margin-top:10px"><div class="formtitle">生成的两句称谓</div>' + preview
+    + '<div style="margin-top:8px"><button class="mini" data-op="relswap">⇄ 交换方向</button>'
+    + '<span class="hint" style="display:inline;margin-left:8px">只对调两个称谓，不动 A / B 是谁。</span></div></div>'
+    + '<p class="hint">只记「称谓」，不写经历。保存后不单独注入：跟着两端条目走，任一端被注入时以「关系：对方（称谓）」出现。</p>';
+  $('mfoot').innerHTML = '<button class="tbtn" data-op="relback">返回列表</button>'
+    + '<button class="tbtn" data-op="reltypes">关系类型库</button>'
+    + '<button class="tbtn primary" data-op="relsave">保存</button>';
+}
+
+/* 从条目卡「关系 N」进来。
+ * v1.17：**先展示这条的关系列表**，再从那里「＋ 给这条添加关系」——
+ * 按钮上写着「关系 3」，用户点它是想看那 3 条，不是想直接加第 4 条（v1.14 直接进添加，反直觉）。 */
+function openRelModalForItem(id) {
+  const loc = findItemAnywhere(id);
+  if (!loc) return;
+  relTypesView = false;
+  relTypeFormOpen = false;
+  relLockItem = id;
+  relFilterItem = id;
+  relEditId = null;           // 列表态
+  relDraft = null;
+  paintRelModal();
+  $('modal').hidden = false;
+}
+
+/* 从条目卡进来的列表 → 加一条（A 固定为这一条）。 */
+function openRelNewForItem() {
+  const id = relFilterItem || relLockItem;
+  if (!id) return;
+  relLockItem = id;
+  relEditId = '';
+  const gs = rtGroups();
+  relDraft = { a: id, b: '', ab: '', ba: '', custom: false, group: gs[0] || '' };
+  paintRelModal();
+}
+
+function relSaveFromModal() {
+  const d = relDraft;
+  if (!d) return;
+  if (relLockItem) d.a = relLockItem;
+  if (!d.a || !d.b) { setBanner('warn', '先选好 A 和 B。'); return; }
+  if (d.a === d.b) { setBanner('warn', '两端不能是同一条设定。'); return; }
+  const a = findItemAnywhere(d.a), b = findItemAnywhere(d.b);
+  if (!a || !b) { setBanner('warn', '选中的条目已不存在。'); return; }
+  const ab = String(d.ab || '').trim(), ba = String(d.ba || '').trim();
+  if (!ab && !ba) { setBanner('warn', '选一个关系类型（或自定义写称谓）。'); return; }
+  const na = String(a.item.title || '').trim(), nb = String(b.item.title || '').trim();
+  const cat = ensureRelCat();
+  let it = relEditId ? cat.items.find((x) => x.id === relEditId) : null;
+  const title = na + ' ↔ ' + nb;
+  if (it) {
+    it.title = title;
+    delete it.body; delete it.trigger; delete it.sticky;
+    it.rel = { a: d.a, b: d.b, ab: ab, ba: ba };
+  } else {
+    it = { id: newId(), title: title, rel: { a: d.a, b: d.b, ab: ab, ba: ba } };
+    cat.items.push(it);
+  }
+  relEditId = null; relDraft = null; relLockItem = null;
+  /* relFilterItem **不清** —— 保存完回到的仍是"这一条的关系"列表，不会被甩到全部列表 */
+  syncRelsDesktop(); render(); markDirty(true); clearBanner(); paintRelModal();
+  toast('已保存关系：' + title);
+}
+function relDelById(id) {
+  const loc = findItemAnywhere(id);
+  if (!loc || !loc.item.rel) return;
+  if (!confirm('删除这条关系？\n（两端的设定本身不受影响）')) return;
+  loc.cat.items = (loc.cat.items || []).filter((x) => x.id !== id);
+  if (isRelCat(loc.cat) && !loc.cat.items.length) base.cats = base.cats.filter((c) => c !== loc.cat);
+  render(); markDirty(true); paintRelModal();
+}
+function relToggleById(id) {
+  const loc = findItemAnywhere(id);
+  if (!loc) return;
+  if (isItemOn(loc.item)) loc.item.on = false; else delete loc.item.on;
+  render(); markDirty(true); paintRelModal();
+}
+
+/* ---------- 关系类型库（桌面端本地，v1.13）----------
+ * 内置 14 类只是骨架：不够就加，不用的隐藏（内置不真删，随时恢复）。
+ * 存在 localStorage，**不跟着 .json 走**；手机端那份在酒馆全局里，两边互不可见。 */
+let relTypesView = false;
+let relTypeFormOpen = false;
+let relTypeMsg = '';
+let relTypeMsgKind = 'info';
+
+function rtLibraryHtml() {
+  const list = rtActive();
+  const lib = rtRead();
+  const storeWarn = rtStorageOk() ? '' : '<div class="banner show warn" style="position:static;margin-bottom:10px">'
+    + '这个浏览器不允许本地存储（隐私模式？）—— 类型库只在本次打开期间有效，关掉页面就没了。</div>';
+  const msg = relTypeMsg ? '<div class="rtmsg ' + esc(relTypeMsgKind) + '">' + esc(relTypeMsg) + '</div>' : '';
+  const groups = rtGroups(list).map((g) => {
+    const rows = list.filter((t) => t.g === g).map((t) => {
+      const key = rtKey(t);
+      const custom = lib.custom.some((x) => rtKey(x) === key);
+      return '<div class="rtrow"><span class="rtpair">' + esc(t.a) + '<i>→</i>' + esc(t.b)
+        + (t.sym ? '<em>对称</em>' : '') + '</span>'
+        + '<button class="mini' + (custom ? ' danger' : '') + '" data-op="rthide" data-id="' + esc(key) + '">'
+        + (custom ? '删' : '隐藏') + '</button></div>';
+    }).join('');
+    return '<div class="rtgroup">' + esc(g) + '</div>' + rows;
+  }).join('');
+  const form = relTypeFormOpen
+    ? '<div class="rtform">'
+      + '<div class="formtitle">分组<span class="hint" style="display:inline">（决定它排在哪一段）</span></div>'
+      + '<input class="inp" id="rtGroup" placeholder="如：亲属 / 门派 / 军队" value="亲属">'
+      + '<div class="formtitle">称谓<span class="hint" style="display:inline">（正向 → 反向；对称的只填一个）</span></div>'
+      + '<div class="frow"><input class="inp" id="rtA" placeholder="老师" style="flex:1 1 38%;margin-bottom:0">'
+      + '<span style="align-self:center;color:#9aa0a6">→</span>'
+      + '<input class="inp" id="rtB" placeholder="学生" style="flex:1 1 38%;margin-bottom:0"></div>'
+      + '<label class="rtcheck"><input type="checkbox" id="rtSym"> 对称关系（朋友、恋人、仇人…，两边一样）</label>'
+      + '<div class="frow" style="margin-top:8px"><button class="tbtn primary" data-op="rtsave">保存</button>'
+      + '<button class="tbtn" data-op="rtcancel">取消</button></div>'
+      + '</div>'
+    : '';
+  return storeWarn + msg
+    + '<div class="hint" style="margin-top:0">这是<b>这台电脑的浏览器</b>里的词汇表，<b>不跟着 .json 走</b>。'
+    + '内置 14 类只是骨架：不够就加，不用的<b>隐藏</b>（内置不真删，随时「恢复内置」）。'
+    + '手机端那份存在酒馆全局里，两边读不到对方的存储 —— 要一致就各自加一次，或关系里选「自定义」。</div>'
+    + form
+    + '<div class="rtgroups">' + (groups || '<div class="empty">类型库是空的。</div>') + '</div>';
+}
+function paintRelTypeView() {
+  const n = rtActive().length;
+  $('mtitle').textContent = '关系类型库（' + n + ' 类）';
+  $('mbody').innerHTML = rtLibraryHtml();
+  $('mfoot').innerHTML = '<button class="tbtn" data-op="reltypeback">返回关系</button>'
+    + '<button class="tbtn" data-op="rtreset">恢复内置</button>'
+    + '<button class="tbtn primary" data-op="rtadd">＋ 新增类型</button>';
+}
+function rtSaveFromModal() {
+  const g = String(($('rtGroup') || {}).value || '').trim() || '自定义';
+  const a = String(($('rtA') || {}).value || '').trim();
+  const sym = !!($('rtSym') || {}).checked;
+  const b = sym ? a : String(($('rtB') || {}).value || '').trim();
+  relTypeMsg = '';
+  if (!a) { relTypeMsg = '先填正向称谓（如：老师）。'; relTypeMsgKind = 'warn'; paintRelTypeView(); return; }
+  if (!b) { relTypeMsg = '反向称谓也要填；对称关系请勾上「对称」。'; relTypeMsgKind = 'warn'; paintRelTypeView(); return; }
+  const ok = rtWrite(rtMergeLocal({ g: g, a: a, b: b, sym: sym }));
+  relTypeFormOpen = false;
+  relTypeMsg = ok
+    ? ('已加入类型库：' + relLabel({ a: a, b: b, sym: sym }))
+    : ('已加入本次会话：' + relLabel({ a: a, b: b, sym: sym }) + '（浏览器不允许本地存储，关掉页面后会丢）');
+  relTypeMsgKind = ok ? 'ok' : 'warn';
+  paintRelTypeView();
+}
+/* rtAdd 直接写；这里单独包一层只是为了在 UI 上说清"写没写进磁盘" */
+function rtMergeLocal(t) {
+  const lib = rtRead();
+  const one = rtNorm(t);
+  lib.custom = lib.custom.filter((x) => rtKey(x) !== rtKey(one));
+  lib.custom.push(one);
+  lib.hidden = lib.hidden.filter((k) => k !== rtKey(one));
+  return lib;
+}
+function rtHideById(key) {
+  const lib = rtRead();
+  const isCustom = lib.custom.some((x) => rtKey(x) === key);
+  if (isCustom && !confirm('删除这个自建类型？\n（已经保存的关系不受影响）')) return;
+  const ok = rtHide(key);
+  relTypeMsg = ok ? '已更新类型库' : '已更新本次会话（浏览器不允许本地存储）';
+  relTypeMsgKind = ok ? 'ok' : 'warn';
+  paintRelTypeView();
+}
+function rtResetAll() {
+  const ok = rtReset();
+  relTypeMsg = ok ? '已恢复内置类型（自建的仍保留）' : '已恢复本次会话（浏览器不允许本地存储）';
+  relTypeMsgKind = ok ? 'ok' : 'warn';
+  paintRelTypeView();
+}
+
+/* ---------- 草稿（防手滑，且明确告知不跟 U 盘走） ---------- */
+function saveDraft() {
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ fileName, at: Date.now(), text: JSON.stringify(base) }));
+  } catch (e) { /* 隐私模式等，忽略 */ }
+}
+
+/* ---------- 文件读写 ---------- */
+function download(name, text, mime) {
+  try {
+    const blob = new Blob([text], { type: (mime || 'application/json') + ';charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 2000);
+    return true;
+  } catch (e) { return false; }
+}
+
+async function doOpen() {
+  fileInputPurpose = 'open';
+  // 优先用 File System Access API（能记住句柄 → 「保存」可原地覆盖，U 盘上最顺手）
+  if (window.showOpenFilePicker) {
+    try {
+      const [h] = await window.showOpenFilePicker({
+        types: [{ description: '世界基底（自动） JSON', accept: { 'application/json': ['.json'] } }],
+      });
+      const f = await h.getFile();
+      loadFromText(await f.text(), f.name);
+      fileHandle = h;
+      markDirty(false);
+      return;
+    } catch (e) { if (e && e.name === 'AbortError') return; /* 否则退回普通选择 */ }
+  }
+  $('fileInput').click();
+}
+
+function loadFromText(text, name) {
+  const r = parseImportEx(text);
+  if (!r.ok) { setBanner('err', '打开失败：<br>' + esc(r.error)); return false; }
+  base = r.base;
+  syncRelsDesktop();                       // v1.12：打开时把关系正文跟当前名字对齐一次
+  selCatId = '';
+  selCatId = visibleCats().length ? visibleCats()[0].id : null;
+  editingItemId = null;
+  if (name) fileName = name;
+  render();
+  markDirty(false);
+  clearBanner();
+  return true;
+}
+
+/* ---------- 保存 ----------
+ * 行为约定（按用户要求）：
+ *   「保存」   = 写回**当前文件**，就地覆盖；还没绑定文件时先弹一次系统「保存」对话框选定
+ *                （对话框里的默认名就是当前文件名，可当场改名或选中已有文件覆盖）。
+ *                绑定之后，之后再点「保存」**不再弹框、不再产生 (1)(2) 副本**。
+ *   「另存为…」= 总是弹对话框，换新名字/新位置，并把后续「保存」指向新文件。
+ *   「重命名…」= 只改文档名（不写盘），下次「保存」用这个名字。
+ *
+ * 为什么能就地覆盖：Chromium 的 File System Access API 在 file:// 下也可用
+ * （实测 Edge 154：isSecureContext=true、showSaveFilePicker 存在；非安全 http 源才会变 undefined）。
+ * 句柄只活在本次页面里 —— 刷新/重开页面后第一次「保存」会再问一次位置，之后又是静默覆盖。
+ */
+
+// 就地写。成功 true；句柄失效则丢掉并返回 false（调用方继续往下走，重新选文件）
+async function writeToHandle(text) {
+  if (!(fileHandle && typeof fileHandle.createWritable === 'function')) { fileHandle = null; return false; }
+  try {
+    const w = await fileHandle.createWritable();
+    await w.write(text);
+    await w.close();
+    markDirty(false);
+    toast('已保存（就地覆盖 ' + (fileHandle.name || fileName) + '）');
+    return true;
+  } catch (e) {
+    fileHandle = null;           // 可能被外部删了/挪了/权限被收回
+    markDirty(dirty);
+    setBanner('err', '写入失败：' + esc(String((e && e.message) || e))
+      + '<br>已忘记那个文件，请再点一次「保存」重新选位置。');
+    return false;
+  }
+}
+
+/* 弹一次系统「保存」对话框换句柄。返回：
+ *   'ok'       → 拿到句柄，调用方接着写
+ *   'canceled' → **用户自己点了取消** → 调用方什么都别做（不许偷偷改成下载）
+ *   'unusable' → 这个环境用不了这个 API → 调用方**真的**退回下载
+ * ⚠️ 调它的前提：**同一个用户手势里，这之前不能弹过 prompt / confirm / alert**。
+ *    原生模态会吃掉 transient user activation（它只有几秒寿命，输个文件名就超时了），
+ *    之后再调 showSaveFilePicker 会抛 SecurityError: Must be handling a user gesture。踩过。
+ * ⚠️ 另外：返回 'unusable' 时**这里不发"已改用下载"的提示** —— 提示必须由真的执行下载的那一方发，
+ *    否则就成了"说了却没做"。 */
+async function pickHandleForSave(suggested) {
+  try {
+    const h = await window.showSaveFilePicker({ suggestedName: suggested, types: JSON_PICKER_TYPE });
+    fileHandle = h;
+    fileName = h.name || suggested;
+    return 'ok';
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      // 分不清「用户点了取消」和「这个环境弹不出对话框」→ 给一条能自己走通的出路
+      setBanner('warn',
+        '保存已取消。若系统「保存」对话框<b>根本没弹出来</b>（个别环境不支持），点下面按钮改用「下载」保存。',
+        '<button class="tbtn primary" data-op="savedownload">改用「下载」保存</button>');
+      return 'canceled';
+    }
+    return 'unusable';                      // SecurityError / TypeError 等
+  }
+}
+
+// 兜底：下载。浏览器**不覆盖**同名文件（这是 download 的固有限制，不是本工具的毛病）
+// note：可选的一行补充原因（比如"此环境打不开系统保存对话框"）
+function saveViaDownload(text, name, note) {
+  const n = name || fileName;
+  if (!download(n, text)) { setBanner('err', '当前环境不支持下载文件。请改用「复制 JSON」。'); return false; }
+  markDirty(false);
+  setBanner('warn', '已触发下载：<b>' + esc(n) + '</b>。浏览器<b>不会覆盖</b>同名文件，会存成「…(1).json」。'
+    + (note ? '<br>' + esc(note) : '')
+    + '<br>想「保存即覆盖同一个文件」：用 Chrome / Edge 双击本页打开，点「保存」弹一次系统对话框选定文件即可，之后就直接覆盖了。'
+    + '<br>下载框没出现？检查是否被浏览器拦截。');
+  return true;
+}
+
+async function doSave() {
+  const text = exportText();
+  if (!countItems(base)) { toast('还没有任何设定，无需保存。', 'warn'); return; }
+  if (fileHandle) {
+    // 已绑定 → 静默原地覆盖。写失败时 **不要**在同一个手势里再弹对话框：
+    // 那次 await 已经把 activation 用掉了，再调 picker 只会失败。writeToHandle 已提示"再点一次「保存」"。
+    await writeToHandle(text);
+    return;
+  }
+  if (canSaveInPlace()) {
+    const r = await pickHandleForSave(fileName);
+    if (r === 'canceled') return;                        // 用户取消 → 什么都不做
+    if (r === 'ok') { await writeToHandle(text); return; }
+    saveViaDownload(text, fileName, '此环境打不开系统保存对话框。');   // 'unusable' → 真的退回去
+    return;
+  }
+  saveViaDownload(text, fileName);                       // 老浏览器 / 手机浏览器 的兜底
+}
+
+async function doSaveAs() {
+  const text = exportText();
+  // ⚠️ 这里**故意不先弹 prompt 问名字**：系统保存对话框里本来就有文件名输入框（那才是改名的正地方），
+  //    而且原生 prompt 会吃掉 user activation，让紧跟其后的 showSaveFilePicker 直接失败（踩过）。
+  if (canSaveInPlace()) {
+    const r = await pickHandleForSave(fileName);
+    if (r === 'canceled') return;
+    if (r === 'ok') { await writeToHandle(text); return; }
+    saveViaDownload(text, fileName, '此环境打不开系统保存对话框。');
+    return;
+  }
+  // 没有这个 API（Firefox / Safari）→ 只能先问名字再下载
+  const name = prompt('另存为文件名：', fileName);
+  if (name == null) return;
+  const s = String(name).trim();
+  if (!s) return;
+  fileName = /\.json$/i.test(s) ? s : s + '.json';
+  saveViaDownload(text, fileName);
+}
+
+// 改名（不写盘）：只改「下次保存 / 另存为」默认用的名字
+function opRename() {
+  const name = prompt('文件名称：', fileName.replace(/\.json$/i, ''));
+  if (name == null) return;
+  const s = String(name).trim();
+  if (!s) { setBanner('warn', '名字不能为空。'); return; }
+  const next = /\.json$/i.test(s) ? s : s + '.json';
+  if (next === fileName) { toast('名字没变，还是：' + fileName); return; }
+  fileName = next;
+  if (fileHandle) {
+    // 名字变了还往旧文件写，就叫「改名」名不副实 → 丢掉句柄，下次保存重新选位置
+    fileHandle = null;
+    markDirty(dirty);
+    setBanner('warn', '已改名为 <b>' + esc(fileName) + '</b>。因为换了文件名，下次「保存」会再问一次保存位置（之后又会直接覆盖）。');
+  } else {
+    markDirty(dirty);
+    toast('文件名已改为：' + fileName + '（点「保存」写入）');
+  }
+  saveDraft();
+}
+
+function exportMarkdown() {
+  const lines = ['# 世界基底（自动）', '', '> 由「世界基底（自动） · 桌面编辑器」导出 · ' + new Date().toLocaleString(), ''];
+  for (const c of base.cats) {
+    if (!c.items || !c.items.length) continue;
+    lines.push('## ' + c.name, '');
+    for (const it of c.items) {
+      const t = resolveRefs(String(it.title || '')).trim();
+      // 与注入文本同一套规则：多行内容让标题独占一行、续行缩进；引用也解析成名字本身
+      const b = resolveRefs(String(it.body == null ? '' : it.body)).replace(/\r\n?/g, '\n').trim();
+      if (!t && !b) continue;
+      // 停用的条目照样列出来（这是数据镜像，不是注入文本），但标明它不参与注入
+      const head = '- **' + (t || '（无标题）') + '**' + (isItemOn(it) ? '' : ' `（已停用·不注入）`');
+      if (!b) { lines.push(head); continue; }
+      if (b.indexOf('\n') < 0) { lines.push(head + '：' + b); continue; }
+      lines.push(head);
+      for (const ln of b.split('\n')) lines.push(ln ? '  ' + ln : '');
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+/* ---------- 弹层：导入 JSON（两种方式：合并进来 / 导入并替换） ---------- */
+let fileInputPurpose = 'open';   // 'open' = 当文档打开；'import' = 读进导入框
+function openImportModal() {
+  $('mtitle').textContent = '导入 JSON';
+  $('mbody').innerHTML = '<div>点「选择 .json 文件…」，或把 JSON 粘到下面的框里。核对无误后，选一种方式：</div>'
+    + '<div class="mmodes">'
+    +   '<div><b>合并进来</b><span>正文一字不差的不会重复加；同一分类里<b>同名但正文不同</b>的，两条都留并提醒你核对。</span></div>'
+    +   '<div><b>导入并替换</b><span>用文件<b>整体换掉</b>当前编辑中的全部内容（建议先「保存」留一份）。</span></div>'
+    + '</div>'
+    + '<div style="margin-top:9px"><button class="tbtn" data-op="mfile">选择 .json 文件…</button></div>'
+    + '<textarea class="ta" id="pasteArea" style="min-height:200px;margin-top:9px" placeholder="{&quot;版本&quot;:1,&quot;分类&quot;:[…]}"></textarea>'
+    + '<div class="merr" id="pasteErr"></div>';
+  $('mfoot').innerHTML = '<button class="tbtn" data-op="mclose">取消</button>'
+    + '<button class="tbtn" data-op="mmerge">合并进来</button>'
+    + '<button class="tbtn primary" data-op="mok">导入并替换</button>';
+  $('modal').hidden = false;
+  setTimeout(() => { try { $('pasteArea').focus(); } catch (e) {} }, 60);
+}
+function closeModal() { $('modal').hidden = true; }
+
+function importCommit(merge) {
+  const err = $('pasteErr'), ta = $('pasteArea');
+  const r = parseImportEx(ta.value);
+  if (!r.ok) { err.textContent = r.error; err.style.display = 'block'; return; }
+
+  // ---- 整体替换 ----
+  if (!merge) {
+    if (!confirm('将替换为 ' + r.base.cats.length + ' 个分类 / ' + countItems(r.base) + ' 条设定，继续？')) return;
+    base = r.base;
+    selCatId = base.cats.length ? base.cats[0].id : null;
+    editingItemId = null;
+    closeModal(); render(); markDirty(true);
+    toast('已导入 ' + base.cats.length + ' 个分类 / ' + countItems(base) + ' 条设定。');
+    return;
+  }
+
+  // ---- 合并 ----
+  const mg = mergeBase(base, r.base);
+  const rep = mg.report;
+  if (!rep.addedItems && !rep.addedCats.length) {
+    err.textContent = '没有新内容 —— 文件里的条目当前都已经有了（' + rep.skipped.length + ' 条重复被跳过）。';
+    err.style.display = 'block';
+    return;                                   // 弹层不关，方便看清
+  }
+  const dupBody = rep.skipped.filter((x) => x.kind === 'body');
+  const preview = '合并预览：\n'
+    + '· 新增 ' + rep.addedItems + ' 条'
+    + (rep.addedCats.length ? '（含新建分类 ' + rep.addedCats.length + ' 个：' + rep.addedCats.join('、') + '）' : '')
+    + '\n· 跳过 ' + rep.skipped.length + ' 条重复（正文一字不差）'
+    + (rep.conflicts.length ? '\n· ' + rep.conflicts.length + ' 条与现有条目同名但正文不同 → 两条都会保留，稍后请自己核对' : '')
+    + '\n\n现有分类 / 条目的顺序与内容不会被动。继续？';
+  if (!confirm(preview)) return;
+
+  /* 心气不是条目，mergeBase 不管它 —— 这里**只补空位**：
+   * 编辑器里已经写过心气的人，不被文件覆盖（那是"这个人是谁"，一次导入就换掉等于换人）。 */
+  const oldHearts = normHeartsD(base.hearts).list;
+  const freshHearts = heartsFromSpecsD(mg.base, r.hearts || undefined);
+  let heartAdded = 0;
+  base = mg.base;
+  if (freshHearts.length) {
+    const have = {};
+    for (const x of oldHearts) have[String(x.who)] = 1;
+    const add = freshHearts.filter((x) => !have[String(x.who)]);
+    if (add.length) { base.hearts = { v: 1, list: oldHearts.concat(add) }; heartAdded = add.length; }
+  }
+  selCatId = base.cats.length ? base.cats[0].id : null;
+  editingItemId = null;
+  closeModal(); render(); markDirty(true);
+
+  let html = '已合并：新增 <b>' + rep.addedItems + '</b> 条 / 跳过 <b>' + rep.skipped.length + '</b> 条重复。'
+    + (heartAdded ? ' 带入心气 <b>' + heartAdded + '</b> 人。' : '');
+  if (dupBody.length) {
+    html += '<br>正文重复、已跳过：' + esc(dupBody.slice(0, 4)
+      .map((x) => '「' + (x.title || '（无标题）') + '」＝已有「' + (x.dupTitle || '（无标题）') + '」').join('、'))
+      + (dupBody.length > 4 ? ' 等共 ' + dupBody.length + ' 条' : '');
+  }
+  if (rep.conflicts.length) {
+    html += '<br>⚠ 同名但正文不同、<b>两条都保留了</b>：' + esc(rep.conflicts.slice(0, 4)
+      .map((x) => '「' + (x.title || '（无标题）') + '」').join('、'))
+      + (rep.conflicts.length > 4 ? ' 等共 ' + rep.conflicts.length + ' 条' : '') + ' —— 请自己核对哪条要删。';
+  }
+  setBanner(rep.conflicts.length ? 'warn' : 'info', html);
+}
+
+/* ---------- 操作分发 ---------- */
+function opAddCat() {
+  const name = prompt('新建分类名称：', '新分类');
+  if (!name) return;
+  const nm = String(name).trim();
+  if (!nm) return;
+  if (base.cats.some((c) => c.name === nm)) { setBanner('warn', '已有同名分类：' + esc(nm)); return; }
+  base.cats.push({ id: newId(), name: nm, items: [] });
+  selCatId = base.cats[base.cats.length - 1].id;
+  render(); markDirty(true); clearBanner();
+}
+function opMoveCat(id, dir) {
+  const i = base.cats.findIndex((c) => c.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= base.cats.length) return;
+  const [x] = base.cats.splice(i, 1); base.cats.splice(j, 0, x);
+  render(); markDirty(true);
+}
+function opMoveItem(id, dir) {
+  const c = findCat(selCatId); if (!c) return;
+  const arr = c.items || [];
+  const i = arr.findIndex((x) => x.id === id), j = i + dir;
+  if (i < 0 || j < 0 || j >= arr.length) return;
+  const [x] = arr.splice(i, 1); arr.splice(j, 0, x);
+  render(); markDirty(true);
+}
+function opToggleItem(id) {
+  const c = findCat(selCatId); if (!c) return;
+  const it = (c.items || []).find((x) => x.id === id);
+  if (!it) return;
+  if (isItemOn(it)) it.on = false; else delete it.on;   // 启用时删掉字段（保持数据干净）
+  render(); markDirty(true);
+  setBanner(isItemOn(it) ? 'ok' : 'warn', isItemOn(it)
+    ? '已启用「<b>' + esc(it.title || '（无标题）') + '</b>」：它会重新注入给 AI。'
+    : '已停用「<b>' + esc(it.title || '（无标题）') + '</b>」：不再注入给 AI，<b>内容仍保留</b>，随时点「开」恢复。');
+}
+function opSaveItem() {
+  const c = findCat(selCatId); if (!c) return;
+  const t = ($('fTitle') || {}).value || '';
+  const b = ($('fBody') || {}).value || '';
+  const tt = String(t).trim();
+  if (!tt && !String(b).trim()) { setBanner('warn', '标题和内容都空着，没东西可存。'); return; }
+  // 触发词 / 粘性 统一走 normItem 归一化：清空输入框 == 删掉字段（回到常驻），
+  // 不会留下 trigger:[] / sticky:'' 这类半吊子状态。
+  const norm = normItem({
+    title: String(t), body: String(b),
+    trigger: ($('fTrigger') || {}).value || '',
+    sticky:  ($('fSticky')  || {}).value || '',
+    follow:  !!(($('fFollow') || {}).checked),
+  });
+  const tr = (norm && norm.trigger) ? norm.trigger : null;
+  const sk = (norm && norm.sticky != null) ? norm.sticky : null;
+  const fo = !!(norm && norm.follow === true);
+  c.items = c.items || [];
+  if (editingItemId) {
+    const it = c.items.find((x) => x.id === editingItemId);
+    if (it) {
+      it.title = String(t); it.body = String(b);
+      if (tr) it.trigger = tr; else delete it.trigger;
+      if (sk != null) it.sticky = sk; else delete it.sticky;
+      if (fo) it.follow = true; else delete it.follow;
+    }
+  } else {
+    const ni = { id: newId(), title: String(t), body: String(b) };
+    if (tr) ni.trigger = tr;
+    if (sk != null) ni.sticky = sk;
+    if (fo) ni.follow = true;
+    c.items.push(ni);
+  }
+  editingItemId = null;
+  syncRelsDesktop();                       // 改了条目名 → 关系标题/触发词/正文跟着变
+  render(); markDirty(true); clearBanner();
+}
+
+// 补齐缺失的默认分类：与手机端脚本 seedIfEmpty/restoreCats **同一套规则**（只补缺失，不覆盖）
+function opRestoreCats() {
+  const missing = missingDefaultCats(base);
+  if (!missing.length) { toast('默认分类一个不缺，无需补齐。'); return; }
+  for (const n of missing) base.cats.push({ id: newId(), name: n, items: [] });
+  render(); markDirty(true);
+  toast('已补齐 ' + missing.length + ' 个分类：' + missing.join('、'));
+}
+
+/* ============================================================
+ * 模板库（v1.14）· 本机模板
+ * ------------------------------------------------------------
+ * 桌面编辑器读不到酒馆的全局存储，所以这里用 localStorage 存一份**本机模板**。
+ * 格式与手机端「设置 → 模板备份」**完全相同**（中文键，每套模板的「设定」就是一份便携设定），
+ * 于是两边可以互相导：
+ *   手机导出 → 这里导入 → 改一改 → 再导出 → 手机导入（绑定用户在手机端重新绑）。
+ * 这就是"桌面编辑器也能备份模板"的那一半。
+ * ============================================================ */
+const TPL_STORE_KEY = 'sjda_desktop_tpls';
+const TPL_BK_FMT = '世界基底-自动-模板备份';
+/* v1.16：模板库**绑定到一个文件**（建议放在本 html 旁边），每次改动自动写回。
+ * 为什么不能"自动就在同级目录"：浏览器出于安全，任何页面都不能静默读写磁盘上的任意路径，
+ * 必须由用户**选一次**文件（showSaveFilePicker）。选完之后句柄活着，之后就是静默覆盖。
+ * ⚠️ 句柄只活在本次页面里（不能存进 localStorage）—— 刷新后要再点一次「绑定文件」。
+ *   所以 localStorage 仍然保留，作为"没绑定文件时"的兜底存储。
+ * 格式 = **模板备份格式**（含 格式/版本/导出时间），于是这个文件同时就是一份备份，
+ * 可以直接拿去手机「设置 → 模板备份」导入。 */
+let tplFileHandle = null;
+const tplFileName = '世界基底-自动-模板库.json';
+const TPL_PICKER = [{ description: '世界基底（自动）模板库', accept: { 'application/json': ['.json'] } }];
+
+/* 静默写回绑定的文件。成功 true；句柄失效则忘掉它并返回 false。 */
+async function tplWriteFile(silent) {
+  if (!(tplFileHandle && typeof tplFileHandle.createWritable === 'function')) { tplFileHandle = null; return false; }
+  try {
+    const w = await tplFileHandle.createWritable();
+    await w.write(JSON.stringify(tplBackupObj(), null, 2));
+    await w.close();
+    tplPaintStoreState();
+    return true;
+  } catch (e) {
+    tplFileHandle = null;
+    tplPaintStoreState();
+    if (!silent) {
+      setBanner('err', '模板库写回文件失败：' + esc(String((e && e.message) || e))
+        + '<br>已忘记那个文件，请再点一次「绑定文件…」重新选位置。');
+    }
+    return false;
+  }
+}
+
+/* 弹一次系统「保存」框选位置 → 绑定 → 立刻写一份下去。
+ * ⚠️ 调它的前提：同一个用户手势里，这之前**不能**弹过 prompt / confirm / alert
+ *    （原生模态会吃掉 transient user activation，之后 picker 必抛 SecurityError）。踩过。 */
+async function tplBindFile() {
+  if (typeof window.showSaveFilePicker !== 'function') {
+    setBanner('warn', '这个浏览器不支持"写回同一个文件"（需要 Chrome / Edge）。'
+      + '请改用「导出备份」手动保存。');
+    return;
+  }
+  try {
+    const h = await window.showSaveFilePicker({ suggestedName: tplFileName, types: TPL_PICKER });
+    tplFileHandle = h;
+    const ok = await tplWriteFile(false);
+    if (ok) {
+      setBanner('ok', '模板库已绑定到 <b>' + esc(h.name || tplFileName) + '</b>'
+        + '（请确认它在桌面编辑器.html 旁边）。<br>之后模板的每次改动都会<b>自动写回这个文件</b>；'
+        + '刷新页面后要再绑一次（浏览器不许页面记住文件位置）。');
+      if ($('modal') && !$('modal').hidden) openTplModal();
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      setBanner('warn', '已取消。模板库仍只存在浏览器里 —— '
+        + '<b>清浏览器数据 / 换浏览器就会丢</b>，建议至少「导出备份」留一份。',
+        '<button class="tbtn primary" data-op="tplexp">现在导出备份</button>');
+      return;
+    }
+    setBanner('err', '绑定文件失败：' + esc(String((e && e.message) || e)));
+  }
+}
+
+/* 从一个已有的模板库文件读进来（整体替换本地的）。 */
+async function tplOpenFileFrom() {
+  if (typeof window.showOpenFilePicker !== 'function') {
+    setBanner('warn', '这个浏览器选不了文件。请改用「导入备份…」粘贴内容。');
+    return;
+  }
+  try {
+    const [h] = await window.showOpenFilePicker({ types: TPL_PICKER, multiple: false });
+    const f = await h.getFile();
+    const txt = await f.text();
+    const raw = JSON.parse(txt);
+    if (!raw || typeof raw !== 'object'
+      || (raw.格式 !== TPL_BK_FMT && !Array.isArray(raw.基础模板) && !Array.isArray(raw.条目模板))) {
+      setBanner('err', '这不像模板库文件（缺 基础模板 / 条目模板）：<b>' + esc(h.name) + '</b>');
+      return;
+    }
+    const pick = (arr) => (Array.isArray(arr) ? arr : []).filter((x) => x && x.名称 && x.设定);
+    const st = { 基础模板: pick(raw.基础模板), 条目模板: pick(raw.条目模板) };
+    if (!tplStoreSave(st)) return;
+    tplFileHandle = (h && typeof h.createWritable === 'function') ? h : null;
+    window.__tplLastLoaded = null;
+    setBanner('ok', '已从 <b>' + esc(h.name) + '</b> 载入：基础 ' + st.基础模板.length
+      + ' 套 · 条目 ' + st.条目模板.length + ' 套。'
+      + (tplFileHandle ? '<br>已绑定这个文件，之后改动自动写回它。' : ''));
+    if ($('modal') && !$('modal').hidden) openTplModal();
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+    setBanner('err', '读取失败：' + esc(String((e && e.message) || e)));
+  }
+}
+
+/* 模板库顶部的存储状态行 —— 让用户一眼看到"到底存在哪"。 */
+function tplPaintStoreState() {
+  const el = $('tplStoreState');
+  if (!el) return;
+  el.innerHTML = tplFileHandle
+    ? '已绑定文件：<b>' + esc(tplFileHandle.name || tplFileName) + '</b> —— 改动自动写回它；'
+      + 'localStorage 只是副本。'
+    : '目前只存在<b>这台电脑的浏览器里</b>（localStorage）—— 清浏览器数据 / 换浏览器就丢。'
+      + '<b>强烈建议「绑定文件…」</b>存到桌面编辑器.html 旁边。';
+}
+
+function tplStoreLoad() {
+  let o = null;
+  try { o = JSON.parse(localStorage.getItem(TPL_STORE_KEY) || 'null'); } catch (e) { o = null; }
+  const arr = (x) => (Array.isArray(x) ? x.filter((t) => t && t.名称 && t.设定) : []);
+  return { 基础模板: arr(o && o.基础模板), 条目模板: arr(o && o.条目模板) };
+}
+function tplStoreSave(st) {
+  try {
+    localStorage.setItem(TPL_STORE_KEY, JSON.stringify({ 基础模板: st.基础模板, 条目模板: st.条目模板 }));
+  } catch (e) {
+    toast('保存失败：浏览器不允许本地存储（隐私模式？）', 'warn');
+    return false;
+  }
+  /* v1.16：绑定过文件就顺手写回（静默；失败只在 tplWriteFile 里报）。
+   * 不 await —— 存模板的主路径不该被文件 IO 卡住。 */
+  if (tplFileHandle) tplWriteFile(true);
+  return true;
+}
+function tplStamp() {
+  const d = new Date(), p = (n) => (n < 10 ? '0' + n : '' + n);
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' '
+    + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+/* 与 exportText 同一套便携格式，只是不带想法（模板是世界观底色）。
+ * ⚠️ 这里用 findItemAnywhere（桌面端的取法），手机端那份用 findItemById —— 输出的字段名一致。 */
+function tplPortableOf(base) {
+  const out = {
+    版本: 1,
+    分类: (base.cats || []).map((c) => ({
+      名称: c.name,
+      条目: (c.items || []).map((it) => {
+        const o = { 标题: it.title, 内容: it.body };
+        if (it.on === false) o.停用 = true;
+        if (Array.isArray(it.trigger) && it.trigger.length) o.触发词 = it.trigger.slice();
+        if (it.sticky != null && it.sticky !== '') o.粘性 = it.sticky;
+        /* v2.32：跟随关系必须跟着模板走 —— v2.31 只改了「导出设定」，漏了这一处，
+         * 结果是「存成模板 → 载入 → 勾选全丢」，而且没有任何提示。 */
+        if (it.follow === true) o.跟随 = true;
+        if (it.rel) {
+          const A = findItemAnywhere(it.rel.a), B = findItemAnywhere(it.rel.b);
+          const na = A ? String(A.item.title || '').trim() : '';
+          const nb = B ? String(B.item.title || '').trim() : '';
+          if (na && nb) {
+            o.关系 = { 甲: na, 甲分类: A.cat.name, 乙: nb, 乙分类: B.cat.name,
+              甲称: String(it.rel.ab || ''), 乙称: String(it.rel.ba || '') };
+          }
+        }
+        return o;
+      }),
+    })),
+  };
+  /* 心气属于「角色属性」，模板（整套设定）应该带上。
+   * 载入模板时走 parseImportEx → 自动回填，不用另写一份。 */
+  const h = heartsForExportD(base);
+  if (h) out.心气 = h;
+  return out;
+}
+function tplCount(t) {
+  let n = 0;
+  for (const c of ((t.设定 && t.设定.分类) || [])) n += ((c && c.条目) || []).length;
+  return n;
+}
+
+function openTplModal() {
+  const st = tplStoreLoad();
+  const rows = (arr, kind) => arr.map((t, i) => '<div class="tplrow">'
+    + '<div class="tplmain"><b>' + esc(t.名称) + '</b><span class="tplmeta">' + tplCount(t) + ' 条'
+    + (t.更新时间 ? ' · ' + esc(t.更新时间) : '')
+    + (t.绑定用户 && t.绑定用户.名字 ? ' · 绑定 ' + esc(t.绑定用户.名字) : '')
+    + '</span></div>'
+    + '<div class="tplacts">'
+    + '<button class="mini" data-op="tplload" data-kind="' + kind + '" data-idx="' + i + '">载入</button>'
+    /* 「更新」只给基础模板：把编辑器当前内容写回这一套（名称 / 绑定用户不变）。
+     * 条目模板不给 —— 那是"几条的片段"，而桌面编辑器里是整套设定，塞回去语义不对。 */
+    + (kind === 't'
+      ? '<button class="mini" data-op="tplupd" data-kind="' + kind + '" data-idx="' + i + '" title="用编辑器当前内容替换这一套（名称与绑定不变）">更新</button>'
+      : '')
+    + '<button class="mini" data-op="tplren" data-kind="' + kind + '" data-idx="' + i + '">改名</button>'
+    + '<button class="mini" data-op="tpldel" data-kind="' + kind + '" data-idx="' + i + '">删</button>'
+    + '</div></div>').join('');
+  $('mtitle').textContent = '模板库';
+  $('mbody').innerHTML =
+      '<div class="tplhint" id="tplStoreState"></div>'
+    + '<div class="tplhint">模板<b>不是</b>跟着 .json 走的（设定文件里没有模板）。'
+    + '想不丢就绑定到一个文件；手机端「设置 → 模板备份」能直接读写同一个文件格式。</div>'
+    + '<div class="tplsec">基础模板<span>整套设定；手机端可绑定用户、新聊天自动带入</span></div>'
+    + (rows(st.基础模板, 't') || '<div class="tplempty">还没有。点下面「存为模板」把当前设定存一套。</div>')
+    + '<div class="tplsec">条目模板<span>片段；导入时只合并不覆盖</span></div>'
+    + (rows(st.条目模板, 'i') || '<div class="tplempty">还没有。点下面「存为片段」挑几条条目打包。</div>')
+    + '<div class="merr" id="tplErr"></div>';
+  $('mfoot').innerHTML =
+      '<button class="tbtn" data-op="tplsave">存为模板</button>'
+    + '<button class="tbtn" data-op="tplsavei" title="挑几条条目存成片段（只合并不覆盖；不带关系与心气）">存为片段</button>'
+    + '<button class="tbtn" data-op="tplbind" title="选一个文件（建议放在本 html 旁边），之后改动自动写回">绑定文件…</button>'
+    + '<button class="tbtn" data-op="tplfile" title="从「世界基底-自动-模板库.json」读回来（整体替换本地）">从文件载入…</button>'
+    + '<button class="tbtn" data-op="tplimp">导入备份…</button>'
+    + '<button class="tbtn" data-op="tplexp">导出备份</button>'
+    + '<button class="tbtn primary" data-op="mclose">关闭</button>';
+  tplPaintStoreState();
+  $('modal').hidden = false;
+}
+
+function openTplImportModal() {
+  window.__tplBkMode = 'skip';
+  $('mtitle').textContent = '导入模板备份';
+  $('mbody').innerHTML = '<div class="tplhint">粘贴手机端「设置 → 模板备份」导出的 JSON，或选文件。'
+    + '备份里可以只有一套 —— 那就是「只导入这一个」。</div>'
+    + '<div class="tplsec">导入方式</div>'
+    + '<div class="tplbkacts">'
+    + '<button class="mini primary" data-op="tplbkmode" data-v="skip">跳过同名</button>'
+    + '<button class="mini" data-op="tplbkmode" data-v="overwrite">覆盖同名</button>'
+    + '<button class="mini" data-op="tplbkmode" data-v="replace">替换全部</button>'
+    + '</div>'
+    + '<div class="tplhint" id="tplModeTip">同名的跳过，只加备份里多出来的 —— 最安全。</div>'
+    + '<div style="margin-top:9px"><button class="tbtn" data-op="tplmfile">选择 .json 文件…</button></div>'
+    + '<textarea class="ta" id="tplPaste" style="min-height:200px;margin-top:9px" placeholder="模板备份 JSON"></textarea>'
+    + '<div class="merr" id="tplErr"></div>';
+  $('mfoot').innerHTML = '<button class="tbtn" data-op="mclose">取消</button>'
+    + '<button class="tbtn primary" data-op="tplrun">执行导入</button>';
+  $('modal').hidden = false;
+}
+
+function tplSaveCurrent() {
+  if (!countItems(base)) { toast('当前还没有任何设定，存不出模板。', 'warn'); return; }
+  /* 默认名优先用「最近载入的那套」，其次才是文件名 —— 载入→改→存 才不会多出一套新的。 */
+  const last = window.__tplLastLoaded;
+  const dft = (last && last.name) || String(fileName || '世界基底（自动）.json').replace(/\.json$/i, '');
+  const nm = String(prompt('模板名称（同名会覆盖本机那套）', dft) || '').trim();
+  if (!nm) return;
+  const st = tplStoreLoad();
+  const one = { 名称: nm, 设定: tplPortableOf(base), 更新时间: tplStamp() };
+  const idx = st.基础模板.findIndex((x) => x.名称 === nm);
+  if (idx >= 0) {
+    if (!confirm('本机已有同名模板「' + nm + '」，覆盖它？')) return;
+    st.基础模板[idx] = one;
+  } else {
+    st.基础模板.push(one);
+  }
+  if (tplStoreSave(st)) { toast('已存为模板：' + nm); openTplModal(); }
+}
+
+/* ---------- 存为「条目模板」（v1.22） ----------
+ * 之前桌面端只能存基础模板（整套），条目模板必须去手机端挑。
+ * 但两边在备份文件里的结构本来就是同一个 `{名称, 设定, 更新时间}`（见 tplBackupObj），
+ * 差的只是一个勾选界面 —— 所以这里补上，格式与手机端完全一致。
+ *
+ * 三条与手机端对齐的语义：
+ *   ① 条目模板 = 片段 → **不带关系**（关系指向的 id 只在本设定内有意义，搬过去就是孤儿）；
+ *   ② **不带心气** —— 心气是「这个人」的，不是「这几条设定」的；
+ *   ③ 只装条目本身（标题 / 内容 / 停用 / 触发词 / 粘性）。
+ * ⚠️ 勾选状态存在模块变量里、**不整块重绘**：重绘会丢滚动位置（桌面端条目多时尤其明显）。 */
+let tplIPick = null;      // null = 不在挑；Set = 正在挑的条目 id
+
+function tplPickCatGroups() {
+  const out = [];
+  for (const c of (base.cats || [])) {
+    if (String(c.name || '') === REL_CAT_NAME) continue;      // 关系分类不参与（片段不带关系）
+    const items = (c.items || []).filter((it) => it && !it.rel);
+    if (!items.length) continue;
+    out.push({ name: String(c.name || '（未命名分类）'), items: items });
+  }
+  return out;
+}
+
+function openTplPick() {
+  const groups = tplPickCatGroups();
+  if (!groups.length) { toast('当前没有可挑的条目。', 'warn'); return; }
+  tplIPick = new Set();
+  $('mtitle').textContent = '存为条目模板 · 挑条目';
+  const body = groups.map((g) => '<div class="tplsec">' + esc(g.name)
+    + '<span>' + g.items.length + ' 条</span></div>'
+    + g.items.map((it) => '<label class="tplbkrow">'
+      + '<input type="checkbox" data-tplpick="' + esc(it.id) + '">'
+      + '<span>' + esc(String(it.title || '（无标题）'))
+      + (it.on === false ? '<span class="tplmeta"> · 已停用</span>' : '') + '</span></label>').join('')).join('');
+  $('mbody').innerHTML = '<div class="tplhint">挑几条存成片段。之后在任何聊天里用「导入模板备份」→ <b>只合并不覆盖</b>。'
+    + '<br>⚠️ 片段只带条目本身：<b>不带关系、不带心气</b>（它们属于整份设定，不属于几条片段）。</div>'
+    + '<div class="tplhint" id="tplPickCount" style="margin-top:8px"></div>'
+    + body;
+  $('mfoot').innerHTML = '<button class="tbtn" data-op="tplpickall">全选</button>'
+    + '<button class="tbtn" data-op="tplpicknone">清空</button>'
+    + '<button class="tbtn" data-op="tplpickback">返回</button>'
+    + '<button class="tbtn primary" data-op="tplpicksave">保存为条目模板</button>';
+  $('modal').hidden = false;
+  tplPickPaintCount();
+}
+
+/* 只更新计数，不重绘 —— 重绘会让刚勾的框回到未勾（和手机端条目模板勾选同一个坑）。 */
+function tplPickPaintCount() {
+  const el = $('tplPickCount');
+  if (!el) return;
+  const n = (tplIPick && tplIPick.size) || 0;
+  const total = tplPickCatGroups().reduce((k, g) => k + g.items.length, 0);
+  el.innerHTML = n ? ('已挑 <b>' + n + '</b> 条 / 共 ' + total + ' 条') : ('还没挑 —— 共 ' + total + ' 条可选');
+}
+
+function tplSaveItemTpl() {
+  const ids = Array.from(tplIPick || []);
+  if (!ids.length) { toast('先勾几条，再保存。', 'warn'); return; }
+  const nm = String(prompt('条目模板名称（同名会覆盖本机那套）', '片段 ' + tplStamp()) || '').trim();
+  if (!nm) return;
+  const set = new Set(ids);
+  const cats = (base.cats || []).map((c) => ({
+    name: c.name,
+    items: (c.items || []).filter((it) => it && !it.rel && set.has(String(it.id))),
+  })).filter((c) => c.items.length);
+  if (!cats.length) { toast('勾的条目都不在了，重新挑一次。', 'warn'); return; }
+  /* 传临时 base 给 tplPortableOf：
+   *   · 关系条目已被过滤 → 不会去 findItemAnywhere 找对方；
+   *   · 临时 base 没有 hearts → 心气自然不被写进片段。 */
+  const one = { 名称: nm, 设定: tplPortableOf({ v: 1, cats: cats }), 更新时间: tplStamp() };
+  const st = tplStoreLoad();
+  const idx = st.条目模板.findIndex((x) => x.名称 === nm);
+  if (idx >= 0) {
+    if (!confirm('本机已有同名条目模板「' + nm + '」，覆盖它？')) return;
+    st.条目模板[idx] = one;
+  } else {
+    st.条目模板.push(one);
+  }
+  if (tplStoreSave(st)) {
+    toast('已存为条目模板：' + nm + '（' + ids.length + ' 条）');
+    tplIPick = null;
+    openTplModal();
+  }
+}
+
+/* v1.15：把编辑器当前内容**写回**这一套模板 —— 解决「载入→改→没法存回去」。
+ * 名称、绑定用户、其它元数据一律保留，只换「设定」与「更新时间」。
+ * 为什么不让「存为模板」干这件事：那个要重新打名字（默认值是文件名，不是模板名），
+ * 打错一个字就变成"新建了一套"，而不是更新。 */
+function tplUpdateOne(kind, idx) {
+  const st = tplStoreLoad();
+  const arr = (kind === 'i') ? st.条目模板 : st.基础模板;
+  const one = arr[idx];
+  if (!one) return;
+  if (!countItems(base)) { toast('编辑器里还没有设定，替换不了模板。', 'warn'); return; }
+  const nNew = countItems(base), nOld = tplCount(one);
+  if (!confirm('用编辑器当前的内容替换《' + one.名称 + '》？\n（'
+    + nOld + ' 条 → ' + nNew + ' 条；名称与绑定用户不变；无法撤销）')) return;
+  one.设定 = tplPortableOf(base);
+  one.更新时间 = tplStamp();
+  if (tplStoreSave(st)) {
+    toast('已更新《' + one.名称 + '》：' + nOld + ' 条 → ' + nNew + ' 条');
+    openTplModal();
+  }
+}
+
+function tplLoadOne(kind, idx) {
+  const st = tplStoreLoad();
+  const arr = (kind === 'i') ? st.条目模板 : st.基础模板;
+  const one = arr[idx];
+  if (!one) return;
+  /* v1.22：片段（kind='i'）无条件提醒一次 —— 桌面端的载入是**整体替换**，
+   * 而手机端的条目模板语义是「只合并不覆盖」。不提醒，用户会以为自己在做合并。 */
+  if (kind === 'i') {
+    if (!confirm('「' + one.名称 + '」是条目模板（片段）。\n'
+      + '桌面端载入片段会**整体替换**编辑器里当前的设定（手机端才是只合并）。\n继续？')) return;
+  } else if (dirty && !confirm('当前有未保存的改动，载入模板会覆盖编辑器里的内容，继续？')) return;
+  const r = parseImportEx(JSON.stringify(one.设定));
+  if (!r.ok) { toast('模板内容解析失败：' + r.error, 'warn'); return; }
+  base = r.base;
+  syncRelsDesktop();
+  selCatId = visibleCats().length ? visibleCats()[0].id : null;
+  editingItemId = null;
+  /* 记住从哪套载入的：「存为模板」的默认名字用它（否则默认是文件名，一存就多出一套新的） */
+  window.__tplLastLoaded = { kind: kind, idx: idx, name: one.名称 };
+  closeModal(); render(); markDirty(true);
+  toast('已载入模板「' + one.名称 + '」（还在编辑器里；改完可到模板库点「更新」存回这套）');
+}
+
+function tplRenameOne(kind, idx) {
+  const st = tplStoreLoad();
+  const arr = (kind === 'i') ? st.条目模板 : st.基础模板;
+  const one = arr[idx];
+  if (!one) return;
+  const nm = String(prompt('新的模板名称', one.名称) || '').trim();
+  if (!nm || nm === one.名称) return;
+  if (arr.some((x) => x.名称 === nm)) { toast('已经有同名模板了，换一个名字。', 'warn'); return; }
+  one.名称 = nm;
+  if (tplStoreSave(st)) { toast('已改名为：' + nm); openTplModal(); }
+}
+
+function tplDeleteOne(kind, idx) {
+  const st = tplStoreLoad();
+  const arr = (kind === 'i') ? st.条目模板 : st.基础模板;
+  const one = arr[idx];
+  if (!one) return;
+  if (!confirm('删除本机模板「' + one.名称 + '」？\n（只删这个备份，文件里的设定不受影响）')) return;
+  arr.splice(idx, 1);
+  if (tplStoreSave(st)) { toast('已删除：' + one.名称); openTplModal(); }
+}
+
+/* 导出对象单列成函数：测试要直接核对格式，而不是去拦 download()。
+ * 字段与手机端 tplBackupObj() **逐字同构** —— 两个方向互相导入靠的就是这个。 */
+/* only = 选中的键集合（'t:0' / 'i:1'）；不传 = 全部。
+ * 与手机端 tplBackupObj(only) 同构 —— 想只导出单个模板时，勾 1 套就行。 */
+function tplBackupObj(only) {
+  const st = tplStoreLoad();
+  const keep = (k) => (!only || only.has(k));
+  return {
+    格式: TPL_BK_FMT, 版本: 1, 导出时间: tplStamp(),
+    基础模板: st.基础模板.filter((x, k) => keep('t:' + k)),
+    条目模板: st.条目模板.filter((x, k) => keep('i:' + k)),
+  };
+}
+
+/* v2.10：导出先挑套数（默认全选）—— 只想给别人一套时不必把整个库带走。 */
+function openTplExportModal() {
+  const st = tplStoreLoad();
+  const n = st.基础模板.length + st.条目模板.length;
+  if (!n) { toast('本机还没有任何模板可导。', 'warn'); return; }
+  window.__tplBkPicked = null;        // null = 全选
+  const rows = (arr, kind) => arr.map((t, i) => '<label class="tplbkrow">'
+    + '<input type="checkbox" data-tplbkcheck="' + kind + ':' + i + '" checked>'
+    + '<span class="tplbkmain"><b>' + esc(t.名称) + '</b>'
+    + '<span class="tplbksub">' + tplCount(t) + ' 条'
+    + (t.更新时间 ? ' · ' + esc(t.更新时间) : '')
+    + (t.绑定用户 && t.绑定用户.名字 ? ' · 绑定 ' + esc(t.绑定用户.名字) : '')
+    + '</span></span></label>').join('');
+  $('mtitle').textContent = '导出模板备份';
+  $('mbody').innerHTML =
+      '<div class="tplhint">默认全选。<b>只想要某几套就取消其它的勾</b> —— 勾 1 套就是「只导出这一个」。</div>'
+    + '<div class="tplbkacts"><button class="mini" data-op="tplbkall">全选</button>'
+    + '<button class="mini" data-op="tplbknone">全不选</button>'
+    + '<span class="tplbkcount" id="tplBkCount">已选 <b>' + n + '</b> / ' + n + ' 套</span></div>'
+    + '<div class="tplsec">基础模板</div>' + (rows(st.基础模板, 't') || '<div class="tplempty">没有</div>')
+    + '<div class="tplsec">条目模板</div>' + (rows(st.条目模板, 'i') || '<div class="tplempty">没有</div>')
+    + '<div class="merr" id="tplErr"></div>';
+  $('mfoot').innerHTML = '<button class="tbtn" data-op="mclose">取消</button>'
+    + '<button class="tbtn primary" data-op="tplexpgo">导出所选</button>';
+  $('modal').hidden = false;
+}
+
+function tplExportGo() {
+  const picked = (window.__tplBkPicked == null) ? null : window.__tplBkPicked;
+  const obj = tplBackupObj(picked);
+  const n = obj.基础模板.length + obj.条目模板.length;
+  if (!n) { toast('一套都没勾，没什么可导的。', 'warn'); return; }
+  download('世界基底-自动-模板备份-' + tplStamp().replace(/[-: ]/g, '') + '.json',
+    JSON.stringify(obj, null, 2), 'application/json');
+  toast('已导出 ' + n + ' 套模板（浏览器会问存到哪）。');
+  closeModal();
+}
+
+/* 勾选变化 → 只改计数与内存集合，不重绘（重绘会丢勾选状态） */
+function tplBkToggleCheck(el) {
+  const key = el.getAttribute('data-tplbkcheck');
+  if (window.__tplBkPicked == null) {
+    window.__tplBkPicked = new Set();
+    Array.from(document.querySelectorAll('[data-tplbkcheck]')).forEach((x) => {
+      if (x.checked) window.__tplBkPicked.add(x.getAttribute('data-tplbkcheck'));
+    });
+  }
+  if (el.checked) window.__tplBkPicked.add(key); else window.__tplBkPicked.delete(key);
+  const c = $('tplBkCount');
+  const total = document.querySelectorAll('[data-tplbkcheck]').length;
+  if (c) c.innerHTML = '已选 <b>' + window.__tplBkPicked.size + '</b> / ' + total + ' 套';
+}
+
+function tplBkCheckAll(on) {
+  window.__tplBkPicked = on ? null : new Set();
+  Array.from(document.querySelectorAll('[data-tplbkcheck]')).forEach((x) => { x.checked = !!on; });
+  const c = $('tplBkCount');
+  const total = document.querySelectorAll('[data-tplbkcheck]').length;
+  if (c) c.innerHTML = '已选 <b>' + (on ? total : 0) + '</b> / ' + total + ' 套';
+}
+
+/* mode 三选一（v2.10，与手机端 tplBackupApply 同构）：
+ *   'skip'      = 合并·跳过同名（默认，绝不覆盖本机现有的）
+ *   'overwrite' = 合并·覆盖同名（一对一：同名的用备份里的换掉）
+ *   'replace'   = 替换全部（先清空再导入） */
+function tplImportCommit(mode) {
+  const replace = (mode === 'replace');
+  const over = (mode === 'overwrite');
+  const ta = $('tplPaste'), err = $('tplErr');
+  if (err) err.style.display = 'block';
+  const txt = ta ? String(ta.value || '').trim() : '';
+  if (!txt) { if (err) err.textContent = '先粘贴备份 JSON，或点「选择 .json 文件」。'; return; }
+  let raw = null;
+  try { raw = JSON.parse(txt); }
+  catch (e) { if (err) err.textContent = '不是合法的 JSON：' + ((e && e.message) || e); return; }
+  if (!raw || typeof raw !== 'object'
+    || (raw.格式 !== TPL_BK_FMT && !Array.isArray(raw.基础模板) && !Array.isArray(raw.条目模板))) {
+    if (err) err.textContent = '这不像模板备份（缺 基础模板 / 条目模板）。';
+    return;
+  }
+  const pick = (arr) => (Array.isArray(arr) ? arr : []).filter((x) => x && x.名称 && x.设定);
+  const inT = pick(raw.基础模板), inI = pick(raw.条目模板);
+  if (!inT.length && !inI.length) { if (err) err.textContent = '备份里没有可用的模板。'; return; }
+  if (replace && !confirm('替换全部：先清空本机模板，再导入 ' + (inT.length + inI.length) + ' 套？')) return;
+  const st = replace ? { 基础模板: [], 条目模板: [] } : tplStoreLoad();
+  let aT = 0, sT = 0, oT = 0, aI = 0, sI = 0, oI = 0;
+  const put = (arr, x, isBase) => {
+    const at = arr.findIndex((y) => y.名称 === x.名称);
+    const one = { 名称: x.名称, 设定: x.设定, 更新时间: x.更新时间 || '' };
+    if (isBase && x.绑定用户) one.绑定用户 = x.绑定用户;   // 原样留着，导回手机端就不用重绑
+    if (at >= 0) {
+      if (over) { arr[at] = one; return 'over'; }
+      return 'skip';
+    }
+    arr.push(one);
+    return 'add';
+  };
+  for (const x of inT) {
+    const r = put(st.基础模板, x, true);
+    if (r === 'add') aT++; else if (r === 'skip') sT++; else oT++;
+  }
+  for (const x of inI) {
+    const r = put(st.条目模板, x, false);
+    if (r === 'add') aI++; else if (r === 'skip') sI++; else oI++;
+  }
+  if (!tplStoreSave(st)) return;
+  closeModal();
+  const tail = (sk, ov) => (sk ? '（跳过 ' + sk + '）' : (ov ? '（覆盖 ' + ov + '）' : ''));
+  toast('导入完成：基础 ' + aT + ' 套' + tail(sT, oT)
+    + ' · 条目 ' + aI + ' 套' + tail(sI, oI));
+}
+
+function tplImportMode(v) {
+  window.__tplBkMode = (v === 'overwrite' || v === 'replace') ? v : 'skip';
+  const map = {
+    skip: '同名的跳过，只加备份里多出来的 —— 最安全。',
+    overwrite: '备份里有的，同名那份<b>整份换掉</b>；备份里没有的照旧留着。适合「更新某几套」。',
+    replace: '先清空本机模板再导入 —— <b>以备份为准</b>。模板删了不可恢复，建议先导出留底。',
+  };
+  const tip = $('tplModeTip');
+  if (tip) tip.innerHTML = map[window.__tplBkMode] || '';
+  Array.from(document.querySelectorAll('[data-tplbkmode]')).forEach((el) => {
+    el.classList.toggle('primary', el.getAttribute('data-tplbkmode') === window.__tplBkMode);
+  });
+}
+
+function dispatch(op, el) {
+  const id = el ? el.getAttribute('data-id') : null;
+  switch (op) {
+    case 'new':
+      if (dirty && !confirm('当前有未保存的改动，确定新建（会清空）吗？')) return;
+      base = { v: 1, cats: DEFAULT_CATS.map((n) => ({ id: newId(), name: n, items: [] })) };
+      selCatId = base.cats[0].id; editingItemId = null; fileHandle = null; fileName = '世界基底（自动）.json';
+      render(); markDirty(true); clearBanner(); break;
+    case 'sample':
+      if (dirty && !confirm('当前有未保存的改动，确定载入示例（会替换）吗？')) return;
+      base = normBase(JSON.parse(JSON.stringify(SAMPLE)));
+      selCatId = base.cats[0].id; editingItemId = null; render(); markDirty(true); clearBanner(); break;
+    case 'open': fileInputPurpose = 'open'; doOpen(); break;
+    case 'import': openImportModal(); break;
+    case 'restorecats': opRestoreCats(); break;
+    case 'rename': opRename(); break;
+    case 'savedownload':
+      if (!countItems(base)) { toast('还没有任何设定，无需保存。', 'warn'); break; }
+      saveViaDownload(exportText(), fileName);
+      break;
+    case 'save': doSave(); break;
+    case 'saveas': doSaveAs(); break;
+    case 'copy': {
+      const text = exportText();
+      navigator.clipboard.writeText(text).then(
+        () => toast('已复制 JSON 到剪贴板（' + byteLen(text) + ' 字节）。'),
+        () => setBanner('err', '复制失败。请改用「保存」存成文件。'));
+      break;
+    }
+    case 'rels': openRelModal(); break;
+    case 'hearts': openHeartModal(); break;
+    case 'hnew':
+      heartEditId = ''; heartDraft = { who: '', long: [], short: [], thorn: '' };
+      paintHeartModal(); break;
+    case 'hedit': {
+      const x = readHeartsD().list.find((y) => y.id === id);
+      if (!x) break;
+      heartEditId = x.id;
+      heartDraft = { who: x.who, long: x.long, short: x.short, thorn: x.thorn,
+        openLong: x.openLong === true, openShort: x.openShort === true, openThorn: x.openThorn === true };
+      paintHeartModal(); break;
+    }
+    case 'hdel': {
+      const x = readHeartsD().list.find((y) => y.id === id);
+      if (!x) break;
+      const loc = findItemAnywhere(x.who);
+      const nm = loc ? String(loc.item.title || '') : '（人物已删除）';
+      if (!confirm('删掉「' + nm + '」的心气？\n（只删这一组，人物设定不受影响）')) break;
+      const lib = readHeartsD();
+      lib.list = lib.list.filter((y) => y.id !== id);
+      base.hearts = normHeartsD(lib);
+      render(); markDirty(true); paintHeartModal();
+      toast('已删除。'); break;
+    }
+    case 'hsave': heartSaveForm(); break;
+    case 'hback': heartEditId = null; heartDraft = null; paintHeartModal(); break;
+    case 'tpls': openTplModal(); break;
+    case 'tplsave': tplSaveCurrent(); break;
+    /* v1.22：条目模板（挑几条存成片段） */
+    case 'tplsavei': openTplPick(); break;
+    case 'tplpickall': {
+      const bs = document.querySelectorAll('[data-tplpick]');
+      for (let i = 0; i < bs.length; i++) {
+        bs[i].checked = true;
+        if (tplIPick) tplIPick.add(String(bs[i].getAttribute('data-tplpick')));
+      }
+      tplPickPaintCount(); break;
+    }
+    case 'tplpicknone': {
+      const bs = document.querySelectorAll('[data-tplpick]');
+      for (let i = 0; i < bs.length; i++) bs[i].checked = false;
+      tplIPick = new Set(); tplPickPaintCount(); break;
+    }
+    case 'tplpickback': tplIPick = null; openTplModal(); break;
+    case 'tplpicksave': tplSaveItemTpl(); break;
+    case 'tplbkall': tplBkCheckAll(true); break;
+    case 'tplbknone': tplBkCheckAll(false); break;
+    case 'tplbkmode': tplImportMode(el.getAttribute('data-v')); break;
+    case 'tplrun': tplImportCommit(window.__tplBkMode || 'skip'); break;
+    case 'tplexpgo': tplExportGo(); break;
+    case 'tplbind': tplBindFile(); break;
+    case 'tplfile': tplOpenFileFrom(); break;
+    case 'tplload': tplLoadOne(el.getAttribute('data-kind'), parseInt(el.getAttribute('data-idx'), 10)); break;
+    case 'tplupd': tplUpdateOne(el.getAttribute('data-kind'), parseInt(el.getAttribute('data-idx'), 10)); break;
+    case 'tplren': tplRenameOne(el.getAttribute('data-kind'), parseInt(el.getAttribute('data-idx'), 10)); break;
+    case 'tpldel': tplDeleteOne(el.getAttribute('data-kind'), parseInt(el.getAttribute('data-idx'), 10)); break;
+    case 'tplimp': openTplImportModal(); break;
+    case 'tplmfile': fileInputPurpose = 'tpl'; $('fileInput').click(); break;
+    case 'tplexp': openTplExportModal(); break;
+    case 'itemrel': openRelModalForItem(id); break;
+    case 'relnew': relEditId = ''; relDraft = relBlankDraft(); paintRelModal(); break;
+    case 'relnewitem': openRelNewForItem(); break;
+    case 'reledit': openRelModal(id); break;
+    case 'relback': relEditId = null; relDraft = null; paintRelModal(); break;
+    case 'relswap':
+      if (relDraft) { const x = relDraft.ab; relDraft.ab = relDraft.ba; relDraft.ba = x; paintRelModal(); }
+      break;
+    case 'relsave': relSaveFromModal(); break;
+    case 'reldel': relDelById(id); break;
+    case 'reltoggle': relToggleById(id); break;
+    case 'reltypes':
+      relTypesView = true; relTypeFormOpen = false; relTypeMsg = '';
+      paintRelModal(); break;
+    case 'reltypeback': relTypesView = false; relTypeMsg = ''; paintRelModal(); break;
+    case 'rtadd': relTypeFormOpen = true; relTypeMsg = ''; paintRelTypeView(); break;
+    case 'rtcancel': relTypeFormOpen = false; relTypeMsg = ''; paintRelTypeView(); break;
+    case 'rtsave': rtSaveFromModal(); break;
+    case 'rthide': rtHideById(id); break;
+    case 'rtreset': rtResetAll(); break;
+    case 'mclose': closeModal(); break;
+    case 'mfile': fileInputPurpose = 'import'; $('fileInput').click(); break;
+    case 'mmerge': importCommit(true); break;
+    case 'mok': importCommit(false); break;
+    case 'md':
+      if (download('世界基底-自动-' + stamp() + '.md', exportMarkdown(), 'text/markdown')) toast('已触发下载 Markdown。');
+      else setBanner('err', '当前环境不支持下载。');
+      break;
+    case 'txt':
+      if (download('世界基底-自动-注入原文-' + stamp() + '.txt', injectBody() || '', 'text/plain')) toast('已触发下载纯文本。');
+      else setBanner('err', '当前环境不支持下载。');
+      break;
+    case 'addcat': opAddCat(); break;
+    case 'selcat': selCatId = id; editingItemId = null; render(); break;
+    case 'renamecat': {
+      const c = findCat(id); if (!c) return;
+      const nm = prompt('分类新名称：', c.name);
+      if (!nm || !String(nm).trim()) return;
+      c.name = String(nm).trim(); render(); markDirty(true); break;
+    }
+    case 'delcat': {
+      const c = findCat(id); if (!c) return;
+      if (!confirm('删除分类「' + c.name + '」及其 ' + (c.items || []).length + ' 条设定？')) return;
+      base.cats = base.cats.filter((x) => x.id !== id);
+      if (selCatId === id) selCatId = base.cats.length ? base.cats[0].id : null;
+      render(); markDirty(true); break;
+    }
+    case 'catup': opMoveCat(id, -1); break;
+    case 'catdown': opMoveCat(id, 1); break;
+    case 'itemup': opMoveItem(id, -1); break;
+    case 'itemtoggle': opToggleItem(id); break;
+    case 'itemdown': opMoveItem(id, 1); break;
+    case 'edititem': editingItemId = id; render(); break;
+    case 'delitem': {
+      const c = findCat(selCatId); if (!c) return;
+      if (!confirm('删除这条设定？')) return;
+      c.items = (c.items || []).filter((x) => x.id !== id);
+      if (editingItemId === id) editingItemId = null;
+      render(); markDirty(true); break;
+    }
+    case 'saveitem': opSaveItem(); break;
+    case 'canceledit': editingItemId = null; render(); break;
+    default: break;
+  }
+}
+
+/* ---------- 事件 ---------- */
+document.addEventListener('click', (e) => {
+  const el = e.target.closest && e.target.closest('[data-op]');
+  if (!el) return;
+  dispatch(el.getAttribute('data-op'), el);
+});
+$('fileInput').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  fileHandle = null;                       // 普通选择拿不到可写句柄
+  if (fileInputPurpose === 'tpl') {        // 模板备份：读进模板导入框
+    const tat = $('tplPaste');
+    if (tat) { tat.value = await f.text(); const er = $('tplErr'); if (er) er.style.display = 'none'; }
+    return;
+  }
+  if (fileInputPurpose === 'import') {     // 读进导入框，由用户再选「合并进来 / 导入并替换」
+    const ta = $('pasteArea');
+    if (ta) { ta.value = await f.text(); const er = $('pasteErr'); if (er) er.style.display = 'none'; }
+    return;
+  }
+  loadFromText(await f.text(), f.name);
+});
+/* 关系弹层里的即时联动：换类型 → 两句称谓立刻跟着变；自定义 → 边打边进草稿 */
+document.addEventListener('change', (e) => {
+  const id = e.target && e.target.id;
+  /* v1.22：存条目模板的勾选 —— 必须在 relDraft 早退之前（同一个坑，见下条注释） */
+  if (e.target && e.target.getAttribute && e.target.getAttribute('data-tplpick') != null) {
+    const iid = String(e.target.getAttribute('data-tplpick') || '');
+    if (iid && tplIPick) {
+      if (e.target.checked) tplIPick.add(iid); else tplIPick.delete(iid);
+    }
+    tplPickPaintCount();
+    return;
+  }
+  /* v2.10：模板导出的勾选 —— 必须在 relDraft 早退之前（那个早退会把这里一起吞掉） */
+  if (e.target && e.target.getAttribute && e.target.getAttribute('data-tplbkcheck') != null) {
+    tplBkToggleCheck(e.target);
+    return;
+  }
+  /* 类型库表单：勾「对称」→ 反向那个框禁用（跟手机端一致） */
+  if (id === 'rtSym' && !$('modal').hidden) {
+    const b = $('rtB');
+    if (b) { b.disabled = e.target.checked; if (e.target.checked) b.value = ($('rtA') || {}).value || ''; }
+    return;
+  }
+  if (!relDraft || $('modal').hidden) return;
+  if (id === 'rGroup') {
+    /* 换了分类 → 旧类型不属于这一组，清掉，等用户重新选（不静默留一个错类型） */
+    relDraft.group = e.target.value;
+    relDraft.ab = ''; relDraft.ba = ''; relDraft.custom = false;
+    paintRelModal();
+  } else if (id === 'rType') {
+    const v = e.target.value;
+    if (v === '') { relDraft.ab = ''; relDraft.ba = ''; relDraft.custom = false; }
+    else if (v === 'custom') { relDraft.custom = true; }
+    else {
+      const t = rtFind(v);
+      if (t) { relDraft.ab = t.a; relDraft.ba = t.sym ? t.a : t.b; relDraft.custom = false; }
+    }
+    paintRelModal();
+  } else if (id === 'rA' || id === 'rB') {
+    relDraft[id === 'rA' ? 'a' : 'b'] = e.target.value;
+    paintRelModal();
+  } else if (id === 'rAb' || id === 'rBa') {
+    relDraft[id === 'rAb' ? 'ab' : 'ba'] = String(e.target.value || '');
+  }
+});
+document.addEventListener('input', (e) => {
+  if (!relDraft) return;
+  const id = e.target && e.target.id;
+  if (id === 'rAb') relDraft.ab = String(e.target.value || '');
+  if (id === 'rBa') relDraft.ba = String(e.target.value || '');
+});
+document.addEventListener('keydown', (e) => {
+  const meta = e.ctrlKey || e.metaKey;
+  if (meta && e.key.toLowerCase() === 's') { e.preventDefault(); doSave(); return; }
+  if (meta && e.key === 'Enter') { if ($('fTitle') || $('fBody')) { e.preventDefault(); opSaveItem(); } return; }
+  if (e.key === 'Escape' && !$('modal').hidden) closeModal();
+});
+// 拖拽 .json 进来即打开
+['dragenter', 'dragover'].forEach((t) => document.addEventListener(t, (e) => {
+  if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+    e.preventDefault(); document.body.classList.add('dragging');
+  }
+}));
+['dragleave', 'drop'].forEach((t) => document.addEventListener(t, (e) => {
+  if (t === 'dragleave' && e.relatedTarget) return;
+  document.body.classList.remove('dragging');
+}));
+document.addEventListener('drop', async (e) => {
+  const dt = e.dataTransfer;
+  const f = dt && dt.files && dt.files[0];
+  if (!f) return;
+  e.preventDefault();
+  fileHandle = null;
+  // 能给句柄就给句柄：拖进来的文件，之后「保存」就能直接原地覆盖
+  try {
+    const item = dt.items && dt.items[0];
+    if (item && typeof item.getAsFileSystemHandle === 'function') {
+      const h = await item.getAsFileSystemHandle();
+      if (h && h.kind === 'file') fileHandle = h;
+    }
+  } catch (err) { fileHandle = null; }
+  loadFromText(await f.text(), f.name);
+});
+window.addEventListener('beforeunload', (e) => {
+  if (dirty) { e.preventDefault(); e.returnValue = ''; }
+});
+
+/* ---------- 启动：有草稿就问要不要恢复 ---------- */
+(function boot() {
+  let draft = null;
+  try { draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch (e) {}
+  if (draft && draft.text) {
+    setBanner('warn',
+      '发现<b>本机草稿</b>（' + esc(draft.fileName || '未命名') + ' · ' + new Date(draft.at).toLocaleString() + '）。'
+      + '<br>⚠️ 草稿只存在这台电脑的浏览器里，<b>不跟 U 盘走</b> —— 恢复后请点「保存」存成文件。',
+      '<button class="tbtn primary" data-op="__restore">恢复草稿</button>'
+      + '<button class="tbtn" data-op="__discard">丢弃草稿</button>');
+    document.addEventListener('click', function once(ev) {
+      const b = ev.target.closest && ev.target.closest('[data-op="__restore"],[data-op="__discard"]');
+      if (!b) return;
+      if (b.getAttribute('data-op') === '__restore') {
+        if (loadFromText(draft.text, draft.fileName)) { markDirty(true); toast('已恢复草稿，记得「保存」到文件。', 'warn'); }
+      } else { clearBanner(); }
+      document.removeEventListener('click', once);
+    });
+  }
+  render();
+})();
+</script>
+</body>
+</html>

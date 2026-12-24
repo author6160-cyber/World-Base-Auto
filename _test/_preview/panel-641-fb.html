@@ -1,0 +1,633 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#8a8a8a}
+/* 酒馆的 #sheld：面板的挂载容器。高度会被脚本改小来模拟"键盘把界面顶上去"。 */
+#sheld{position:absolute;top:0;left:0;width:100%;height:100vh;overflow:hidden}
+/* 画一条视口右边界参考线，方便肉眼判断内容有没有溢出。 */
+.vpline{position:fixed;top:0;bottom:0;right:0;width:1px;background:#e24b4a;z-index:2147483900}
+.tag{position:fixed;top:0;left:0;font:12px/1.6 monospace;color:#fff;padding:4px 8px;background:#333;z-index:2147483901}
+/* 软键盘模拟层：默认高度 0 不可见，截图脚本会把它撑到键盘高度。
+ * 注意这层只是**视觉**占位；真正的键盘让位由 #sheld 高度变化表达（见 shoot-panel）。 */
+.kbzone{position:fixed;left:0;right:0;bottom:0;height:0;overflow:hidden;z-index:2147483902;pointer-events:none;
+  background:repeating-linear-gradient(45deg,rgba(20,20,20,.55) 0 10px,rgba(20,20,20,.75) 10px 20px);
+  border-top:2px dashed #e24b4a;color:#fff;font:12px/1.6 monospace;display:flex;align-items:flex-start;justify-content:center;padding-top:6px}
+</style>
+<style>
+/* ---------- 挂载与定位（v1.7.5）----------
+ * 核心变化：**不再自己算键盘高度**，改成"跟着酒馆的容器走"。
+ *
+ * 为什么之前那么难：酒馆本体在软键盘弹出时，是它的 JS 把 #sheld 收窄/上推，
+ * 所以它看起来"整体上移、中间没有缝隙"。我们的面板原来 position:fixed 盖在整个窗口上，
+ * 是另一个定位上下文，收不到这次尺寸变化 → 只能用"把高度砍到 55vh"去模拟键盘。
+ * 而高度在键盘弹起那一瞬间骤变四成，正是用户报的"点编辑、正要弹输入法时闪退"。
+ *
+ * 现在的做法：
+ *   窄屏 → 面板 append 进 #sheld，root 用 position:absolute;inset:0，
+ *          于是容器怎么动，面板就怎么动（同一套布局，零测量、零高度突变）。
+ *   桌面 → 仍挂 body + fixed（#sheld 有侧栏宽度限制，挂进去会被裁窄）。
+ * root 只做定位容器，本身不吃事件（pointer-events:none），遮罩/浮层各自恢复。 */
+/* v1.12：**铺满整屏**（连酒馆顶栏一起盖住），高度不自己算 ——
+ * 由脚本把 #sheld 的底边写进 --sjda-h（酒馆收窄容器时它先变），
+ * 所以键盘弹出时面板底边跟着抬，不会露出聊天区。 */
+#sjda-panel{position:fixed;top:0;left:0;right:0;height:var(--sjda-h,100%);z-index:2147483000;pointer-events:none;}
+#sjda-panel .sjda-mask{position:absolute;inset:0;background:rgba(0,0,0,.45);z-index:0;display:flex;align-items:center;justify-content:center;padding:24px;pointer-events:auto;}
+#sjda-panel .sjda-box{background:#fff;color:#1f2328;border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);width:min(720px,100%);max-height:84vh;display:flex;flex-direction:column;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;overflow:hidden;min-width:0;}
+#sjda-panel .sjda-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid #e6e8eb;flex-wrap:wrap;min-width:0;}
+#sjda-panel .sjda-title{font-size:16px;font-weight:600;white-space:nowrap;flex:0 0 auto;}
+#sjda-panel .sjda-count{font-size:12px;font-weight:400;color:#6b7280;margin-left:8px;background:#f1f2f4;border-radius:10px;padding:2px 8px;white-space:nowrap;}
+#sjda-panel .sjda-ver{font-size:11px;font-weight:400;color:#0f6e56;background:#e1f5ee;border:1px solid #b9e3d5;border-radius:9px;padding:1px 6px;margin-left:7px;vertical-align:1px;}
+#sjda-panel .sjda-actions{display:flex;gap:8px;flex-wrap:wrap;min-width:0;}
+/* ---------- 三页导航（v1.9.0）----------
+ * 三个 tab 平级、等宽，靠底部 2.5px 的短横线标当前位置。
+ * 不复用「阅读/改设定」那套：那套是**同一份数据**的两种操作姿态，而这三是**三块不同的东西**
+ *（要 AI 干活 / 看已有内容 / 找回删掉的），所以是导航而不是模式开关。 */
+/* 导航栏横向滚动（2026-12-02）。
+ * 六页在 390px 下必然放不下：早先「flex:1 1 0」平分会让每个 tab 被压到 60px 以下，
+ * 中文标签折行、整块高度随文字跳动。改成「自然宽度 + 横向滚动」：
+ *   · tab 不参与压缩（flex:0 0 auto），文字永远单行；
+ *   · 容器 overflow-x:auto，隐藏滚动条（手机上滚动条只是噪声）；
+ *   · 切页时把当前项 scrollIntoView 到中间（见事件绑定处的 data-sjda-tab）。
+ * ⚠️ 别把「scroll-snap」加回来：它会让"点一下就滑两屏"，反而点不准。 */
+#sjda-panel .sjda-tabs{flex:0 0 auto;display:flex;border-bottom:1px solid #e6e8eb;background:#fff;
+  overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;overscroll-behavior-x:contain;}
+#sjda-panel .sjda-tabs::-webkit-scrollbar{display:none;height:0;}
+#sjda-panel .sjda-tab{flex:0 0 auto;position:relative;padding:11px 13px 10px;border:0;background:none;font-family:inherit;font-size:13.5px;color:#6b7280;cursor:pointer;white-space:nowrap;}
+#sjda-panel .sjda-tab:hover{color:#1f2328;}
+#sjda-panel .sjda-tabon{color:#0f6e56;font-weight:600;}
+#sjda-panel .sjda-tabon::after{content:"";position:absolute;left:16%;right:16%;bottom:-1px;height:2.5px;background:#0f6e56;border-radius:3px 3px 0 0;}
+#sjda-panel .sjda-tabbadge{display:inline-block;min-width:16px;height:16px;line-height:16px;padding:0 4px;margin-left:4px;font-size:10.5px;font-weight:600;color:#fff;background:#d9a441;border-radius:9px;vertical-align:1px;}
+/* 「本轮动态」卡的已成功行列表（v2.1.0）：等宽小字、行间细分隔，60 字截断的原文行 */
+#sjda-panel .sjda-actlist{margin:4px 0 8px;border:1px solid #ececf0;border-radius:8px;overflow:hidden;}
+#sjda-panel .sjda-actrow{padding:6px 10px;font-size:12.5px;line-height:1.5;border-top:1px solid #f2f2f5;word-break:break-all;color:#3c3f45;}
+#sjda-panel .sjda-actrow:first-child{border-top:none;}
+#sjda-panel .sjda-tabbadge-gray{background:#9aa0a6;}
+/* ---------- 副 API 胶囊（v1.9.0）----------
+ * 紧跟在「注入 N 条」后面：一条进正文、一条出补全，两个通道的状态摆一起才读得顺。
+ * 点是**唯一**入口（⋯ 菜单已删），所以它必须常驻、且状态一眼可辨。 */
+#sjda-panel .sjda-subapibt{display:inline-flex;align-items:center;gap:5px;margin-left:6px;border:1px solid #d5d8dc;background:#fff;color:#374151;border-radius:9px;padding:1px 8px 1px 6px;font-size:11px;font-weight:400;font-family:inherit;cursor:pointer;white-space:nowrap;vertical-align:1px;}
+#sjda-panel .sjda-subapibt:hover{background:#f4f5f7;}
+#sjda-panel .sjda-subapidot{width:6px;height:6px;border-radius:50%;background:#12b76a;flex:0 0 auto;}
+#sjda-panel .sjda-subapi-off{color:#6b7280;}
+#sjda-panel .sjda-subapi-off .sjda-subapidot{background:#9aa0a6;}
+#sjda-panel .sjda-subapi-err{color:#b42318;border-color:#f0d6d3;background:#fdf2f2;}
+#sjda-panel .sjda-subapi-err .sjda-subapidot{background:#e24b4a;}
+#sjda-panel .sjda-subapi-busy .sjda-subapidot{background:#d9a441;}
+/* 设置齿轮（v1.11）：紧跟副 API 胶囊。做成"胶囊旁边的小图标"而不是又一个胶囊 ——
+ * 它是低频入口，不该和"副 API 状态"抢同一行的注意力。 */
+#sjda-panel .sjda-gear{margin-left:4px;border:1px solid #d5d8dc;background:#fff;color:#6b7280;border-radius:9px;padding:0 6px;font-size:12px;line-height:18px;font-family:inherit;cursor:pointer;vertical-align:1px;}
+#sjda-panel .sjda-gear:hover{background:#f4f5f7;color:#1f2328;}
+/* 人物关系（v1.11）：浮层里的关系卡 */
+#sjda-panel .sjda-relrow{border:1px solid #e6e8eb;border-radius:9px;padding:9px 10px;background:#fff;}
+#sjda-panel .sjda-relrow+.sjda-relrow{margin-top:7px;}
+#sjda-panel .sjda-relrow-off{opacity:.62;}
+#sjda-panel .sjda-relhead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+#sjda-panel .sjda-relhead b{font-size:13px;color:#1f2328;flex:1 1 auto;min-width:0;}
+#sjda-panel .sjda-relbody{font-size:12.5px;line-height:1.7;color:#374151;margin-top:3px;white-space:pre-wrap;word-break:break-word;}
+#sjda-panel .sjda-relacts{display:flex;gap:6px;margin-top:7px;padding-top:7px;border-top:1px dashed #eef0f2;}
+#sjda-panel .sjda-relempty{font-size:12.5px;color:#6b7280;line-height:1.85;}
+#sjda-panel .sjda-mindacts{display:flex;gap:6px;flex:0 0 auto;margin-left:auto;}
+#sjda-panel .sjda-mindgrp{margin-top:10px;}
+#sjda-panel .sjda-mindgrph{display:flex;align-items:center;gap:6px;padding:2px 2px 6px;}
+#sjda-panel .sjda-mindgrph b{font-size:13px;color:#1f2328;}
+#sjda-panel .sjda-mindgrph span{font-size:11px;color:#9aa0a6;}
+#sjda-panel .sjda-hline{font-size:13px;line-height:1.7;color:#1f2328;margin-top:5px;word-break:break-word;}
+#sjda-panel .sjda-hkind{display:inline-block;font-size:11px;line-height:18px;padding:0 6px;margin-right:6px;border-radius:6px;background:#eef1f5;color:#5b6470;flex:0 0 auto;}
+#sjda-panel .sjda-hkind-thorn{background:#fdeeee;color:#a23b34;}
+#sjda-panel .sjda-hkind-short{background:#e8f0fb;color:#1f5fa8;}
+/* 「密」徽标（v2.24.0）：比栏目标签更小、暖灰调 —— 它标注的是「这条不能说」，
+ * 不是第四种栏目。别用红色：红色已被逆鳞占用，混在一起会看不出是哪一栏。 */
+#sjda-panel .sjda-hsec{display:inline-block;font-size:10px;line-height:16px;padding:0 4px;margin-right:6px;
+  border-radius:4px;background:#f4f0e6;color:#8a6d3b;vertical-align:1px;}
+#sjda-panel .sjda-secrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;
+  font-size:12px;color:#5b6470;line-height:1.6;cursor:pointer;}
+#sjda-panel .sjda-secrow input{flex:0 0 auto;margin:0;width:15px;height:15px;}
+#sjda-panel .sjda-secrow span{font-size:11px;color:#9aa0a6;}
+/* AI 自己记的那份：独立卡片，标题加粗 —— 它是这一页最该被看见的东西之一 */
+#sjda-panel .sjda-ainote{border:1px solid #e6e8eb;background:#fafbfc;border-radius:10px;
+  padding:10px 12px;margin-top:10px;}
+#sjda-panel .sjda-ainote-h{display:flex;align-items:center;gap:8px;margin-bottom:7px;flex-wrap:wrap;}
+#sjda-panel .sjda-ainote-h b{font-size:13px;color:#1f2328;}
+#sjda-panel .sjda-ainote-tag{font-size:11px;color:#6b7280;background:#f1f2f4;
+  border:1px solid #e6e8eb;border-radius:9px;padding:1px 7px;}
+#sjda-panel .sjda-ainote-h .sjda-mini{margin-left:auto;}
+#sjda-panel .sjda-ainote-b{font-size:13px;color:#374151;line-height:1.85;}
+#sjda-panel .sjda-ainote-empty{font-size:12px;color:#6b7280;line-height:1.8;}
+#sjda-panel .sjda-ainote-note{font-size:11.5px;color:#9aa0a6;line-height:1.7;margin-top:8px;}
+#sjda-panel .sjda-mindta{min-height:104px;resize:vertical;line-height:1.65;font-family:inherit;}
+#sjda-panel .sjda-plotta{resize:vertical;line-height:1.65;font-family:inherit;min-height:52px;}
+#sjda-panel .sjda-dirstate{margin-top:8px;}
+/* 方向行（v2.29：条目卡形态，与设定页的条目卡同一套观感） */
+#sjda-panel .sjda-dirrow{display:flex;align-items:center;gap:8px;border:1px solid #e6e8eb;border-radius:9px;padding:8px 10px;margin-top:6px;}
+#sjda-panel .sjda-dirtxt{flex:1;min-width:0;font-size:13px;line-height:1.6;color:#1f2328;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* 卡片容器样式（原作弊页卡片；v3.0.0 起仅保留样式备用） */
+#sjda-panel .sjda-godcard{border:1px solid #e6e8eb;border-radius:10px;padding:12px 14px;margin:10px 0 14px;background:#fbfbfc;}
+#sjda-panel .sjda-godcard-on{border-color:#b9e3d5;background:#f2fbf7;}
+#sjda-panel .sjda-godhead{display:flex;align-items:center;gap:10px;margin-bottom:8px;}
+#sjda-panel .sjda-godtitle{font-size:14px;font-weight:600;color:#1f2328;}
+#sjda-panel .sjda-godstate{font-size:11.5px;color:#6b7280;background:#eef0f2;border-radius:9px;padding:1px 7px;}
+#sjda-panel .sjda-godcard-on .sjda-godstate{color:#0f6e56;background:#e1f5ee;}
+#sjda-panel .sjda-godbody{font-size:12.5px;line-height:1.75;color:#3d4450;margin-bottom:10px;}
+#sjda-panel .sjda-godbtn-on,#sjda-panel .sjda-godbtn-off{width:100%;padding:10px;}
+#sjda-panel .sjda-godbtn-off{background:#fff;border:1px solid #e0b4ae;color:#b3261e;}
+#sjda-panel .sjda-godbtn-off:hover{background:#fdf2f1;}
+#sjda-panel .sjda-growtag{flex:0 0 auto;font-size:10.5px;color:#0f6e56;background:#e1f5ee;border:1px solid #b9e3d5;border-radius:8px;padding:0 5px;line-height:16px;}
+/* 已停用的方向压暗但不隐藏：用户要能看见"这条过期了、该删了或重设轮数" */
+#sjda-panel .sjda-dirdead{opacity:.5;}
+#sjda-panel .sjda-tplbkacts{display:flex;align-items:center;gap:8px;margin:10px 0 4px;}
+#sjda-panel .sjda-tplbkcount{font-size:12px;color:#8a9199;margin-left:auto;}
+#sjda-panel .sjda-tplbkrow{display:flex;align-items:flex-start;gap:8px;padding:7px 8px;border:1px solid #e4e7eb;border-radius:8px;margin-top:6px;cursor:pointer;}
+#sjda-panel .sjda-tplbkrow input{margin-top:2px;flex:0 0 auto;}
+#sjda-panel .sjda-tplbkmain{display:flex;flex-direction:column;min-width:0;}
+#sjda-panel .sjda-tplbkmain b{font-size:13px;font-weight:600;color:#1f2328;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#sjda-panel .sjda-tplbksub{font-size:11px;color:#8a9199;margin-top:1px;}
+#sjda-panel .sjda-mindseg{display:flex;gap:6px;margin-top:2px;}
+#sjda-panel .sjda-mindsegbtn{flex:1 1 0;min-width:0;border:1px solid #d5d8dc;background:#fafbfc;color:#374151;border-radius:7px;padding:7px 2px;font-size:12.5px;font-family:inherit;cursor:pointer;white-space:nowrap;}
+#sjda-panel .sjda-mindsegon{background:#e1f5ee;border-color:#7fc9b0;color:#0f6e56;font-weight:600;}
+/* ---------- 页 2 顶部工具行（v1.9.0）----------
+ * 四个按钮平分一行：模板 / 导入 / 导出 / 补齐分类。
+ * 都不带前缀符号（＋ ↑ 之类）—— 390px 下每多一个字符就把字号往下挤一级。 */
+#sjda-panel .sjda-toolrow{display:flex;gap:6px;margin-bottom:12px;}
+#sjda-panel .sjda-tool{flex:1 1 0;min-width:0;border:1px solid #d5d8dc;background:#fafbfc;color:#374151;border-radius:8px;padding:7px 2px;font-size:12px;font-family:inherit;cursor:pointer;text-align:center;white-space:nowrap;}
+#sjda-panel .sjda-tool:hover{background:#f0f2f4;}
+/* 页内小节头（分类统计 / 最近删除）：标题 + 徽章 + 右侧动作 */
+#sjda-panel .sjda-secthead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;}
+#sjda-panel .sjda-secttitle{font-size:13px;font-weight:600;color:#1f2328;}
+#sjda-panel .sjda-btn{border:1px solid #d5d8dc;background:#fff;color:#1f2328;border-radius:7px;padding:5px 12px;font-size:13px;cursor:pointer;white-space:nowrap;flex:0 0 auto;}
+#sjda-panel .sjda-btn:hover{background:#f4f5f7;}
+#sjda-panel .sjda-btn-primary{background:#0f6e56;color:#fff;border-color:#0f6e56;}
+#sjda-panel .sjda-btn-primary:hover{background:#0d5c48;}
+#sjda-panel .sjda-btn-close{background:#1f2328;color:#fff;border-color:#1f2328;}
+#sjda-panel .sjda-btn-close:hover{background:#33383f;}
+#sjda-panel .sjda-sub{padding:10px 18px 0;font-size:12px;color:#6b7280;line-height:1.7;}
+#sjda-panel .sjda-sub b{color:#0f6e56;}
+#sjda-panel .sjda-body-wrap{overflow:auto;padding:14px 18px 18px;flex:1 1 auto;-webkit-overflow-scrolling:touch;}
+#sjda-panel .sjda-empty{font-size:13px;color:#6b7280;padding:22px 8px;text-align:center;line-height:1.9;}
+#sjda-panel .sjda-cards{display:flex;flex-direction:column;gap:6px;}
+/* ---------- 总览的分类行（v1.7.1）----------
+ * 一行 = 名称 + 前两条预览 + 条数 + ⋯。目标：7 个分类在一屏内看完（原来要滚两屏）。 */
+#sjda-panel .sjda-catrow .sjda-cardhead{background:#fff;padding:8px 11px;flex-wrap:nowrap;gap:8px;}
+/* v1.12：**箭头与名称同一行**。原来这里是 column，导致 ▸ 独占一行、每行多出 16px；
+ * 现在名称和预览都在一行内，预览宽度不够就省略号（分类名优先）。 */
+#sjda-panel .sjda-catrow .sjda-cardinfo{display:flex;flex-direction:row;align-items:center;gap:7px;overflow:hidden;flex-wrap:nowrap;}
+#sjda-panel .sjda-catrow .sjda-cardname{flex:0 1 auto;min-width:0;max-width:100%;}
+#sjda-panel .sjda-catprev{display:block;font-style:normal;font-size:11.5px;color:#9aa0a6;flex:1 1 30px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#sjda-panel .sjda-catacts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;padding-top:9px;border-top:1px dashed #eef0f2;}
+/* 分类下拉框（v1.9.0）：箭头 + 名称 + 预览同一行；箭头 12px 固定宽，展开/收起时名称不左右跳 */
+#sjda-panel .sjda-catcaret{color:#9aa0a6;font-size:11px;width:12px;flex:0 0 auto;text-align:center;}
+#sjda-panel .sjda-catrow-open .sjda-cardhead{background:#f7f9f8;border-bottom:1px solid #eef0f2;}
+#sjda-panel .sjda-additem{min-width:30px;padding:2px 7px;font-size:14px;line-height:1.25;color:#0f6e56;border-color:#b9e3d5;background:#f2fbf8;font-weight:600;}
+#sjda-panel .sjda-additem:hover{background:#e1f5ee;}
+/* 展开后的条目列表：比卡片稍紧凑（分类里可能十几条，松了就得一直滚） */
+#sjda-panel .sjda-catrow .sjda-items{margin:0;gap:7px;}
+#sjda-panel .sjda-catrow .sjda-item{padding:9px 10px;}
+#sjda-panel .sjda-card{border:1px solid #e6e8eb;border-radius:10px;overflow:hidden;}
+#sjda-panel .sjda-cardhead{display:flex;align-items:center;gap:8px;padding:9px 11px;background:#fafbfc;flex-wrap:wrap;min-width:0;}
+#sjda-panel .sjda-cardinfo{display:flex;align-items:center;gap:8px;cursor:pointer;flex:1 1 auto;min-width:0;padding:1px 0;}
+#sjda-panel .sjda-cardinfo:hover .sjda-cardname{color:#0f6e56;}
+#sjda-panel .sjda-caret{color:#9aa0a6;font-size:11px;width:12px;flex:0 0 auto;text-align:center;}
+#sjda-panel .sjda-cardname{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#sjda-panel .sjda-cardacts{display:flex;align-items:center;gap:6px;flex:0 0 auto;}
+#sjda-panel .sjda-badge{font-size:11px;font-weight:400;color:#6b7280;background:#f1f2f4;border-radius:9px;padding:1px 7px;flex:0 0 auto;}
+#sjda-panel .sjda-mini{border:1px solid #d5d8dc;background:#fff;color:#374151;border-radius:6px;padding:2px 9px;font-size:12px;cursor:pointer;white-space:nowrap;flex:0 0 auto;}
+#sjda-panel .sjda-mini:hover{background:#eef0f2;}
+#sjda-panel .sjda-mini:disabled{opacity:.35;cursor:not-allowed;background:#fff;}
+#sjda-panel .sjda-mini:disabled:hover{background:#fff;}
+#sjda-panel .sjda-mini-danger{color:#b3261e;border-color:#e8c9c6;}
+#sjda-panel .sjda-mini-danger:hover{background:#fbeceb;}
+#sjda-panel .sjda-cardbody{padding:10px 12px;border-top:1px solid #eef0f2;}
+#sjda-panel .sjda-detailhead{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;}
+#sjda-panel .sjda-detailname{font-size:15px;font-weight:600;word-break:break-word;}
+#sjda-panel .sjda-items{display:flex;flex-direction:column;gap:8px;margin-bottom:16px;}
+/* ---------- 阅读 / 改设定（v1.7.0） ----------
+ * 阅读模式：卡片 + 收起态 2 行正文，操作全部收进 .sjda-itemacts（默认 display:none）。
+ * 目标不是好看，是**一屏能看 5~6 条** —— 现在只看到 1.5 条。 */
+#sjda-panel .sjda-grow{flex:1 1 auto;min-width:0;}
+#sjda-panel .sjda-kind{font-size:11px;color:#0f6e56;background:#e1f5ee;border:1px solid #b9e3d5;border-radius:9px;padding:0 6px;flex:0 0 auto;}
+#sjda-panel .sjda-more{flex:0 0 auto;min-width:40px;height:30px;color:#6b7280;}
+#sjda-panel .sjda-itemmeta{font-size:11px;color:#9aa0a6;margin-top:5px;word-break:break-word;}
+#sjda-panel .sjda-item:not(.sjda-item-open) .sjda-itembody{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+#sjda-panel .sjda-itemacts{display:none;align-items:center;gap:6px;flex-wrap:wrap;margin-top:9px;padding-top:8px;border-top:1px dashed #eef0f2;}
+#sjda-panel .sjda-item-open .sjda-itemacts{display:flex;}
+/* 视图壳收敛（v1.7.0）：哪些外壳在哪些屏该收起。
+ * 编辑页只有 55vh，如果还顶着「说明段 + 搜索 + 勾选栏 + 注入原文」，
+ * 输入区只剩 150px —— 等于把"半屏"搬进了编辑页。
+ * v1.7.1 起阅读页也收起搜索：进了分类就是要看里面的条目，
+ * 而搜索是**跨分类**的全局动作 —— 想搜先返回总览（那 56px 够多看一条）。 */
+#sjda-panel.sjda-view-item .sjda-sub,
+#sjda-panel.sjda-view-item .sjda-search,
+#sjda-panel.sjda-view-item .sjda-selbar,
+#sjda-panel.sjda-view-item .sjda-raw,
+#sjda-panel.sjda-view-read .sjda-sub,
+#sjda-panel.sjda-view-read .sjda-search,
+#sjda-panel.sjda-view-read .sjda-selbar,
+#sjda-panel.sjda-view-edit .sjda-sub,
+#sjda-panel.sjda-view-edit .sjda-search{display:none;}
+/* 改设定：列表行（标题 + 状态/字数两行） */
+#sjda-panel .sjda-modebadge{font-size:11px;color:#a86b12;background:#fdf6e7;border:1px solid #e8cf9a;border-radius:9px;padding:0 6px;flex:0 0 auto;}
+#sjda-panel .sjda-modechip{font-size:11px;font-weight:600;color:#a86b12;background:#fdf6e7;border:1px solid #e8cf9a;border-radius:9px;padding:1px 7px;margin-left:7px;vertical-align:1px;}
+#sjda-panel .sjda-backicon{min-width:34px;font-size:15px;line-height:1;padding:4px 8px;}
+#sjda-panel .sjda-erows{display:flex;flex-direction:column;border:1px solid #e6e8eb;border-radius:10px;overflow:hidden;background:#fff;}
+#sjda-panel .sjda-erow{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid #f4f5f7;}
+#sjda-panel .sjda-erow:last-child{border-bottom:0;}
+#sjda-panel .sjda-erow-off{background:#fbfbfc;}
+#sjda-panel .sjda-erowmain{flex:1 1 auto;min-width:0;cursor:pointer;padding:2px 0;}
+#sjda-panel .sjda-erowmain b{display:block;font-size:13.5px;font-weight:600;color:#1f2328;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#sjda-panel .sjda-erowmain em{display:block;font-style:normal;font-size:11px;color:#9aa0a6;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#sjda-panel .sjda-newrow{display:flex;align-items:center;justify-content:center;width:100%;margin-top:10px;padding:11px;border:1px dashed #cfd3d8;border-radius:10px;background:#fff;color:#0f6e56;font-size:13.5px;cursor:pointer;}
+/* 编辑页 */
+#sjda-panel .sjda-formpage{border:0;background:none;padding:2px 0 0;}
+#sjda-panel .sjda-formnote{font-weight:400;font-size:11px;color:#9aa0a6;margin-left:6px;}
+#sjda-panel .sjda-formbody{min-height:170px;}
+#sjda-panel .sjda-adv{margin-top:10px;border-top:1px dashed #e6e8eb;padding-top:9px;}
+#sjda-panel .sjda-adv summary{font-size:12px;color:#6b7280;cursor:pointer;}
+#sjda-panel .sjda-formdel{width:100%;margin-top:14px;color:#b42318;border-color:#f0d6d3;background:#fdf2f2;}
+#sjda-panel .sjda-item{border:1px solid #e6e8eb;border-radius:9px;padding:10px 12px;}
+#sjda-panel .sjda-itemhead{display:flex;align-items:center;gap:6px;margin-bottom:5px;flex-wrap:wrap;}
+#sjda-panel .sjda-itemtitle{font-size:13px;font-weight:600;color:#1f2328;word-break:break-word;flex:1 1 auto;min-width:0;}
+#sjda-panel .sjda-itemhead .sjda-mini{flex:0 0 auto;}
+/* 条目「开 / 关」：停用的不注入，但数据留着（与世界书条目的开关同一套直觉） */
+#sjda-panel .sjda-tgl{font-weight:600;color:#8a9099;}
+#sjda-panel .sjda-tgl-on{color:#0f6e56;border-color:#b9e3d5;background:#f2fbf8;}
+#sjda-panel .sjda-item-off{background:#f8f9fa;border-style:dashed;}
+#sjda-panel .sjda-item-off .sjda-itemtitle{color:#8a9099;font-weight:500;}
+#sjda-panel .sjda-item-off .sjda-itembody{color:#9aa0a6;}
+#sjda-panel .sjda-offbadge{font-size:11px;color:#6b7280;background:#eef0f2;border-radius:9px;padding:1px 7px;flex:0 0 auto;}
+/* 「触发」不再是独立徽标：已并入 .sjda-hit（文案前缀「触发 · 」），见 hitBadge 的注释 */
+/* v1.9.0：旧「设定共建」折叠框（.sjda-req / .sjda-codot / .sjda-cochev …）与
+/* 「正文已提到」用红：琥珀是"待确认"，红是"已经不一致了"（AI 提前把未采纳的设定演进正文） */
+#sjda-panel .sjda-difftag{font-size:10px;color:#9aa0a6;margin-right:6px;text-decoration:none;display:inline-block;}
+#sjda-panel .sjda-mini-ai{color:#1a5fb4;border-color:#cfe2f7;background:#f4f9ff;}
+/* ---------- 搜索（v1.6.3） ----------
+ * 搜索行固定在 body 之外（头顶），所以打字时不会跟着重绘。
+ * 视觉上刻意轻：白底 + 一条细分隔线，不抢"设定列表"的注意力。 */
+#sjda-panel .sjda-search{display:flex;align-items:center;gap:8px;padding:10px 18px;border-bottom:1px solid #eef0f2;background:#fff;}
+#sjda-panel .sjda-searchinput{flex:1 1 auto;min-width:0;box-sizing:border-box;border:1px solid #d5d8dc;border-radius:8px;padding:7px 10px;font-size:13px;font-family:inherit;background:#fff;color:#1f2328;}
+#sjda-panel .sjda-searchinput:focus{outline:none;border-color:#0f6e56;}
+#sjda-panel .sjda-searchsum{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:#6b7280;margin-bottom:10px;}
+#sjda-panel .sjda-searchsum b{color:#0f6e56;font-size:13px;}
+#sjda-panel .sjda-srows{display:flex;flex-direction:column;gap:6px;}
+#sjda-panel .sjda-srow{border:1px solid #e6e8eb;border-radius:8px;padding:8px 10px;cursor:pointer;background:#fff;}
+#sjda-panel .sjda-srow:hover{border-color:#b9e3d5;background:#fcfefd;}
+#sjda-panel .sjda-srowhead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+#sjda-panel .sjda-scat{font-size:11px;color:#6b7280;background:#f1f2f4;border-radius:9px;padding:1px 7px;flex:0 0 auto;}
+#sjda-panel .sjda-stitle{font-size:13px;font-weight:600;color:#1f2328;word-break:break-word;flex:1 1 auto;min-width:0;}
+#sjda-panel .sjda-swhy{font-size:11px;color:#8a5a00;background:#fdf1d8;border-radius:9px;padding:1px 7px;flex:0 0 auto;}
+#sjda-panel .sjda-sbody{font-size:12px;color:#4b5563;line-height:1.7;margin-top:3px;white-space:pre-wrap;word-break:break-word;}
+#sjda-panel .sjda-mark{background:#fff3b0;color:inherit;border-radius:2px;padding:0 1px;}
+/* 搜索中隐藏"勾选"栏：它在 body 之外、不参与重绘，所以用类控制（节点留着，refreshSelBar 还要用） */
+#sjda-panel.sjda-searching .sjda-selbar{display:none;}
+#sjda-panel .sjda-selbar .sjda-btn{padding:3px 10px;font-size:12px;}
+#sjda-panel .sjda-selbar .sjda-btn[disabled]{opacity:.45;}
+#sjda-panel .sjda-frow{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;}
+#sjda-panel .sjda-frow .sjda-f-trigger{flex:1 1 58%;min-width:0;}
+#sjda-panel .sjda-frow .sjda-f-sticky{flex:0 1 32%;min-width:0;}
+#sjda-panel .sjda-itembody{font-size:13px;color:#374151;line-height:1.75;white-space:pre-wrap;word-break:break-word;}
+/* 命名引用：正文里的 [[名字]] 显示成高亮小片（注入时会变成名字本身）；找不到目标的标红 */
+#sjda-panel .sjda-itembody .xref{background:#e1f5ee;color:#0f6e56;border:1px solid #b9e3d5;border-radius:5px;padding:0 4px;font-weight:600;}
+#sjda-panel .sjda-itembody .xref-bad{background:#fbeceb;color:#b3261e;border-color:#e8c9c6;}
+#sjda-panel .sjda-formhint{margin-top:8px;font-size:12px;line-height:1.65;color:#6b7280;}
+#sjda-panel .sjda-formhint b{color:#374151;}
+#sjda-panel .sjda-form{border:1px dashed #cfd3d8;border-radius:10px;padding:12px;background:#fafbfc;}
+#sjda-panel .sjda-formtitle{font-size:12px;color:#6b7280;margin-bottom:8px;}
+#sjda-panel .sjda-input,#sjda-panel .sjda-textarea{width:100%;box-sizing:border-box;border:1px solid #d5d8dc;border-radius:7px;padding:7px 9px;font-size:16px;font-family:inherit;margin-bottom:8px;background:#fff;color:#1f2328;}
+#sjda-panel .sjda-textarea{min-height:132px;line-height:1.6;resize:vertical;}
+#sjda-panel .sjda-input:focus,#sjda-panel .sjda-textarea:focus{outline:none;border-color:#0f6e56;}
+#sjda-panel .sjda-formfoot{display:flex;gap:8px;flex-wrap:wrap;}
+/* ---------- 注入体量 / 命中状态（v1.6.0） ----------
+ * 两者都是"给决策依据"的信息，不是警告：命中/未命中都是正常状态，所以用中性灰蓝，
+ * 只有"注入偏大"才用琥珀提醒（且只在 title 里给建议，不弹窗、不挡操作）。 */
+#sjda-panel .sjda-count-inj{background:#eef6ff;border:1px solid #cfe2f7;color:#1a5fb4;margin-left:6px;}
+#sjda-panel .sjda-count-warn{background:#fdf1d8;border-color:#f0d9a8;color:#8a5a00;}
+#sjda-panel .sjda-len{font-size:11px;color:#9aa0a6;flex:0 0 auto;margin-right:2px;}
+#sjda-panel .sjda-hit{font-size:11px;border-radius:9px;padding:0 7px;flex:0 0 auto;border:1px solid transparent;}
+#sjda-panel .sjda-hit-on{color:#0f6e56;background:#e1f5ee;border-color:#b9e3d5;}
+#sjda-panel .sjda-hit-off{color:#6b7280;background:#eef0f2;}
+#sjda-panel .sjda-hit-no{color:#8a9099;background:#f6f7f9;border-color:#e6e8eb;}
+/* ---------- 最近删除（回收站）----------
+ * 视觉上刻意"次级"：虚线框 + 灰底，默认收起。它是补救手段，不该抢正常内容的注意力。 */
+#sjda-panel .sjda-trash{margin-top:14px;border:1px dashed #d5d8dc;border-radius:9px;padding:8px 12px;font-size:12px;background:#fbfcfc;}
+#sjda-panel .sjda-trash summary{cursor:pointer;color:#6b7280;font-size:12px;}
+#sjda-panel .sjda-trashempty{padding:6px 2px 0;color:#9aa0a6;line-height:1.8;}
+#sjda-panel .sjda-trashlist{display:flex;flex-direction:column;gap:6px;margin-top:8px;}
+#sjda-panel .sjda-trashrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:5px 8px;background:#fff;border:1px solid #eef0f2;border-radius:7px;}
+#sjda-panel .sjda-trashrow-all{background:#fdf9ef;border-color:#f0e0bd;border-left:3px solid #d9a441;}
+#sjda-panel .sjda-trashtime{font-size:11px;color:#9aa0a6;flex:0 0 auto;min-width:52px;}
+#sjda-panel .sjda-trashwhat{flex:1 1 auto;min-width:0;color:#4b5563;word-break:break-word;}
+#sjda-panel .sjda-trashmeta{display:block;font-size:11px;color:#9aa0a6;margin-top:2px;font-weight:400;}
+#sjda-panel .sjda-trashfoot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:9px;}
+#sjda-panel .sjda-trashtip{font-size:11px;color:#9aa0a6;flex:1 1 140px;min-width:0;}
+#sjda-panel .sjda-raw{border-top:1px solid #e6e8eb;padding:10px 18px 14px;font-size:13px;}
+#sjda-panel .sjda-raw summary{cursor:pointer;color:#374151;}
+#sjda-panel .sjda-pre{margin:8px 0 0;max-height:180px;overflow:auto;background:#f6f7f9;border:1px solid #e6e8eb;border-radius:7px;padding:10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.65;white-space:pre-wrap;word-break:break-word;color:#374151;}
+
+/* ---------- 浮层（导入 / 导出共用） ----------
+ * 挂在面板根节点下、与 .sjda-holder 平级，所以 rerender() 不会把它冲掉。
+ * 窄屏下与「打字视图」同一套思路：贴顶 + 高度上限，保证软键盘盖不到里面的输入区。
+ * 注意 position:fixed（与遮罩一致），别用 absolute —— 那样会以视口为基准乱跑。 */
+#sjda-panel .sjda-sheet{position:absolute;inset:0;background:rgba(0,0,0,.5);z-index:2;display:flex;align-items:center;justify-content:center;padding:20px;pointer-events:auto;}
+#sjda-panel .sjda-sheetbox{background:#fff;color:#1f2328;border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.3);width:min(640px,100%);max-height:80vh;display:flex;flex-direction:column;overflow:hidden;min-width:0;}
+#sjda-panel .sjda-sheettitle{font-size:15px;font-weight:600;padding:13px 16px;border-bottom:1px solid #e6e8eb;flex:0 0 auto;}
+#sjda-panel .sjda-sheetbody{padding:14px 16px;overflow:auto;flex:1 1 auto;font-size:13px;line-height:1.75;color:#374151;-webkit-overflow-scrolling:touch;}
+#sjda-panel .sjda-sheetbody b{color:#0f6e56;}
+#sjda-panel .sjda-sheetarea{width:100%;box-sizing:border-box;min-height:190px;max-height:40vh;border:1px solid #d5d8dc;border-radius:8px;padding:9px 10px;margin-top:9px;font-family:ui-monospace,Consolas,monospace;font-size:13px;line-height:1.6;background:#fff;color:#1f2328;resize:vertical;display:block;}
+#sjda-panel .sjda-sheetarea:focus{outline:none;border-color:#0f6e56;}
+#sjda-panel .sjda-sheetarea[readonly]{background:#f9fafb;color:#4b5563;}
+#sjda-panel .sjda-sheetnote{margin-top:9px;font-size:12px;line-height:1.7;color:#6b7280;}
+/* 剧情选项（v2.0.0）：四个方向 = 四个整行按钮。手机上点按目标要够大，别做成一排小 chip。 */
+#sjda-panel .sjda-choicebox{margin-bottom:14px;padding:10px 10px 4px;border:1px solid #e5e7eb;border-radius:10px;background:#f9fafb;}
+#sjda-panel .sjda-choice{display:flex;align-items:flex-start;gap:8px;width:100%;box-sizing:border-box;text-align:left;margin:5px 0;padding:9px 10px;border:1px solid #e5e7eb;border-radius:8px;background:#fff;color:#111827;font-size:13px;line-height:1.5;cursor:pointer;}
+#sjda-panel .sjda-choice-on{border-color:#2563eb;background:#eff6ff;}
+#sjda-panel .sjda-choice-mark{flex:0 0 auto;color:#2563eb;}
+#sjda-panel .sjda-choice-txt{flex:1 1 auto;min-width:0;word-break:break-word;}
+#sjda-panel .sjda-refgrp{margin-top:9px;border:1px solid #e6e8eb;border-radius:8px;padding:7px 10px;background:#fafbfc;}
+#sjda-panel .sjda-refgrptitle{font-size:12px;color:#6b7280;margin-bottom:3px;}
+#sjda-panel .sjda-refgrplist{margin:0;padding-left:18px;font-size:13px;line-height:1.9;}
+#sjda-panel .sjda-refgrplist .sjda-refn{margin-left:7px;font-size:11px;color:#0e7a5f;background:#e1f5ee;border-radius:9px;padding:1px 7px;}
+#sjda-panel .sjda-nounadd .sjda-input{flex:1 1 auto;margin-bottom:0;}
+#sjda-panel .sjda-nounrow .sjda-mini{margin-left:0;}
+#sjda-panel .sjda-nounrow .sjda-mini:first-of-type{margin-left:auto;}
+/* 设定模板：一行一张模板（名称 + 统计 + 四个操作） */
+#sjda-panel .sjda-tplbtns{margin-top:10px;display:flex;gap:7px;flex-wrap:wrap;}
+#sjda-panel .sjda-tplrow{margin-top:9px;border:1px solid #e6e8eb;border-radius:8px;padding:8px 10px;background:#fafbfc;}
+#sjda-panel .sjda-tplhead{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;}
+#sjda-panel .sjda-tplname{font-weight:600;font-size:13px;}
+#sjda-panel .sjda-tplmeta{font-size:11px;color:#6b7280;}
+#sjda-panel .sjda-tplops{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;}
+/* 切用户后的提示条（v2.1）：有事可做才出现，没事时完全不占高度 */
+#sjda-panel .sjda-pnotice{margin:0 0 9px;border:1px solid #f0d9a8;border-radius:8px;padding:8px 10px;background:#fdf8ec;}
+#sjda-panel .sjda-pnoticetext{font-size:12px;line-height:1.7;color:#7a5b12;word-break:break-word;}
+#sjda-panel .sjda-pnoticeops{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;}
+/* 模板分两种（v2.2）：分组标题 + 条目模板的勾选列表 */
+#sjda-panel .sjda-tplgroup{margin:14px 0 4px;padding-top:12px;border-top:1px solid #e6e8eb;font-size:12.5px;font-weight:600;color:#1f2328;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;}
+#sjda-panel .sjda-tplgroup span{font-weight:400;font-size:11px;color:#6b7280;}
+#sjda-panel .sjda-itplbar{display:flex;align-items:center;gap:6px;margin:9px 0 2px;flex-wrap:wrap;}
+#sjda-panel .sjda-itplcount{font-size:11.5px;color:#6b7280;}
+#sjda-panel .sjda-itplcat{margin:11px 0 2px;font-size:12px;font-weight:600;color:#374151;}
+#sjda-panel .sjda-itplcatn{margin-left:6px;font-weight:400;font-size:11px;color:#6b7280;}
+#sjda-panel .sjda-itplrow{display:flex;align-items:center;gap:8px;padding:5px 2px;font-size:13px;line-height:1.5;cursor:pointer;}
+#sjda-panel .sjda-itplrow input{flex:0 0 auto;width:16px;height:16px;margin:0;}
+#sjda-panel .sjda-itpltitle{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#sjda-panel .sjda-itplsnip{flex:1 1 35%;min-width:0;font-size:11px;color:#9ca3af;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#sjda-panel .sjda-btn[disabled]{opacity:.55;cursor:not-allowed;}
+/* 两种导入方式的说明块（合并 / 替换），让用户点之前就分得清。
+ * ⚠️ 标题那行的 display:block 必须限定在**直接子元素**上（写 .sjda-modepick>div>b）：
+ *    只写后代选择器的话，说明文字里的 <b> 也会变成块级，把句子拆成好几行（踩过）。 */
+#sjda-panel .sjda-modepick{margin-top:9px;display:flex;flex-direction:column;gap:6px;}
+#sjda-panel .sjda-modepick>div{border:1px solid #e6e8eb;border-radius:8px;padding:7px 10px;background:#fafbfc;}
+#sjda-panel .sjda-modepick>div>b{display:block;font-size:13px;margin-bottom:1px;}
+#sjda-panel .sjda-modepick span{font-size:12px;line-height:1.6;color:#6b7280;}
+#sjda-panel .sjda-modepick span b{color:#374151;font-weight:600;}
+/* 「选择文件」那一行：按钮 + 小字提示（窄屏自动换行，别把按钮挤没） */
+#sjda-panel .sjda-pickrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;}
+#sjda-panel .sjda-pickhint{font-size:12px;line-height:1.6;color:#6b7280;flex:1 1 150px;min-width:0;}
+/* 拖 .json 进浮层时的高亮（桌面端同款直觉） */
+#sjda-panel .sjda-sheet.sjda-drop .sjda-sheetbox{outline:2px dashed #0f6e56;outline-offset:-6px;}
+#sjda-panel .sjda-sheet.sjda-drop::after{content:"松手即读入这个 .json";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px;color:#0f6e56;background:rgba(225,245,238,.78);pointer-events:none;}
+#sjda-panel .sjda-sheeterr{display:none;margin-top:9px;font-size:12px;line-height:1.7;color:#b3261e;background:#fbeceb;border:1px solid #e8c9c6;border-radius:7px;padding:8px 10px;word-break:break-word;}
+#sjda-panel .sjda-sheetok{color:#0f6e56;}
+#sjda-panel .sjda-sheetbad{color:#b3261e;}
+#sjda-panel .sjda-stat{display:flex;gap:16px;flex-wrap:wrap;background:#f6f7f9;border:1px solid #e6e8eb;border-radius:8px;padding:9px 12px;font-size:12px;color:#374151;}
+#sjda-panel .sjda-stat b{font-size:13px;}
+#sjda-panel .sjda-sheetfoot{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;padding:12px 16px;border-top:1px solid #e6e8eb;flex:0 0 auto;}
+
+/* ---------- 当前注入页（v1.12）---------- */
+#sjda-panel .sjda-injblock{border:1px solid #e6e8eb;border-radius:10px;background:#fff;overflow:hidden;margin-bottom:9px;}
+#sjda-panel .sjda-injhead{display:flex;align-items:center;gap:8px;padding:9px 11px;background:#fafbfc;border-bottom:1px solid #eef0f2;font-size:12.5px;font-weight:600;color:#1f2328;flex-wrap:wrap;}
+#sjda-panel .sjda-injmeta{margin-left:auto;font-size:11px;font-weight:400;color:#6b7280;background:#f1f2f4;border-radius:9px;padding:1px 7px;}
+#sjda-panel .sjda-injtext{margin:0;background:#fff;border:0;border-radius:0;padding:10px 11px;font-family:ui-monospace,Consolas,monospace;font-size:11.5px;line-height:1.75;white-space:pre-wrap;word-break:break-word;color:#374151;max-height:none;overflow:visible;}
+#sjda-panel .sjda-injbody{padding:9px 11px;font-size:12px;line-height:1.8;color:#374151;}
+#sjda-panel .sjda-kv{display:flex;gap:8px;flex-wrap:wrap;}
+#sjda-panel .sjda-kv+.sjda-kv{margin-top:3px;}
+#sjda-panel .sjda-kv .sjda-k{color:#9aa0a6;flex:0 0 72px;min-width:0;}
+#sjda-panel .sjda-kv .sjda-v{flex:1 1 160px;min-width:0;word-break:break-word;}
+#sjda-panel .sjda-injerr{color:#b3261e;}
+#sjda-panel .sjda-distrow{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;}
+#sjda-panel .sjda-distrow+.sjda-distrow{margin-top:4px;}
+#sjda-panel .sjda-distname{flex:0 0 72px;min-width:0;font-size:12px;color:#374151;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#sjda-panel .sjda-distbar{flex:1 1 60px;min-width:40px;height:6px;border-radius:3px;background:#eef0f2;overflow:hidden;}
+#sjda-panel .sjda-distbar i{display:block;height:100%;background:#7cc4a8;border-radius:3px;}
+#sjda-panel .sjda-distbar i.sjda-dist-rel{background:#8fb8e0;}
+#sjda-panel .sjda-distnum{flex:0 0 auto;font-size:11px;color:#9aa0a6;white-space:nowrap;}
+#sjda-panel .sjda-injtip{margin-top:8px;padding:7px 9px;border-radius:8px;background:#f7f8f9;border:1px solid #eef0f2;font-size:11.5px;line-height:1.7;color:#6b7280;}
+#sjda-panel .sjda-injtip-warn{background:#fdf9ef;border-color:#f0e0bd;color:#7a4f0b;}
+#sjda-panel .sjda-footnote{margin-top:14px;font-size:11px;color:#9aa0a6;line-height:1.8;border-top:1px dashed #eef0f2;padding-top:10px;}
+
+/* ---------- 设置里的两行入口 + 最近删除 / 类型库（v1.12）---------- */
+#sjda-panel .sjda-setrow{display:flex;align-items:center;gap:8px;padding:11px 0;border-top:1px solid #eef0f2;font-size:13px;color:#1f2328;cursor:pointer;}
+#sjda-panel .sjda-setrow:hover{color:#0f6e56;}
+#sjda-panel .sjda-setmain{flex:1 1 auto;min-width:0;}
+#sjda-panel .sjda-setsub{font-size:11.5px;color:#9aa0a6;}
+#sjda-panel .sjda-setarr{color:#9aa0a6;font-size:15px;flex:0 0 auto;}
+#sjda-panel .sjda-trashrow{display:flex;align-items:flex-start;gap:8px;padding:9px 10px;border:1px solid #eef0f2;border-radius:9px;background:#fff;flex-wrap:wrap;}
+#sjda-panel .sjda-trashrow+.sjda-trashrow{margin-top:7px;}
+#sjda-panel .sjda-trashrow-all{background:#fdf9ef;border-color:#f0e0bd;border-left:3px solid #d9a441;}
+#sjda-panel .sjda-twhen{font-size:11px;color:#9aa0a6;flex:0 0 auto;min-width:48px;padding-top:2px;}
+#sjda-panel .sjda-twhat{flex:1 1 150px;min-width:0;font-size:12.5px;color:#4b5563;word-break:break-word;line-height:1.6;}
+#sjda-panel .sjda-twhat em{display:block;font-style:normal;font-size:11px;color:#9aa0a6;margin-top:2px;}
+#sjda-panel .sjda-rtacts{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0;}
+#sjda-panel .sjda-rtgroup{margin:12px 0 6px;font-size:12px;font-weight:600;color:#6b7280;}
+#sjda-panel .sjda-rtgroup:first-child{margin-top:0;}
+#sjda-panel .sjda-rtrow{display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid #eef0f2;border-radius:8px;background:#fff;}
+#sjda-panel .sjda-rtrow+.sjda-rtrow{margin-top:5px;}
+#sjda-panel .sjda-rtpair{flex:1 1 auto;min-width:0;font-size:13px;color:#1f2328;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#sjda-panel .sjda-rtpair i{color:#9aa0a6;font-style:normal;margin:0 5px;}
+#sjda-panel .sjda-rtpair em{font-style:normal;font-size:11px;color:#9aa0a6;margin-left:6px;}
+#sjda-panel .sjda-rtform{margin-top:10px;padding:10px;border:1px solid #e6e8eb;border-radius:9px;background:#fafbfc;}
+#sjda-panel .sjda-rtarrow{color:#9aa0a6;flex:0 0 auto;}
+#sjda-panel .sjda-rtcheck{display:flex;align-items:center;gap:6px;font-size:12.5px;color:#374151;margin:8px 0 2px;}
+
+/* ---------- 人物关系：选人 / 选类型（v1.12）---------- */
+#sjda-panel .sjda-pickbtn{display:flex;align-items:center;gap:7px;width:100%;box-sizing:border-box;border:1px solid #d5d8dc;background:#fff;border-radius:8px;padding:9px 10px;font-family:inherit;cursor:pointer;text-align:left;margin-bottom:7px;}
+#sjda-panel .sjda-pickbtn:hover{background:#f7f9f8;}
+#sjda-panel .sjda-picklab{flex:0 0 16px;font-size:12px;font-weight:600;color:#9aa0a6;text-align:center;}
+#sjda-panel .sjda-pickname{flex:1 1 auto;min-width:0;font-size:14px;color:#1f2328;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#sjda-panel .sjda-pickcat{flex:0 0 auto;font-size:11px;color:#0f6e56;background:#e1f5ee;border-radius:9px;padding:1px 6px;}
+#sjda-panel .sjda-pickgo{flex:0 0 auto;font-size:11.5px;color:#6b7280;}
+#sjda-panel .sjda-picker{margin:2px 0 10px;border:1px solid #e6e8eb;border-radius:9px;background:#fafbfc;padding:9px;}
+#sjda-panel .sjda-picker .sjda-input{margin-bottom:7px;background:#fff;font-size:16px;}
+#sjda-panel .sjda-pickcats{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:7px;}
+#sjda-panel .sjda-pickcats .sjda-mini{font-size:11.5px;padding:3px 8px;}
+#sjda-panel .sjda-picklist{max-height:172px;overflow:auto;border:1px solid #eef0f2;border-radius:7px;background:#fff;}
+#sjda-panel .sjda-pickhint{font-size:11.5px;color:#6b7280;margin:0 0 6px 2px;}
+#sjda-panel .sjda-pickback{background:#f7f8f9;color:#6b7280;font-size:12.5px;}
+#sjda-panel .sjda-pickback .sjda-pickcat{background:#eef0f2;color:#6b7280;}
+#sjda-panel .sjda-pickitem{display:flex;align-items:center;gap:7px;padding:8px 10px;font-size:13px;color:#1f2328;cursor:pointer;border-bottom:1px solid #f4f5f7;}
+#sjda-panel .sjda-pickitem:last-child{border-bottom:0;}
+#sjda-panel .sjda-pickitem:hover{background:#f2fbf8;}
+#sjda-panel .sjda-pickitem-on{background:#e1f5ee;}
+#sjda-panel .sjda-pickitem .sjda-pickcat{font-size:10.5px;color:#6b7280;background:#f1f2f4;}
+#sjda-panel .sjda-pickitem .sjda-pickname{font-size:13px;}
+/* 类型列表比选人列表长（社会组 10 条），给它更高的可视区；行也压紧一点。 */
+#sjda-panel .sjda-picklist[data-sjda-reltypelist]{max-height:260px;}
+/* 条目内的关系区（v1.14）：A 固定时那行不可点 */
+#sjda-panel .sjda-pickbtn-static{cursor:default;background:#f7f8f9;}
+#sjda-panel .sjda-pickbtn-static:hover{background:#f7f8f9;}
+#sjda-panel .sjda-itemrels{display:flex;flex-direction:column;gap:5px;}
+#sjda-panel .sjda-itemrel{display:flex;align-items:center;gap:7px;padding:7px 9px;border:1px solid #eef0f2;border-radius:8px;background:#fafbfc;flex-wrap:wrap;}
+#sjda-panel .sjda-itemrelname{font-size:13px;font-weight:600;color:#1f2328;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+#sjda-panel .sjda-itemrelrole{font-size:11px;color:#0f6e56;background:#e1f5ee;border-radius:9px;padding:1px 7px;flex:0 0 auto;}
+#sjda-panel .sjda-itemrelacts{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;}
+#sjda-panel .sjda-pickitem-tight{padding:7px 10px;}
+#sjda-panel .sjda-relpair{font-size:12.5px;line-height:1.75;color:#374151;padding:8px 10px;border:1px solid #e6e8eb;border-radius:9px;background:#fafbfc;margin-top:6px;}
+#sjda-panel .sjda-relpair b{color:#0f6e56;}
+#sjda-panel .sjda-relpair-sym{background:#f2fbf8;border-color:#b9e3d5;}
+#sjda-panel .sjda-relpair-dead{color:#9aa0a6;background:#fbfbfc;}
+#sjda-panel .sjda-relpair-edit{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+#sjda-panel .sjda-relinput{flex:1 1 90px;min-width:0;border:1px solid #d5d8dc;border-radius:7px;padding:5px 8px;font-size:15px;font-family:inherit;background:#fff;color:#1f2328;}
+#sjda-panel .sjda-relinput:focus{outline:none;border-color:#0f6e56;}
+#sjda-panel .sjda-relswapwrap{display:flex;justify-content:flex-end;margin-top:7px;}
+#sjda-panel .sjda-relbadge{font-size:11px;color:#a86b12;background:#fdf6e7;border:1px solid #e8cf9a;border-radius:9px;padding:1px 7px;flex:0 0 auto;}
+
+/* ---------- 反馈页（v2.0）---------- */
+#sjda-panel .sjda-fixsec{margin-bottom:11px;}
+#sjda-panel .sjda-fixt{font-size:12px;font-weight:600;color:#374151;margin-bottom:4px;}
+#sjda-panel .sjda-fixhint{font-weight:400;font-size:11px;color:#9aa0a6;margin-left:6px;}
+#sjda-panel .sjda-fixb{padding:9px 10px;border:1px solid #eef0f2;border-radius:8px;background:#fafbfc;font-size:12.5px;line-height:1.75;color:#4b5563;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;}
+#sjda-panel .sjda-fixnew{background:#f2fbf8;border-color:#b9e3d5;color:#1f2328;}
+#sjda-panel .sjda-fbprefill{margin-bottom:10px;padding:8px 10px;border-radius:9px;background:#f2fbf8;border:1px solid #b9e3d5;font-size:12px;line-height:1.7;color:#0f6e56;}
+#sjda-panel .sjda-fbprefill b{display:block;font-size:11px;color:#6b7280;margin-bottom:1px;}
+#sjda-panel .sjda-fbhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:9px;}
+#sjda-panel .sjda-fbsum{font-size:13px;color:#1f2328;}
+#sjda-panel .sjda-fbsum b{color:#b42318;font-size:15px;}
+#sjda-panel .sjda-fbsub{font-size:11.5px;color:#9aa0a6;}
+#sjda-panel .sjda-fbrun{margin-left:auto;}
+#sjda-panel .sjda-fbnote{padding:9px 11px;border-radius:9px;background:#f7f8f9;border:1px solid #eef0f2;font-size:11.5px;line-height:1.75;color:#6b7280;margin-bottom:10px;}
+#sjda-panel .sjda-fbnote b{color:#374151;}
+#sjda-panel .sjda-fbitem{border:1px solid #e6e8eb;border-radius:10px;background:#fff;padding:10px 11px;margin-bottom:8px;}
+#sjda-panel .sjda-fbitop{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;}
+#sjda-panel .sjda-fbtitle{font-size:13.5px;color:#1f2328;}
+#sjda-panel .sjda-fbtag{font-size:10.5px;font-weight:600;border-radius:9px;padding:1px 7px;flex:0 0 auto;}
+#sjda-panel .sjda-fbtag-ms{color:#1d4ed8;background:#e8f0fe;border:1px solid #c7d8f8;}
+#sjda-panel .sjda-fbtag-th{color:#a86b12;background:#fdf6e7;border:1px solid #e8cf9a;}
+#sjda-panel .sjda-fbtag-cf{color:#b42318;background:#fdecea;border:1px solid #f3cfca;}
+#sjda-panel .sjda-fbtag-bk{color:#6b7280;background:#f1f2f4;border:1px solid #e2e4e8;}
+#sjda-panel .sjda-fbtag-ft{color:#9a5b00;background:#fdf3e7;border:1px solid #ecd6b8;}
+#sjda-panel .sjda-fbtag-ch{color:#0f6e56;background:#e1f5ee;border:1px solid #b9e3d5;}
+#sjda-panel .sjda-fbcat{font-size:10.5px;color:#9aa0a6;background:#f7f8f9;border:1px solid #eef0f2;border-radius:8px;padding:0 6px;}
+#sjda-panel .sjda-fbfloor{font-size:10.5px;color:#9aa0a6;}
+#sjda-panel .sjda-fbdead{font-size:10.5px;color:#a86b12;background:#fdf6e7;border:1px solid #e8cf9a;border-radius:8px;padding:0 6px;}
+#sjda-panel .sjda-fbline{font-size:12.5px;line-height:1.7;color:#4b5563;}
+#sjda-panel .sjda-fbp{margin-bottom:3px;}
+#sjda-panel .sjda-fba{color:#0f6e56;}
+#sjda-panel .sjda-fbacts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;}
+#sjda-panel .sjda-fbmore{margin-top:10px;padding:9px 0 3px;border-top:1px dashed #eef0f2;font-size:11.5px;color:#9aa0a6;text-align:center;cursor:pointer;}
+#sjda-panel .sjda-fblist-old{margin-top:8px;opacity:.75;}
+#sjda-panel .sjda-fbempty{text-align:center;padding:26px 14px;color:#6b7280;}
+#sjda-panel .sjda-fbemptyi{font-size:26px;color:#d5d8dc;margin-bottom:6px;}
+#sjda-panel .sjda-fbemptyt{font-size:13.5px;font-weight:600;color:#374151;margin-bottom:8px;}
+#sjda-panel .sjda-fbemptyb{font-size:12px;line-height:1.85;text-align:left;max-width:330px;margin:0 auto;}
+#sjda-panel .sjda-fbloading{border:1px solid #e6e8eb;border-radius:10px;background:#fff;padding:13px 12px;margin-bottom:9px;}
+#sjda-panel .sjda-fbloadingt{font-size:13px;font-weight:600;color:#1f2328;margin-bottom:9px;}
+#sjda-panel .sjda-fbloadingt span{font-weight:400;font-size:11.5px;color:#9aa0a6;margin-left:6px;}
+#sjda-panel .sjda-fbbar{height:5px;border-radius:3px;background:#eef0f2;overflow:hidden;}
+#sjda-panel .sjda-fbbar i{display:block;height:100%;background:#7cc4a8;border-radius:3px;animation:sjda-fbprog 1.4s ease-in-out infinite alternate;}
+@keyframes sjda-fbprog{from{width:18%}to{width:78%}}
+#sjda-panel .sjda-fbloadingm{margin-top:8px;font-size:11.5px;color:#9aa0a6;}
+#sjda-panel .sjda-fberr{margin-bottom:9px;padding:9px 11px;border-radius:9px;background:#fdf3f2;border:1px solid #f3cfca;font-size:12px;line-height:1.7;color:#b42318;}
+#sjda-panel .sjda-fberr b{display:block;margin-bottom:2px;}
+/* 条目高亮（从反馈跳过来时闪一下） */
+#sjda-panel .sjda-item.sjda-fbflash{animation:sjda-fbflash 1.4s ease-out 2;}
+@keyframes sjda-fbflash{0%,100%{box-shadow:none}30%{box-shadow:inset 0 0 0 2px #7cc4a8}}
+
+/* ---------- 手机端（窄屏）适配 ----------
+ * 手机竖屏约 360~430 CSS px。原布局的问题：
+ *   1) .sjda-actions 不换行 → 6 个按钮挤在一行把容器撑爆 → 所有文字被迫逐字竖排
+ *   2) 遮罩 24px 内边距 + 面板 max-height:84vh → 上下浪费、内容区太矮
+ *   3) 分类卡里的名称/徽章/4 个按钮同样挤在单行
+ * 修法：放开换行 + 收紧留白 + 手机下面板几乎铺满屏幕（底部抽屉式更顺手）。
+ * 全部用 max-width 媒体查询，桌面端布局完全不受影响。
+ *
+ * 手机端定位（v1.7.5 重写）：**不再模拟键盘，改为跟随酒馆容器**。
+ * 旧思路是"测不到键盘高度 → 干脆把面板钉到屏幕上半部（55vh）"，代价是
+ *   ① 只要聚焦输入框，面板高度就从 92vh 骤变到 55vh，键盘弹起瞬间双重布局突变 →
+ *      真机报"点编辑、正要弹输入法时闪退"；
+ *   ② 面板与酒馆自己的界面不是同一套布局，永远差一截（"中间有缝隙"）。
+ * 现在的做法：窄屏面板挂进 #sheld（见上方定位注释），高度只写 max-height:100%，
+ * 容器被酒馆收窄多少，面板就矮多少 —— 与酒馆本体输入框完全同步，零测量、零突变。 */
+@media (max-width:640px){
+  /* 顶部留白 = 6px + 刘海 inset。遮罩与浮层共用同一个变量（改一个另一个自动跟）。 */
+  #sjda-panel{--sjda-top:calc(6px + env(safe-area-inset-top,0px));}
+  #sjda-panel .sjda-mask{padding:0;align-items:flex-end;padding-top:var(--sjda-top);}
+  /* ⚠️ 这里**不能**再写 max-height:92vh —— vh 锚的是 layout viewport，键盘弹出时它不变，
+   *    面板会高过容器、上半截被推出屏幕外。百分比是相对遮罩（= 容器）算的，才对。 */
+  /* v1.9.0：**整页**。之前是 min-height:86% + max-height:100%，高度仍会随内容在 86%~100%
+   *    之间浮动 —— 用户报「点进分类后前端只剩下面一部分」就是这个（条目一少就塌）。
+   *    现在直接 height:100%（相对遮罩的内容盒 = 容器减顶部留白），不再跟内容走。
+   *    键盘弹出时容器自身被酒馆收窄 → 这个 100% 自动跟着变矮，不需要任何额外代码。 */
+  #sjda-panel .sjda-box{width:100%;max-width:100%;height:100%;max-height:100%;border-radius:14px 14px 0 0;}
+  /* 浮层窄屏：同样贴顶 + 高度跟容器。短浮层只占内容高度，长浮层最多铺满容器。 */
+  #sjda-panel .sjda-sheet{padding:0;align-items:flex-start;justify-content:center;padding-top:var(--sjda-top);}
+  #sjda-panel .sjda-sheetbox{width:100%;max-width:100%;border-radius:0 0 14px 14px;max-height:100%;}
+  #sjda-panel .sjda-sheetarea{min-height:150px;max-height:30vh;font-size:16px;}
+  #sjda-panel .sjda-sheetfoot{justify-content:stretch;}
+  #sjda-panel .sjda-sheetfoot .sjda-btn{flex:1 1 auto;text-align:center;padding:8px 12px;}
+  #sjda-panel .sjda-head{padding:12px 14px;gap:8px;}
+  /* 标题行允许换行：v1.6.0 起这里有**两个**徽标（条数 / 注入体量），320px 下合计超过可用宽度。
+   * 若沿用 white-space:nowrap，超出部分会被 .sjda-box 的 overflow:hidden **静默裁掉** ——
+   * 表现为"注入体量这个数字根本看不到"。 */
+  #sjda-panel .sjda-title{font-size:15px;width:100%;white-space:normal;}
+  #sjda-panel .sjda-count{margin-left:0;font-size:11px;display:inline-block;margin-top:4px;white-space:normal;}
+  #sjda-panel .sjda-count-inj{margin-left:6px;}
+  #sjda-panel .sjda-actions{gap:6px;width:100%;}
+  #sjda-panel .sjda-btn{padding:7px 12px;font-size:13px;}
+  #sjda-panel .sjda-sub{padding:8px 14px 0;font-size:12px;line-height:1.6;}
+  #sjda-panel .sjda-body-wrap{padding:12px 14px 20px;}
+  /* 分类行在手机上**不换行**：名称/预览可省略号，⋯ 必须留在同一行（否则又变两行） */
+  #sjda-panel .sjda-cardhead{padding:9px 11px;gap:8px;}
+  #sjda-panel .sjda-cardname{font-size:14px;}
+  #sjda-panel .sjda-cardhead .sjda-mini{padding:5px 10px;font-size:12px;}
+  #sjda-panel .sjda-items .sjda-mini{padding:5px 12px;font-size:12px;}
+  #sjda-panel .sjda-itemhead{gap:6px;}
+  #sjda-panel .sjda-itemacts .sjda-mini{padding:5px 10px;font-size:12px;}
+  #sjda-panel .sjda-formbody{min-height:150px;}
+  /* 搜索：手机端输入框 16px 防 iOS 聚焦缩放（与其它输入框同一条规矩） */
+  #sjda-panel .sjda-search{padding:9px 14px;}
+  #sjda-panel .sjda-searchinput{font-size:16px;}
+  /* 单条字数在手机上隐藏：390px 下条目行已有 10 个元素，
+   * 多出这 16px 就会把「删」挤到第二行（每条都多占一行 = 列表长 30%）。
+   * 体量信息在手机上由表头的「注入 N 条 · M 字」承担，够用。 */
+  #sjda-panel .sjda-len{display:none;}
+  #sjda-panel .sjda-input,#sjda-panel .sjda-textarea{font-size:16px;}
+  #sjda-panel .sjda-raw{padding:10px 14px 16px;}
+  #sjda-panel .sjda-pre{max-height:150px;}
+}
+</style></head><body>
+<div class="tag">移动断点外侧 641 · viewport 641px</div>
+<div class="vpline"></div>
+<div class="kbzone" id="kbzone"></div>
+<div id="sheld"><div id="sjda-panel" class="sjda-view-item"><div class="sjda-mask">
+  <div class="sjda-box" role="dialog" aria-label="世界基底（自动）">
+    <div class="sjda-head">
+      <div class="sjda-title">世界基底（自动）<span class="sjda-ver">v3.2.0</span><span class="sjda-count sjda-count-inj" title="本轮真正会发给 AI 的设定正文：6 条 · 202 字符（只算设定，不含 <world_auto> 外壳与每轮固定的记录规则）">注入 6 条 · 202 字</span><button class="sjda-gear" data-sjda-settings="1" title="设置（模板备份 / 关系类型库 / 最近删除）" aria-label="设置">⚙</button></div>
+      <div class="sjda-actions"><button class="sjda-btn sjda-btn-close" data-sjda-close="1">关闭</button></div>
+    </div>
+    <div class="sjda-tabs" role="tablist">
+      <button class="sjda-tab" data-sjda-tab="cur" role="tab" aria-selected="false">设定</button>
+      <button class="sjda-tab" data-sjda-tab="dirs" role="tab" aria-selected="false">设定方向</button>
+      <button class="sjda-tab sjda-tabon" data-sjda-tab="fb" role="tab" aria-selected="true">反馈</button>
+      <button class="sjda-tab" data-sjda-tab="inj" role="tab" aria-selected="false">注入</button>
+    </div>
+    
+    <div class="sjda-body-wrap" data-sjda-body="1"><div class="sjda-fbhead"><span class="sjda-fbsum">AI 提问箱</span></div><div class="sjda-fbempty"><div class="sjda-fbemptyi">◌</div><div class="sjda-fbemptyt">没有待裁决的问题</div><div class="sjda-fbemptyb">AI 拿不准时会在这里提问。<br>空着是好事。</div></div></div>
+  </div>
+</div></div></div>
+<script>
+/* 宿主模拟（不是产品代码）：酒馆会把 #sheld 收起/收窄，产品脚本据此写 --sjda-h。
+ * 预览页里没有酒馆的 JS，所以这里照着做一遍，才能量到"键盘弹出时面板跟着矮"。 */
+(function () {
+  var sheld = document.getElementById('sheld');
+  var root = document.getElementById('sjda-panel');
+  if (!sheld || !root) return;
+  function sync() {
+    var b = sheld.getBoundingClientRect().bottom;
+    root.style.setProperty('--sjda-h', Math.max(200, Math.round(b)) + 'px');
+  }
+  sync();
+  window.addEventListener('resize', sync);
+  if (window.ResizeObserver) { try { new ResizeObserver(sync).observe(sheld); } catch (e) {} }
+  setTimeout(sync, 60); setTimeout(sync, 300);
+})();
+</script>
+</body></html>

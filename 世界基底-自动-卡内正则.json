@@ -1,0 +1,19 @@
+[
+  {
+    "id": "sjda-world-edit-hide",
+    "scriptName": "【世界基底（自动）】隐藏 <world_edit>",
+    "findRegex": "/(^[ \\t]*|<\\/tableEdit>[ \\t]*)<world_edit>[\\s\\S]*?<\\/world_edit>[ \\t]*$/gm",
+    "replaceString": "$1",
+    "trimStrings": [],
+    "placement": [
+      2
+    ],
+    "disabled": false,
+    "markdownOnly": true,
+    "promptOnly": true,
+    "runOnEdit": true,
+    "substituteRegex": 0,
+    "minDepth": null,
+    "maxDepth": null
+  }
+]
