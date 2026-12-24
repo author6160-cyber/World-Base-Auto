@@ -38,6 +38,8 @@ import {
 } from '../../src/subapi/extractor.js';
 import {
   archiveChronicleEvents,
+  buildLocalAnswerFallbackPreview,
+  buildQuestionResolutionInstruction,
   commitWorkshopPreview,
   formatWorkshopOpPreview,
   normalizeWorkshopOps,
@@ -925,6 +927,56 @@ await test('10. v4.3.5: extraction strips <draft>/<style>, keeps long prose past
   assert.equal(afterState.entities.ent_yaoxi123.state.statusText, '状态新', 'updated floor 2 status must apply');
   assert.equal(afterState.entities.ent_yaoxi123.state.locationText, '地下车库', 'later floor 4 patch must replay cleanly');
   assert.deepEqual(afterOps.patchOrder.map((k) => afterOps.patches[k].floorIndex), [2, 4], 'patchOrder must remain chronological');
+});
+
+await test('11. v4.3.6: AI_QUESTION resolution instructions stay additive, local answer fallback works, and prompt keeps undefined-character questions allowed', () => {
+  const st = createEmptyState();
+  st.entities.ent_yaoxi = createEntity({ id: 'ent_yaoxi', catId: 'cat_char', name: '姚曦', summary: '公司高管，工作繁忙。' });
+  const qItem = createPendingChange({
+    id: 'pend_aunt',
+    floorKey: 'fk_4',
+    floorIndex: 4,
+    riskReason: 'AI_QUESTION',
+    op: null,
+    targetId: null,
+    targetName: 'ent_yaoxi',
+    note: '正文提及“晚饭你叫外卖或者去阿姨那儿吃”，此处“阿姨”是指家中保姆/亲属还是另有其人？',
+  });
+
+  // 11a. 提示词不再禁止对未明确称呼/身份提问，仍禁止截断/草稿/裸 ID
+  const exMsgs = buildExtractionMessages(st, { userMessage: '吃什么', aiMessage: '晚饭去阿姨那儿吃。', floorIndex: 4 });
+  assert.ok(!exMsgs[0].content.includes('绝不对日常寒暄或一次性称呼发问'), 'prompt must allow genuine undefined-character questions');
+  assert.ok(exMsgs[0].content.includes('绝不在 questions 中质疑回复是否截断'), 'prompt must still ban truncation meta-questions');
+  assert.ok(exMsgs[0].content.includes('禁止输出 ent_xxx'), 'prompt must still ban raw internal IDs');
+
+  // 11b. ai_decide 与 answer 指令均保持增量模式（不触发 normalizeWorkshopOps 覆盖逻辑）
+  for (const mode of ['ai_decide', 'answer']) {
+    const instr = buildQuestionResolutionInstruction(st, qItem, {
+      mode,
+      answerText: mode === 'answer' ? '住家保姆王姨，负责做饭' : '',
+      floorExcerpt: '晚饭你叫外卖或者去阿姨那儿吃。',
+    });
+    assert.ok(instr.includes('姚曦') && !instr.includes('ent_yaoxi'), 'instruction must resolve entity name');
+    assert.ok(instr.includes('晚饭你叫外卖'), 'instruction must include floor excerpt');
+    assert.ok(!/(?:重写|替换|覆盖|改写全部|推翻|清空|重构)/.test(instr), `${mode} instruction must NOT contain overwrite keywords`);
+    const norm = normalizeWorkshopOps(st, [{ op: 'entity_patch_canon', target: '姚曦', canonSummary: '家中有一位常驻保姆王姨。' }], [], { instruction: instr });
+    assert.equal(norm.ops.length, 1);
+    assert.equal(norm.ops[0].canonSummary, undefined, `${mode} must convert canonSummary into canonAppend instead of overwriting`);
+    assert.ok(norm.ops[0].canonAppend.includes('王姨'));
+  }
+
+  // 11c. 未配置后台模型时的本地直填兜底
+  const fbEnt = buildLocalAnswerFallbackPreview(st, qItem, '是住家保姆王姨。');
+  assert.equal(fbEnt.ok, true);
+  assert.equal(fbEnt.localFallback, true);
+  assert.equal(fbEnt.previews[0].op.op, 'entity_patch_canon');
+  assert.equal(fbEnt.previews[0].op.canonAppend, '是住家保姆王姨。');
+
+  const qUnknown = createPendingChange({ id: 'pend_u', riskReason: 'AI_QUESTION', op: null, targetName: '旧怀表', note: '来历不明' });
+  const fbThread = buildLocalAnswerFallbackPreview(st, qUnknown, '是母亲留下的遗物。');
+  assert.equal(fbThread.ok, true);
+  assert.equal(fbThread.previews[0].op.op, 'thread_upsert');
+  assert.ok(fbThread.previews[0].op.title.includes('旧怀表'));
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

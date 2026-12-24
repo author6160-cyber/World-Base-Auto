@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-世界基底（自动）v4.3.5 · 真实无头 Chromium（Playwright）端到端回归测试套件
+世界基底（自动）v4.3.6 · 真实无头 Chromium（Playwright）端到端回归测试套件
 --------------------------------------------------------------------
 覆盖桌面端（1280×800）与移动端（390×844）：
   1. 零 console.error / pageerror / HTTP>=400
@@ -627,6 +627,82 @@ def run_desktop_flows(browser, url):
     assert_no_jargon(page, 'desktop:review_v435')
     print('  ✓ v4.3.5 draft/style stripping, long prose integrity, ID translation & clean retry verified')
 
+    # 8. v4.3.6: AI 提问待确认闭环（回答并入库 / 让 AI 帮我定 / 记为待解伏笔 / 先不管）
+    seed_v436 = page.evaluate("""() => {
+      const stRaw = window.__stContext.chatMetadata.wb4_state;
+      const isStr = typeof stRaw === 'string';
+      const st = isStr ? JSON.parse(stRaw) : stRaw;
+      const firstEnt = Object.values(st.entities || {})[0];
+      st.pendingQueue = [
+        {
+          id: 'pend_e2e_aunt',
+          floorKey: 'fk_e2e_aunt',
+          floorIndex: 1,
+          riskReason: 'AI_QUESTION',
+          op: null,
+          targetId: null,
+          targetName: firstEnt.id,
+          note: '正文提及“晚饭你叫外卖或者去阿姨那儿吃”，此处“阿姨”是指家中保姆/亲属还是另有其人？',
+          createdAt: Date.now(),
+        },
+        {
+          id: 'pend_e2e_watch',
+          floorKey: 'fk_e2e_watch',
+          floorIndex: 1,
+          riskReason: 'AI_QUESTION',
+          op: null,
+          targetId: null,
+          targetName: firstEnt.name,
+          note: '正文提及桌上的旧怀表来历不明，是否重要？',
+          createdAt: Date.now(),
+        },
+      ];
+      window.__stContext.chatMetadata.wb4_state = isStr ? JSON.stringify(st) : st;
+      window.__mockFetchHandler = async () => new Response(JSON.stringify({
+        choices: [{
+          finish_reason: 'stop',
+          message: {
+            content: JSON.stringify({
+              ops: [
+                { op: 'entity_create', cat: '角色', name: '王姨', summary: '平时照料饮食的住家保姆。' },
+              ],
+            }),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      return { entName: firstEnt.name, entId: firstEnt.id };
+    }""")
+    open_tab(page, 'review')
+    q_txt = page.locator('#wb4-panel').inner_text()
+    for lbl in ['回答并入库', '让 AI 帮我定', '记为待解伏笔', '先不管']:
+        assert lbl in q_txt, f'Missing button {lbl} on AI_QUESTION card'
+    assert seed_v436['entId'] not in q_txt and seed_v436['entName'] in q_txt
+
+    page.locator('[data-wb4-action="review:ai_decide_question"][data-id="pend_e2e_aunt"]').click()
+    page.locator('[data-wb4-action="review:commit_question_resolution"][data-id="pend_e2e_aunt"]').wait_for(state='visible', timeout=5000)
+    assert '王姨' in page.locator('#wb4-panel').inner_text()
+    page.locator('[data-wb4-action="review:commit_question_resolution"][data-id="pend_e2e_aunt"]').click()
+    page.wait_for_timeout(180)
+    has_wang = page.evaluate("""() => {
+      const s = window.__stContext.chatMetadata.wb4_state;
+      const obj = typeof s === 'string' ? JSON.parse(s) : s;
+      return Object.values(obj.entities || {}).some(e => e.name === '王姨')
+        && !(obj.pendingQueue || []).some(p => p.id === 'pend_e2e_aunt');
+    }""")
+    assert has_wang, 'Committing AI question resolution must create 王姨 and close pending item'
+
+    page.locator('[data-wb4-action="review:question_to_thread"][data-id="pend_e2e_watch"]').click()
+    page.wait_for_timeout(150)
+    has_mystery = page.evaluate("""() => {
+      const s = window.__stContext.chatMetadata.wb4_state;
+      const obj = typeof s === 'string' ? JSON.parse(s) : s;
+      return (obj.pendingQueue || []).length === 0
+        && Object.values(obj.threads || {}).some(t => t.kind === 'mystery' && t.status === 'active');
+    }""")
+    assert has_mystery, 'Converting question to thread must close pending item and create mystery thread'
+    assert_no_jargon(page, 'desktop:review_v436')
+    print('  ✓ v4.3.6 AI_QUESTION resolution flows (AI decide + commit + save as mystery) verified')
+
     # 暗/浅色主题切换
     theme_btn = page.locator('[data-wb4-action="shell:theme"]')
     if theme_btn.count() > 0:
@@ -715,6 +791,33 @@ def run_mobile_flows(browser, url):
     assert '追加设定：新增敏捷强化' in mob_ws_txt
     overflow_ws = page.evaluate("() => { const p = document.getElementById('wb4-panel'); return { sw: p.scrollWidth, cw: p.clientWidth }; }")
     assert overflow_ws['sw'] <= overflow_ws['cw'] + 2, f'Mobile workshop overflow with preview: {overflow_ws}'
+
+    # 移动端 AI 提问待确认卡片（4 按钮）与零横向溢出
+    page.evaluate("""(linId) => {
+      const stRaw = window.__stContext.chatMetadata.wb4_state;
+      const isStr = typeof stRaw === 'string';
+      const st = isStr ? JSON.parse(stRaw) : stRaw;
+      st.pendingQueue = [{
+        id: 'pend_mob_aunt',
+        floorKey: 'fk_mob',
+        floorIndex: 2,
+        riskReason: 'AI_QUESTION',
+        op: null,
+        targetId: null,
+        targetName: linId,
+        note: '正文提及“去阿姨那儿吃”，此处“阿姨”是指家中保姆/亲属还是另有其人？',
+        createdAt: Date.now(),
+      }];
+      window.__stContext.chatMetadata.wb4_state = isStr ? JSON.stringify(st) : st;
+    }""", mob_lin_id)
+    open_tab(page, 'review')
+    mob_rev_txt = page.locator('#wb4-panel').inner_text()
+    for lbl in ['回答并入库', '让 AI 帮我定', '记为待解伏笔', '先不管']:
+        assert lbl in mob_rev_txt, f'Mobile review missing "{lbl}"'
+    assert mob_lin_id not in mob_rev_txt
+    assert_no_jargon(page, 'mobile:review_v436')
+    overflow_rev = page.evaluate("() => { const p = document.getElementById('wb4-panel'); return { sw: p.scrollWidth, cw: p.clientWidth }; }")
+    assert overflow_rev['sw'] <= overflow_rev['cw'] + 2, f'Mobile review overflow on 4-button AI_QUESTION card: {overflow_rev}'
 
     assert not console_errors, f'Mobile console errors: {console_errors}'
     assert not page_errors, f'Mobile page errors: {page_errors}'

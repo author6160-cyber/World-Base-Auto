@@ -113,8 +113,11 @@ export function render(viewCtx) {
             <div class="wb4-sub">${escapeHtml(truncate(p.note, 90))}</div>
           </div>
           <div class="wb4-card-acts">
-            ${p.op ? `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:accept" data-id="${escapeHtml(p.id)}">采纳</button>` : ''}
-            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="review:reject" data-id="${escapeHtml(p.id)}">驳回</button>
+            ${p.op
+              ? `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:accept" data-id="${escapeHtml(p.id)}">采纳</button>
+                 <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="review:reject" data-id="${escapeHtml(p.id)}">驳回</button>`
+              : `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="nav:review">去处理</button>
+                 <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:reject" data-id="${escapeHtml(p.id)}">先不管</button>`}
           </div>
         </div>
       </div>`).join('')

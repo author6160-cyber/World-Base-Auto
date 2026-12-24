@@ -13,6 +13,7 @@ import {
   normalizeState,
   resolveCategoryByIdOrName,
   resolveEntityRef,
+  resolvePendingTargetDisplay,
 } from '../core/schema.js';
 import { classifyOpGovernance, extractJsonPayload, validateSubApiExtraction } from '../core/validator.js';
 import { normalizeSubApiConfig } from './client.js';
@@ -506,5 +507,73 @@ export async function runOnboardingDecompose({
     rejectedOps: val.rejectedOps,
     refusal: null,
     error: null,
+  };
+}
+
+/**
+ * 将「AI 提问待确认」转化为工坊增量补充指令（严禁包含“覆盖/清空/重写/替换”等字眼，确保走追加模式）。
+ */
+export function buildQuestionResolutionInstruction(state, pendingItem, opts = {}) {
+  const { mode = 'ai_decide', answerText = '', floorExcerpt = '' } = opts || {};
+  const targetName = resolvePendingTargetDisplay(state, pendingItem);
+  const question = String((pendingItem && pendingItem.note) || '').trim();
+  const excerpt = String(floorExcerpt || '').trim();
+
+  if (mode === 'answer') {
+    const lines = [
+      '请根据作者的明确答复，为世界库补充最精简的结构化设定（仅做增量补充，保留原有人设）：',
+      `相关对象：${targetName}`,
+      `原疑问：${question}`,
+      `作者拍板答复：${String(answerText || '').trim()}`,
+      excerpt ? `对应楼层正文摘录：\n${excerpt}` : '',
+      '要求：若答复引入了新人物/亲属/保姆等，可新建简短的「角色」条目并用 relation_upsert 建立关系；若只是补充已有对象的背景细节，则用 entity_patch_canon 的 canonAppend 追加 1-2 句。保持克制自然，不要改动无关设定。',
+    ].filter(Boolean);
+    return lines.join('\n');
+  }
+
+  const lines = [
+    '作者暂时还没决定下面这个细节，请帮作者补充一个自然、克制、贴合现有设定的方案（仅做增量补充，保留原有人设）：',
+    `相关对象：${targetName}`,
+    `待定疑问：${question}`,
+    excerpt ? `对应楼层正文摘录：\n${excerpt}` : '',
+    '要求：若疑问涉及未明确的人物/亲属/帮手，请新建一个接地气、简练的「角色」条目（附简短简介、标签与与相关角色的关系连线）；若只是背景细节，请用 entity_patch_canon 的 canonAppend 追加 1-2 句说明。避免狗血与过度加戏。',
+  ].filter(Boolean);
+  return lines.join('\n');
+}
+
+/**
+ * 当用户选择「回答并入库」且尚未配置后台模型时，生成本地可预览的增量补充方案。
+ */
+export function buildLocalAnswerFallbackPreview(state, pendingItem, answerText) {
+  const ans = String(answerText || '').trim();
+  const targetName = resolvePendingTargetDisplay(state, pendingItem);
+  const question = String((pendingItem && pendingItem.note) || '').trim();
+  const entRef = resolveEntityRef(state, (pendingItem && (pendingItem.targetId || pendingItem.targetName)) || '');
+
+  const op = (entRef && entRef.entity)
+    ? {
+        op: OP_TYPES.ENTITY_PATCH_CANON,
+        target: entRef.entity.id,
+        canonAppend: ans,
+        reason: '补充作者答复的设定细节',
+      }
+    : {
+        op: OP_TYPES.THREAD_UPSERT,
+        kind: 'clue',
+        title: `${targetName !== '待确认项' ? `${targetName} · ` : ''}设定补充`,
+        detail: `${question}\n答复：${ans}`.trim(),
+        status: 'active',
+      };
+
+  const governance = classifyOpGovernance(state, op);
+  const display = formatWorkshopOpPreview(state, op, governance);
+  return {
+    ok: true,
+    ops: [op],
+    rejectedOps: [],
+    previews: [{ op, governance, display }],
+    refusal: null,
+    error: null,
+    localFallback: true,
   };
 }

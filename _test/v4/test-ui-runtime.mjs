@@ -1926,5 +1926,121 @@ await test('13. v4.3.2: archive scroll-key preservation, unsaved draft auto-save
   rt.teardown();
 });
 
+await test('14. v4.3.6: pending AI_QUESTION UI renders 回答并入库 / 让 AI 帮我定 / 记为待解伏笔 / 先不管, converts to mystery thread, and commits AI proposal while closing pending item', async () => {
+  const s = createEmptyState();
+  s.entities.ent_yaoxi = createEntity({ id: 'ent_yaoxi', catId: 'cat_char', name: '姚曦', summary: '公司高管，工作繁忙。' });
+  const q1 = createPendingChange({
+    id: 'pend_q_aunt',
+    floorKey: 'fk_4',
+    floorIndex: 4,
+    riskReason: 'AI_QUESTION',
+    op: null,
+    targetId: null,
+    targetName: 'ent_yaoxi',
+    note: '正文提及姚曦“晚饭你叫外卖或者去阿姨那儿吃”，此处“阿姨”是指家中保姆/亲属还是另有其人？',
+  });
+  s.pendingQueue = [q1];
+
+  const revHtml = reviewView.render({
+    state: s,
+    opsLog: { v: 4, patches: {}, patchOrder: [] },
+    trash: { snapshots: [] },
+    uiState: { reviewSubTab: 'pending' },
+  });
+  for (const label of ['姚曦', '回答并入库', '让 AI 帮我定', '记为待解伏笔', '先不管']) {
+    assert.ok(revHtml.includes(label), `review UI missing "${label}" for AI_QUESTION`);
+  }
+  assert.ok(!revHtml.includes('ent_yaoxi'), 'review UI must NOT leak raw ent_yaoxi ID');
+  assert.ok(!revHtml.includes('全部采纳'), 'review UI must hide 全部采纳 when no op items exist');
+
+  const dashHtml = dashboardView.render({
+    state: s,
+    opsLog: { v: 4, patches: {}, patchOrder: [] },
+    directorActive: false,
+    unsyncedCount: 0,
+    uiState: {},
+  });
+  assert.ok(dashHtml.includes('去处理') && dashHtml.includes('先不管'), 'dashboard must show 去处理 / 先不管 for AI_QUESTION');
+  assert.ok(!dashHtml.includes('ent_yaoxi'), 'dashboard must NOT leak raw ent_yaoxi ID');
+
+  // 端到端运行时：AI 帮我定 → 采纳关闭；记为待解伏笔 → 转成 mystery 线索
+  const rtEnv = makeMockHostEnv(720);
+  const q2 = createPendingChange({
+    id: 'pend_q_mystery',
+    floorKey: 'fk_6',
+    floorIndex: 6,
+    riskReason: 'AI_QUESTION',
+    op: null,
+    targetId: null,
+    targetName: '姚曦',
+    note: '正文提及一只未署名的旧怀表来源不明，是否是旧物？',
+  });
+  const initState = { ...s, pendingQueue: [q1, q2] };
+  const chat_metadata = { [KEYS.CHAT_STATE]: JSON.stringify(initState) };
+  const fakeST = {
+    getContext: () => ({
+      chatMetadata: chat_metadata,
+      chat: [{ is_user: true, mes: '你晚餐吃什么？', swipe_id: 0 }, { is_user: false, mes: '晚饭你叫外卖或者去阿姨那儿吃。', swipe_id: 0 }],
+      chatId: 'v436_q',
+      getCurrentChatId: () => 'v436_q',
+      extensionSettings: {
+        [KEYS.GLOBAL_SUBAPI]: JSON.stringify({
+          primary: { backend: 'custom_openai', baseUrl: 'https://mock.v436/v1', apiKey: 'k', model: 'mock' },
+          selector: { sharePrimary: true },
+        }),
+      },
+      event_types: {},
+      extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+      eventSource: { on() {}, removeListener() {} },
+      accountStorage: { getItem: () => null, setItem() {} },
+      setExtensionPrompt() {},
+      saveMetadata() {},
+      saveSettingsDebounced() {},
+    }),
+  };
+  const rt = createWorldBaseV4Runtime({
+    getST: () => fakeST,
+    win: rtEnv.win,
+    doc: rtEnv.doc,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        choices: [{
+          finish_reason: 'stop',
+          message: {
+            content: JSON.stringify({
+              ops: [
+                { op: 'entity_create', cat: '角色', name: '王姨', summary: '姚家请的住家保姆，照顾日常饮食。' },
+                { op: 'relation_upsert', from: '王姨', to: '姚曦', labelAB: '住家保姆', labelBA: '雇主', group: '社会' },
+              ],
+            }),
+          },
+        }],
+      }),
+    }),
+  });
+  rt.activate();
+
+  // 1) 让 AI 帮我定 → 返回预览 → 采纳并关闭 q1
+  const propRes = await rt.actions.proposeQuestionResolution('pend_q_aunt', { mode: 'ai_decide' });
+  assert.equal(propRes.ok, true);
+  assert.equal(propRes.previews.length, 2);
+  assert.equal(rt.actions.commitQuestionResolution('pend_q_aunt', propRes.ops), true);
+  const afterCommit = rt.getState();
+  assert.ok(!afterCommit.pendingQueue.some((p) => p.id === 'pend_q_aunt'), 'committed question must be removed from pendingQueue');
+  assert.ok(Object.values(afterCommit.entities).some((e) => e.name === '王姨'), 'proposed character 王姨 must be created');
+
+  // 2) 记为待解伏笔 → 移除 q2 并创建 active mystery thread
+  assert.equal(rt.actions.convertPendingQuestionToThread('pend_q_mystery'), true);
+  const afterThread = rt.getState();
+  assert.equal(afterThread.pendingQueue.length, 0, 'converted question must be removed from pendingQueue');
+  const mystery = Object.values(afterThread.threads).find((t) => t.kind === 'mystery' && t.status === 'active');
+  assert.ok(mystery && mystery.title.includes('姚曦'), 'mystery thread must be created with readable title');
+  assert.ok(mystery.relatedEntityIds.includes('ent_yaoxi'), 'mystery thread should link target entity');
+
+  rt.teardown();
+});
+
 console.log(`ALL PASSED (${passed} tests)`);
 

@@ -30,6 +30,8 @@ import {
   getEntityRole,
   inferCategoryRole,
   resolveCategoryByIdOrName,
+  resolveEntityRef,
+  resolvePendingTargetDisplay,
 } from '../core/schema.js';
 import { createHostAdapter, createStore } from '../core/store.js';
 import {
@@ -70,7 +72,7 @@ import {
   runSchedulePipeline,
 } from '../scheduler/injector.js';
 import { expandGraphScores } from '../scheduler/graph-expand.js';
-import { scoreEntities } from '../scheduler/scorer.js';
+import { scoreEntities, stripNonStoryBlocks } from '../scheduler/scorer.js';
 import {
   createDefaultSubApiConfig,
   createSubApiClient,
@@ -81,6 +83,8 @@ import { countUnsyncedFloors, createExtractionManager } from '../subapi/extracto
 import { runPreTurnSelector } from '../subapi/selector.js';
 import {
   archiveChronicleEvents,
+  buildLocalAnswerFallbackPreview,
+  buildQuestionResolutionInstruction,
   commitWorkshopPreview,
   runOnboardingDecompose,
   runWorkshopInstruction,
@@ -646,6 +650,97 @@ export function createWorldBaseV4Runtime(opts = {}) {
         toast(mode === 'accept' ? `已采纳 ${count} 项待确认变更` : `已驳回 ${count} 项待确认变更`, 'info');
       }
       return count;
+    },
+    async proposeQuestionResolution(pendingId, { mode = 'ai_decide', answerText = '' } = {}) {
+      const s = store.loadState();
+      const item = (Array.isArray(s.pendingQueue) ? s.pendingQueue : []).find((p) => p && p.id === pendingId);
+      if (!item) return { ok: false, ops: [], rejectedOps: [], previews: [], error: '未找到该待确认项' };
+      const cleanAnswer = String(answerText || '').trim();
+      let floorExcerpt = '';
+      if (item.floorIndex >= 0) {
+        const msg = chatArray()[item.floorIndex];
+        if (msg && typeof msg.mes === 'string') {
+          floorExcerpt = stripNonStoryBlocks(msg.mes).slice(0, 1200);
+        }
+      }
+      const cfg = loadSubApiConfig();
+      const slot = (cfg && cfg.primary) || {};
+      const hasPrimary = (slot.backend === 'st_profile' && !!slot.stProfileId) || !!String(slot.baseUrl || '').trim();
+      if (mode === 'answer' && !hasPrimary) {
+        return buildLocalAnswerFallbackPreview(s, item, cleanAnswer);
+      }
+      const instruction = buildQuestionResolutionInstruction(s, item, {
+        mode,
+        answerText: cleanAnswer,
+        floorExcerpt,
+      });
+      const res = await runWorkshopInstruction({
+        client,
+        config: cfg,
+        state: s,
+        instruction,
+        scopeEntityIds: [],
+      });
+      if (!res.ok) {
+        toast(res.error || '生成补全方案失败', 'warn');
+      } else if (!Array.isArray(res.previews) || !res.previews.length) {
+        toast('后台模型未生成有效补充项，可重试或改用「记为待解伏笔」', 'warn');
+      }
+      return res;
+    },
+    commitQuestionResolution(pendingId, approvedOps = []) {
+      if (!host.isChatReady()) {
+        toast('当前尚未打开聊天，无法写入设定', 'warn');
+        return false;
+      }
+      if (!Array.isArray(approvedOps) || !approvedOps.length) {
+        toast('请至少勾选 1 项补充提案', 'warn');
+        return false;
+      }
+      const curState = store.loadState();
+      const curOps = store.loadOps();
+      const cleanedState = {
+        ...curState,
+        pendingQueue: (Array.isArray(curState.pendingQueue) ? curState.pendingQueue : []).filter((p) => !p || p.id !== pendingId),
+      };
+      const res = commitWorkshopPreview(cleanedState, curOps, approvedOps, '采纳提问补全方案');
+      store.saveState(res.state, { immediate: true });
+      store.saveOps(res.opsLog, { immediate: true });
+      reinjectCurrent({ state: res.state });
+      toast(`已写入 ${approvedOps.length} 项设定并关闭该提问`, 'info');
+      refreshHud();
+      if (shell.isOpen()) shell.rerender();
+      return true;
+    },
+    convertPendingQuestionToThread(pendingId) {
+      const s = store.loadState();
+      const queue = Array.isArray(s.pendingQueue) ? s.pendingQueue : [];
+      const idx = queue.findIndex((p) => p && p.id === pendingId);
+      if (idx < 0) return false;
+      const item = queue[idx];
+      queue.splice(idx, 1);
+      const targetLabel = resolvePendingTargetDisplay(s, item);
+      const entRef = resolveEntityRef(s, item.targetId || item.targetName);
+      const rawNote = String(item.note || '').replace(/^正文提及\s*/, '').trim();
+      const shortNote = rawNote.length > 24 ? `${rawNote.slice(0, 24)}…` : rawNote;
+      const title = (targetLabel && targetLabel !== '待确认项' && !shortNote.startsWith(targetLabel))
+        ? `${targetLabel} · ${shortNote || '待解疑问'}`
+        : (shortNote || `${targetLabel || '待解'}疑问`);
+      const th = createThread({
+        kind: 'mystery',
+        title,
+        detail: String(item.note || '').trim(),
+        status: 'active',
+        relatedEntityIds: entRef && entRef.entity ? [entRef.entity.id] : [],
+        progress: item.floorIndex >= 0
+          ? [{ floorKey: item.floorKey || '', floorIndex: item.floorIndex, note: '由待确认提问转为待解伏笔' }]
+          : [],
+      });
+      s.threads[th.id] = th;
+      const saved = commitManualState(s, '提问转为待解谜团');
+      if (!saved) return false;
+      toast('已记为待解伏笔/谜团，后续剧情中可自然揭晓', 'info');
+      return true;
     },
     undoOp(floorKey, opIndex) {
       const ops = store.loadOps();
