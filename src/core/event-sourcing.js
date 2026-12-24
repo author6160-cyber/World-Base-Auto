@@ -8,7 +8,7 @@
  *      删楼 / 切 swipe / 编辑消息 100% 同步回滚；
  *   3. compactOpsLog() 超窗口自动折叠进滚动 basis，保持 state 哈希严格等价。
  * ============================================================ */
-import { HIGH_RISK_REASONS, LIMITS, OP_TYPES } from './constants.js';
+import { HIGH_RISK_REASONS, LIMITS, OP_TYPES, USER_TOKEN } from './constants.js';
 import {
   autoMakeL0,
   autoMakeL1,
@@ -521,13 +521,27 @@ export function applyFloorBatch(state, opsLog, batch = {}) {
     applyScenePatchMut(nextState, mergedScene, meta);
   }
 
+  const INTERNAL_ID_RE = /^(?:ent|th|rel|cat|ev|ch|goal|pend)_[a-z0-9_]+$/i;
+  const resolvePendingTargetName = (rawTarget) => {
+    const ref = String(rawTarget || '').trim();
+    if (!ref) return '';
+    if (ref === USER_TOKEN) return '主角';
+    const entRes = resolveEntityRef(nextState, ref);
+    if (entRes.entity && entRes.entity.name) return entRes.entity.name;
+    if (nextState.threads && nextState.threads[ref] && nextState.threads[ref].title) {
+      return nextState.threads[ref].title;
+    }
+    if (INTERNAL_ID_RE.test(ref)) return '';
+    return ref;
+  };
+
   for (const conflict of Array.isArray(batch.conflicts) ? batch.conflicts : []) {
     const pend = createPendingChange({
       seed: `${floorKey}|CONFLICT|${conflict.target || ''}|${conflict.desc}`,
       floorKey,
       floorIndex,
       riskReason: HIGH_RISK_REASONS.CONFLICT,
-      targetName: conflict.target || '',
+      targetName: resolvePendingTargetName(conflict.target),
       note: conflict.desc + (conflict.suggestion ? `（建议：${conflict.suggestion}）` : ''),
       previewDiff: conflict.suggestion ? { suggestion: conflict.suggestion } : null,
     });
@@ -543,7 +557,8 @@ export function applyFloorBatch(state, opsLog, batch = {}) {
       floorKey,
       floorIndex,
       riskReason: HIGH_RISK_REASONS.AI_QUESTION,
-      targetName: q.target || '',
+      targetId: null,
+      targetName: resolvePendingTargetName(q.target),
       note: q.question,
     });
     if (!nextState.pendingQueue.some((p) => p.id === pend.id)) {

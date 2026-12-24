@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-世界基底（自动）v4.3.4 · 真实无头 Chromium（Playwright）端到端回归测试套件
+世界基底（自动）v4.3.5 · 真实无头 Chromium（Playwright）端到端回归测试套件
 --------------------------------------------------------------------
 覆盖桌面端（1280×800）与移动端（390×844）：
   1. 零 console.error / pageerror / HTTP>=400
@@ -537,6 +537,95 @@ def run_desktop_flows(browser, url):
     assert 'Main JB' in page.locator('#wb4-panel').inner_text()
     assert_no_jargon(page, 'desktop:settings_live_preset')
     print('  ✓ settings live ST main preset, 1-click pull & multiline prefill verified')
+
+    # 7. v4.3.5: <draft>/<style> 剥离 + 长正文不截断 + 待确认 ID 翻译与按钮显隐 + 重新整理清旧误报
+    setup_v435 = page.evaluate("""() => {
+      const stRaw = window.__stContext.chatMetadata.wb4_state;
+      const st = typeof stRaw === 'string' ? JSON.parse(stRaw) : stRaw;
+      const firstEnt = Object.values(st.entities || {})[0];
+      const draft = '<draft>草稿计划：尚未发生的备选路线。' + '推演细节'.repeat(600) + '</draft>';
+      const style = '<style>.wb-card{display:flex;color:#fff;}' + '.x{padding:1px;}'.repeat(120) + '</style>';
+      const prose = '午后阳光照进书店，众人照常交谈。'.repeat(180) + '\\n她推开地下二层的门，导演终局暗号_地下车库见。';
+      const fi = window.__stContext.chat.length;
+      window.__stContext.chat.push(
+        { is_user: false, mes: draft + '\\n' + prose + '\\n' + style, name: '沈砚', swipe_id: 0 }
+      );
+      window.__lastExtractMsgs = '';
+      window.__lastExtractUser = '';
+      window.__v435Phase = 'seed';
+      window.__mockFetchHandler = async (u, init) => {
+        const body = JSON.parse(init.body || '{}');
+        const list = body.messages || [];
+        window.__lastExtractMsgs = JSON.stringify(list);
+        window.__lastExtractUser = (list.find((m) => m && m.role === 'user') || {}).content || '';
+        if (window.__v435Phase === 'seed') {
+          return new Response(JSON.stringify({
+            choices: [{
+              finish_reason: 'stop',
+              message: {
+                content: JSON.stringify({
+                  scene: { locationName: '地下车库' },
+                  ops: [],
+                  questions: [{ target: firstEnt.id, question: '旧的误报问题_待清理' }],
+                }),
+              },
+            }],
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({
+          choices: [{ finish_reason: 'stop', message: { content: '{"scene":{"locationName":"地下车库"},"ops":[]}' } }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      };
+      return { fi, entId: firstEnt.id, entName: firstEnt.name };
+    }""")
+    open_tab(page, 'dashboard')
+    page.locator('[data-wb4-action="dash:catchup"]').click()
+    page.wait_for_function('() => window.__lastExtractUser.includes("导演终局暗号_地下车库见")', timeout=5000)
+    page.wait_for_timeout(200)
+    user_first = page.evaluate('() => window.__lastExtractUser')
+    assert '<draft>' not in user_first and '推演细节' not in user_first, 'Draft block leaked to Sub-API!'
+    assert '<style>' not in user_first and '.wb-card' not in user_first, 'Style block leaked to Sub-API!'
+    assert '导演终局暗号_地下车库见' in user_first, 'Long prose tail was truncated!'
+
+    # 额外注入一条遗留裸 ent_xxx ID 误报，验证界面翻译与「全部采纳」隐藏
+    page.evaluate("""({ entId, fi }) => {
+      const stRaw = window.__stContext.chatMetadata.wb4_state;
+      const isStr = typeof stRaw === 'string';
+      const st = isStr ? JSON.parse(stRaw) : stRaw;
+      const fk = st.pendingQueue[0] ? st.pendingQueue[0].floorKey : '';
+      st.pendingQueue.push({
+        id: 'pend_legacy_raw_id',
+        floorKey: fk,
+        floorIndex: fi,
+        riskReason: 'AI_QUESTION',
+        op: null,
+        targetId: null,
+        targetName: entId,
+        note: '历史遗留误报_待清理',
+        createdAt: Date.now(),
+      });
+      window.__stContext.chatMetadata.wb4_state = isStr ? JSON.stringify(st) : st;
+    }""", {'entId': setup_v435['entId'], 'fi': setup_v435['fi']})
+    open_tab(page, 'review')
+    rev_txt = page.locator('#wb4-panel').inner_text()
+    assert setup_v435['entName'] in rev_txt, f'Expected readable name {setup_v435["entName"]} in review UI'
+    assert setup_v435['entId'] not in rev_txt, f'Raw ID {setup_v435["entId"]} leaked in review UI!'
+    assert '全部采纳' not in rev_txt, '全部采纳 must be hidden when only AI_QUESTION items exist!'
+    assert '全部驳回' in rev_txt, '全部驳回 should still show for 2 pending items'
+
+    # 切到历史回溯 → 点击「重新整理本层」→ 旧误报必须被清空且长正文完整送达
+    page.evaluate("() => { window.__v435Phase = 'retry'; window.__lastExtractMsgs = ''; }")
+    page.locator('[data-wb4-action="review:sub"][data-val="timeline"]').click()
+    page.wait_for_timeout(120)
+    page.locator(f'[data-wb4-action="review:retry_floor"][data-fi="{setup_v435["fi"]}"]').click()
+    page.wait_for_function('() => window.__lastExtractMsgs.includes("导演终局暗号_地下车库见")', timeout=5000)
+    page.wait_for_timeout(200)
+    page.locator('[data-wb4-action="review:sub"][data-val="pending"]').click()
+    page.wait_for_timeout(120)
+    rev_after = page.locator('#wb4-panel').inner_text()
+    assert '旧的误报问题_待清理' not in rev_after and '历史遗留误报_待清理' not in rev_after, 'Stale AI_QUESTION items were not cleared on retry!'
+    assert_no_jargon(page, 'desktop:review_v435')
+    print('  ✓ v4.3.5 draft/style stripping, long prose integrity, ID translation & clean retry verified')
 
     # 暗/浅色主题切换
     theme_btn = page.locator('[data-wb4-action="shell:theme"]')

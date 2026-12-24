@@ -11,6 +11,7 @@ import {
   DEFAULT_CATEGORIES,
   LIMITS,
   SCHEMA_VERSION,
+  USER_TOKEN,
   getGenrePreset,
 } from './constants.js';
 
@@ -717,4 +718,29 @@ export function resolveEntityRef(state, nameOrId, preferredCatId = null) {
   }
 
   return { status: 'not_found', entity: null, candidates: [] };
+}
+
+const INTERNAL_ID_RE = /^(?:ent|th|rel|cat|ev|ch|goal|pend)_[a-z0-9_]+$/i;
+
+/**
+ * 将待确认条目的目标对象解析为可读中文名称，避免把 ent_xxx 等内部 ID 暴露给玩家。
+ */
+export function resolvePendingTargetDisplay(state, pendingItem) {
+  if (!pendingItem || typeof pendingItem !== 'object') return '待确认项';
+  const lookup = (raw) => {
+    const ref = String(raw || '').trim();
+    if (!ref) return '';
+    if (ref === USER_TOKEN) return '主角';
+    if (state && state.entities && state.entities[ref] && state.entities[ref].name) {
+      return state.entities[ref].name;
+    }
+    if (state && state.threads && state.threads[ref] && state.threads[ref].title) {
+      return state.threads[ref].title;
+    }
+    const entRes = resolveEntityRef(state, ref);
+    if (entRes.entity && entRes.entity.name) return entRes.entity.name;
+    if (INTERNAL_ID_RE.test(ref)) return '';
+    return ref;
+  };
+  return lookup(pendingItem.targetId) || lookup(pendingItem.targetName) || '待确认项';
 }

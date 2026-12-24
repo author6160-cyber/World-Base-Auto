@@ -5,6 +5,7 @@
  * 待确认提醒、活跃伏笔与设定方向。
  * ============================================================ */
 import { getRiskLabel } from '../../core/constants.js';
+import { resolvePendingTargetDisplay } from '../../core/schema.js';
 import { escapeHtml, truncate } from '../dom.js';
 import * as archiveView from './archive.js';
 
@@ -107,12 +108,12 @@ export function render(viewCtx) {
           <div class="wb4-card-info">
             <div class="wb4-row">
               <span class="wb4-badge wb4-badge-danger">${escapeHtml(getRiskLabel(p.riskReason))}</span>
-              <strong>${escapeHtml(p.targetName || '待确认项')}</strong>
+              <strong>${escapeHtml(resolvePendingTargetDisplay(state, p))}</strong>
             </div>
             <div class="wb4-sub">${escapeHtml(truncate(p.note, 90))}</div>
           </div>
           <div class="wb4-card-acts">
-            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:accept" data-id="${escapeHtml(p.id)}">采纳</button>
+            ${p.op ? `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:accept" data-id="${escapeHtml(p.id)}">采纳</button>` : ''}
             <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="review:reject" data-id="${escapeHtml(p.id)}">驳回</button>
           </div>
         </div>

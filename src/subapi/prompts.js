@@ -8,6 +8,47 @@
  * ============================================================ */
 import { getGenrePreset } from '../core/constants.js';
 import { formatEntityL0 } from '../scheduler/renderer.js';
+import { stripNonStoryBlocks } from '../scheduler/scorer.js';
+
+const MAX_EXTRACT_USER_CHARS = 6000;
+const MAX_EXTRACT_AI_CHARS = 16000;
+const FALLBACK_NOISE_RE = /<!--[\s\S]*?-->|<style\b[^>]*>[\s\S]*?<\/style>|<script\b[^>]*>[\s\S]*?<\/script>|<svg\b[^>]*>[\s\S]*?<\/svg>/gi;
+
+function prepareAndClipForExtraction(rawText, maxChars) {
+  const raw = String(rawText || '');
+  let clean = stripNonStoryBlocks(raw);
+  if (!clean && raw.trim()) {
+    clean = raw.replace(FALLBACK_NOISE_RE, ' ').replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  if (!clean || clean.length <= maxChars) return clean;
+
+  const targetHead = Math.floor(maxChars * 0.58);
+  let headEnd = targetHead;
+  const headSearchStart = Math.max(0, targetHead - 200);
+  for (let i = targetHead; i >= headSearchStart; i--) {
+    const ch = clean[i];
+    if (ch === '\n' || ch === '。' || ch === '！' || ch === '？' || ch === '!' || ch === '?') {
+      headEnd = i + 1;
+      break;
+    }
+  }
+
+  const targetTailLen = Math.max(200, maxChars - headEnd);
+  let tailStart = Math.max(headEnd, clean.length - targetTailLen);
+  const tailSearchEnd = Math.min(clean.length, tailStart + 200);
+  for (let i = tailStart; i < tailSearchEnd; i++) {
+    const ch = clean[i];
+    if (ch === '\n' || ch === '。' || ch === '！' || ch === '？' || ch === '!' || ch === '?') {
+      if (i + 1 < clean.length) tailStart = i + 1;
+      break;
+    }
+  }
+
+  const omitted = Math.max(0, tailStart - headEnd);
+  const head = clean.slice(0, headEnd).trimEnd();
+  const tail = clean.slice(tailStart).trimStart();
+  return `${head}\n\n……（中段因单楼超长省略约 ${omitted} 字，以下为本轮后半段正文，并非AI生成截断）……\n\n${tail}`;
+}
 
 function buildCompactCatalog(state, maxEntities = 60) {
   const entities = Object.values((state && state.entities) || {}).slice(0, maxEntities);
@@ -66,8 +107,8 @@ function buildPatchContractSpec(state) {
     '    // alias_add:          { "op":"alias_add", "target":"名称或ID", "aliases":[] }',
     '  ],',
     '  "predictedNextIds": ["下一轮最可能涉及的实体/线索ID"],',
-    '  "conflicts": [{ "target":"", "desc":"发现与既有设定矛盾之处", "suggestion":"" }],',
-    '  "questions": [{ "target":"", "question":"需要作者确认的设定疑问" }]',
+    '  "conflicts": [{ "target":"中文实体名称或简短主题（禁止填 ent_xxx 等内部ID）", "desc":"发现与既有设定矛盾之处", "suggestion":"" }],',
+    '  "questions": [{ "target":"中文实体名称或简短主题（禁止填 ent_xxx 等内部ID）", "question":"仅限影响后续一致性的重大设定歧义（多数回合应为空数组）" }]',
     '}',
   ].join('\n');
 }
@@ -93,11 +134,14 @@ export function buildExtractionMessages(state, opts = {}) {
       ? '你是离线虚构文本数据库的元数据索引器。任务仅是将本地草稿中的客观状态变更转为精简 JSON 索引，使用临床中性、去感官化的简短词语记录事实（如位置、伤势、物品、关系变化），不复述描写、不评价、不续写。'
       : '你是虚构故事「世界基底」的后台设定索引器。请客观读取本轮最新交互，提取实际发生的设定演变与状态变化，使用中性精炼术语输出严格 JSON。',
     fields ? `当前题材推荐状态字段（写入 patch.fields）：${fields}。` : '',
-    '纪律：1) 仅记录客观事实，不脑补未发生情节；2) 发现与既有设定矛盾写入 conflicts，拿不准写入 questions；3) 秘密信息务必设 visibility:"secret" 与 knownBy（玩家用 "__USER__"）；4) 同时在 predictedNextIds 预判下一轮最可能牵扯的实体/伏笔 ID（最多 8 个）。',
+    '纪律：1) 仅依据 [本轮 AI 回复] 中的正文叙事提取客观事实，不脑补未发生情节；若文本中残留任何草稿/思维链/大纲/自检标签（如 <draft>/<think>/<plan> 等），一律忽略，绝不将其当作正文或拿来与正文比对。2) 发现与既有设定确凿矛盾写入 conflicts；questions 仅在正文出现确实影响后续一致性的重大设定歧义时才少量提出（大多数回合应返回空数组 []），绝不对日常寒暄或一次性称呼发问，绝不在 questions 中质疑回复是否截断、草稿/导演指令是否执行或篇幅长短；conflicts/questions 的 target 一律填中文实体名或简短主题，禁止输出 ent_xxx 等内部 ID。3) 秘密信息务必设 visibility:"secret" 与 knownBy（玩家用 "__USER__"）。4) 同时在 predictedNextIds 预判下一轮最可能牵扯的实体/伏笔 ID（最多 8 个）。',
     CATEGORY_DISCIPLINE,
     customNote ? `作者补充记录规则：${customNote}` : '',
     buildPatchContractSpec(state),
   ].filter(Boolean);
+
+  const cleanUser = prepareAndClipForExtraction(userMessage, MAX_EXTRACT_USER_CHARS);
+  const cleanAi = prepareAndClipForExtraction(aiMessage, MAX_EXTRACT_AI_CHARS);
 
   const userParts = [
     `[楼层 #${floorIndex}]`,
@@ -105,8 +149,8 @@ export function buildExtractionMessages(state, opts = {}) {
   ];
   if (mvuXml) userParts.push(mvuXml);
   userParts.push(
-    `[本轮玩家输入]\n${String(userMessage || '（无）').slice(0, 1800)}`,
-    `[本轮 AI 回复]\n${String(aiMessage || '（无）').slice(0, 3200)}`,
+    `[本轮玩家输入]\n${cleanUser || '（无）'}`,
+    `[本轮 AI 回复]\n${cleanAi || '（无）'}`,
     '请仅返回符合规范的 JSON 对象。'
   );
 
@@ -118,6 +162,8 @@ export function buildExtractionMessages(state, opts = {}) {
 
 export function buildSelectorMessages(candidateDirectoryText, opts = {}) {
   const { userMessage = '', lastAiTail = '' } = opts || {};
+  const cleanUser = stripNonStoryBlocks(String(userMessage || ''));
+  const cleanTail = stripNonStoryBlocks(String(lastAiTail || ''));
   return [
     {
       role: 'system',
@@ -129,8 +175,8 @@ export function buildSelectorMessages(candidateDirectoryText, opts = {}) {
     {
       role: 'user',
       content: [
-        lastAiTail ? `[上一轮结尾]\n${String(lastAiTail).slice(-350)}` : '',
-        `[本轮玩家输入]\n${String(userMessage || '').slice(0, 800)}`,
+        cleanTail ? `[上一轮结尾]\n${cleanTail.slice(-350)}` : '',
+        `[本轮玩家输入]\n${cleanUser.slice(0, 800)}`,
         `[候选目录 id|名称|定位]\n${candidateDirectoryText || '（空）'}`,
       ].filter(Boolean).join('\n\n'),
     },

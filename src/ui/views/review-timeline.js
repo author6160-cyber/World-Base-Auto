@@ -2,6 +2,7 @@
  * 世界基底（自动）v4.0 · 视图⑤：待审队列 Diff & 逐楼层时光机
  * ============================================================ */
 import { getOpLabel, getRiskLabel } from '../../core/constants.js';
+import { resolvePendingTargetDisplay } from '../../core/schema.js';
 import { formatWorkshopOpPreview } from '../../subapi/workshop.js';
 import { escapeHtml, formatTimeShort, renderDiffHtml, truncate } from '../dom.js';
 
@@ -36,6 +37,8 @@ export function render(viewCtx) {
   const { state, opsLog, trash, uiState } = viewCtx;
   const sub = uiState.reviewSubTab || 'pending';
   const pending = (state && Array.isArray(state.pendingQueue) ? state.pendingQueue : []);
+  const actionablePendingCount = pending.filter((p) => p && p.op).length;
+  const showAcceptAll = actionablePendingCount >= 2 || (actionablePendingCount >= 1 && pending.length >= 2);
   const patchOrder = (opsLog && Array.isArray(opsLog.patchOrder)) ? opsLog.patchOrder : [];
   const patches = (opsLog && opsLog.patches) || {};
   const snapshots = (trash && Array.isArray(trash.snapshots)) ? trash.snapshots : [];
@@ -48,10 +51,8 @@ export function render(viewCtx) {
           <button type="button" class="wb4-btn wb4-btn-sm ${sub === 'timeline' ? 'active' : ''}" data-wb4-action="review:sub" data-val="timeline">历史回溯 (${patchOrder.length})</button>
         </div>
         <div class="wb4-row">
-          ${sub === 'pending' && pending.length >= 2 ? `
-            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:accept_all">全部采纳</button>
-            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="review:reject_all">全部驳回</button>
-          ` : ''}
+          ${sub === 'pending' && showAcceptAll ? `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:accept_all">全部采纳</button>` : ''}
+          ${sub === 'pending' && pending.length >= 2 ? `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="review:reject_all">全部驳回</button>` : ''}
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:catchup">补扫未整理楼层</button>
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:snapshot">+ 创建快照</button>
         </div>
@@ -66,7 +67,7 @@ export function render(viewCtx) {
             <div class="wb4-card-info">
               <div class="wb4-row">
                 <span class="wb4-badge wb4-badge-danger">${escapeHtml(getRiskLabel(p.riskReason))}</span>
-                <strong>${escapeHtml(p.targetName || '待确认项')}</strong>
+                <strong>${escapeHtml(resolvePendingTargetDisplay(state, p))}</strong>
                 ${p.floorIndex >= 0 ? `<span class="wb4-badge">楼层 #${escapeHtml(p.floorIndex)}</span>` : ''}
               </div>
               <div class="wb4-sub" style="margin-top:4px;">${escapeHtml(p.note)}</div>
@@ -142,7 +143,7 @@ export async function handleAction(action, el, viewCtx) {
     return true;
   }
   if (action === 'review:accept_all') {
-    const count = (state && Array.isArray(state.pendingQueue)) ? state.pendingQueue.length : 0;
+    const count = (state && Array.isArray(state.pendingQueue) ? state.pendingQueue : []).filter((p) => p && p.op).length;
     if (!count) return true;
     const ok = await modal.confirm({
       title: `全部采纳 (${count} 项)`,

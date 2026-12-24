@@ -35,23 +35,101 @@ const WE_BLOCK_RE = new RegExp(
   'gi'
 );
 const WE_OPEN_TAIL_RE = new RegExp(`[<＜]\\s*(?:${WE_ALIAS})\\s*[>＞][\\s\\S]*$`, 'gi');
-const THINK_BLOCK_RE = /<(?:think|thinking)>[\s\S]*?<\/(?:think|thinking)>/gi;
 const THINK_TAIL_RE = /<(?:think|thinking)>[\s\S]*$/gi;
+const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
+const STYLE_BLOCK_RE = /<style\b[^>]*>[\s\S]*?<\/style>/gi;
+const SCRIPT_BLOCK_RE = /<script\b[^>]*>[\s\S]*?<\/script>/gi;
+const SVG_BLOCK_RE = /<svg\b[^>]*>[\s\S]*?<\/svg>/gi;
+const BASE64_IMG_RE = /data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]{64,}/gi;
+const COT_TAG_LIST = [
+  'think', 'thinking', 'thought', 'thoughts', 'reasoning', 'cot', 'scratchpad',
+  'draft', 'plot_draft', 'story_draft', 'draft_plan', 'plan', 'planning',
+  'story_plan', 'scene_plan', 'outline', 'plot_outline', 'analysis',
+  'reflection', 'checklist', 'self_check', 'director_check', 'inner_check',
+  'thinking_process', 'thought_process', 'cot_process', 'antthinking',
+  'seed:think', 'disclaimer', 'meta', 'ooc', 'preface', 'writer_note',
+  'author_note', '思考', '思维链', '思维过程', '草稿', '剧情草稿', '构思',
+  '剧情构思', '推演', '大纲', '剧情大纲', '规划', '剧情规划', '自检',
+  '校验', '备忘', '幕后',
+].join('|');
+const COT_BLOCK_RE = new RegExp(
+  `[<＜]\\s*(${COT_TAG_LIST})(?:\\s[^<>＜＞]*)?[>＞][\\s\\S]*?[<＜]\\s*[\\/／]\\s*\\1\\s*[>＞]`,
+  'gi'
+);
+const COT_CLOSE_TAG_RE = new RegExp(
+  `[<＜]\\s*[\\/／]\\s*(?:${COT_TAG_LIST})\\s*[>＞]`,
+  'gi'
+);
+const COT_OPEN_TAG_RE = new RegExp(
+  `[<＜]\\s*(?:${COT_TAG_LIST})(?:\\s[^<>＜＞]*)?[>＞]`,
+  'gi'
+);
+const DETAILS_BLOCK_RE = /<details\b[^>]*>\s*<summary\b[^>]*>([\s\S]*?)<\/summary>[\s\S]*?<\/details>/gi;
+const COT_SUMMARY_RE = /think|thought|draft|cot|plan|reason|scratch|analysis|outline|check|meta|思考|思维|草稿|构思|推演|大纲|规划|自检|分析|草拟|幕后|校验/i;
 const PURE_ASCII_RE = /^[a-z0-9_-]+$/;
 
 function escapeRegExp(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export function stripHiddenTags(text) {
+export function stripNonStoryBlocks(text, opts = {}) {
   if (typeof text !== 'string' || !text) return '';
-  return text
-    .replace(THINK_BLOCK_RE, ' ')
-    .replace(THINK_TAIL_RE, ' ')
+  const { collapseWhitespace = false, strictThinkTail = false } = opts || {};
+
+  let out = text
+    .replace(HTML_COMMENT_RE, ' ')
+    .replace(STYLE_BLOCK_RE, ' ')
+    .replace(SCRIPT_BLOCK_RE, ' ')
+    .replace(SVG_BLOCK_RE, ' ')
+    .replace(BASE64_IMG_RE, ' ')
     .replace(WE_BLOCK_RE, ' ')
-    .replace(WE_OPEN_TAIL_RE, ' ')
-    .replace(/\s+/g, ' ')
+    .replace(WE_OPEN_TAIL_RE, ' ');
+
+  for (let pass = 0; pass < 4; pass++) {
+    const prev = out;
+    out = out.replace(COT_BLOCK_RE, '\n');
+    out = out.replace(DETAILS_BLOCK_RE, (full, summary) => (
+      COT_SUMMARY_RE.test(String(summary || '')) ? '\n' : full
+    ));
+    if (out === prev) break;
+  }
+
+  // Prefill 场景：预设把 <draft>/<think> 放在 Assistant Prefill，消息开头无开标签只有 </draft>
+  COT_CLOSE_TAG_RE.lastIndex = 0;
+  let lastCloseEnd = -1;
+  let closeMatch;
+  while ((closeMatch = COT_CLOSE_TAG_RE.exec(out)) !== null) {
+    lastCloseEnd = closeMatch.index + closeMatch[0].length;
+  }
+  if (lastCloseEnd >= 0 && out.slice(lastCloseEnd).trim().length >= 20) {
+    out = out.slice(lastCloseEnd);
+  }
+
+  if (strictThinkTail) {
+    out = out.replace(THINK_TAIL_RE, ' ');
+  }
+
+  COT_OPEN_TAG_RE.lastIndex = 0;
+  const openMatch = COT_OPEN_TAG_RE.exec(out);
+  if (openMatch) {
+    if (out.slice(0, openMatch.index).trim().length >= 20) {
+      out = out.slice(0, openMatch.index);
+    } else {
+      out = out.replace(COT_OPEN_TAG_RE, ' ');
+    }
+  }
+
+  if (collapseWhitespace) {
+    return out.replace(/\s+/g, ' ').trim();
+  }
+  return out
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+export function stripHiddenTags(text) {
+  return stripNonStoryBlocks(text, { collapseWhitespace: true, strictThinkTail: true });
 }
 
 export function matchTermInText(textLower, term) {

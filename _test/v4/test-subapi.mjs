@@ -3,10 +3,13 @@ import {
   createChronicleEvent,
   createEmptyState,
   createEntity,
+  createPendingChange,
   floorKeyOf,
+  resolvePendingTargetDisplay,
 } from '../../src/core/schema.js';
 import { createHostAdapter, createStore } from '../../src/core/store.js';
 import { extractJsonPayload } from '../../src/core/validator.js';
+import { buildExtractionMessages } from '../../src/subapi/prompts.js';
 import {
   applyWrapperToMessages,
   createDefaultWrapperPreset,
@@ -807,6 +810,121 @@ await test('9. v4.3.4: prefill/empty-output fix, unclosed code fences, live ST m
   assert.equal(cuRes.results.length, 2);
   assert.deepEqual(catchIndices, [2, 4], 'catchUp must skip floor 0 opening greeting');
   assert.equal(countUnsyncedFloors(chatCatch, storeCatch.loadOps(), {}), 0);
+});
+
+await test('10. v4.3.5: extraction strips <draft>/<style>, keeps long prose past 4500 chars, resolves pending IDs & cleans floor retries', async () => {
+  const st = createEmptyState();
+  st.entities.ent_yaoxi123 = createEntity({ id: 'ent_yaoxi123', catId: 'cat_char', name: '姚曦', summary: '女主角' });
+
+  // 10a. 2400字 <draft> + 5500字正文（关键情节在 4500 字以后）+ 2500字 <style>
+  const draft = `<draft>草稿推演：去卫生间拍照。${'废话推演'.repeat(600)}</draft>`;
+  const prose = `${'周一上午的日程向来排得很满，会议室窗外的风声断续传来。'.repeat(185)}\n正文终幕：姚曦按下地下二层的按钮，顺利完成了导演指令。`;
+  const style = `<style>${'.x{color:#fff;}'.repeat(180)}</style>`;
+  const msgs = buildExtractionMessages(st, { userMessage: '继续', aiMessage: `${draft}\n${prose}\n${style}`, floorIndex: 4 });
+  const userContent = msgs[1].content;
+  assert.ok(!userContent.includes('<draft>') && !userContent.includes('废话推演'), '<draft> must be stripped before extraction');
+  assert.ok(!userContent.includes('<style>') && !userContent.includes('.x{color:#fff;}'), '<style> must be stripped before extraction');
+  assert.ok(userContent.includes('正文终幕：姚曦按下地下二层的按钮，顺利完成了导演指令。'), 'prose past char 4500 must reach extractor intact');
+
+  // 10b. 超长 >16000 字保留首尾并明确声明非截断
+  const megaProse = `开头锚点。${'中段日常对话与环境描写。'.repeat(1800)}结尾锚点：交易完成。`;
+  const megaMsgs = buildExtractionMessages(st, { userMessage: '好', aiMessage: megaProse, floorIndex: 6 });
+  assert.ok(megaMsgs[1].content.includes('开头锚点。'), 'mega reply must keep head');
+  assert.ok(megaMsgs[1].content.includes('结尾锚点：交易完成。'), 'mega reply must keep tail');
+  assert.ok(megaMsgs[1].content.includes('并非AI生成截断'), 'mega reply clip note must clarify it is not AI truncation');
+
+  // 10c. Prefill 孤立 </draft> 剥离
+  const orphanMsgs = buildExtractionMessages(st, {
+    userMessage: '走吧',
+    aiMessage: '这是预填未闭合的草稿内容</draft>\n姚曦推门离开办公室，沿着长廊走进了电梯厅并按下地下二层。',
+    floorIndex: 8,
+  });
+  assert.ok(!orphanMsgs[1].content.includes('预填未闭合的草稿'), 'orphan draft before </draft> must be stripped');
+  assert.ok(orphanMsgs[1].content.includes('姚曦推门离开办公室'), 'prose after </draft> must be preserved');
+
+  // 10d. AI_QUESTION 目标 ID 解析 + 遗留裸 ID 显示兜底
+  assert.equal(resolvePendingTargetDisplay(st, { targetId: null, targetName: 'ent_yaoxi123' }), '姚曦');
+  assert.equal(resolvePendingTargetDisplay(st, { targetId: null, targetName: 'ent_missing999' }), '待确认项');
+  assert.equal(resolvePendingTargetDisplay(st, { targetId: null, targetName: '__USER__' }), '主角');
+
+  const { store } = makeMemoryStore();
+  store.saveState(st, { immediate: true });
+  const cfg = createDefaultSubApiConfig();
+  cfg.enabled = true;
+  cfg.primary.baseUrl = 'https://mock.test/v1';
+  cfg.primary.model = 'flash';
+
+  const chat = [
+    { is_user: false, mes: '开场白', swipe_id: 0 },
+    { is_user: true, mes: '第一句', swipe_id: 0 },
+    { is_user: false, mes: '第2层内容', swipe_id: 0 },
+    { is_user: true, mes: '第二句', swipe_id: 0 },
+    { is_user: false, mes: '第4层内容', swipe_id: 0 },
+  ];
+  const fk2 = floorKeyOf(chat[2]);
+  let step = 0;
+  const client = createSubApiClient({
+    fetchImpl: async () => {
+      step += 1;
+      if (step === 1) {
+        return makeFakeResp(200, {
+          choices: [{
+            finish_reason: 'stop',
+            message: {
+              content: JSON.stringify({
+                scene: { locationName: '大厅' },
+                ops: [{ op: 'entity_patch_state', target: '姚曦', patch: { statusText: '状态旧' } }],
+                questions: [{ target: 'ent_yaoxi123', question: '旧误报疑问' }],
+              }),
+            },
+          }],
+        });
+      }
+      if (step === 2) {
+        return makeFakeResp(200, {
+          choices: [{
+            finish_reason: 'stop',
+            message: {
+              content: JSON.stringify({
+                scene: { locationName: '车库' },
+                ops: [{ op: 'entity_patch_state', target: '姚曦', patch: { locationText: '地下车库' } }],
+              }),
+            },
+          }],
+        });
+      }
+      return makeFakeResp(200, {
+        choices: [{
+          finish_reason: 'stop',
+          message: {
+            content: JSON.stringify({
+              scene: { locationName: '大厅' },
+              ops: [{ op: 'entity_patch_state', target: '姚曦', patch: { statusText: '状态新' } }],
+            }),
+          },
+        }],
+      });
+    },
+  });
+
+  const mgr = createExtractionManager({ client, store });
+  await mgr.extractFloor({ config: cfg, chatMessages: chat, floorIndex: 2 });
+  assert.equal(store.loadState().pendingQueue[0].targetName, '姚曦', 'AI_QUESTION must resolve ent_ ID to entity name');
+  await mgr.extractFloor({ config: cfg, chatMessages: chat, floorIndex: 4 });
+  // 额外塞入一条同楼层旧误报
+  const stWithLegacy = store.loadState();
+  stWithLegacy.pendingQueue.push(createPendingChange({ floorKey: fk2, floorIndex: 2, riskReason: 'AI_QUESTION', targetName: 'ent_yaoxi123', note: 'legacy' }));
+  store.saveState(stWithLegacy, { immediate: true });
+
+  // 重试第 2 层：清掉该层旧误报，不重复累加 ops，且保留第 4 层补丁结果
+  await mgr.extractFloor({ config: cfg, chatMessages: chat, floorIndex: 2, force: true });
+  const afterState = store.loadState();
+  const afterOps = store.loadOps();
+  assert.equal(afterState.pendingQueue.length, 0, 'retry must clear stale pending questions for that floor');
+  assert.equal(afterOps.patches[fk2].ops.length, 1, 'retry must replace floor ops instead of duplicating');
+  assert.equal(afterState.entities.ent_yaoxi123.state.statusText, '状态新', 'updated floor 2 status must apply');
+  assert.equal(afterState.entities.ent_yaoxi123.state.locationText, '地下车库', 'later floor 4 patch must replay cleanly');
+  assert.deepEqual(afterOps.patchOrder.map((k) => afterOps.patches[k].floorIndex), [2, 4], 'patchOrder must remain chronological');
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

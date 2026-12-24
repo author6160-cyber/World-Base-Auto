@@ -626,7 +626,8 @@ export function createWorldBaseV4Runtime(opts = {}) {
       const mode = action === 'reject' ? 'reject' : 'accept';
       let s = store.loadState();
       let ops = store.loadOps();
-      const ids = (Array.isArray(s.pendingQueue) ? s.pendingQueue : []).map((p) => p.id);
+      const queue = Array.isArray(s.pendingQueue) ? s.pendingQueue : [];
+      const ids = (mode === 'accept' ? queue.filter((p) => p && p.op) : queue).map((p) => p.id);
       let count = 0;
       for (const id of ids) {
         const res = resolvePendingItem(s, ops, id, mode, null);
@@ -1494,6 +1495,12 @@ export function createWorldBaseV4Runtime(opts = {}) {
     onHostEvent('MESSAGE_RECEIVED', async (mesId, eventType) => {
       const chat = chatArray();
       const idx = Number.isInteger(Number(mesId)) ? Number(mesId) : chat.length - 1;
+      const evType = String(eventType || '').toLowerCase();
+      if (evType === 'continue' || evType === 'append' || evType === 'appendfinal' || evType === 'regenerate' || evType === 'swipe') {
+        const rebuilt = rebuildFromChat(store.loadOps(), chat, store.loadState());
+        store.saveState(rebuilt.state, { immediate: true });
+        store.saveOps(rebuilt.opsLog, { immediate: true });
+      }
       const cfg = loadSubApiConfig();
       if (extractor.shouldAutoExtractOnTurn(cfg, chat, { floorIndex: idx, eventType })) {
         await extractor.extractFloor({ config: cfg, chatMessages: chat, floorIndex: idx });

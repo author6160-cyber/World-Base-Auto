@@ -19,6 +19,7 @@ import {
   matchTermInText,
   scoreEntities,
   stripHiddenTags,
+  stripNonStoryBlocks,
 } from '../../src/scheduler/scorer.js';
 import { expandGraphScores } from '../../src/scheduler/graph-expand.js';
 import {
@@ -475,6 +476,47 @@ test('13. v4.3.3: protagonist speaker retention, AI mention L2 threshold, v3.2 a
   for (const jargon of ['IN_CHAT d1', 'IN_CHAT d0', 'IN_PROMPT', 'BEFORE_PROMPT', '[L2 完整]', '[L1 摘要]', '[L0 已知存在]']) {
     assert.ok(!res.trace.fullPreviewText.includes(jargon), `fullPreviewText must NOT leak jargon: ${jargon}`);
   }
+});
+
+test('14. v4.3.5: stripNonStoryBlocks removes <draft>/CoT/style/prefill-orphan tags without harming prose or status <details>', () => {
+  const sample = [
+    '<Draft>三个小公子发来消息</Draft>',
+    '<think>推理老陈在这里</think>',
+    '<cot>分析剧情节奏</cot>',
+    '<plan>第一步开门</plan>',
+    '<草稿>中文草稿影阁</草稿>',
+    '<思考>中文思考</思考>',
+    '<details><summary>剧情草稿与自检</summary>这里写着未发生的安排</details>',
+    '<details><summary>当前状态栏</summary>体力：80</details>',
+    '<style>.card{color:red}</style>',
+    '<script>alert(1)</script>',
+    '<svg><circle r="5"/></svg>',
+    '<!-- hidden comment -->',
+    '她打开《旧书店档案》，轻轻推门走入。',
+  ].join('\n');
+  const cleaned = stripNonStoryBlocks(sample);
+  for (const bad of ['三个小公子', '推理老陈', '分析剧情', '第一步开门', '中文草稿', '中文思考', '未发生的安排', '.card{color:red}', 'alert(1)', '<circle', 'hidden comment']) {
+    assert.ok(!cleaned.includes(bad), `should strip ${bad}, got: ${cleaned}`);
+  }
+  assert.ok(cleaned.includes('《旧书店档案》'), 'must preserve Chinese book title marks');
+  assert.ok(cleaned.includes('当前状态栏') && cleaned.includes('体力：80'), 'must preserve non-CoT <details>');
+  assert.ok(cleaned.includes('轻轻推门走入。'), 'must preserve prose');
+
+  // Prefill 孤立闭合标签：开头只有草稿内容 + </draft> + 足够长正文
+  const prefillOrphan = '这是预设预填里留下的草稿内容\n</draft>\n午后的阳光透过玻璃洒在书桌上，姚曦合上笔记本起身下楼。';
+  const orphanClean = stripNonStoryBlocks(prefillOrphan);
+  assert.ok(!orphanClean.includes('预填里留下的草稿'), 'must strip prefill orphan draft');
+  assert.ok(orphanClean.includes('午后的阳光透过玻璃洒在书桌上'), 'must keep prose after orphan closing tag');
+
+  // 未闭合开标签在消息开头且后接正文时，只剔除孤立标签本身，不清空整段正文
+  const unclosedLead = '<draft>姚曦走进地下车库，见到了等候多时的司机。';
+  assert.ok(stripNonStoryBlocks(unclosedLead).includes('姚曦走进地下车库'), 'unclosed leading <draft> must not wipe prose');
+
+  // scoreEntities 不得被 <draft> 内的角色名误触发
+  const s = createEmptyState();
+  s.entities.e_ghost = createEntity({ id: 'e_ghost', catId: 'cat_char', name: '影阁杀手' });
+  const sc = scoreEntities(s, [{ is_user: false, mes: '<draft>考虑要不要让影阁杀手出场</draft>她只是安静地喝茶。' }]).scoresMap;
+  assert.equal(sc.get('e_ghost').breakdown.mention, 0, '<draft> mention must not trigger entity scoring');
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

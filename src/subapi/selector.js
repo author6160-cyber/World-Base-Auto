@@ -7,6 +7,7 @@
  * ============================================================ */
 import { extractJsonPayload, validateSelectorResponse } from '../core/validator.js';
 import { buildL0CandidateDirectory } from '../scheduler/injector.js';
+import { stripNonStoryBlocks } from '../scheduler/scorer.js';
 import { normalizeSubApiConfig } from './client.js';
 import { buildSelectorMessages } from './prompts.js';
 
@@ -26,8 +27,8 @@ function getLatestTurnSnippets(chatMessages) {
   for (let i = arr.length - 1; i >= 0; i--) {
     const m = arr[i];
     if (!m || typeof m.mes !== 'string') continue;
-    if (!userMessage && m.is_user) userMessage = m.mes;
-    else if (!lastAiTail && !m.is_user) lastAiTail = m.mes.slice(-350);
+    if (!userMessage && m.is_user) userMessage = stripNonStoryBlocks(m.mes);
+    else if (!lastAiTail && !m.is_user) lastAiTail = stripNonStoryBlocks(m.mes).slice(-350);
     if (userMessage && lastAiTail) break;
   }
   return { userMessage, lastAiTail };

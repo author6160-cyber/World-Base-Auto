@@ -9,7 +9,7 @@
  *   4. 支持 batch catch-up、跳过回合与 10 秒手动速记补录。
  * ============================================================ */
 import { LIMITS } from '../core/constants.js';
-import { applyFloorBatch, compactOpsLog } from '../core/event-sourcing.js';
+import { applyFloorBatch, compactOpsLog, rebuildFromChat } from '../core/event-sourcing.js';
 import { floorKeyOf } from '../core/schema.js';
 import { extractJsonPayload, validateSubApiExtraction } from '../core/validator.js';
 import { readMvuSnapshot } from '../scheduler/mvu-bridge.js';
@@ -343,7 +343,47 @@ export function createExtractionManager(deps = {}) {
         }
         const curState = store.loadState();
         const curOps = store.loadOps();
-        const applied = applyFloorBatch(curState, curOps, {
+        const hadPendingForFloor = Array.isArray(curState.pendingQueue)
+          && curState.pendingQueue.some((p) => p && p.floorKey === floorKey);
+        const cleanedState = hadPendingForFloor
+          ? { ...curState, pendingQueue: curState.pendingQueue.filter((p) => !p || p.floorKey !== floorKey) }
+          : curState;
+
+        let baseState = cleanedState;
+        let baseOps = curOps;
+        const laterPatches = [];
+        if (curOps.patches && curOps.patches[floorKey] && curOps.basis) {
+          const liveIndexByKey = new Map();
+          chatMessages.forEach((msg, idx) => {
+            if (msg && !msg.is_user) liveIndexByKey.set(floorKeyOf(msg), idx);
+          });
+          const prePatches = {};
+          const preOrder = [];
+          const seenKeys = new Set();
+          const orderedKeys = [
+            ...(Array.isArray(curOps.patchOrder) ? curOps.patchOrder : []),
+            ...Object.keys(curOps.patches),
+          ];
+          for (const k of orderedKeys) {
+            if (seenKeys.has(k)) continue;
+            seenKeys.add(k);
+            const p = curOps.patches[k];
+            if (!p || k === floorKey) continue;
+            const kIdx = liveIndexByKey.has(k) ? liveIndexByKey.get(k) : Number(p.floorIndex);
+            if (kIdx > floorIndex) {
+              laterPatches.push([k, p]);
+            } else {
+              prePatches[k] = p;
+              preOrder.push(k);
+            }
+          }
+          const preOps = { ...curOps, patches: prePatches, patchOrder: preOrder };
+          const preRebuilt = rebuildFromChat(preOps, chatMessages, cleanedState);
+          baseState = preRebuilt.state;
+          baseOps = preRebuilt.opsLog;
+        }
+
+        const applied = applyFloorBatch(baseState, baseOps, {
           floorKey,
           floorIndex,
           scene: validated.scene,
@@ -355,8 +395,20 @@ export function createExtractionManager(deps = {}) {
           aiCreated: true,
         });
 
-        const { opsLog: compacted } = compactOpsLog(applied.opsLog, chatMessages, LIMITS.MAX_OPS_WINDOW);
-        store.saveState(applied.state);
+        let finalState = applied.state;
+        let finalOps = applied.opsLog;
+        if (laterPatches.length > 0) {
+          for (const [lk, lp] of laterPatches) {
+            finalOps.patches[lk] = lp;
+            if (!finalOps.patchOrder.includes(lk)) finalOps.patchOrder.push(lk);
+          }
+          const fullRebuilt = rebuildFromChat(finalOps, chatMessages, applied.state);
+          finalState = fullRebuilt.state;
+          finalOps = fullRebuilt.opsLog;
+        }
+
+        const { opsLog: compacted } = compactOpsLog(finalOps, chatMessages, LIMITS.MAX_OPS_WINDOW);
+        store.saveState(finalState);
         store.saveOps(compacted);
 
         const status = applied.pendingAdded.length > 0 ? FLOOR_STATUS.PENDING_REVIEW : FLOOR_STATUS.OK;
@@ -381,7 +433,7 @@ export function createExtractionManager(deps = {}) {
           pendingCount: applied.pendingAdded.length,
           rejectedOps: validated.rejectedOps,
           usedWrapperRetry,
-          state: applied.state,
+          state: finalState,
           opsLog: compacted,
         };
       });
