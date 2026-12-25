@@ -36,6 +36,44 @@ const WE_STREAM_TAIL_RE = new RegExp(
 
 const USER_REF_ALIASES = new Set(['<user>', 'user', '__user__', '主角', '玩家', '玩家本人', '我']);
 
+// 注意：刻意不包含「历史」，保留给档案分类 cat_history
+const CHRONICLE_PREFIXES = new Set(['编年史', '事件', '大事记', '时间线', 'chronicle', 'event', 'timeline']);
+
+const THREAD_KIND_MAP = Object.freeze({
+  '伏笔': 'foreshadow',
+  foreshadow: 'foreshadow',
+  '线索': 'clue',
+  clue: 'clue',
+  '任务': 'quest',
+  quest: 'quest',
+  '谜团': 'mystery',
+  '悬念': 'mystery',
+  mystery: 'mystery',
+});
+
+const THREAD_STATUS_MAP = Object.freeze({
+  '活跃': 'active',
+  '进行中': 'active',
+  '未解': 'active',
+  '开启': 'active',
+  active: 'active',
+  '休眠': 'dormant',
+  '暂停': 'dormant',
+  '搁置': 'dormant',
+  dormant: 'dormant',
+  '已解': 'resolved',
+  '已解决': 'resolved',
+  '完成': 'resolved',
+  '已完成': 'resolved',
+  '完结': 'resolved',
+  resolved: 'resolved',
+  '已弃': 'abandoned',
+  '放弃': 'abandoned',
+  '作废': 'abandoned',
+  '取消': 'abandoned',
+  abandoned: 'abandoned',
+});
+
 /**
  * 从展示文本或发给模型的历史文本中剥离 <world_edit> 区块（含全角与中文别名）。
  * streaming=true 时连同末尾尚未闭合的开标签一并隐去，防流式输出闪现。
@@ -201,7 +239,7 @@ export function parseWorldEditLines(blockText) {
       if (sp[0] && sp[1]) parts = [parts[0], sp[0], sp[1]];
     }
     if (sym === '~' && parts.length === 2) {
-      const k = parts[1].search(/(?:正文|追加|状态|位置|别名|标题|名称|触发|触发词|粘性|跟随|停用)\s*[:：]/);
+      const k = parts[1].search(/(?:正文|追加|补充|状态|位置|别名|标题|名称|触发|触发词|粘性|跟随|停用|进展|进度|说明|详情|关联|人物|参与|时间|地点|秘密|隐秘|知情)\s*[:：]/);
       if (k > 0) {
         const a = parts[1].slice(0, k).trim();
         const b = parts[1].slice(k).trim();
@@ -269,6 +307,35 @@ function parseBoolYes(val) {
   return /^(是|true|1|y|yes)$/i.test(String(val || '').trim());
 }
 
+function splitNameList(val) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of String(val || '').split(/[,，、]+/)) {
+    const tok = normalizeUserToken(raw);
+    if (!tok || seen.has(tok)) continue;
+    seen.add(tok);
+    out.push(tok);
+  }
+  return out;
+}
+
+function normalizeThreadStatus(val) {
+  const key = String(val || '').trim().toLowerCase();
+  return THREAD_STATUS_MAP[key] || '';
+}
+
+function resolveKnownByList(simState, val) {
+  const out = [];
+  const seen = new Set();
+  for (const tok of splitNameList(val)) {
+    const id = tok === USER_TOKEN ? USER_TOKEN : ((findEntityInSim(simState, tok).entity || {}).id || tok);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
 function findExactSameCatEntity(simState, catId, title) {
   const needle = String(title || '').trim().toLowerCase();
   if (!needle) return null;
@@ -334,7 +401,184 @@ export function compileWorldEditToBatch(state, blockText, opts = {}) {
   const renameMap = new Map();
   const goalDoneSet = new Set();
   let newCount = 0;
+  let chronicleCount = 0;
+  let threadCount = 0;
   let processedLines = 0;
+
+  const maxChronPerTurn = LIMITS.WE_MAX_CHRONICLE_PER_TURN || 2;
+  const maxThreadPerTurn = LIMITS.WE_MAX_THREAD_PER_TURN || 2;
+
+  const splitMetaSegments = (parts) => {
+    const segs = [];
+    for (let i = 2; i < parts.length; i++) {
+      for (const one of String(parts[i] || '').split(/[；;]\s*(?=[^；;:：]{1,14}[:：])/)) {
+        const t = String(one || '').trim();
+        if (t) segs.push(t);
+      }
+    }
+    return segs;
+  };
+
+  const compileChronicleLine = (parts, raw) => {
+    const title = String(parts[1] || '').trim();
+    if (!title) {
+      blockedItems.push({
+        riskReason: HIGH_RISK_REASONS.BLOCKED_LINE,
+        rawLine: raw,
+        note: '编年史行至少需要「+ 编年史｜事件标题｜简明经过」',
+      });
+      return;
+    }
+    if (!manual && chronicleCount >= maxChronPerTurn) {
+      blockedItems.push({
+        riskReason: HIGH_RISK_REASONS.BLOCKED_LINE,
+        targetName: title,
+        rawLine: raw,
+        note: `超过本轮编年史记录上限（每轮最多 ${maxChronPerTurn} 条）`,
+      });
+      return;
+    }
+    const segs = splitMetaSegments(parts);
+    let detail = '';
+    let inWorldTime = '';
+    let locationName = '';
+    let participants = [];
+    let visibility = '';
+    let knownBy = [];
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      const kv = weKV(seg);
+      if (!kv) {
+        if (i === 0 && seg) detail = seg;
+        continue;
+      }
+      const k = kv.k.replace(/\s+/g, '');
+      if (k === '经过' || k === '详情' || k === '正文' || k === '说明') {
+        detail = kv.v;
+      } else if (k === '时间' || k === '时刻') {
+        inWorldTime = kv.v;
+      } else if (k === '地点' || k === '位置') {
+        locationName = kv.v;
+      } else if (k === '人物' || k === '参与' || k === '参与者' || k === '角色' || k === '关联') {
+        participants = splitNameList(kv.v);
+      } else if (k === '秘密' || k === '隐秘') {
+        visibility = parseBoolYes(kv.v) ? 'secret' : 'public';
+      } else if (k === '知情' || k === '知情者') {
+        knownBy = resolveKnownByList(simState, kv.v);
+      } else if (i === 0 && !detail) {
+        detail = seg;
+      }
+    }
+    const chronOp = {
+      op: OP_TYPES.CHRONICLE_APPEND,
+      title,
+      detail: detail || title,
+      ...(inWorldTime ? { inWorldTime } : {}),
+      ...(locationName ? { locationName } : {}),
+      ...(participants.length ? { participants } : {}),
+      ...(visibility ? { visibility } : {}),
+      ...(knownBy.length ? { knownBy } : {}),
+      rawLine: raw,
+    };
+    chronicleCount += 1;
+    ops.push(chronOp);
+    Object.assign(simState, applyOpToState(simState, chronOp, { floorKey, floorIndex, aiCreated: true }));
+  };
+
+  const compileThreadLine = (sym, kindFromPrefix, parts, raw) => {
+    const title = String(parts[1] || '').trim();
+    if (!title) {
+      blockedItems.push({
+        riskReason: HIGH_RISK_REASONS.BLOCKED_LINE,
+        rawLine: raw,
+        note: '伏笔/线索行至少需要「+ 伏笔｜标题｜说明」',
+      });
+      return;
+    }
+    if (!manual && threadCount >= maxThreadPerTurn) {
+      blockedItems.push({
+        riskReason: HIGH_RISK_REASONS.BLOCKED_LINE,
+        targetName: title,
+        rawLine: raw,
+        note: `超过本轮伏笔/线索记录上限（每轮最多 ${maxThreadPerTurn} 条）`,
+      });
+      return;
+    }
+    const existing = Object.values((simState && simState.threads) || {}).find(
+      (t) => t && String(t.title || '').toLowerCase() === title.toLowerCase()
+    ) || null;
+    const segs = splitMetaSegments(parts);
+    let detail = '';
+    let progressNote = '';
+    let status = '';
+    let relatedNames = [];
+    let visibility = '';
+    let knownBy = [];
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      const kv = weKV(seg);
+      if (!kv) {
+        if (i === 0 && seg) {
+          if (sym === '~') progressNote = seg;
+          else detail = seg;
+        }
+        continue;
+      }
+      const k = kv.k.replace(/\s+/g, '');
+      if (k === '说明' || k === '正文' || k === '详情') {
+        detail = kv.v;
+      } else if (k === '进展' || k === '进度' || k === '追加' || k === '补充') {
+        progressNote = progressNote ? `${progressNote}；${kv.v}` : kv.v;
+      } else if (k === '状态') {
+        status = normalizeThreadStatus(kv.v);
+      } else if (k === '关联' || k === '人物' || k === '角色') {
+        relatedNames = splitNameList(kv.v);
+      } else if (k === '秘密' || k === '隐秘') {
+        visibility = parseBoolYes(kv.v) ? 'secret' : 'public';
+      } else if (k === '知情' || k === '知情者') {
+        knownBy = resolveKnownByList(simState, kv.v);
+      } else if (i === 0 && !detail && !progressNote) {
+        if (sym === '~') progressNote = seg;
+        else detail = seg;
+      }
+    }
+    if (sym === '~') {
+      if (!detail && !progressNote && !status && !relatedNames.length && !visibility && !knownBy.length) {
+        blockedItems.push({
+          riskReason: HIGH_RISK_REASONS.BLOCKED_LINE,
+          targetName: title,
+          rawLine: raw,
+          note: '未识别到伏笔/线索可更新字段（支持 进展: / 说明: / 状态: / 关联:）',
+        });
+        return;
+      }
+      if (!existing && !detail && !progressNote) {
+        blockedItems.push({
+          riskReason: HIGH_RISK_REASONS.BLOCKED_LINE,
+          targetName: title,
+          rawLine: raw,
+          note: `未找到要更新的伏笔/线索「${title}」（如为新线索请改用 +）`,
+        });
+        return;
+      }
+    }
+    const threadOp = {
+      op: OP_TYPES.THREAD_UPSERT,
+      ...(existing ? { id: existing.id } : {}),
+      kind: existing ? existing.kind : kindFromPrefix,
+      title: existing ? existing.title : title,
+      ...(detail ? { detail } : (!existing && progressNote ? { detail: progressNote } : {})),
+      ...(status ? { status } : (!existing ? { status: 'active' } : {})),
+      ...(relatedNames.length ? { relatedNames } : {}),
+      ...(progressNote ? { progressNote } : {}),
+      ...(visibility ? { visibility } : {}),
+      ...(knownBy.length ? { knownBy } : {}),
+      rawLine: raw,
+    };
+    threadCount += 1;
+    ops.push(threadOp);
+    Object.assign(simState, applyOpToState(simState, threadOp, { floorKey, floorIndex, aiCreated: true }));
+  };
 
   for (const inv of parsed.invalidLines) {
     blockedItems.push({
@@ -358,6 +602,15 @@ export function compileWorldEditToBatch(state, blockText, opts = {}) {
 
     if (sym === '+') {
       const catRaw = String(parts[0] || '').trim();
+      const catKey = catRaw.toLowerCase();
+      if (CHRONICLE_PREFIXES.has(catKey)) {
+        compileChronicleLine(parts, raw);
+        continue;
+      }
+      if (THREAD_KIND_MAP[catKey]) {
+        compileThreadLine('+', THREAD_KIND_MAP[catKey], parts, raw);
+        continue;
+      }
       const title = String(parts[1] || '').trim();
       let body = String(parts[2] || '').trim();
       if (!catRaw || !title) {
@@ -491,6 +744,15 @@ export function compileWorldEditToBatch(state, blockText, opts = {}) {
 
     if (sym === '~') {
       const catRaw = String(parts[0] || '').trim();
+      const catKey = catRaw.toLowerCase();
+      if (CHRONICLE_PREFIXES.has(catKey)) {
+        compileChronicleLine(parts, raw);
+        continue;
+      }
+      if (THREAD_KIND_MAP[catKey]) {
+        compileThreadLine('~', THREAD_KIND_MAP[catKey], parts, raw);
+        continue;
+      }
       const title = String(parts[1] || '').trim();
       const catObj = catRaw ? resolveCategoryByIdOrName(simState, catRaw) : null;
       if (!title) {
@@ -883,6 +1145,9 @@ export function buildWorldEditStaticProtocol() {
     '- 格式（一行一条，全角｜分隔，放在正文最末）：',
     '+ 分类｜标题｜正文[｜别名:a,b][｜状态:当前状态][｜位置:当前位置][｜关系:某人（称谓）]',
     '~ 分类｜标题｜追加:补充内容（或 正文:完整新正文 / 状态:新状态 / 位置:新位置 / 别名:a,b / 停用:是）',
+    '+ 编年史｜事件标题｜简明经过[｜时间:当前时间][｜地点:地点][｜人物:甲,乙]',
+    '+ 伏笔｜标题｜说明[｜关联:甲,乙]（分类也可用 线索 / 任务 / 谜团）',
+    '~ 伏笔｜标题｜进展:最新进展[｜状态:活跃/休眠/已解/已弃]',
     '- 分类｜标题',
     '= 甲｜乙｜甲称:称谓[｜乙称:称谓]',
     '? 对象｜问题',
@@ -893,6 +1158,7 @@ export function buildWorldEditStaticProtocol() {
     '</world_edit>',
     '- 已有条目优先用 ~ 补全（局部追加用「追加:」，状态变化用「状态:」）；若用 + 撞上同分类同名，脚本会自动转为更新且不重复建条、不占新增额度。',
     '- 关系两端可用「主角」或「<user>」代指玩家；若出现未明确但会影响后续一致性的关键歧义，可用 ? 行提问。',
+    '- 编年史仅记录改变局势、关系或人物处境的重要剧情节点（每轮最多 1 条，日常闲聊不记）；伏笔/线索用于追踪未解悬念或任务，解决后用 ~ 标「状态:已解」；编年史与伏笔均不占实体新增额度。',
     '- 有 <setting_goal> 设定方向时：即使正文无新名字或无变化，也必须按方向写 + / ~；「自动判断」类满足后须写 ! 行报达成。',
   ].join('\n');
 }
@@ -909,13 +1175,13 @@ export function buildWorldEditRuleBlock(state) {
 
   const firstLine = allowAdd
     ? `【这轮写完后，最后一步】本轮有「设定方向」在跟踪（见 <setting_goal>）—— **必须**按它更新设定后再收尾 <world_edit>：缺的用 + 新建（本轮最多 ${cap} 条），要改的用 ~ 改写；**即使正文没有新名字或没有变化，也必须在正文最末写 <world_edit>**。若正文另有重要新设定或状态变化，一并记录。`
-    : '【这轮写完后，最后一步】仅当本轮出现值得长期记住的新重要角色/器物/势力/地点、已有条目状态或设定发生实质变化、或需纠正偏差时，在正文最末写 <world_edit> 区块（初登场对象只记正文已露事实，一次性龙套不建档；**没有变化就不写**）。';
+    : '【这轮写完后，最后一步】仅当本轮出现值得长期记住的新重要角色/器物/势力/地点、已有条目状态或设定发生实质变化、重要剧情转折（记入编年史）、新伏笔/线索推进、或需纠正偏差时，在正文最末写 <world_edit> 区块（初登场对象只记正文已露事实，一次性龙套与日常闲聊不记；**没有变化就不写**）。';
 
   return [
     '<world_edit_rule>',
     firstLine,
     catLine,
-    `· 本轮最多 ${cap} 条新增${allowAdd ? '；修改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」时自动放宽到 3 条）'}；写错或超额的行会被脚本拦进「待确认」，不会弄坏已有设定。`,
+    `· 本轮最多 ${cap} 条新增${allowAdd ? '；修改（~）、关系（=）、编年史、伏笔线索与方向达成（!）均不占实体新增额度' : '（有「设定方向」时自动放宽到 3 条；修改（~）、关系（=）、编年史、伏笔线索均不占实体新增额度）'}；写错或超额的行会被脚本拦进「待确认」，不会弄坏已有设定。`,
     '</world_edit_rule>',
   ].join('\n');
 }

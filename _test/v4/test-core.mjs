@@ -49,7 +49,7 @@ console.log('=== [v5] test-core.mjs ===');
 
 await test('constants: eight-surface wb4_* isolation & 6 genre presets', () => {
   assert.equal(SCHEMA_VERSION, 4);
-  assert.equal(WB4_VERSION, '5.0.0');
+  assert.equal(WB4_VERSION, '5.0.1');
   for (const val of Object.values(KEYS)) {
     assert.ok(val.startsWith('wb4_') || val === 'world_base_v4', `unexpected key: ${val}`);
     assert.ok(!val.includes('sjda') && !val.includes('tsxt') && !val.includes('stat_data'));

@@ -3102,6 +3102,32 @@ await test('18. v5.0.0: MESSAGE_SWIPED A↔B, MESSAGE_EDITED truncation repair &
   const savedCfg2 = typeof rawCfg2 === 'string' ? JSON.parse(rawCfg2) : rawCfg2;
   assert.equal(savedCfg2.workshopMode, 'main_api');
 
+  // 8) v5.0.1: Main-API <world_edit> chronicle & thread recording, UI render, CANON_MID injection & MESSAGE_DELETED rollback
+  chat.push({ is_user: true, mes: '把今晚的事记下来。', name: '林洋', swipe_id: 0 });
+  const chronFloorIdx = chat.length;
+  chat.push({
+    is_user: false,
+    mes: '雨夜交谈结束。\n<world_edit>\n+ 编年史｜旧码头夜谈｜沈砚与林洋核对旧账｜时间:子夜｜人物:沈砚,主角\n+ 伏笔｜假印章去向｜抽屉暗格少了一枚印章｜关联:沈砚\n</world_edit>',
+    name: '沈砚',
+    swipe_id: 0,
+  });
+  await emit('MESSAGE_RECEIVED', chronFloorIdx, 'normal');
+  const sChron = rt.getState();
+  assert.ok(sChron.chronicle.events.some((e) => e.title === '旧码头夜谈'), 'chronicle event must be recorded');
+  assert.ok(Object.values(sChron.threads).some((t) => t.title === '假印章去向' && t.kind === 'foreshadow'), 'foreshadow thread must be recorded');
+  const chronHtml = chronicleView.render({ state: sChron, uiState: {} });
+  assert.ok(chronHtml.includes('旧码头夜谈') && chronHtml.includes('假印章去向'), 'chronicleView must display recorded event and thread');
+  await rt.interceptor([...chat], 4096, () => {}, 'normal');
+  const midChron = prompts.get(SLOTS.CANON_MID)?.value || '';
+  assert.ok(midChron.includes('<chronicle>') && midChron.includes('旧码头夜谈'), '<chronicle> must inject into CANON_MID');
+  assert.ok(midChron.includes('<active_threads>') && midChron.includes('假印章去向'), '<active_threads> must inject into CANON_MID');
+
+  chat.pop();
+  await emit('MESSAGE_DELETED');
+  const sAfterDel = rt.getState();
+  assert.ok(!sAfterDel.chronicle.events.some((e) => e.title === '旧码头夜谈'), 'deleted floor chronicle event must roll back');
+  assert.ok(!Object.values(sAfterDel.threads).some((t) => t.title === '假印章去向'), 'deleted floor thread must roll back');
+
   rt.teardown();
 });
 

@@ -657,7 +657,7 @@ def run_desktop_flows(browser, url):
         chatEl.appendChild(d);
       };
       addDomMes(0, window.__stContext.chat[0].mes);
-      const aiMes = '码头上吹起一阵凉风。\n<world_edit>\n+ 角色｜阿福｜码头茶摊伙计\n~ 角色｜沈砚｜状态:警惕\n- 角色｜配角1\n~ 角色｜不存在的人｜状态:异常\n</world_edit>';
+      const aiMes = '码头上吹起一阵凉风。\n<world_edit>\n+ 角色｜阿福｜码头茶摊伙计\n~ 角色｜沈砚｜状态:警惕\n- 角色｜配角1\n~ 角色｜不存在的人｜状态:异常\n+ 编年史｜码头夜谈｜沈砚与林洋核对旧账｜时间:子夜｜人物:沈砚,主角\n+ 伏笔｜假印章去向｜抽屉暗格少了一枚印章｜关联:沈砚\n</world_edit>';
       window.__stContext.chat.push({ is_user: false, mes: aiMes, name: '沈砚', swipe_id: 0 });
       addDomMes(1, aiMes);
       window.__stContext.eventSource.emit('MESSAGE_RECEIVED', 1, 'normal');
@@ -691,6 +691,12 @@ def run_desktop_flows(browser, url):
     }""")
     assert clone_ok, 'interceptor must strip <world_edit> on shallow copy only'
     assert page.locator('#chat .wb4-capsule').count() == 0, 'v5 must keep chat area free of floor capsules'
+
+    # Chronicle tab: verify Main-API <world_edit> recorded event and thread
+    open_tab(page, 'chronicle')
+    chron_txt = page.locator('#wb4-panel').inner_text()
+    assert '码头夜谈' in chron_txt and '假印章去向' in chron_txt, f'Chronicle tab missing auto-recorded items: {chron_txt[:400]}'
+    assert_no_jargon(page, 'desktop:chronicle_auto_v501')
 
     # Review: BLOCKED_LINE isolated from batch bar, retryBlockedLine fixes it, accept AI delete -> trash restore
     open_tab(page, 'review')

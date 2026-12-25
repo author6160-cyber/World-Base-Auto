@@ -1,4 +1,4 @@
-# 世界基底（自动）v5.0.0
+# 世界基底（自动）v5.0.1
 
 > **SillyTavern 原生模块化扩展 · 主 API `<world_edit>` 日常维护 + v4 结构化底座 · 双模式 AI 设定工坊（主 API 默认 / 独立副 API 可选） · 零酒馆助手依赖**
 > 完整架构与演进复盘见 [`经验库/README.md`](经验库/README.md)。
@@ -6,7 +6,7 @@
 ## 核心特性
 
 1. **主 API 主导日常维护（回归 `v3.2.0` `<world_edit>` 行协议，零额外调用）**
-   - 日常对话由主 API 在回复末尾顺手输出 `<world_edit>` 行协议（`+` 新增 / `~` 局部追加与改写 / `-` 删除 / `=` 关系 / `?` 提问 / `!` 设定方向达成），与当前叙事意图、伏笔规划完全同源，彻底消除「副 API 看不懂主 API 规划」导致的双脑割裂。
+   - 日常对话由主 API 在回复末尾顺手输出 `<world_edit>` 行协议（`+` 新增 / `~` 局部追加与改写 / `-` 删除 / `=` 关系 / `?` 提问 / `!` 设定方向达成），并原生支持 **`+ 编年史｜...`**（兼容 `事件` / `大事记` / `时间线`）与 **`+ / ~ 伏笔｜...`**（兼容 `线索` / `任务` / `谜团`；均不占实体新增额度，每轮各上限 2 条），与当前叙事意图、伏笔规划完全同源，彻底消除「副 API 看不懂主 API 规划」导致的双脑割裂。
    - **双层无损隐藏**：显示层仅改写 `.mes_text`（含流式尾巴剥离），提示词层通过 `generate_interceptor` 浅克隆去块，**绝不原地修改 `ctx.chat[i].mes`**。
    - **解析容错与机械治理**：兼容全角符号、竖线族与括号分类前缀，`+` 撞同分类同名自动转为更新且不占新增额度；每轮最多处理 8 行（默认新增上限 1 条，存在活跃设定方向时放宽至 3 条）。未锁定非规则 `+`/`~`/`=`/`!` 自动写入；锁定目标、`-` 删除、世界规则、歧义目标、超额/格式错误行与 `?` 提问进入「待确认」（拦截行独立卡片支持**修改行并重试**，不混入 AI 提问合并栏）。
    - 支持 **空开局（方案 A）**：开启 `mainApiAutoEdit` 时，即使 0 条目仍注入核心规则、静态 `<world_edit>` 协议与贴身 `<world_edit_rule>`；关闭后空世界严格零注入。
@@ -58,9 +58,9 @@
 
 ```text
 World-Base-Auto/
-├── manifest.json              # ST 原生扩展清单（v5.0.0，generate_interceptor: worldBaseV4Interceptor）
+├── manifest.json              # ST 原生扩展清单（v5.0.1，generate_interceptor: worldBaseV4Interceptor）
 ├── index.js                   # ST 原生扩展入口与生命周期钩子（activate / onEnable / onDisable / onDelete）
-├── style.css                  # 样式入口（导入 src/ui/theme.css?v=5.0.0 + <world_edit> 隐藏兜底）
+├── style.css                  # 样式入口（导入 src/ui/theme.css?v=5.0.1 + <world_edit> 隐藏兜底）
 ├── src/
 │   ├── core/                  # 常量、Schema、world-edit 行协议引擎、校验器、Store、事件溯源、模板库
 │   ├── director/              # 单轮导演指令（oneShotAlive）、<special_system> 上帝模式与 2 轮收尾冷却

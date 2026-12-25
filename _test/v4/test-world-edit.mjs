@@ -7,7 +7,7 @@ import {
   createSettingGoal,
   floorKeyOf,
 } from '../../src/core/schema.js';
-import { applyFloorBatch } from '../../src/core/event-sourcing.js';
+import { applyFloorBatch, rebuildFromChat } from '../../src/core/event-sourcing.js';
 import {
   WE_OPEN_RE,
   buildSettingGoalBlock,
@@ -295,6 +295,100 @@ test('createWorldEditDisplayHider: DOM hide, streaming tail, fp dedup, restore w
   hider.teardown();
   assert.equal(mesTextEl.dataset.wb4HideFp, undefined);
   assert.equal(mesTextEl.innerHTML, `<p>${rawMes}</p>`);
+});
+
+test('chronicle & thread syntax: + 编年史, +/~ 伏笔/线索/任务/谜团, quotas, 历史 separation, rollback & prompts', () => {
+  let state = createEmptyState();
+  state.entities.ent_zhou = createEntity({ id: 'ent_zhou', catId: 'cat_char', name: '老周', summary: '调度员' });
+  state.entities.ent_dock = createEntity({ id: 'ent_dock', catId: 'cat_geo', name: '旧码头', summary: '货运码头' });
+  const chat = [
+    { is_user: true, mes: '走吧' },
+    { is_user: false, mes: '码头夜谈' },
+  ];
+  const fk = floorKeyOf(chat[1]);
+
+  // 1) + 编年史 + 4 种 thread 前缀 + + 历史（仍走实体 cat_history）均不抢占实体额度
+  const block1 = [
+    '+ 编年史｜码头夜谈｜沈砚与主角核对旧账｜时间:子夜｜地点:旧码头｜人物:老周,主角｜秘密:是｜知情:老周,主角',
+    '+ 伏笔｜旧怀表｜表盖松动｜关联:老周',
+    '+ 线索｜潮湿船票｜夹在柜台缝隙',
+    '+ 历史｜1995年旧火｜厂区曾失火',
+    '+ 角色｜阿福｜茶摊伙计',
+  ].join('\n');
+  const b1 = compileWorldEditToBatch(state, block1, { floorKey: fk, floorIndex: 1 });
+  assert.equal(b1.blockedItems.filter((x) => x.riskReason === HIGH_RISK_REASONS.BLOCKED_LINE).length, 0, `unexpected BLOCKED_LINE: ${JSON.stringify(b1.blockedItems)}`);
+  assert.ok(b1.blockedItems.some((x) => x.riskReason === HIGH_RISK_REASONS.QUOTA_EXCEEDED && x.op && x.op.name === '阿福'), 'second entity 阿福 should hit QUOTA_EXCEEDED after + 历史');
+  // 历史 + 阿福 共 2 个实体新增，第 2 个实体阿福超出无目标默认 1 条上限（验证编年史/伏笔不占额度，历史占实体额度）
+  const r1 = applyFloorBatch(state, createEmptyOpsLog(), b1);
+  state = r1.state;
+  const ev = state.chronicle.events.find((e) => e.title === '码头夜谈');
+  assert.ok(ev, 'chronicle event should be created');
+  assert.equal(ev.floorIndex, 1);
+  assert.equal(ev.inWorldTime, '子夜');
+  assert.equal(ev.locationId, 'ent_dock');
+  assert.deepEqual(ev.participants || ev.participantIds, ['ent_zhou', USER_TOKEN]);
+  assert.equal(ev.visibility, 'secret');
+  assert.deepEqual(ev.knownBy, ['ent_zhou', USER_TOKEN]);
+  assert.ok(Object.values(state.threads).some((t) => t.title === '旧怀表' && t.kind === 'foreshadow' && t.relatedEntityIds.includes('ent_zhou')));
+  assert.ok(Object.values(state.threads).some((t) => t.title === '潮湿船票' && t.kind === 'clue'));
+  assert.ok(Object.values(state.entities).some((e) => e.name === '1995年旧火' && e.catId === 'cat_history'), '+ 历史 must stay in cat_history entities');
+  assert.ok(!state.chronicle.events.some((e) => e.title === '1995年旧火'), '+ 历史 must NOT enter chronicle.events');
+
+  // 2) 验证 + 编年史 / + 伏笔 单独出现时不占默认 1 条实体额度，同时 + 角色 可正常创建
+  const chat2 = [...chat, { is_user: true, mes: '继续' }, { is_user: false, mes: '二楼' }];
+  const fk2 = floorKeyOf(chat2[3]);
+  const block2 = [
+    '+ 编年史｜铁门开启｜打开旧仓库铁门',
+    '+ 任务｜寻找账册｜需在天亮前找到底账',
+    '+ 谜团｜无名纸条｜桌缝里的警告纸条',
+    '+ 角色｜守夜人｜值守仓库的老头',
+    '~ 伏笔｜旧怀表｜进展:表盖刻有林字；状态:已解',
+    '~ 伏笔｜不存在线索｜状态:已解',
+  ].join('\n');
+  const b2 = compileWorldEditToBatch(state, block2, { floorKey: fk2, floorIndex: 3 });
+  // 2 个 thread 新建已满（任务+谜团），第 3 条 ~ 伏笔｜旧怀表 会超每轮 2 条伏笔上限 -> 测一下分开跑
+  assert.ok(b2.blockedItems.some((x) => x.riskReason === HIGH_RISK_REASONS.BLOCKED_LINE && x.note.includes('伏笔/线索记录上限')));
+  const r2 = applyFloorBatch(state, r1.opsLog, b2);
+  state = r2.state;
+  assert.ok(Object.values(state.entities).some((e) => e.name === '守夜人'), 'chronicle/thread lines must NOT consume entity creation quota');
+  assert.ok(Object.values(state.threads).some((t) => t.title === '寻找账册' && t.kind === 'quest'));
+  assert.ok(Object.values(state.threads).some((t) => t.title === '无名纸条' && t.kind === 'mystery'));
+
+  // 3) ~ 伏笔 推进与完结 + 不存在的 ~ 伏笔 被拦截
+  const chat3 = [...chat2, { is_user: true, mes: '核查' }, { is_user: false, mes: '三楼' }];
+  const fk3 = floorKeyOf(chat3[5]);
+  const block3 = [
+    '~ 伏笔｜旧怀表｜进展:表盖刻有林字；状态:已解',
+    '~ 伏笔｜不存在线索｜状态:已解',
+  ].join('\n');
+  const b3 = compileWorldEditToBatch(state, block3, { floorKey: fk3, floorIndex: 5 });
+  assert.ok(b3.blockedItems.some((x) => x.riskReason === HIGH_RISK_REASONS.BLOCKED_LINE && x.rawLine.includes('不存在线索')));
+  const r3 = applyFloorBatch(state, r2.opsLog, b3);
+  const watch = Object.values(r3.state.threads).find((t) => t.title === '旧怀表');
+  assert.equal(watch.status, 'resolved');
+  assert.ok(watch.progress.some((p) => p.note.includes('表盖刻有林字')));
+
+  // 4) 单轮 3 条编年史 -> 前 2 条生效，第 3 条拦截
+  const bCap = compileWorldEditToBatch(r3.state, [
+    '+ 编年史｜事件甲｜甲经过',
+    '+ 事件｜事件乙｜乙经过',
+    '+ 大事记｜事件丙｜丙经过',
+  ].join('\n'), { floorKey: 'fk_cap', floorIndex: 7 });
+  assert.equal(bCap.ops.filter((o) => o.op === OP_TYPES.CHRONICLE_APPEND).length, 2);
+  assert.ok(bCap.blockedItems.some((x) => x.riskReason === HIGH_RISK_REASONS.BLOCKED_LINE && x.note.includes('编年史记录上限')));
+
+  // 5) 删楼回滚：移除第 5 层与第 1 层 -> 对应进度/事件/伏笔精确回退
+  const rb1 = rebuildFromChat(r3.opsLog, chat2, r3.state);
+  assert.equal(Object.values(rb1.state.threads).find((t) => t.title === '旧怀表').status, 'active');
+  const rb2 = rebuildFromChat(rb1.opsLog, [{ is_user: true, mes: '开场' }], rb1.state);
+  assert.equal(rb2.state.chronicle.events.length, 0);
+  assert.equal(Object.keys(rb2.state.threads).length, 0);
+
+  // 6) 提示词协议与贴身规则包含编年史与伏笔
+  const proto = buildWorldEditStaticProtocol();
+  const rule = buildWorldEditRuleBlock(createEmptyState());
+  assert.ok(proto.includes('编年史') && proto.includes('伏笔'));
+  assert.ok(rule.includes('编年史') && rule.includes('伏笔'));
 });
 
 console.log(`ALL PASSED (${passed} tests)`);
