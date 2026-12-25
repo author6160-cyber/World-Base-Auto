@@ -488,6 +488,7 @@ function normalizeOpsLog(opsLog) {
     v: Number(opsLog.v) || 4,
     basis: opsLog.basis ? normalizeState(opsLog.basis) : null,
     basisFloorIndex: Number.isFinite(Number(opsLog.basisFloorIndex)) ? Math.floor(Number(opsLog.basisFloorIndex)) : -1,
+    basisFloorKey: String(opsLog.basisFloorKey || ''),
     patches: opsLog.patches && typeof opsLog.patches === 'object' ? deepClone(opsLog.patches) : {},
     patchOrder: Array.isArray(opsLog.patchOrder) ? opsLog.patchOrder.map(String) : [],
     audit: Array.isArray(opsLog.audit) ? deepClone(opsLog.audit) : [],
@@ -841,6 +842,7 @@ export function markManualBasis(state, opsLog, reason = '手动编辑推进基�
       if (m && !m.is_user) maxAiIdx = i;
     }
     nextOps.basisFloorIndex = maxAiIdx;
+    nextOps.basisFloorKey = maxAiIdx >= 0 ? floorKeyOf(opts.chatMessages[maxAiIdx]) : '';
   }
   nextOps.patches = {};
   nextOps.patchOrder = [];
@@ -879,11 +881,17 @@ export function compactOpsLog(opsLog, chatMessages, maxWindow = LIMITS.MAX_OPS_W
   const keep = ordered.slice(foldCount);
   const base = nextOps.basis ? normalizeState(nextOps.basis) : createEmptyState();
   let maxFoldedIdx = nextOps.basisFloorIndex;
+  let maxFoldedKey = String(nextOps.basisFloorKey || '');
 
   for (const key of toFold) {
     const patch = nextOps.patches[key];
     const floorIndex = surviving.has(key) ? surviving.get(key) : (patch.floorIndex ?? -1);
-    if (floorIndex > maxFoldedIdx) maxFoldedIdx = floorIndex;
+    if (floorIndex > maxFoldedIdx) {
+      maxFoldedIdx = floorIndex;
+      maxFoldedKey = key;
+    } else if (floorIndex === maxFoldedIdx && !maxFoldedKey) {
+      maxFoldedKey = key;
+    }
     for (const op of Array.isArray(patch.ops) ? patch.ops : []) {
       applyOpMut(base, op, { floorKey: key, floorIndex, aiCreated: true });
     }
@@ -895,6 +903,7 @@ export function compactOpsLog(opsLog, chatMessages, maxWindow = LIMITS.MAX_OPS_W
 
   nextOps.basis = base;
   nextOps.basisFloorIndex = maxFoldedIdx;
+  nextOps.basisFloorKey = maxFoldedKey;
   nextOps.patchOrder = keep;
   pushAudit(nextOps, {
     floorKey: '',

@@ -358,6 +358,16 @@ function renderStateSection(state, selected, role) {
   }).join('');
 
   if (role === 'character') {
+    const visibleCharFields = schemaFields.filter((fd) => {
+      if (!fd || !fd.key) return false;
+      const val = stObj.fields && stObj.fields[fd.key];
+      if ((fd.key === 'location' || fd.key === 'holding') && !val) return false;
+      return true;
+    });
+    const charFieldInputs = visibleCharFields.map((fd) => {
+      const val = (stObj.fields && stObj.fields[fd.key]) || '';
+      return `<div class="wb4-field"><label>${escapeHtml(fd.label)}</label><input class="wb4-input" data-arch-sf="${escapeHtml(fd.key)}" value="${escapeHtml(val)}" placeholder="${escapeHtml(fd.placeholder || '')}" /></div>`;
+    }).join('');
     return `
       <hr style="border:0;border-top:1px solid var(--wb4-border);margin:12px 0;" />
       <h4 class="wb4-card-title" style="font-size:13px;margin-bottom:6px;">当前状态（随剧情变化）</h4>
@@ -366,7 +376,7 @@ function renderStateSection(state, selected, role) {
         <div class="wb4-field"><label>随身携带（逗号分隔）</label><input class="wb4-input" data-arch="inventory" value="${escapeHtml((stObj.inventory || []).join(', '))}" /></div>
       </div>
       <div class="wb4-field"><label>当前状态简述</label><input class="wb4-input" data-arch="statusText" value="${escapeHtml(stObj.statusText || '')}" /></div>
-      ${fieldInputs ? `<div class="wb4-grid-2">${fieldInputs}</div>` : ''}`;
+      ${charFieldInputs ? `<div class="wb4-grid-2">${charFieldInputs}</div>` : ''}`;
   }
 
   if (role === 'item') {

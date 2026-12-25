@@ -8,7 +8,7 @@
  *   - Sub-API (2-Slot Client / Mode B Selector / Async Extractor / Workshop)
  *   - UI (Workbench Shell + Chat Micro-Capsules + Floating Ball + Wand Menu)
  * ============================================================ */
-import { DOM, KEYS, USER_TOKEN, WB4_VERSION, getGenrePreset } from '../core/constants.js';
+import { DOM, KEYS, OP_TYPES, USER_TOKEN, WB4_VERSION, getGenrePreset } from '../core/constants.js';
 import {
   applyFloorBatch,
   compactOpsLog,
@@ -321,6 +321,55 @@ export function createWorldBaseV4Runtime(opts = {}) {
     if (!saved) {
       toast('保存失败：未能写入当前聊天存档', 'error');
       return null;
+    }
+    reinjectCurrent({ state: nextState });
+    refreshHud();
+    if (shell.isOpen()) shell.rerender();
+    return nextState;
+  }
+
+  /**
+   * 仅更新设定方向（goals），绝不推进 wb4_ops.basisFloorIndex 或清空 patches，
+   * 确保新增/切换方向后立刻重生成、swipe 或编辑当前楼层仍能正常读取 <world_edit>。
+   */
+  function commitGoalState(nextState, opts = {}) {
+    if (getEditingTemplate()) {
+      return commitActiveState(nextState, opts.reason || '更新设定方向');
+    }
+    if (!host.isChatReady()) {
+      toast('当前尚未打开聊天；如需提前搭建设定，请前往「模板库」新建或选择模板编辑', 'warn', 4200);
+      return null;
+    }
+    const saved = store.saveState(nextState, { immediate: true });
+    if (!saved) {
+      toast('保存失败：未能写入当前聊天存档', 'error');
+      return null;
+    }
+    const ops = store.loadOps();
+    let opsDirty = false;
+    if (opts.goalId && ops.basis && typeof ops.basis === 'object') {
+      if (!ops.basis.goals || typeof ops.basis.goals !== 'object') {
+        ops.basis.goals = {};
+      }
+      if (opts.deleted) {
+        delete ops.basis.goals[opts.goalId];
+      } else if (nextState.goals && nextState.goals[opts.goalId]) {
+        ops.basis.goals[opts.goalId] = deepClone(nextState.goals[opts.goalId]);
+      }
+      opsDirty = true;
+    }
+    if (opts.pruneDoneGoalId && ops.patches && typeof ops.patches === 'object') {
+      for (const patch of Object.values(ops.patches)) {
+        if (!patch || !Array.isArray(patch.ops)) continue;
+        const filtered = patch.ops.filter((op) => !(op && op.op === OP_TYPES.GOAL_PROGRESS && op.goalId === opts.pruneDoneGoalId));
+        if (filtered.length !== patch.ops.length) {
+          patch.ops = filtered;
+          opsDirty = true;
+        }
+      }
+    }
+    if (opsDirty) {
+      store.saveOps(ops, { immediate: true });
     }
     reinjectCurrent({ state: nextState });
     refreshHud();
@@ -1062,24 +1111,83 @@ export function createWorldBaseV4Runtime(opts = {}) {
       const base = kind === 'build' ? countCategoryEntities(s, cat) : 0;
       const g = createSettingGoal({ kind, text, cat, need: Number(need) || 0, target, base });
       s.goals[g.id] = g;
-      commitActiveState(s, '新增设定方向');
+      commitGoalState(s, { reason: '新增设定方向', goalId: g.id });
     },
     toggleGoal(id) {
       const s = getActiveState();
       if (!s.goals[id]) return;
       s.goals[id].on = !s.goals[id].on;
-      commitActiveState(s, '切换设定方向');
+      commitGoalState(s, { reason: '切换设定方向', goalId: id });
     },
     toggleGoalDone(id) {
       const s = getActiveState();
       if (!s.goals[id]) return;
-      s.goals[id].done = !s.goals[id].done;
-      commitActiveState(s, '切换方向完成态');
+      const nextDone = !s.goals[id].done;
+      s.goals[id].done = nextDone;
+      commitGoalState(s, {
+        reason: '切换方向完成态',
+        goalId: id,
+        pruneDoneGoalId: nextDone ? '' : id,
+      });
     },
     deleteGoal(id) {
       const s = getActiveState();
       delete s.goals[id];
-      commitActiveState(s, '删除设定方向');
+      commitGoalState(s, { reason: '删除设定方向', goalId: id, deleted: true, pruneDoneGoalId: id });
+    },
+    reparseLatestFloor() {
+      const chat = chatArray();
+      let lastAiIdx = -1;
+      for (let i = chat.length - 1; i >= 0; i--) {
+        const m = chat[i];
+        if (m && !m.is_user && typeof m.mes === 'string' && !isOpeningGreetingTurn(chat, i)) {
+          lastAiIdx = i;
+          break;
+        }
+      }
+      if (lastAiIdx < 0) {
+        toast('当前没有可读取的非开场白 AI 回复', 'warn');
+        return { ok: false, reason: 'no_ai' };
+      }
+      const fk = floorKeyOf(chat[lastAiIdx]);
+      let curOps = store.loadOps();
+      let curState = store.loadState();
+      if (curOps.patches && curOps.patches[fk]) {
+        const cleanedOps = {
+          ...curOps,
+          patches: { ...curOps.patches },
+          patchOrder: (curOps.patchOrder || []).filter((k) => k !== fk),
+        };
+        delete cleanedOps.patches[fk];
+        const rb = rebuildFromChat(cleanedOps, chat, curState);
+        curOps = rb.opsLog;
+        curState = rb.state;
+        curState.pendingQueue = (curState.pendingQueue || []).filter((p) => !p || p.floorKey !== fk);
+      }
+      const res = consumeFloorWorldEdit(chat, lastAiIdx, {
+        state: curState,
+        opsLog: curOps,
+        force: true,
+        allowUnderBasis: true,
+      });
+      if (res.skipped) {
+        toast('未能读取最新回复（请检查是否开启了主 API 自动维护）', 'warn');
+        return { ok: false, reason: res.reason };
+      }
+      displayHider.hideOneMessage(lastAiIdx, { streaming: false });
+      reinjectCurrent({ state: res.state, chat });
+      refreshHud();
+      if (shell.isOpen()) shell.rerender();
+      if (res.truncated && !res.foundBlock) {
+        toast(`楼层 #${lastAiIdx} 的 <world_edit> 疑似被截断，请编辑补全闭合标签`, 'warn');
+      } else if (!res.foundBlock) {
+        toast(`最新 AI 回复（楼层 #${lastAiIdx}）原文中未包含 <world_edit> 区块`, 'info');
+      } else {
+        const appCnt = Array.isArray(res.appliedOps) ? res.appliedOps.length : 0;
+        const pendCnt = Array.isArray(res.pendingAdded) ? res.pendingAdded.length : 0;
+        toast(`已读取楼层 #${lastAiIdx}：写入 ${appCnt} 项${pendCnt > 0 ? `，待确认 ${pendCnt} 项` : ''}`, appCnt > 0 || pendCnt === 0 ? 'info' : 'warn');
+      }
+      return { ok: true, floorIndex: lastAiIdx, ...res };
     },
     readCurrentCardLore() {
       const c = host.getContext() || {};
@@ -1744,17 +1852,27 @@ export function createWorldBaseV4Runtime(opts = {}) {
     const floorKey = floorKeyOf(msg);
     const curOps = opts.opsLog || store.loadOps();
     const curState = opts.state || store.loadState();
-    if (Number.isFinite(Number(curOps.basisFloorIndex)) && idx <= Number(curOps.basisFloorIndex) && !opts.allowUnderBasis) {
+    const basisIdx = Number.isFinite(Number(curOps.basisFloorIndex)) ? Number(curOps.basisFloorIndex) : -1;
+    const basisKey = String(curOps.basisFloorKey || '');
+    const isBakedIntoBasis = !opts.allowUnderBasis && (
+      idx < basisIdx
+      || (idx === basisIdx && (!basisKey || floorKey === basisKey))
+    );
+    if (isBakedIntoBasis) {
       return { skipped: true, reason: 'under_basis' };
     }
     if (!opts.force && curOps.patches && curOps.patches[floorKey]) {
       return { skipped: true, reason: 'already_applied', state: curState, opsLog: curOps };
     }
 
+    const baseOps = (opts.allowUnderBasis && idx <= basisIdx)
+      ? { ...curOps, basisFloorIndex: Math.min(basisIdx, idx - 1), basisFloorKey: '' }
+      : curOps;
+
     const extracted = extractWorldEditBlock(msg.mes);
     if (!extracted.found && !extracted.truncated) {
       const nextOps = {
-        ...curOps,
+        ...baseOps,
         lastTurnReport: {
           floorKey,
           floorIndex: idx,
@@ -1775,7 +1893,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
 
     if (extracted.truncated && !extracted.content) {
       const nextOps = {
-        ...curOps,
+        ...baseOps,
         lastTurnReport: {
           floorKey,
           floorIndex: idx,
@@ -1800,7 +1918,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       truncated: extracted.truncated,
       foundBlock: true,
     });
-    const applied = applyFloorBatch(curState, curOps, batch);
+    const applied = applyFloorBatch(curState, baseOps, batch);
     const compacted = compactOpsLog(applied.opsLog, msgs);
 
     if (opts.persist !== false) {
@@ -1909,8 +2027,11 @@ export function createWorldBaseV4Runtime(opts = {}) {
     const prevOps = store.loadOps();
     const prevState = store.loadState();
     const basisIdx = Number.isFinite(Number(prevOps.basisFloorIndex)) ? Number(prevOps.basisFloorIndex) : -1;
+    const basisKey = String(prevOps.basisFloorKey || '');
+    const curKey = (idx >= 0 && idx < chat.length && chat[idx]) ? floorKeyOf(chat[idx]) : '';
+    const isUnderBasis = idx < basisIdx || (idx === basisIdx && (!basisKey || curKey === basisKey));
 
-    if (idx < 0 || idx >= chat.length || idx <= basisIdx || !chat[idx] || chat[idx].is_user) {
+    if (idx < 0 || idx >= chat.length || isUnderBasis || !chat[idx] || chat[idx].is_user) {
       handleRollbackEvent();
       return;
     }
@@ -2039,7 +2160,12 @@ export function createWorldBaseV4Runtime(opts = {}) {
       const chat = chatArray();
       const idx = Number.isInteger(Number(mesId)) ? Number(mesId) : chat.length - 1;
       const rb = syncRollbackIfStale(chat, { persist: true });
-      const consumed = consumeFloorWorldEdit(chat, idx, { state: rb.state, opsLog: rb.opsLog, eventType });
+      const consumed = consumeFloorWorldEdit(chat, idx, {
+        state: rb.state,
+        opsLog: rb.opsLog,
+        eventType,
+        allowUnderBasis: true,
+      });
       const stateAfter = consumed.state || rb.state;
       const sNow = pruneOneShotsAndSave(stateAfter, chat);
       displayHider.hideOneMessage(idx, { streaming: false });
@@ -2076,7 +2202,22 @@ export function createWorldBaseV4Runtime(opts = {}) {
       if (workshopMainApiBusy) return;
       const chat = chatArray();
       const rb = syncRollbackIfStale(chat, { persist: true });
-      const s = pruneOneShotsAndSave(rb.state, chat);
+      let stateNow = rb.state;
+      let opsNow = rb.opsLog;
+      const lastIdx = chat.length - 1;
+      if (lastIdx >= 0 && chat[lastIdx] && !chat[lastIdx].is_user && !isOpeningGreetingTurn(chat, lastIdx)) {
+        const fk = floorKeyOf(chat[lastIdx]);
+        const alreadyPatched = Boolean(opsNow.patches && opsNow.patches[fk]);
+        const alreadyReported = Boolean(opsNow.lastTurnReport && opsNow.lastTurnReport.floorKey === fk);
+        if (!alreadyPatched && !alreadyReported) {
+          const consumed = consumeFloorWorldEdit(chat, lastIdx, { state: stateNow, opsLog: opsNow });
+          if (!consumed.skipped) {
+            stateNow = consumed.state;
+            opsNow = consumed.opsLog;
+          }
+        }
+      }
+      const s = pruneOneShotsAndSave(stateNow, chat);
       displayHider.hideAllRendered();
       reinjectCurrent({ state: s, chat });
       refreshHud();

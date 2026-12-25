@@ -3131,4 +3131,188 @@ await test('18. v5.0.0: MESSAGE_SWIPED A↔B, MESSAGE_EDITED truncation repair &
   rt.teardown();
 });
 
+await test('19. v5.0.2: commitGoalState preserves basis/patches, manual basis regen/edit/delete, GENERATION_ENDED fallback, archive state dedup & dashboard triage', async () => {
+  const rtEnv = makeMockHostEnv(731);
+  const listeners = new Map();
+  const prompts = new Map();
+  const chatMetadata = {};
+  const extSettings = {};
+  const chat = [
+    { is_user: false, mes: '开场白。', name: '沈砚', swipe_id: 0 },
+    { is_user: true, mes: '走进旧书店。', name: '林洋', swipe_id: 0 },
+    { is_user: false, mes: '沈砚抬头看你。\n<world_edit>\n+ 角色｜沈砚｜古书店掌柜\n</world_edit>', name: '沈砚', swipe_id: 0 },
+  ];
+  const ctx = {
+    chatMetadata,
+    chat,
+    chatId: 'v502_runtime',
+    getCurrentChatId: () => 'v502_runtime',
+    extensionSettings: extSettings,
+    isGenerating: () => false,
+    event_types: {
+      GENERATION_AFTER_COMMANDS: 'generation_after_commands',
+      MESSAGE_SENT: 'message_sent',
+      MESSAGE_RECEIVED: 'message_received',
+      GENERATION_ENDED: 'generation_ended',
+      MESSAGE_SWIPED: 'message_swiped',
+      MESSAGE_EDITED: 'message_edited',
+      MESSAGE_DELETED: 'message_deleted',
+      CHAT_CHANGED: 'chat_changed',
+      CHAT_LOADED: 'chat_loaded',
+      CHAT_CREATED: 'chat_created',
+      PERSONA_CHANGED: 'persona_changed',
+      CHARACTER_MESSAGE_RENDERED: 'character_message_rendered',
+    },
+    extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+    eventSource: {
+      on(ev, cb) { listeners.set(ev, [...(listeners.get(ev) || []), cb]); },
+      removeListener(ev, cb) { listeners.set(ev, (listeners.get(ev) || []).filter((x) => x !== cb)); },
+    },
+    accountStorage: {
+      getItem: (k) => (k in extSettings ? extSettings[k] : null),
+      setItem: (k, v) => { extSettings[k] = v; },
+    },
+    setExtensionPrompt(key, value, pos, depth, scan) {
+      prompts.set(key, { value, pos, depth, scan });
+    },
+    saveMetadata() {},
+    saveSettingsDebounced() {},
+  };
+  const emit = async (name, ...args) => {
+    const ev = ctx.event_types[name] || name;
+    for (const cb of [...(listeners.get(ev) || [])]) await cb(...args);
+  };
+
+  const rt = createWorldBaseV4Runtime({ getST: () => ({ getContext: () => ctx }), win: rtEnv.win, doc: rtEnv.doc });
+  rt.activate();
+  await emit('MESSAGE_RECEIVED', 2, 'normal');
+  const shen0 = Object.values(rt.getState().entities).find((e) => e.name === '沈砚');
+  assert.ok(shen0, 'floor #2 created 沈砚');
+
+  // 1) addGoal MUST NOT advance basisFloorIndex or wipe patches; regenerating floor #2 auto-completes goal
+  const opsBeforeGoal = chatMetadata[KEYS.CHAT_OPS];
+  assert.equal(opsBeforeGoal.basisFloorIndex, -1);
+  assert.equal(opsBeforeGoal.patchOrder.length, 1);
+  rt.actions.addGoal({ kind: 'modify', target: '沈砚', text: '补写沈砚的左手旧疤' });
+  const opsAfterGoal = chatMetadata[KEYS.CHAT_OPS];
+  assert.equal(opsAfterGoal.basisFloorIndex, -1, 'addGoal must NOT bump basisFloorIndex');
+  assert.equal(opsAfterGoal.patchOrder.length, 1, 'addGoal must NOT wipe patches');
+  assert.ok((prompts.get(SLOTS.DIRECTOR_D0)?.value || '').includes('补写沈砚的左手旧疤'), 'd0 must contain active goal action checklist');
+
+  // Toggle goal done -> undone prunes GOAL_PROGRESS so replay does not re-check it
+  chat[2] = {
+    is_user: false,
+    mes: '重生后的回复。\n<world_edit>\n+ 角色｜沈砚｜古书店掌柜\n~ 角色｜沈砚｜追加:左手虎口有旧疤；情绪:警惕；伤势:右腕擦伤；装束:深灰长衫；持物:钢笔,怀表\n</world_edit>',
+    name: '沈砚',
+    swipe_id: 1,
+  };
+  await emit('MESSAGE_RECEIVED', 2, 'regenerate');
+  const g1 = Object.values(rt.getState().goals)[0];
+  assert.equal(g1.done, true, 'modify goal should auto-complete after regen');
+  const shenRegen = Object.values(rt.getState().entities).find((e) => e.name === '沈砚');
+  assert.ok(shenRegen.canon.summary.includes('左手虎口有旧疤'));
+  assert.equal(shenRegen.state.fields.mood, '警惕');
+  assert.equal(shenRegen.state.fields.condition, '右腕擦伤');
+  assert.equal(shenRegen.state.fields.outfit, '深灰长衫');
+  assert.deepEqual(shenRegen.state.inventory, ['钢笔', '怀表']);
+
+  // 2) archiveView renders mood/condition/outfit and omits empty duplicate general location/holding inputs
+  const archHtml = archiveView.render({
+    state: rt.getState(),
+    opsLog: chatMetadata[KEYS.CHAT_OPS],
+    uiState: { archiveSelectedId: shenRegen.id },
+  });
+  assert.ok(archHtml.includes('data-arch-sf="mood"') && archHtml.includes('警惕'));
+  assert.ok(archHtml.includes('data-arch-sf="condition"') && archHtml.includes('右腕擦伤'));
+  assert.ok(archHtml.includes('data-arch-sf="outfit"') && archHtml.includes('深灰长衫'));
+  assert.ok(!archHtml.includes('data-arch-sf="location"'), 'empty duplicate location schema field must be hidden');
+  assert.ok(!archHtml.includes('data-arch-sf="holding"'), 'empty duplicate holding schema field must be hidden');
+
+  // 3) Manual edit at floor #4 sets basisFloorIndex=4 & basisFloorKey, yet regen / edit / delete+continue ALL work
+  chat.push({ is_user: true, mes: '继续聊。', name: '林洋', swipe_id: 0 });
+  chat.push({ is_user: false, mes: '旧第四楼。', name: '沈砚', swipe_id: 0 });
+  rt.actions.saveEntityManual(shenRegen.id, { state: { ...shenRegen.state, locationText: '书店柜台' } });
+  assert.equal(chatMetadata[KEYS.CHAT_OPS].basisFloorIndex, 4);
+  assert.ok(chatMetadata[KEYS.CHAT_OPS].basisFloorKey, 'manual edit must anchor basisFloorKey');
+
+  // Edit floor #4 (changed floorKey) -> must re-parse and NOT skip under_basis!
+  chat[4] = {
+    is_user: false,
+    mes: '编辑后的第四楼。\n<world_edit>\n~ 角色｜沈砚｜情绪:恼火\n</world_edit>',
+    name: '沈砚',
+    swipe_id: 0,
+  };
+  await emit('MESSAGE_EDITED', 4);
+  assert.equal(rt.getState().entities[shenRegen.id].state.fields.mood, '恼火', 'editing floor #4 after manual save must re-parse');
+
+  // Regenerate floor #4 after another manual save -> allowUnderBasis lowers basisFloorIndex and applies cleanly
+  rt.actions.saveEntityManual(shenRegen.id, { state: { ...rt.getState().entities[shenRegen.id].state, statusText: '站立' } });
+  chat[4] = {
+    is_user: false,
+    mes: '重生成的第四楼。\n<world_edit>\n~ 角色｜沈砚｜情绪:平静\n</world_edit>',
+    name: '沈砚',
+    swipe_id: 1,
+  };
+  await emit('MESSAGE_RECEIVED', 4, 'regenerate');
+  assert.equal(rt.getState().entities[shenRegen.id].state.fields.mood, '平静', 'regenerating floor #4 after manual save must apply');
+  assert.equal(chatMetadata[KEYS.CHAT_OPS].basisFloorIndex, 3, 'allowUnderBasis must lower basisFloorIndex below floor #4');
+
+  // Delete back to floor #2 then add new AI floor #4 -> still applies cleanly
+  chat.pop();
+  await emit('MESSAGE_DELETED');
+  chat.push({
+    is_user: false,
+    mes: '删除后重续第四楼。\n<world_edit>\n~ 角色｜沈砚｜装束:湿雨衣\n</world_edit>',
+    name: '沈砚',
+    swipe_id: 2,
+  });
+  // 4) GENERATION_ENDED fallback consumes unconsumed floor #4 idempotently (even without MESSAGE_RECEIVED)
+  await emit('GENERATION_ENDED');
+  assert.equal(rt.getState().entities[shenRegen.id].state.fields.outfit, '湿雨衣', 'GENERATION_ENDED must consume unconsumed floor #4');
+  const patchCountBeforeDup = Object.keys(chatMetadata[KEYS.CHAT_OPS].patches[Object.keys(chatMetadata[KEYS.CHAT_OPS].patches)[0]]?.ops || []).length;
+  await emit('GENERATION_ENDED');
+  const patchCountAfterDup = Object.keys(chatMetadata[KEYS.CHAT_OPS].patches[Object.keys(chatMetadata[KEYS.CHAT_OPS].patches)[0]]?.ops || []).length;
+  assert.equal(patchCountAfterDup, patchCountBeforeDup, 'repeated GENERATION_ENDED must be idempotent');
+
+  // 5) Dashboard triage: missing <world_edit> with active goal warns clearly; unconsumed <world_edit> shows reparse button
+  rt.actions.addGoal({ kind: 'auto', text: '确立后院秘密通道' });
+  chat.push({ is_user: true, mes: '问后院。', name: '林洋', swipe_id: 0 });
+  chat.push({ is_user: false, mes: '普通回复没有写入区块。', name: '沈砚', swipe_id: 0 });
+  await emit('MESSAGE_RECEIVED', 6, 'normal');
+  const dashMissingHtml = dashboardView.render({
+    state: rt.getState(),
+    opsLog: chatMetadata[KEYS.CHAT_OPS],
+    chatMessages: chat,
+    uiState: {},
+    uiPrefs: { mainApiAutoEdit: true },
+  });
+  assert.ok(dashMissingHtml.includes('主 API 未输出 <world_edit> 区块') || dashMissingHtml.includes('主 API 未输出 &lt;world_edit&gt; 区块'));
+  assert.ok(dashMissingHtml.includes('仍有设定方向待落实'));
+
+  chat.push({ is_user: true, mes: '再问。', name: '林洋', swipe_id: 0 });
+  chat.push({
+    is_user: false,
+    mes: '漏读楼层。\n<world_edit>\n~ 角色｜沈砚｜情绪:惊喜\n</world_edit>',
+    name: '沈砚',
+    swipe_id: 0,
+  });
+  const dashUnreadHtml = dashboardView.render({
+    state: rt.getState(),
+    opsLog: chatMetadata[KEYS.CHAT_OPS],
+    chatMessages: chat,
+    uiState: {},
+    uiPrefs: { mainApiAutoEdit: true },
+  });
+  assert.ok(dashUnreadHtml.includes('读取本楼写入') && dashUnreadHtml.includes('dash:reparse_latest'));
+  const reparseRes = rt.actions.reparseLatestFloor();
+  assert.equal(reparseRes.ok, true);
+  assert.equal(rt.getState().entities[shenRegen.id].state.fields.mood, '惊喜');
+  // Re-running reparseLatestFloor is idempotent (still 1 mood patch, no crash)
+  const reparseRes2 = rt.actions.reparseLatestFloor();
+  assert.equal(reparseRes2.ok, true);
+  assert.equal(rt.getState().entities[shenRegen.id].state.fields.mood, '惊喜');
+
+  rt.teardown();
+});
+
 console.log(`ALL PASSED (${passed} tests)`);

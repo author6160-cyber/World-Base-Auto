@@ -321,9 +321,10 @@ test('v5.0.0: main_api auto-apply, renameTo/aliases/enabled/stickyHint, USER_TOK
   const rb = rebuildFromChat(r2.opsLog, chat.slice(0, 2), r2.state);
   assert.equal(rb.opsLog.lastTurnReport.floorKey, fk1);
 
-  // markManualBasis({ chatMessages }) sets basisFloorIndex to max AI index
+  // markManualBasis({ chatMessages }) sets basisFloorIndex & basisFloorKey to max AI message
   const mb = markManualBasis(rb.state, rb.opsLog, '工坊写入', { chatMessages: chat });
   assert.equal(mb.opsLog.basisFloorIndex, 3);
+  assert.equal(mb.opsLog.basisFloorKey, fk2);
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

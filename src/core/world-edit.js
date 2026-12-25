@@ -15,22 +15,23 @@ import { applyOpToState } from './event-sourcing.js';
 
 export const WE_TAG_ALIASES = 'world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑';
 
-export const WE_OPEN_RE = new RegExp(`[<＜]\\s*(?:${WE_TAG_ALIASES})\\s*[>＞]`, 'i');
-const WE_CLOSE_RE = new RegExp(`[<＜]\\s*[\\/／]\\s*(?:${WE_TAG_ALIASES})\\s*[>＞]`, 'i');
-const WE_BLOCK_GLOBAL_RE = new RegExp(
-  `[<＜]\\s*(?:${WE_TAG_ALIASES})\\s*[>＞]([\\s\\S]*?)[<＜]\\s*[\\/／]\\s*(?:${WE_TAG_ALIASES})\\s*[>＞]`,
+const WE_OPEN_TAG = `[<＜]\\s*(?:${WE_TAG_ALIASES})(?:\\s+[^<>＞]{0,40})?\\s*[>＞]`;
+const WE_CLOSE_TAG = `[<＜]\\s*[\\/／]\\s*(?:${WE_TAG_ALIASES})\\s*[>＞]`;
+
+export const WE_OPEN_RE = new RegExp(WE_OPEN_TAG, 'i');
+const WE_CLOSE_RE = new RegExp(WE_CLOSE_TAG, 'i');
+const WE_BLOCK_GLOBAL_RE = new RegExp(`${WE_OPEN_TAG}([\\s\\S]*?)${WE_CLOSE_TAG}`, 'gi');
+const WE_FENCE_STRIP_RE = new RegExp(
+  `(?:^|\\n)[ \\t]*\\\`{3}[a-zA-Z0-9_-]*[ \\t]*\\n?[ \\t]*${WE_OPEN_TAG}[\\s\\S]*?${WE_CLOSE_TAG}[ \\t]*\\n?[ \\t]*\\\`{3}[ \\t]*`,
   'gi'
 );
 const WE_STRIP_BLOCK_RE = new RegExp(
-  `(^[ \\t]*|<\\/tableEdit>[ \\t]*)[<＜]\\s*(?:${WE_TAG_ALIASES})\\s*[>＞][\\s\\S]*?[<＜]\\s*[\\/／]\\s*(?:${WE_TAG_ALIASES})\\s*[>＞][ \\t]*`,
+  `(^[ \\t]*|<\\/tableEdit>[ \\t]*)${WE_OPEN_TAG}[\\s\\S]*?${WE_CLOSE_TAG}[ \\t]*`,
   'gim'
 );
-const WE_STRIP_INLINE_RE = new RegExp(
-  `[<＜]\\s*(?:${WE_TAG_ALIASES})\\s*[>＞][\\s\\S]*?[<＜]\\s*[\\/／]\\s*(?:${WE_TAG_ALIASES})\\s*[>＞]`,
-  'gi'
-);
+const WE_STRIP_INLINE_RE = new RegExp(`${WE_OPEN_TAG}[\\s\\S]*?${WE_CLOSE_TAG}`, 'gi');
 const WE_STREAM_TAIL_RE = new RegExp(
-  `(^[ \\t]*|\\n[ \\t]*|<\\/tableEdit>[ \\t]*)[<＜]\\s*(?:${WE_TAG_ALIASES})\\s*[>＞][\\s\\S]*$`,
+  `(^[ \\t]*|\\n[ \\t]*|<\\/tableEdit>[ \\t]*)${WE_OPEN_TAG}[\\s\\S]*$`,
   'i'
 );
 
@@ -75,13 +76,14 @@ const THREAD_STATUS_MAP = Object.freeze({
 });
 
 /**
- * 从展示文本或发给模型的历史文本中剥离 <world_edit> 区块（含全角与中文别名）。
+ * 从展示文本或发给模型的历史文本中剥离 <world_edit> 区块（含全角、中文别名与代码围栏）。
  * streaming=true 时连同末尾尚未闭合的开标签一并隐去，防流式输出闪现。
  */
 export function stripWorldEdit(text, opts = {}) {
   const raw = String(text == null ? '' : text);
   if (!raw || !WE_OPEN_RE.test(raw)) return raw;
-  let out = raw.replace(WE_STRIP_BLOCK_RE, '$1');
+  let out = raw.replace(WE_FENCE_STRIP_RE, '');
+  out = out.replace(WE_STRIP_BLOCK_RE, '$1');
   if (WE_OPEN_RE.test(out) && WE_CLOSE_RE.test(out)) {
     out = out.replace(WE_STRIP_INLINE_RE, '');
   }
@@ -202,9 +204,16 @@ export function parseWorldEditLines(blockText) {
   const rawLines = String(blockText == null ? '' : blockText).replace(/\r\n?/g, '\n').split('\n');
 
   for (const rawLine of rawLines) {
-    const line = rawLine.trim();
+    let line = rawLine.trim();
     if (!line) continue;
     if (/^(?:\/\/|<!--|-->|```)/.test(line)) continue;
+    if (line.length >= 2 && line.startsWith('`') && line.endsWith('`') && !line.slice(1, -1).includes('`')) {
+      line = line.slice(1, -1).trim();
+    }
+    line = line
+      .replace(/^(?:[*•·▪▸►]|\d+[.)、])\s*(?=[+\-~＝=＃#？?！!＋－～])/, '')
+      .replace(/^[-－]\s+(?=[+~＝=？?！!＋－～])/, '');
+    if (!line) continue;
     const m = line.match(/^([+\-~＝=＃#？?！!＋－～])\s*(.*)$/);
     if (!m) {
       invalidLines.push({ raw: line, why: '未能识别行首操作符号（支持 + / ~ / - / = / ? / !）' });
@@ -239,7 +248,7 @@ export function parseWorldEditLines(blockText) {
       if (sp[0] && sp[1]) parts = [parts[0], sp[0], sp[1]];
     }
     if (sym === '~' && parts.length === 2) {
-      const k = parts[1].search(/(?:正文|追加|补充|状态|位置|别名|标题|名称|触发|触发词|粘性|跟随|停用|进展|进度|说明|详情|关联|人物|参与|时间|地点|秘密|隐秘|知情)\s*[:：]/);
+      const k = parts[1].search(/(?:正文|追加|补充|状态|位置|所在位置|所在处所|当前位置|当前状态|情绪|心情|神态|伤势|状态\/?伤势|身体状况|装束|穿着|衣着|服饰|持物|随身物品|随身携带|携带|获得|失去|境界|修为|官职|爵位|财务|义体|证物|别名|标题|名称|触发|触发词|粘性|跟随|停用|进展|进度|说明|详情|关联|人物|参与|时间|地点|秘密|隐秘|知情)\s*[:：]/);
       if (k > 0) {
         const a = parts[1].slice(0, k).trim();
         const b = parts[1].slice(k).trim();
@@ -317,6 +326,129 @@ function splitNameList(val) {
     out.push(tok);
   }
   return out;
+}
+
+function splitItemList(val) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of String(val || '').split(/[,，、;；]+/)) {
+    const tok = raw.trim();
+    const key = tok.toLowerCase();
+    if (!tok || seen.has(key)) continue;
+    seen.add(key);
+    out.push(tok);
+  }
+  return out;
+}
+
+const STATIC_STATE_LOCATION_KEYS = new Set(['位置', '所在位置', '所在处所', '当前位置']);
+const STATIC_STATE_STATUS_KEYS = new Set(['状态', '当前状态', '状态简述', '当前状态简述']);
+const STATIC_STATE_INV_SET_KEYS = new Set(['持物', '随身物品', '随身携带', '携带', '随身']);
+const STATIC_STATE_INV_ADD_KEYS = new Set(['获得', '拾取', '新增物品', '新增持物']);
+const STATIC_STATE_INV_REM_KEYS = new Set(['失去', '丢弃', '消耗', '移出持物']);
+const STATIC_STATE_MOOD_KEYS = new Set(['情绪', '心情', '神态']);
+const STATIC_STATE_OUTFIT_KEYS = new Set(['装束', '穿着', '衣着', '服饰', '衣着装束']);
+const STATIC_STATE_CONDITION_KEYS = new Set(['伤势', '状态/伤势', '状态伤势', '身体状况', '伤情', '健康']);
+
+function applyStateKvToPatch(simState, rawKey, rawVal, statePatch) {
+  const k = String(rawKey || '').replace(/\s+/g, '');
+  const kLower = k.toLowerCase();
+  const kNoSlash = k.replace(/\//g, '');
+  const v = String(rawVal == null ? '' : rawVal).trim();
+
+  if (STATIC_STATE_LOCATION_KEYS.has(k)) {
+    statePatch.locationText = v;
+    return true;
+  }
+  if (STATIC_STATE_STATUS_KEYS.has(k)) {
+    statePatch.statusText = v;
+    return true;
+  }
+  if (STATIC_STATE_INV_SET_KEYS.has(k)) {
+    statePatch.inventorySet = splitItemList(v);
+    return true;
+  }
+  if (STATIC_STATE_INV_ADD_KEYS.has(k)) {
+    const items = splitItemList(v);
+    if (items.length) {
+      const prev = Array.isArray(statePatch.inventoryAdd) ? statePatch.inventoryAdd : [];
+      statePatch.inventoryAdd = splitItemList([...prev, ...items].join('、'));
+    }
+    return true;
+  }
+  if (STATIC_STATE_INV_REM_KEYS.has(k)) {
+    const items = splitItemList(v);
+    if (items.length) {
+      const prev = Array.isArray(statePatch.inventoryRemove) ? statePatch.inventoryRemove : [];
+      statePatch.inventoryRemove = splitItemList([...prev, ...items].join('、'));
+    }
+    return true;
+  }
+  if (STATIC_STATE_MOOD_KEYS.has(k)) {
+    statePatch.fields = statePatch.fields || {};
+    statePatch.fields.mood = v;
+    return true;
+  }
+  if (STATIC_STATE_OUTFIT_KEYS.has(k)) {
+    statePatch.fields = statePatch.fields || {};
+    statePatch.fields.outfit = v;
+    return true;
+  }
+  if (STATIC_STATE_CONDITION_KEYS.has(k)) {
+    statePatch.fields = statePatch.fields || {};
+    statePatch.fields.condition = v;
+    return true;
+  }
+
+  const schemaFields = (simState && Array.isArray(simState.stateFieldsSchema)) ? simState.stateFieldsSchema : [];
+  for (const fd of schemaFields) {
+    if (!fd || !fd.key) continue;
+    const fdKeyLower = String(fd.key).trim().toLowerCase();
+    const labelClean = String(fd.label || '').replace(/\s+/g, '');
+    const labelNoSlash = labelClean.replace(/\//g, '');
+    const labelSegs = labelClean.split('/').map((s) => s.trim()).filter(Boolean);
+    if (
+      kLower === fdKeyLower
+      || (labelClean && k === labelClean)
+      || (labelNoSlash && kNoSlash === labelNoSlash)
+      || labelSegs.includes(k)
+    ) {
+      if (fd.key === 'location') {
+        statePatch.locationText = v;
+      } else if (fd.key === 'holding') {
+        statePatch.inventorySet = splitItemList(v);
+      } else {
+        statePatch.fields = statePatch.fields || {};
+        statePatch.fields[fd.key] = v;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+function toCreateState(statePatch) {
+  const out = {};
+  if (statePatch.locationText !== undefined) out.locationText = statePatch.locationText;
+  if (statePatch.statusText !== undefined) out.statusText = statePatch.statusText;
+  if (statePatch.fields && Object.keys(statePatch.fields).length > 0) {
+    out.fields = { ...statePatch.fields };
+  }
+  const hasInvTouch = Array.isArray(statePatch.inventorySet)
+    || Array.isArray(statePatch.inventoryAdd)
+    || Array.isArray(statePatch.inventoryRemove);
+  if (hasInvTouch) {
+    let list = Array.isArray(statePatch.inventorySet) ? [...statePatch.inventorySet] : [];
+    if (Array.isArray(statePatch.inventoryAdd)) {
+      list = splitItemList([...list, ...statePatch.inventoryAdd].join('、'));
+    }
+    if (Array.isArray(statePatch.inventoryRemove) && statePatch.inventoryRemove.length) {
+      const ban = new Set(statePatch.inventoryRemove.map((x) => x.toLowerCase()));
+      list = list.filter((x) => !ban.has(x.toLowerCase()));
+    }
+    out.inventory = list;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 function normalizeThreadStatus(val) {
@@ -636,21 +768,26 @@ export function compileWorldEditToBatch(state, blockText, opts = {}) {
         || simState.categories[0];
 
       const aliases = [];
-      let statusText;
-      let locationText;
+      const statePatch = {};
+      let hasState = false;
       let stickyHint;
+      const createMetaSegs = [];
       for (let i = 3; i < parts.length; i++) {
-        const kv = weKV(parts[i]);
+        for (const one of String(parts[i] || '').split(/[；;]\s*(?=[^；;:：]{1,14}[:：])/)) {
+          const t = String(one || '').trim();
+          if (t) createMetaSegs.push(t);
+        }
+      }
+      for (const seg of createMetaSegs) {
+        const kv = weKV(seg);
         if (!kv) continue;
         const k = kv.k.replace(/\s+/g, '');
         if (k === '别名' || k === '触发' || k === '触发词') {
           for (const a of splitAliasesCsv(kv.v)) {
             if (a !== title && !aliases.includes(a)) aliases.push(a);
           }
-        } else if (k === '状态') {
-          statusText = kv.v;
-        } else if (k === '位置') {
-          locationText = kv.v;
+        } else if (applyStateKvToPatch(simState, kv.k, kv.v, statePatch)) {
+          hasState = true;
         } else if (k === '粘性') {
           const n = parseInt(kv.v, 10);
           if (Number.isFinite(n) && n >= 0) stickyHint = Math.min(9, n);
@@ -676,15 +813,12 @@ export function compileWorldEditToBatch(state, blockText, opts = {}) {
             Object.assign(simState, applyOpToState(simState, patchCanon, { floorKey, floorIndex, aiCreated: true }));
           }
         }
-        if (statusText !== undefined || locationText !== undefined) {
+        if (hasState) {
           const patchState = {
             op: OP_TYPES.ENTITY_PATCH_STATE,
             catId: catObj.id,
             target: existingSameCat.id,
-            patch: {
-              ...(statusText !== undefined ? { statusText } : {}),
-              ...(locationText !== undefined ? { locationText } : {}),
-            },
+            patch: statePatch,
             rawLine: raw,
           };
           ops.push(patchState);
@@ -701,6 +835,7 @@ export function compileWorldEditToBatch(state, blockText, opts = {}) {
         continue;
       }
 
+      const createState = hasState ? toCreateState(statePatch) : null;
       const createOp = {
         op: OP_TYPES.ENTITY_CREATE,
         catId: catObj.id,
@@ -708,14 +843,7 @@ export function compileWorldEditToBatch(state, blockText, opts = {}) {
         name: title,
         summary: body,
         aliases,
-        ...(statusText !== undefined || locationText !== undefined
-          ? {
-              state: {
-                ...(statusText !== undefined ? { statusText } : {}),
-                ...(locationText !== undefined ? { locationText } : {}),
-              },
-            }
-          : {}),
+        ...(createState ? { state: createState } : {}),
         rawLine: raw,
       };
 
@@ -753,8 +881,16 @@ export function compileWorldEditToBatch(state, blockText, opts = {}) {
         compileThreadLine('~', THREAD_KIND_MAP[catKey], parts, raw);
         continue;
       }
-      const title = String(parts[1] || '').trim();
+      let title = String(parts[1] || '').trim();
       const catObj = catRaw ? resolveCategoryByIdOrName(simState, catRaw) : null;
+      let metaStartIdx = 2;
+      if (!catObj && parts.length >= 2 && weKV(parts[1])) {
+        const directRef = findEntityInSim(simState, catRaw, null);
+        if (directRef.entity || directRef.status === 'ambiguous') {
+          title = catRaw;
+          metaStartIdx = 1;
+        }
+      }
       if (!title) {
         blockedItems.push({
           riskReason: HIGH_RISK_REASONS.BLOCKED_LINE,
@@ -788,7 +924,7 @@ export function compileWorldEditToBatch(state, blockText, opts = {}) {
 
       // 按「；后跟 字段名:」拆开多字段
       const segs = [];
-      for (let i = 2; i < parts.length; i++) {
+      for (let i = metaStartIdx; i < parts.length; i++) {
         for (const one of String(parts[i] || '').split(/[；;]\s*(?=[^；;:：]{1,14}[:：])/)) {
           const t = String(one || '').trim();
           if (t) segs.push(t);
@@ -824,11 +960,7 @@ export function compileWorldEditToBatch(state, blockText, opts = {}) {
           for (const a of splitAliasesCsv(kv.v)) {
             if (a !== ent.name && !aliases.includes(a)) aliases.push(a);
           }
-        } else if (k === '状态') {
-          statePatch.statusText = kv.v;
-          hasState = true;
-        } else if (k === '位置') {
-          statePatch.locationText = kv.v;
+        } else if (applyStateKvToPatch(simState, kv.k, kv.v, statePatch)) {
           hasState = true;
         } else if (k === '粘性') {
           const n = parseInt(kv.v, 10);
@@ -865,7 +997,7 @@ export function compileWorldEditToBatch(state, blockText, opts = {}) {
           riskReason: HIGH_RISK_REASONS.BLOCKED_LINE,
           targetName: ent.name,
           rawLine: raw,
-          note: '未识别到可更新字段（支持 正文: / 追加: / 状态: / 位置: / 别名: / 名称: / 停用:）',
+          note: '未识别到可更新字段（支持 正文: / 追加: / 状态: / 位置: / 伤势: / 情绪: / 装束: / 持物: / 获得: / 失去: / 别名: / 名称: / 停用:）',
         });
         continue;
       }
@@ -912,8 +1044,12 @@ export function compileWorldEditToBatch(state, blockText, opts = {}) {
     }
 
     if (sym === '-') {
-      const catRaw = String(parts[0] || '').trim();
-      const title = String(parts[1] || '').trim();
+      let catRaw = String(parts[0] || '').trim();
+      let title = String(parts[1] || '').trim();
+      if (!title && parts.length === 1 && catRaw) {
+        title = catRaw;
+        catRaw = '';
+      }
       const catObj = catRaw ? resolveCategoryByIdOrName(simState, catRaw) : null;
       if (!title) {
         blockedItems.push({
@@ -1141,10 +1277,10 @@ export function compileWorldEditToBatch(state, blockText, opts = {}) {
 
 export function buildWorldEditStaticProtocol() {
   return [
-    '■ 设定写入协议（<world_edit> 区块；前台自动隐藏，脚本读取）',
-    '- 格式（一行一条，全角｜分隔，放在正文最末）：',
-    '+ 分类｜标题｜正文[｜别名:a,b][｜状态:当前状态][｜位置:当前位置][｜关系:某人（称谓）]',
-    '~ 分类｜标题｜追加:补充内容（或 正文:完整新正文 / 状态:新状态 / 位置:新位置 / 别名:a,b / 停用:是）',
+    '■ 设定写入协议（<world_edit> 区块；放在整条回复绝对最末，前台自动隐藏，脚本读取）',
+    '- 格式（一行一条，全角｜分隔，置于正文及预设状态栏/折叠块之后）：',
+    '+ 分类｜标题｜正文[｜别名:a,b][｜位置:当前位置][｜状态:当前状态][｜伤势:伤势][｜情绪:情绪][｜装束:装束][｜持物:甲,乙][｜关系:某人（称谓）]',
+    '~ 分类｜标题｜追加:补充内容（或 正文:完整新正文 / 位置:新位置 / 状态:新状态 / 伤势:伤势 / 情绪:情绪 / 装束:装束 / 持物:甲,乙 / 获得:丙 / 失去:甲 / 别名:a,b / 停用:是）',
     '+ 编年史｜事件标题｜简明经过[｜时间:当前时间][｜地点:地点][｜人物:甲,乙]',
     '+ 伏笔｜标题｜说明[｜关联:甲,乙]（分类也可用 线索 / 任务 / 谜团）',
     '~ 伏笔｜标题｜进展:最新进展[｜状态:活跃/休眠/已解/已弃]',
@@ -1154,17 +1290,38 @@ export function buildWorldEditStaticProtocol() {
     '! 设定方向｜方向原文｜达成',
     '- 例：',
     '<world_edit>',
-    '+ 角色｜掌柜｜收货的中间人，抽两成。｜别名:老周',
+    '+ 角色｜王掌柜｜收货的中间人，抽两成。｜别名:老王｜位置:旧茶棚｜情绪:警惕',
+    '~ 角色｜王掌柜｜伤势:左腕擦伤；获得:铜怀表',
+    '+ 编年史｜茶棚密谈｜双方约定明晚在码头交货。｜地点:旧茶棚',
+    '+ 伏笔｜铜怀表来历｜表盖内刻着陌生编号。',
     '</world_edit>',
-    '- 已有条目优先用 ~ 补全（局部追加用「追加:」，状态变化用「状态:」）；若用 + 撞上同分类同名，脚本会自动转为更新且不重复建条、不占新增额度。',
+    '- 已有条目优先用 ~ 补全（局部追加用「追加:」，状态变化用「位置:/状态:/伤势:/情绪:/装束:/持物:/获得:/失去:」）；若用 + 撞上同分类同名，脚本会自动转为更新且不重复建条、不占新增额度。',
     '- 关系两端可用「主角」或「<user>」代指玩家；若出现未明确但会影响后续一致性的关键歧义，可用 ? 行提问。',
     '- 编年史仅记录改变局势、关系或人物处境的重要剧情节点（每轮最多 1 条，日常闲聊不记）；伏笔/线索用于追踪未解悬念或任务，解决后用 ~ 标「状态:已解」；编年史与伏笔均不占实体新增额度。',
-    '- 有 <setting_goal> 设定方向时：即使正文无新名字或无变化，也必须按方向写 + / ~；「自动判断」类满足后须写 ! 行报达成。',
+    '- 正文、对白、旁白都不承担记录职责——只写在正文里不算写入设定。有 <setting_goal> 设定方向时：即使正文无新名字或无变化，也必须按方向写 + / ~；「自动判断」类满足后须写 ! 行报达成。',
   ].join('\n');
 }
 
+function listPromptStateFieldLabels(state) {
+  const out = ['位置', '状态'];
+  const seen = new Set(out);
+  const schemaFields = (state && Array.isArray(state.stateFieldsSchema)) ? state.stateFieldsSchema : [];
+  for (const fd of schemaFields) {
+    if (!fd || !fd.key || fd.key === 'location' || fd.key === 'holding') continue;
+    const lbl = (fd.key === 'condition' && fd.label === '状态/伤势')
+      ? '伤势'
+      : String(fd.label || fd.key).trim();
+    if (!lbl || seen.has(lbl)) continue;
+    seen.add(lbl);
+    out.push(lbl);
+  }
+  if (!seen.has('持物')) out.push('持物');
+  return out;
+}
+
 export function buildWorldEditRuleBlock(state) {
-  const allowAdd = hasActiveGoals(state);
+  const aliveGoals = listAliveGoals(state);
+  const allowAdd = aliveGoals.length > 0;
   const cap = allowAdd ? LIMITS.WE_MAX_NEW_WITH_GOAL : LIMITS.WE_MAX_NEW_DEFAULT;
   const catNames = (state && Array.isArray(state.categories) ? state.categories : [])
     .map((c) => String((c && c.name) || '').trim())
@@ -1172,18 +1329,60 @@ export function buildWorldEditRuleBlock(state) {
   const catLine = catNames.length
     ? `可用分类：${catNames.join('、')}（写同义词也会自动归类）。`
     : '可用分类：世界规则、地理环境、势力组织、角色、器物、历史、其他。';
+  const stateLabels = listPromptStateFieldLabels(state).join('、');
 
-  const firstLine = allowAdd
-    ? `【这轮写完后，最后一步】本轮有「设定方向」在跟踪（见 <setting_goal>）—— **必须**按它更新设定后再收尾 <world_edit>：缺的用 + 新建（本轮最多 ${cap} 条），要改的用 ~ 改写；**即使正文没有新名字或没有变化，也必须在正文最末写 <world_edit>**。若正文另有重要新设定或状态变化，一并记录。`
-    : '【这轮写完后，最后一步】仅当本轮出现值得长期记住的新重要角色/器物/势力/地点、已有条目状态或设定发生实质变化、重要剧情转折（记入编年史）、新伏笔/线索推进、或需纠正偏差时，在正文最末写 <world_edit> 区块（初登场对象只记正文已露事实，一次性龙套与日常闲聊不记；**没有变化就不写**）。';
-
-  return [
+  const lines = [
     '<world_edit_rule>',
-    firstLine,
-    catLine,
-    `· 本轮最多 ${cap} 条新增${allowAdd ? '；修改（~）、关系（=）、编年史、伏笔线索与方向达成（!）均不占实体新增额度' : '（有「设定方向」时自动放宽到 3 条；修改（~）、关系（=）、编年史、伏笔线索均不占实体新增额度）'}；写错或超额的行会被脚本拦进「待确认」，不会弄坏已有设定。`,
-    '</world_edit_rule>',
-  ].join('\n');
+    '【本轮回复的最后一步 · 世界库同步（前台自动隐藏，绝不影响正文观感）】',
+    allowAdd
+      ? '写完正文以及预设要求的状态栏/折叠块后，必须在整条回复的绝对最末输出 `<world_edit>...</world_edit>` 区块（只写在正文里不算入库；即使正文没有新名字或变化，也必须落实下方设定方向）。'
+      : '写完正文以及预设要求的状态栏/折叠块后，在整条回复的绝对最末输出 `<world_edit>...</world_edit>` 区块（只写在正文里不算入库；仅当本轮纯属过渡闲聊且无任何状态变动、新信息、重要节点与伏笔推进时才可省略）。',
+    '逐项对照本轮情况记录（符号照抄示例，勿自造标签）：',
+    `1. 角色/对象状态变动（${stateLabels}；物品增减可用 获得:/失去:）→ 用 ~ 更新；`,
+    `2. 新出场重要角色/地点/势力/器物（初登场只记正文已露事实，一次性龙套不记）→ 用 + 新建（本轮最多 ${cap} 条新增）；`,
+    '3. 改变局势、关系或人物处境的重要剧情节点 → 用 + 编年史（每轮最多 1 条，不占实体新增额度）；',
+    '4. 新埋下、推进或解开的伏笔/线索/任务/谜团 → 用 + 伏笔 / ~ 伏笔（不占实体新增额度）。',
+  ];
+
+  let hasAutoGoal = false;
+  if (allowAdd) {
+    lines.push('5. 【必做 · 设定方向行动清单】（正文照常自然推进，不必硬塞进剧情；但设定必须真的写入——只写在正文里不算落实设定，即使本轮正文无新名字也必须在最末 <world_edit> 写出对应 + / ~ / ! 行！）：');
+    const shown = aliveGoals.slice(0, 6);
+    for (const g of shown) {
+      if (g.kind === 'build') {
+        const pr = getGoalProgress(state, g);
+        const remText = pr ? `还差 ${Math.max(0, pr.need - pr.added)} 条，` : '';
+        const catLabel = g.cat ? `「${g.cat}」` : '';
+        lines.push(`   · [建设${catLabel}] ${g.text}（${remText}请用 + ${g.cat || '分类'}｜标题｜正文 写入）`);
+      } else if (g.kind === 'modify') {
+        const catLabel = g.cat ? `「${g.cat}」` : '';
+        const target = g.target || '目标条目';
+        lines.push(`   · [改写${catLabel}「${target}」] ${g.text}（请用 ~ ${g.cat || '分类'}｜${target}｜追加:... 或 正文:... 写入，原全文见上方 <setting_goal>）`);
+      } else {
+        hasAutoGoal = true;
+        const catLabel = g.cat ? `「${g.cat}」` : '';
+        const cleanText = String(g.text || '').replace(/[｜|]/g, ' ').trim();
+        lines.push(`   · [自动判断${catLabel}] ${g.text}（用 + 或 ~ 落实，完成后加 ! 设定方向｜${cleanText}｜达成）`);
+      }
+    }
+    if (aliveGoals.length > shown.length) {
+      lines.push(`   · （其余 ${aliveGoals.length - shown.length} 条设定方向见上方 <setting_goal>）`);
+    }
+  }
+
+  lines.push(catLine);
+  lines.push(`· 本轮最多 ${cap} 条新增${allowAdd ? '；修改（~）、关系（=）、编年史、伏笔线索与方向达成（!）均不占实体新增额度' : '（有「设定方向」时自动放宽到 3 条；修改（~）、关系（=）、编年史、伏笔线索均不占实体新增额度）'}；写错或超额的行会被脚本拦进「待确认」，不会弄坏已有设定。`);
+  lines.push('格式示例（以下仅为格式示例，请按本轮真实剧情填写，切勿照抄示例名）：');
+  lines.push('<world_edit>');
+  lines.push('~ 角色｜王掌柜｜位置:旧茶棚；情绪:警惕；伤势:左腕擦伤；获得:铜怀表');
+  lines.push('+ 编年史｜茶棚夜谈｜双方约定明晚码头交货。｜地点:旧茶棚');
+  lines.push('+ 伏笔｜铜怀表来历｜表盖内刻着陌生编号。');
+  if (hasAutoGoal) {
+    lines.push('! 设定方向｜方向原文｜达成');
+  }
+  lines.push('</world_edit>');
+  lines.push('</world_edit_rule>');
+  return lines.join('\n');
 }
 
 function buildGoalContextText(state, aliveGoals) {

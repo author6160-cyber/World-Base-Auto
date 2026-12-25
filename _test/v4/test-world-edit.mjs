@@ -391,4 +391,92 @@ test('chronicle & thread syntax: + 编年史, +/~ 伏笔/线索/任务/谜团, q
   assert.ok(rule.includes('编年史') && rule.includes('伏笔'));
 });
 
+test('v5.0.2: full state fields (+, upsert, ~), fantasy schema mapping, shorthand, backticks/lists/code-fence & d0 rule checklist', () => {
+  // 1) 代码围栏剥离与反引号/列表前缀容错
+  const fenced = '雨夜对话。\n```xml\n<world_edit>\n+ 角色｜阿青｜店小二\n</world_edit>\n```\n结束。';
+  const stripped = stripWorldEdit(fenced);
+  assert.ok(!stripped.includes('```') && !stripped.includes('<world_edit>') && stripped.includes('雨夜对话') && stripped.includes('结束。'));
+
+  const parsedFmt = parseWorldEditLines([
+    '`+ 角色｜甲｜描述甲`',
+    '- + 角色｜乙｜描述乙',
+    '* ~ 角色｜甲｜情绪:警惕',
+    '1. - 角色｜乙',
+    '~ 角色｜甲情绪:愤怒',
+  ].join('\n'));
+  assert.equal(parsedFmt.invalidLines.length, 0);
+  assert.equal(parsedFmt.ops[0].sym, '+');
+  assert.equal(parsedFmt.ops[1].sym, '+');
+  assert.equal(parsedFmt.ops[2].sym, '~');
+  assert.equal(parsedFmt.ops[3].sym, '-');
+  assert.equal(parsedFmt.ops[4].sym, '~');
+  assert.equal(parsedFmt.ops[4].parts[1], '甲');
+
+  // 2) + 新建、+ 同名 upsert 与 ~ 更新完整状态字段（不污染 canon.summary）
+  let state = createEmptyState();
+  state.stateFieldsSchema = [
+    { key: 'location', label: '位置' },
+    { key: 'realm', label: '境界/修为' },
+    { key: 'condition', label: '灵力/伤势' },
+    { key: 'mood', label: '情绪' },
+    { key: 'outfit', label: '装束' },
+    { key: 'holding', label: '随身物品' },
+  ];
+  const bCreate = compileWorldEditToBatch(state,
+    '+ 角色｜陆青｜外门弟子｜位置:丹房｜状态:值守；境界:练气七层；伤势:轻微烫伤；情绪:警惕；装束:青灰道袍；持物:药杵,玉瓶；获得:令牌',
+    { floorKey: 'fk_s1', floorIndex: 1 }
+  );
+  assert.equal(bCreate.blockedItems.filter((x) => x.riskReason === HIGH_RISK_REASONS.BLOCKED_LINE).length, 0);
+  const rCreate = applyFloorBatch(state, createEmptyOpsLog(), bCreate);
+  state = rCreate.state;
+  const bCreate2 = compileWorldEditToBatch(state,
+    '+ 角色｜阿木｜杂役｜获得:扫帚；失去:无用',
+    { floorKey: 'fk_s1b', floorIndex: 2 }
+  );
+  assert.equal(bCreate2.blockedItems.filter((x) => x.riskReason === HIGH_RISK_REASONS.BLOCKED_LINE).length, 0);
+  const rCreate2 = applyFloorBatch(state, rCreate.opsLog, bCreate2);
+  state = rCreate2.state;
+  const amu = Object.values(state.entities).find((e) => e.name === '阿木');
+  assert.ok(amu);
+  assert.deepEqual(amu.state.inventory, ['扫帚']);
+  const lu = Object.values(state.entities).find((e) => e.name === '陆青');
+  assert.ok(lu);
+  assert.equal(lu.canon.summary, '外门弟子', 'state fields must NOT leak into canon.summary');
+  assert.equal(lu.state.locationText, '丹房');
+  assert.equal(lu.state.statusText, '值守');
+  assert.equal(lu.state.fields.realm, '练气七层');
+  assert.equal(lu.state.fields.condition, '轻微烫伤');
+  assert.equal(lu.state.fields.mood, '警惕');
+  assert.equal(lu.state.fields.outfit, '青灰道袍');
+  assert.deepEqual(lu.state.inventory, ['药杵', '玉瓶', '令牌']);
+
+  // + 同名同分类 upsert & ~ 省略分类简写 & - 省略分类删除
+  const bUp = compileWorldEditToBatch(state, [
+    '+ 角色｜陆青｜外门药房弟子｜情绪:恼火；失去:玉瓶；获得:残缺丹方',
+    '~ 陆青｜修为:练气八层；装束:沾灰道袍',
+    '- 阿木',
+  ].join('\n'), { floorKey: 'fk_s2', floorIndex: 3 });
+  assert.equal(bUp.blockedItems.filter((x) => x.riskReason === HIGH_RISK_REASONS.BLOCKED_LINE).length, 0, JSON.stringify(bUp.blockedItems));
+  const rUp = applyFloorBatch(state, rCreate2.opsLog, bUp);
+  const lu2 = rUp.state.entities[lu.id];
+  assert.equal(lu2.canon.summary, '外门药房弟子');
+  assert.equal(lu2.state.fields.mood, '恼火');
+  assert.equal(lu2.state.fields.realm, '练气八层');
+  assert.equal(lu2.state.fields.outfit, '沾灰道袍');
+  assert.deepEqual(lu2.state.inventory, ['药杵', '令牌', '残缺丹方']);
+  assert.ok(rUp.state.pendingQueue.some((p) => p.riskReason === HIGH_RISK_REASONS.DELETE && p.targetName === '阿木'));
+
+  // 3) buildWorldEditRuleBlock 含示例、动态题材字段名、设定方向清单与警示
+  rUp.state.goals.gb = createSettingGoal({ id: 'gb', kind: 'build', cat: '角色', need: 2, base: 1, text: '补充两位外门师兄' });
+  rUp.state.goals.gm = createSettingGoal({ id: 'gm', kind: 'modify', target: '陆青', text: '补写身世' });
+  rUp.state.goals.ga = createSettingGoal({ id: 'ga', kind: 'auto', text: '完善药房规矩' });
+  const ruleWithGoals = buildWorldEditRuleBlock(rUp.state);
+  assert.ok(ruleWithGoals.includes('<world_edit>') && ruleWithGoals.includes('</world_edit>'));
+  assert.ok(ruleWithGoals.includes('境界/修为') && ruleWithGoals.includes('情绪') && ruleWithGoals.includes('装束'));
+  assert.ok(ruleWithGoals.includes('只写在正文里不算落实设定'));
+  assert.ok(ruleWithGoals.includes('补充两位外门师兄') && ruleWithGoals.includes('补写身世') && ruleWithGoals.includes('完善药房规矩'));
+  assert.ok(ruleWithGoals.includes('! 设定方向｜方向原文｜达成'));
+  assert.ok(ruleWithGoals.includes('最多 3 条新增'));
+});
+
 console.log(`ALL PASSED (${passed} tests)`);

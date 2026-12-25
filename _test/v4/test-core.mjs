@@ -49,7 +49,7 @@ console.log('=== [v5] test-core.mjs ===');
 
 await test('constants: eight-surface wb4_* isolation & 6 genre presets', () => {
   assert.equal(SCHEMA_VERSION, 4);
-  assert.equal(WB4_VERSION, '5.0.1');
+  assert.equal(WB4_VERSION, '5.0.2');
   for (const val of Object.values(KEYS)) {
     assert.ok(val.startsWith('wb4_') || val === 'world_base_v4', `unexpected key: ${val}`);
     assert.ok(!val.includes('sjda') && !val.includes('tsxt') && !val.includes('stat_data'));
@@ -580,9 +580,10 @@ await test('v5.0.0: main_api governance mode, pending rawLine, opsLog basisFloor
   assert.equal(p.rawLine, '~ 角色｜未知｜状态:无');
   const ops = createEmptyOpsLog();
   assert.equal(ops.basisFloorIndex, -1);
+  assert.equal(ops.basisFloorKey, '');
   assert.equal(ops.lastTurnReport, null);
 
-  // store.saveOps -> loadOps round-trips basisFloorIndex and lastTurnReport
+  // store.saveOps -> loadOps round-trips basisFloorIndex, basisFloorKey and lastTurnReport
   const meta = {};
   const fakeST = {
     getContext: () => ({
@@ -596,6 +597,7 @@ await test('v5.0.0: main_api governance mode, pending rawLine, opsLog basisFloor
   const savedOps = {
     ...ops,
     basisFloorIndex: 5,
+    basisFloorKey: 'fk_5',
     lastTurnReport: {
       floorKey: 'fk_5',
       floorIndex: 5,
@@ -611,6 +613,7 @@ await test('v5.0.0: main_api governance mode, pending rawLine, opsLog basisFloor
   assert.equal(store.saveOps(savedOps, { immediate: true }), true);
   const loadedOps = store.loadOps();
   assert.equal(loadedOps.basisFloorIndex, 5);
+  assert.equal(loadedOps.basisFloorKey, 'fk_5');
   assert.deepEqual(loadedOps.lastTurnReport, savedOps.lastTurnReport);
 
   // validateOp accepts renameTo / aliases / enabled / stickyHint on ENTITY_PATCH_CANON

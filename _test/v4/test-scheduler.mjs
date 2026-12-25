@@ -252,15 +252,16 @@ test('7. <secret_boundaries> epistemic rendering & omission when no secrets appl
   assert.deepEqual(collectSecretBoundaries(cleanState, cleanRes.allocation, ['e_a']), []);
 });
 
-test('8. v5.0.0: Option A empty start, Prompt Cache stability, no <scene_now>, and <world_edit> protocol placement', () => {
+test('8. v5.0.2: Option A empty start, Prompt Cache stability, no <scene_now>, and <world_edit_rule> at IN_CHAT d0', () => {
   const empty = createEmptyState();
-  // Option A: mainApiAutoEdit=true (default) injects core rules + static <world_edit> protocol + <world_edit_rule>
+  // Option A: mainApiAutoEdit=true (default) injects core rules + static <world_edit> protocol + d0 <world_edit_rule>
   const emptyOn = runSchedulePipeline(empty, [], { mainApiAutoEdit: true });
   assert.ok(emptyOn.slots[SLOTS.RULES_TOP].includes(BUILTIN_CORE_RULE_PROMPT));
   assert.ok(emptyOn.slots[SLOTS.RULES_TOP].includes('<world_edit>'));
   assert.equal(emptyOn.slots[SLOTS.CANON_MID], '');
-  assert.ok(emptyOn.slots[SLOTS.SCENE_D1].includes('<world_edit_rule>'));
-  assert.equal(emptyOn.slots[SLOTS.DIRECTOR_D0], '');
+  assert.equal(emptyOn.slots[SLOTS.SCENE_D1], '');
+  assert.ok(emptyOn.slots[SLOTS.DIRECTOR_D0].includes('<world_edit_rule>'));
+  assert.ok(emptyOn.slots[SLOTS.DIRECTOR_D0].includes('<world_edit>'));
 
   // Option A off: 0-char injection on empty state
   const emptyOff = runSchedulePipeline(empty, [], { mainApiAutoEdit: false });
@@ -291,12 +292,13 @@ test('8. v5.0.0: Option A empty start, Prompt Cache stability, no <scene_now>, a
   assert.equal(turn1.slots[SLOTS.RULES_TOP], turn2.slots[SLOTS.RULES_TOP], 'wb4_rules_top MUST stay identical across turns');
   assert.ok(turn1.slots[SLOTS.RULES_TOP].includes(BUILTIN_CORE_RULE_PROMPT));
   assert.ok(turn1.slots[SLOTS.RULES_TOP].includes('<world_edit>'), 'static <world_edit> protocol must live in wb4_rules_top');
-  assert.ok(!turn2.slots[SLOTS.SCENE_D1].includes('<scene_now>'), '<scene_now> must NOT be injected in v5.0.0');
-  assert.ok(turn1.slots[SLOTS.SCENE_D1].includes('<world_edit_rule>'));
+  assert.ok(!turn2.slots[SLOTS.SCENE_D1].includes('<scene_now>'), '<scene_now> must NOT be injected in v5.0.2');
+  assert.ok(!turn1.slots[SLOTS.SCENE_D1].includes('<world_edit_rule>'), '<world_edit_rule> moved to wb4_director_d0');
+  assert.ok(turn1.slots[SLOTS.DIRECTOR_D0].includes('<world_edit_rule>'));
   assert.notEqual(turn1.slots[SLOTS.SCENE_D1], turn2.slots[SLOTS.SCENE_D1], 'dynamic d1 slot must reflect changes');
 });
 
-test('9. applyInjectionToHost & clearAllInjectionSlots verify exact pos/depth and scan=false', () => {
+test('9. applyInjectionToHost & clearAllInjectionSlots verify exact pos/depth, d0 coexistence, and scan=false', () => {
   const injected = {};
   const host = {
     getContext: () => ({
@@ -308,7 +310,17 @@ test('9. applyInjectionToHost & clearAllInjectionSlots verify exact pos/depth an
   };
 
   const s = createEmptyState();
-  s.entities.e_a = createEntity({ id: 'e_a', catId: 'cat_char', name: '林晚', summary: '记者' });
+  s.entities.e_a = createEntity({
+    id: 'e_a',
+    catId: 'cat_char',
+    name: '林晚',
+    summary: '记者',
+    state: {
+      locationText: '旧书店',
+      inventory: ['怀表', '钢笔'],
+      fields: { location: '旧书店', holding: '怀表, 钢笔', mood: '冷静' },
+    },
+  });
   s.scene.presentEntityIds = ['e_a'];
   s.director = setDirectorNote(s.director, '让林晚敲门', [{ is_user: true, mes: '我在屋里' }]);
   applyInjectionToHost(host, s, [{ is_user: true, mes: '我在屋里' }], { useLegacyScene: true });
@@ -324,6 +336,14 @@ test('9. applyInjectionToHost & clearAllInjectionSlots verify exact pos/depth an
   assert.equal(injected[SLOTS.DIRECTOR_D0].pos, 1);
   assert.equal(injected[SLOTS.DIRECTOR_D0].depth, 0);
   assert.equal(injected[SLOTS.DIRECTOR_D0].scan, false);
+  const d0Val = injected[SLOTS.DIRECTOR_D0].val;
+  assert.ok(d0Val.includes('<director_note>') && d0Val.includes('<world_edit_rule>'));
+  assert.ok(d0Val.indexOf('<director_note>') < d0Val.indexOf('<world_edit_rule>'), '<director_note> must precede <world_edit_rule>');
+  // formatStateLine must deduplicate fields.location and fields.holding when matching locationText / inventory
+  const d1Val = injected[SLOTS.SCENE_D1].val;
+  assert.equal((d1Val.match(/位置=旧书店/g) || []).length, 1, 'duplicate fields.location must be omitted');
+  assert.ok(!d1Val.includes('随身物品='), 'duplicate fields.holding must be omitted when covered by inventory');
+  assert.ok(d1Val.includes('情绪=冷静'), 'distinct mood field must still render');
 
   clearAllInjectionSlots(host);
   for (const key of Object.values(SLOTS)) {
@@ -634,13 +654,16 @@ test('15. anti-shoehorning rules, IN_CHAT d1 vs BEFORE_PROMPT separation, 1-hop 
 
   const bgRes = runSchedulePipeline(bgState, [{ is_user: true, mes: '沈砚，给我泡壶茶。' }], { budget: { preset: 'balanced' }, useLegacyScene: true });
   const bgD1 = bgRes.slots[SLOTS.SCENE_D1];
+  const bgD0 = bgRes.slots[SLOTS.DIRECTOR_D0];
   const bgMid = bgRes.slots[SLOTS.CANON_MID];
   assert.ok(bgMid.includes('<chronicle>') && bgMid.includes('旧案复查'));
   assert.ok(bgMid.includes('<active_threads>') && bgMid.includes('失踪的船票'));
   assert.ok(!bgMid.includes('早已查清的旧账'), 'unmentioned resolved thread must be skipped');
   assert.ok(bgMid.includes('<setting_goal>') && bgMid.includes('逐步拓展城北商帮'));
   assert.ok(!bgD1.includes('<chronicle>') && !bgD1.includes('<active_threads>') && !bgD1.includes('逐步拓展城北商帮'), 'goal text and chronicle must stay out of d1');
-  assert.ok(bgD1.includes('<world_edit_rule>') && bgD1.includes('最多 3 条新增'));
+  assert.ok(!bgD1.includes('<world_edit_rule>'), '<world_edit_rule> must live in DIRECTOR_D0');
+  assert.ok(bgD0.includes('<world_edit_rule>') && bgD0.includes('最多 3 条新增'));
+  assert.ok(bgD0.includes('<world_edit>') && bgD0.includes('逐步拓展城北商帮'), 'DIRECTOR_D0 must include copyable example and active goal checklist');
   assert.ok(bgD1.includes('柜台下有暗门'), 'in-scene character secret must stay in d1');
   assert.ok(!bgD1.includes('藏有海外账户'), 'off-scene character secret must NOT enter d1');
 });

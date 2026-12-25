@@ -190,6 +190,14 @@ function oneShotAlive(x) {
    - `MESSAGE_EDITED` 修改某楼层（例如补全被截断的 `</world_edit>`）时，先回溯至该楼层之前状态，清理该楼旧待确认项并重解析新文本，再按 surviving `floorKey` 顺序重放后续楼层补丁（不丢后续楼层进度）。
 4. **主 API 工坊 `generateRaw()` 并发防重入锁**：当工坊在默认「主 API 模式」调用 `SillyTavern.getContext().generateRaw()` 期间，必须同步检测 `isGenerating()` 并维护 `workshopMainApiBusy` 锁；锁开启期间屏蔽 `interceptor` / `GENERATION_AFTER_COMMANDS` / `MESSAGE_RECEIVED` / `GENERATION_ENDED` 回调，防止工坊调用期间误触主聊天回滚或过期清理。
 5. **`generate_interceptor` 必须先做回滚校验再剥离 `<world_edit>`（E2E 实测致命坑）**：`floorKeyOf(msg)` 对 `msg.mes` 做哈希锚定；若在 `interceptor` 中先浅克隆执行 `stripWorldEdit()` 再调用 `prepareGenerationContext()`，剥离后的消息指纹会与落盘补丁失配，导致下一轮发送前误判删楼并清空 `wb4_ops.patches` 与 `pendingQueue`。
+6. **`basisFloorIndex` 须配合 `basisFloorKey` 精确判定，且设定方向不得推进基线（v5.0.2，已验证（静态））**：
+   - 若仅靠 `idx <= basisFloorIndex` 屏蔽重解析，用户新增设定方向或手动改完档案后立即「重新生成 / swipe / 编辑本楼」会被 `under_basis` 静默吞掉；
+   - 须在 `opsLog` 持久化 `basisFloorKey`：仅 `idx < basisFloorIndex` 或 `idx === basisFloorIndex && (!basisFloorKey || floorKey === basisFloorKey)` 视为已烘焙进基线；`MESSAGE_RECEIVED` 与「读取本楼写入」显式传 `allowUnderBasis: true` 并在写回时回调 `basisFloorIndex`；
+   - `addGoal` / `toggleGoal` / `toggleGoalDone` / `deleteGoal` 独立走 `commitGoalState`（仅同步 `ops.basis.goals` 并在取消完成态时移除对应 `GOAL_PROGRESS` 补丁），绝不清空 `patches` 或推进 `basisFloorIndex`；
+   - `GENERATION_ENDED` 对最新非开场白 AI 楼层补做幂等未消费兜底，覆盖 `Continue` 等不经标准 `MESSAGE_RECEIVED` 的落地路径。
+7. **`<world_edit>` 状态字段须动态映射 `stateFieldsSchema` 并与固定 UI 字段去重（v5.0.2）**：
+   - 若解析器只认 `状态:` / `位置:`，`情绪:` / `伤势:` / `装束:` / `持物:` / `获得:` / `失去:` 及题材字段会全部掉进 `extraKv` 污染 `canon.summary` 而状态栏保持空白；
+   - 由 `applyStateKvToPatch` 统一将静态别名与 `stateFieldsSchema` 的 key/label（含 `/` 拆分段）路由到 `state.locationText` / `state.statusText` / `state.inventory*` / `state.fields`，并在 `archive.js` 与 `formatStateLine` 中隐藏与固定项重复的空 `location` / `holding`。
 
 ---
 

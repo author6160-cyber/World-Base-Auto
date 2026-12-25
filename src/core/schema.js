@@ -464,6 +464,7 @@ export function createEmptyOpsLog() {
     v: SCHEMA_VERSION,
     basis: null,
     basisFloorIndex: -1,
+    basisFloorKey: '',
     patches: {},
     patchOrder: [],
     audit: [],

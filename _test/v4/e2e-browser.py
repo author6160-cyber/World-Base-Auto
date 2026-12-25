@@ -505,6 +505,7 @@ def run_desktop_flows(browser, url):
     rules_top = injected['wb4_rules_top']
     canon_mid = injected['wb4_canon_mid']
     scene_d1 = injected['wb4_scene_d1']
+    director_d0 = injected['wb4_director_d0']
     assert rules_top['pos'] == 0 and rules_top['depth'] == 0 and rules_top['scan'] is False
     assert '基底即事实' in rules_top['val']
     assert '是本来如此，不是刚刚变动' in rules_top['val']
@@ -521,7 +522,9 @@ def run_desktop_flows(browser, url):
     assert scene_d1['pos'] == 1 and scene_d1['depth'] == 1 and scene_d1['scan'] is False
     assert '【最高铁律】' in scene_d1['val'] and '静默底色，非必提清单' in scene_d1['val']
     assert '严禁演成标签木头人' in scene_d1['val']
-    assert '<world_edit_rule>' in scene_d1['val']
+    assert '<world_edit_rule>' not in scene_d1['val'], '<world_edit_rule> moved to wb4_director_d0 in v5.0.2'
+    assert director_d0['pos'] == 1 and director_d0['depth'] == 0 and director_d0['scan'] is False
+    assert '<world_edit_rule>' in director_d0['val'] and '<world_edit>' in director_d0['val']
     assert '<scene_now>' not in scene_d1['val']
     assert '外冷内热的古书修复师' in scene_d1['val']
     assert '微皱眉头' in scene_d1['val']
@@ -533,7 +536,7 @@ def run_desktop_flows(browser, url):
     assert '暗中转运旧账册' not in scene_d1['val'], 'off-scene character secret must NOT leak into IN_CHAT d1'
     assert '<chronicle>' not in scene_d1['val'], '<chronicle> must stay out of IN_CHAT d1'
     assert '<active_threads>' not in scene_d1['val'], '<active_threads> must stay out of IN_CHAT d1'
-    print('  ✓ SillyTavern prompt injection verified (v3.2 quiet rules, slot separation, protagonist, alwaysOn char & secrets)')
+    print('  ✓ SillyTavern prompt injection verified (v3.2 quiet rules, slot separation, d0 <world_edit_rule>, protagonist, alwaysOn char & secrets)')
 
     # 5. v4.4: 精简为 2 组 8 主视图导航，遍历校验去黑话、设置高级折叠区打开调度预览并返回、总览集成导演与分类过滤
     all_tabs = ['dashboard', 'archive', 'graph', 'chronicle', 'review', 'workshop', 'templates', 'settings']
@@ -759,6 +762,59 @@ def run_desktop_flows(browser, url):
     sw_names = page.evaluate("() => Object.values((typeof window.__stContext.chatMetadata.wb4_state === 'string' ? JSON.parse(window.__stContext.chatMetadata.wb4_state) : window.__stContext.chatMetadata.wb4_state).entities).map(e => e.name)")
     assert '分支角色B' in sw_names and '截断角色' not in sw_names, f'Swipe A↔B failed: {sw_names}'
     print('  ✓ v5.0 Main-API <world_edit>, DOM hide, shallow-clone strip, BLOCKED_LINE retry, AI delete trash, truncation repair & swipe A↔B verified')
+
+    # v5.0.2: full state fields visible in Archive without duplicate empty location/holding + goal checklist in d0 + immediate regen completion
+    page.evaluate(r"""() => {
+      window.__stContext.chat.push({ is_user: true, mes: '检查沈砚状态。', name: '林洋', swipe_id: 0 });
+      window.__stContext.chat.push({
+        is_user: false,
+        mes: '沈砚扶着门框。\n<world_edit>\n~ 角色｜沈砚｜情绪:警觉；伤势:左肩淤青；装束:深蓝大衣；持物:怀表,旧信\n</world_edit>',
+        name: '沈砚',
+        swipe_id: 0,
+      });
+      window.__stContext.eventSource.emit('MESSAGE_RECEIVED', window.__stContext.chat.length - 1, 'normal');
+    }""")
+    page.wait_for_timeout(150)
+    open_tab(page, 'archive')
+    page.locator('[data-wb4-action="arch:select"][data-id="ent_shen"]').first.click()
+    page.wait_for_timeout(100)
+    assert page.locator('[data-arch-sf="mood"]').input_value() == '警觉'
+    assert page.locator('[data-arch-sf="condition"]').input_value() == '左肩淤青'
+    assert page.locator('[data-arch-sf="outfit"]').input_value() == '深蓝大衣'
+    assert '怀表' in page.locator('[data-arch="inventory"]').input_value()
+    assert page.locator('[data-arch-sf="location"]').count() == 0, 'empty duplicate location input must be hidden'
+    assert page.locator('[data-arch-sf="holding"]').count() == 0, 'empty duplicate holding input must be hidden'
+
+    open_tab(page, 'workshop')
+    page.locator('[data-wb4-action="ws:goal_add"]').click()
+    page.locator('[data-wb4-sg-form]').wait_for(state='visible')
+    page.locator('[data-wb4-sg="kind"]').select_option('modify')
+    page.locator('[data-wb4-sg="target"]').select_option('沈砚')
+    page.locator('[data-wb4-sg="text"]').fill('补写沈砚的怀表来历')
+    page.locator('[data-wb4-sg-form] [data-wb4-modal="ok"]').click()
+    page.wait_for_timeout(150)
+    d0_with_goal = page.evaluate("() => (window.__injectedPrompts.wb4_director_d0 && window.__injectedPrompts.wb4_director_d0.val) || ''")
+    assert '补写沈砚的怀表来历' in d0_with_goal, 'wb4_director_d0 must contain active goal checklist'
+    page.evaluate(r"""() => {
+      const idx = window.__stContext.chat.length - 1;
+      window.__stContext.chat[idx] = {
+        is_user: false,
+        mes: '重写后补充设定。\n<world_edit>\n~ 角色｜沈砚｜追加:怀表是师父遗物\n</world_edit>',
+        name: '沈砚',
+        swipe_id: 1,
+      };
+      window.__stContext.eventSource.emit('MESSAGE_RECEIVED', idx, 'regenerate');
+    }""")
+    page.wait_for_timeout(150)
+    goal_done = page.evaluate("""() => {
+      const s = typeof window.__stContext.chatMetadata.wb4_state === 'string'
+        ? JSON.parse(window.__stContext.chatMetadata.wb4_state)
+        : window.__stContext.chatMetadata.wb4_state;
+      const hit = Object.values(s.goals || {}).find(g => g.text === '补写沈砚的怀表来历');
+      return Boolean(hit && hit.done === true);
+    }""")
+    assert goal_done is True, 'modify goal added right before regenerate must auto-complete'
+    print('  ✓ v5.0.2 full state fields, archive dedup, d0 goal checklist & immediate regen completion verified')
 
     # 7. 设置：实时跟随酒馆主预设 + 一键读取 + 高级区展开状态保持 + 多行预填换行保留
     open_tab(page, 'settings')

@@ -5,8 +5,8 @@
  * 待确认提醒、活跃伏笔与设定方向进度。
  * ============================================================ */
 import { getRiskLabel } from '../../core/constants.js';
-import { getEntityRole, resolvePendingTargetDisplay } from '../../core/schema.js';
-import { getGoalProgress, isGoalAlive } from '../../core/world-edit.js';
+import { floorKeyOf, getEntityRole, resolvePendingTargetDisplay } from '../../core/schema.js';
+import { WE_OPEN_RE, getGoalProgress, isGoalAlive } from '../../core/world-edit.js';
 import { getGodModeCooldownRemaining, isDirectorUsed, isOneShotAlive } from '../../director/director.js';
 import { escapeHtml, truncate } from '../dom.js';
 import * as archiveView from './archive.js';
@@ -116,15 +116,56 @@ function renderIntegratedDirector(state, chatMessages, uiState) {
   </div>`;
 }
 
-function formatLastTurnStatus(report, mainApiAutoEdit) {
+function findLatestNonOpeningAi(chatMessages) {
+  if (!Array.isArray(chatMessages)) return null;
+  for (let i = chatMessages.length - 1; i >= 1; i--) {
+    const m = chatMessages[i];
+    if (!m || m.is_user || typeof m.mes !== 'string') continue;
+    let hasPrevUser = false;
+    for (let j = 0; j < i; j++) {
+      if (chatMessages[j] && chatMessages[j].is_user) {
+        hasPrevUser = true;
+        break;
+      }
+    }
+    if (hasPrevUser) return { index: i, msg: m };
+  }
+  return null;
+}
+
+function formatLastTurnStatus(report, mainApiAutoEdit, chatMessages, hasGoals, opsLog) {
   if (mainApiAutoEdit === false) {
-    return { text: '主 API 自动维护已暂停', tone: 'muted' };
+    return { text: '主 API 自动维护已暂停', tone: 'muted', canReparse: false };
+  }
+  const latestAi = findLatestNonOpeningAi(chatMessages);
+  if (latestAi && WE_OPEN_RE.test(latestAi.msg.mes)) {
+    const fk = floorKeyOf(latestAi.msg);
+    const patched = Boolean(opsLog && opsLog.patches && opsLog.patches[fk]);
+    const basisIdx = opsLog && Number.isFinite(Number(opsLog.basisFloorIndex)) ? Number(opsLog.basisFloorIndex) : -1;
+    const basisKey = String((opsLog && opsLog.basisFloorKey) || '');
+    const bakedInBasis = latestAi.index < basisIdx
+      || (latestAi.index === basisIdx && (!basisKey || basisKey === fk));
+    const scannedThisFloor = Boolean(
+      report
+      && report.floorKey === fk
+      && (Number(report.pendingCount || 0) > 0 || Number(report.blockedCount || 0) > 0 || report.truncated)
+    );
+    if (!patched && !bakedInBasis && !scannedThisFloor) {
+      return {
+        text: `⚠ 检测到最新回复（楼层 #${latestAi.index}）含未读取的 <world_edit> 区块`,
+        tone: 'warn',
+        canReparse: true,
+      };
+    }
   }
   if (!report) {
-    return { text: '等待主 API 回复后自动记录变更（零额外调用）', tone: 'muted' };
+    return { text: '等待主 API 回复后自动记录变更（零额外调用）', tone: 'muted', canReparse: false };
   }
+  const floorTag = Number.isInteger(Number(report.floorIndex)) && Number(report.floorIndex) >= 0
+    ? `（楼层 #${Number(report.floorIndex)}）`
+    : '';
   if (report.truncated) {
-    return { text: '⚠ 上一轮 <world_edit> 疑似被截断，建议重新生成或编辑该楼层补全', tone: 'warn' };
+    return { text: `⚠ 上一轮${floorTag}<world_edit> 疑似被截断，建议重新生成或编辑该楼层补全`, tone: 'warn', canReparse: false };
   }
   const applied = Number(report.appliedCount || 0);
   const pend = Number(report.pendingCount || 0);
@@ -137,15 +178,29 @@ function formatLastTurnStatus(report, mainApiAutoEdit) {
       pend > 0 ? `${pend} 项待确认` : '',
       blk > 0 ? `${blk} 行被拦截` : '',
     ].filter(Boolean).join(' · ');
-    return { text: `上一轮已自动写入：${sums}${extra ? `（${extra}）` : ''}`, tone: 'ok' };
+    return { text: `上一轮已自动写入：${sums}${extra ? `（${extra}）` : ''}`, tone: 'ok', canReparse: false };
   }
   if (pend > 0 || blk > 0) {
     const parts = [];
     if (pend > 0) parts.push(`${pend} 项待确认`);
     if (blk > 0) parts.push(`${blk} 行被拦截`);
-    return { text: `上一轮无自动写入（${parts.join(' · ')}）`, tone: 'warn' };
+    return { text: `上一轮${floorTag}无自动写入（${parts.join(' · ')}）`, tone: 'warn', canReparse: false };
   }
-  return { text: '上一轮无变更', tone: 'muted' };
+  if (report.foundBlock === false) {
+    if (hasGoals) {
+      return {
+        text: `⚠ 上一轮${floorTag}主 API 未输出 <world_edit> 区块（仍有设定方向待落实，可重新生成或检查预设结尾格式）`,
+        tone: 'warn',
+        canReparse: false,
+      };
+    }
+    return {
+      text: `上一轮${floorTag}主 API 未输出 <world_edit> 区块（若本轮确有重要变化，可重新生成或在楼层末尾补写）`,
+      tone: 'muted',
+      canReparse: false,
+    };
+  }
+  return { text: '上一轮无变更', tone: 'muted', canReparse: false };
 }
 
 export function render(viewCtx) {
@@ -159,7 +214,7 @@ export function render(viewCtx) {
   const totalRels = Object.keys((state && state.relations) || {}).length;
   const report = (viewCtx && viewCtx.lastTurnReport) || (opsLog && opsLog.lastTurnReport) || null;
   const mainApiAutoEdit = !(uiPrefs && uiPrefs.mainApiAutoEdit === false);
-  const statusInfo = formatLastTurnStatus(report, mainApiAutoEdit);
+  const statusInfo = formatLastTurnStatus(report, mainApiAutoEdit, chatMessages, activeGoals.length > 0, opsLog);
 
   const statusColor = statusInfo.tone === 'warn'
     ? 'var(--wb4-warn)'
@@ -173,6 +228,7 @@ export function render(viewCtx) {
           <div class="wb4-sub" data-dash-last-report style="color:${statusColor};margin-top:2px;">${escapeHtml(statusInfo.text)}</div>
         </div>
         <div class="wb4-card-acts">
+          ${statusInfo.canReparse ? '<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="dash:reparse_latest">读取本楼写入</button>' : ''}
           <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="dash:new_entity">+ 新建条目</button>
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:workshop">打开工坊</button>
         </div>
@@ -318,6 +374,10 @@ export async function handleAction(action, el, viewCtx) {
   }
   if (action === 'dash:toggle_god') {
     actions.toggleGodMode();
+    return true;
+  }
+  if (action === 'dash:reparse_latest') {
+    if (typeof actions.reparseLatestFloor === 'function') actions.reparseLatestFloor();
     return true;
   }
   return false;
