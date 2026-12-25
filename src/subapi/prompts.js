@@ -707,6 +707,7 @@ export function buildWorkshopMessages(state, instruction, scopeEntityIds = []) {
           '5) 每个 op 的 reason 字段用简洁中文一句话说明这次修改做了什么，方便作者直接审阅。',
           '6) 角色的永久能力、天赋、性格、背景等设定必须写入 entity_patch_canon 的 canonAppend，不要写入 entity_patch_state，也不要自造英文 fields 键名（如 specialAbility）；entity_patch_state 仅用于位置、临时状态、情绪、伤势和随身物品。',
           '7) 「世界规则」和「历史」条目禁止作为 relation_upsert 的端点（from/to），关系连线只用于角色、势力组织、器物和地理环境。',
+          '8) 输出紧凑精炼的合法 JSON，不要在 JSON 外附加解释；单条新建实体的 summary 控制在 80-200 字内聚焦核心设定，l0/l1 保持简短或省略由系统自动生成。',
         ].join('\n'),
         CATEGORY_DISCIPLINE,
         buildPatchContractSpec(state),
@@ -731,7 +732,7 @@ export function buildInitWorldMessages(rawSourceText, genrePreset = 'general') {
       role: 'system',
       content: [
         `你是「世界基底」开局构筑助理。请将用户提供的角色卡/世界观大纲拆解为结构化初始设定（题材模板：${preset.name}，推荐状态字段：${fields}）。`,
-        '要求：1) 实体做到核心设定与实时状态分离；2) 除核心「世界规则」外都填写精准 aliases 与 tags；3) 为每个实体生成 l0 与 l1；4) 同时提取初始关系网（relation_upsert）与伏笔（thread_upsert）；5) 设定开局 scene。',
+        '要求：1) 实体做到核心设定与实时状态分离；2) 除核心「世界规则」外都填写精准 aliases 与 tags；3) 为每个实体生成 l0 与 l1；4) 同时提取初始关系网（relation_upsert）与伏笔（thread_upsert）；5) 设定开局 scene；6) 输出保持紧凑精炼，单条 summary 控制在 80-180 字内，优先提取核心角色、关键势力、重要器物与主线伏笔，不要在 JSON 外输出解释文字。',
         CATEGORY_DISCIPLINE,
         buildPatchContractSpec(null),
       ].join('\n\n'),

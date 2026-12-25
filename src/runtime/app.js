@@ -1017,6 +1017,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
     },
     saveSettings(nextSubApi, nextUiPrefs) {
       saveSubApiConfig(nextSubApi);
+      if (typeof client.resetAdaptiveCache === 'function') client.resetAdaptiveCache();
       saveUiPrefs(nextUiPrefs);
       reinjectCurrent();
       refreshHud();

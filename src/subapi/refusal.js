@@ -31,9 +31,11 @@ export function isTruncatedFinishReason(finishReason) {
 }
 
 export function computeEscalatedMaxTokens(currentMaxTokens, step = 1) {
-  const cur = Math.max(64, Math.floor(Number(currentMaxTokens) || 4096));
+  const cur = Math.max(64, Math.floor(Number(currentMaxTokens) || 8192));
   if (step <= 1) {
-    return cur < 8192 ? 8192 : Math.min(32768, cur * 2);
+    if (cur < 8192) return 8192;
+    if (cur < 16384) return 16384;
+    return Math.min(32768, cur * 2);
   }
   return Math.min(32768, Math.max(cur * 2, 16384));
 }

@@ -2436,6 +2436,39 @@ await test('16. v4.4.1: body-mounted toast host, fallback toast, persistent inli
   });
   assert.ok(setErrHtml.includes('data-slot-test-result="primary"') && setErrHtml.includes('输出达到长度上限（4096）'));
 
+  // 16e. v4.4.2 settings auto maxTokens renders blank + auto placeholder, clearing saves 0, explicit saves integer
+  assert.ok(setErrHtml.includes('最大输出长度（留空自动）'));
+  assert.ok(setErrHtml.includes('placeholder="自动（常规 8192 / 推理 16384）"'));
+  assert.ok(setErrHtml.includes('data-set="primary.maxTokens" value=""'));
+  let savedAutoSub = null;
+  await settingsView.handleAction('set:save', null, {
+    panelEl: {
+      querySelector: (sel) => (sel === '[data-wb4-settings-root]' ? {
+        querySelector: (inner) => ({ '[data-set="primary.maxTokens"]': { value: '' } })[inner] || null,
+      } : null),
+    },
+    subApiConfig: { ...createDefaultSubApiConfig(), primary: { ...createDefaultSubApiConfig().primary, maxTokens: 12000 } },
+    uiPrefs: createDefaultUiPrefs(),
+    uiState: {},
+    modal: { toast() {} },
+    actions: { saveSettings(ns) { savedAutoSub = ns; } },
+  });
+  assert.equal(savedAutoSub.primary.maxTokens, 0, 'clearing maxTokens must save 0 (auto)');
+  let savedCustomSub = null;
+  await settingsView.handleAction('set:save', null, {
+    panelEl: {
+      querySelector: (sel) => (sel === '[data-wb4-settings-root]' ? {
+        querySelector: (inner) => ({ '[data-set="primary.maxTokens"]': { value: '12000' } })[inner] || null,
+      } : null),
+    },
+    subApiConfig: createDefaultSubApiConfig(),
+    uiPrefs: createDefaultUiPrefs(),
+    uiState: {},
+    modal: { toast() {} },
+    actions: { saveSettings(ns) { savedCustomSub = ns; } },
+  });
+  assert.equal(savedCustomSub.primary.maxTokens, 12000);
+
   // Plain-language jargon audit on all new error banners
   const allNewText = [wsErrHtml, wsNoticeHtml, onbErrHtml, revErrHtml, chronErrHtml, dashErrHtml, setErrHtml].join('\n').replace(/<[^>]+>/g, ' ');
   for (const bad of ['__USER__', '目标实体', '副 API', 'IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE']) {

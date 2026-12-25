@@ -289,8 +289,11 @@ export function createExtractionManager(deps = {}) {
       );
 
       let usedWrapperRetry = false;
-      let curMaxTokens = cfg.primary.maxTokens || 4096;
-      const retryTimeoutMs = Math.max(cfg.primary.timeoutMs || 60000, 60000);
+      let retriedForMaxTokens = false;
+      let curMaxTokens = typeof client.resolveEffectiveMaxTokens === 'function'
+        ? client.resolveEffectiveMaxTokens(cfg, 'primary')
+        : (cfg.primary.maxTokens || 8192);
+      const retryTimeoutMs = Math.max(cfg.primary.timeoutMs || 90000, 90000);
       let escStep = 0;
       let providerCapped = false;
 
@@ -300,6 +303,7 @@ export function createExtractionManager(deps = {}) {
         applyPrefill: true,
         maxTokens: curMaxTokens,
       });
+      if (resp && Number(resp.usedMaxTokens) > 0) curMaxTokens = Number(resp.usedMaxTokens);
 
       if (controller.signal.aborted || resp.aborted) {
         if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
@@ -315,6 +319,7 @@ export function createExtractionManager(deps = {}) {
           isRetry: false,
           applyPrefill: false,
           maxTokens: nextMax,
+          minUsefulMaxTokens: curMaxTokens,
           timeoutMs: retryTimeoutMs,
         });
         if (controller.signal.aborted || rEsc.aborted) {
@@ -326,9 +331,15 @@ export function createExtractionManager(deps = {}) {
           resp = prevResp;
           break;
         }
+        if (!rEsc.ok && rEsc.truncated && Number(rEsc.usedMaxTokens) > 0 && Number(rEsc.usedMaxTokens) <= curMaxTokens) {
+          providerCapped = true;
+          resp = rEsc;
+          break;
+        }
         resp = rEsc;
-        curMaxTokens = nextMax;
+        curMaxTokens = Number(rEsc.usedMaxTokens) > 0 ? Number(rEsc.usedMaxTokens) : nextMax;
         escStep += 1;
+        retriedForMaxTokens = true;
       }
 
       // 第四层防拒答：首次拒答 → 自动挂载包装预设 + 中性加固模板静默重试 1 次
@@ -344,6 +355,7 @@ export function createExtractionManager(deps = {}) {
           applyPrefill: true,
           maxTokens: curMaxTokens,
         });
+        if (resp && Number(resp.usedMaxTokens) > 0) curMaxTokens = Number(resp.usedMaxTokens);
 
         if (controller.signal.aborted || resp.aborted) {
           if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
@@ -359,6 +371,7 @@ export function createExtractionManager(deps = {}) {
               isRetry: true,
               applyPrefill: false,
               maxTokens: nextMax,
+              minUsefulMaxTokens: curMaxTokens,
               timeoutMs: retryTimeoutMs,
             });
             if (controller.signal.aborted || rEsc.aborted) {
@@ -368,9 +381,13 @@ export function createExtractionManager(deps = {}) {
             if (isMaxTokensHttp400(rEsc)) {
               providerCapped = true;
               resp = prevResp;
+            } else if (!rEsc.ok && rEsc.truncated && Number(rEsc.usedMaxTokens) > 0 && Number(rEsc.usedMaxTokens) <= curMaxTokens) {
+              providerCapped = true;
+              resp = rEsc;
             } else {
               resp = rEsc;
-              curMaxTokens = nextMax;
+              curMaxTokens = Number(rEsc.usedMaxTokens) > 0 ? Number(rEsc.usedMaxTokens) : nextMax;
+              retriedForMaxTokens = true;
             }
           }
         }
@@ -477,6 +494,10 @@ export function createExtractionManager(deps = {}) {
           usedWrapperRetry,
         });
         return { ok: false, error: errText, floorKey, usedWrapperRetry };
+      }
+
+      if (retriedForMaxTokens && typeof client.noteAdaptiveFloor === 'function') {
+        client.noteAdaptiveFloor(cfg, 'primary', curMaxTokens);
       }
 
       // 串行提交，绝不与其他在途提取竞态覆盖

@@ -80,7 +80,7 @@ function slotFormHtml(prefix, title, slot, profiles, opts = {}) {
           </div>
         </div>
         <div class="wb4-grid-3">
-          <div class="wb4-field"><label>最大输出长度</label><input class="wb4-input" type="number" data-set="${prefix}.maxTokens" value="${escapeHtml(slot.maxTokens)}" /></div>
+          <div class="wb4-field"><label>最大输出长度（留空自动）</label><input class="wb4-input" type="number" min="0" data-set="${prefix}.maxTokens" value="${escapeHtml(slot.maxTokens > 0 ? slot.maxTokens : '')}" placeholder="${prefix === 'selector' ? '自动（常规 1024 / 推理 2048）' : '自动（常规 8192 / 推理 16384）'}" /></div>
           <div class="wb4-field"><label>随机度（Temperature）</label><input class="wb4-input" type="number" step="0.1" data-set="${prefix}.temperature" value="${escapeHtml(slot.temperature == null ? '' : slot.temperature)}" /></div>
           <div class="wb4-field"><label>超时时间（毫秒）</label><input class="wb4-input" type="number" data-set="${prefix}.timeoutMs" value="${escapeHtml(slot.timeoutMs)}" /></div>
         </div>
@@ -99,7 +99,7 @@ function slotFormHtml(prefix, title, slot, profiles, opts = {}) {
       </div>
       ${slotConnectionHtml(prefix, slot, profiles)}
       <div class="wb4-grid-3">
-        <div class="wb4-field"><label>最大输出长度</label><input class="wb4-input" type="number" data-set="${prefix}.maxTokens" value="${escapeHtml(slot.maxTokens)}" /></div>
+        <div class="wb4-field"><label>最大输出长度（留空自动）</label><input class="wb4-input" type="number" min="0" data-set="${prefix}.maxTokens" value="${escapeHtml(slot.maxTokens > 0 ? slot.maxTokens : '')}" placeholder="${prefix === 'selector' ? '自动（常规 1024 / 推理 2048）' : '自动（常规 8192 / 推理 16384）'}" /></div>
         <div class="wb4-field"><label>随机度（Temperature）</label><input class="wb4-input" type="number" step="0.1" data-set="${prefix}.temperature" value="${escapeHtml(slot.temperature == null ? '' : slot.temperature)}" /></div>
         <div class="wb4-field"><label>超时时间（毫秒）</label><input class="wb4-input" type="number" data-set="${prefix}.timeoutMs" value="${escapeHtml(slot.timeoutMs)}" /></div>
       </div>
@@ -288,7 +288,7 @@ export function render(viewCtx) {
             <div style="margin-bottom:14px;">
               <h4 class="wb4-card-title" style="font-size:13px;margin-bottom:6px;">主力模型高级参数</h4>
               <div class="wb4-grid-3">
-                <div class="wb4-field"><label>最大输出长度</label><input class="wb4-input" type="number" data-set="primary.maxTokens" value="${escapeHtml(cfg.primary.maxTokens)}" /></div>
+                <div class="wb4-field"><label>最大输出长度（留空自动）</label><input class="wb4-input" type="number" min="0" data-set="primary.maxTokens" value="${escapeHtml(cfg.primary.maxTokens > 0 ? cfg.primary.maxTokens : '')}" placeholder="自动（常规 8192 / 推理 16384）" /></div>
                 <div class="wb4-field"><label>随机度（Temperature）</label><input class="wb4-input" type="number" step="0.1" data-set="primary.temperature" value="${escapeHtml(cfg.primary.temperature == null ? '' : cfg.primary.temperature)}" /></div>
                 <div class="wb4-field"><label>超时时间（毫秒）</label><input class="wb4-input" type="number" data-set="primary.timeoutMs" value="${escapeHtml(cfg.primary.timeoutMs)}" /></div>
               </div>
@@ -356,6 +356,15 @@ function collectSettings(panelEl, currentSubApi, currentUiPrefs) {
     const n = Number(el.value);
     return Number.isFinite(n) ? n : fallback;
   };
+  const maxTokensOrKeep = (k, fallback) => {
+    const el = find(k);
+    if (!el) return fallback;
+    const raw = String(el.value == null ? '' : el.value).trim();
+    if (!raw) return 0;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return n <= 0 ? 0 : Math.floor(n);
+  };
   const tempOrKeep = (k, fallback) => {
     const el = find(k);
     if (!el) return fallback;
@@ -379,9 +388,9 @@ function collectSettings(panelEl, currentSubApi, currentUiPrefs) {
       baseUrl: valOrKeep('primary.baseUrl', currentSubApi.primary.baseUrl || ''),
       apiKey: valOrKeep('primary.apiKey', currentSubApi.primary.apiKey || ''),
       model: valOrKeep('primary.model', currentSubApi.primary.model || ''),
-      maxTokens: numOrKeep('primary.maxTokens', currentSubApi.primary.maxTokens || 4096),
+      maxTokens: maxTokensOrKeep('primary.maxTokens', currentSubApi.primary.maxTokens != null ? currentSubApi.primary.maxTokens : 0),
       temperature: tempOrKeep('primary.temperature', currentSubApi.primary.temperature),
-      timeoutMs: numOrKeep('primary.timeoutMs', currentSubApi.primary.timeoutMs || 60000),
+      timeoutMs: numOrKeep('primary.timeoutMs', currentSubApi.primary.timeoutMs || 90000),
       geminiSafetyBlockNone: chkOrKeep('wp.geminiSafetyBlockNone', currentSubApi.primary.geminiSafetyBlockNone !== false),
     },
     selector: {
@@ -392,7 +401,7 @@ function collectSettings(panelEl, currentSubApi, currentUiPrefs) {
       baseUrl: valOrKeep('selector.baseUrl', currentSubApi.selector.baseUrl || ''),
       apiKey: valOrKeep('selector.apiKey', currentSubApi.selector.apiKey || ''),
       model: valOrKeep('selector.model', currentSubApi.selector.model || ''),
-      maxTokens: numOrKeep('selector.maxTokens', currentSubApi.selector.maxTokens || 512),
+      maxTokens: maxTokensOrKeep('selector.maxTokens', currentSubApi.selector.maxTokens != null ? currentSubApi.selector.maxTokens : 0),
       temperature: tempOrKeep('selector.temperature', currentSubApi.selector.temperature),
       timeoutMs: numOrKeep('selector.timeoutMs', currentSubApi.selector.timeoutMs || 3000),
       geminiSafetyBlockNone: chkOrKeep('wp.geminiSafetyBlockNone', currentSubApi.selector.geminiSafetyBlockNone !== false),

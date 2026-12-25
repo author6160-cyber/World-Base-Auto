@@ -805,12 +805,38 @@ def run_desktop_flows(browser, url):
     assert_no_jargon(page, 'desktop:review_v436')
     print('  ✓ v4.3.6 AI_QUESTION resolution flows (AI decide + commit + save as mystery) verified')
 
-    # 9. v4.4.1: 设定工坊 MAX_TOKENS 自动扩容成功 + 持续截断时页内持久报错 + toast 挂载在 document.body
+    # 9. v4.4.1 + v4.4.2: 自动模式（gemini-helium 首轮直给 16384）+ 显式 1800 自动扩容 + 持续截断页内报错 + toast 挂载在 document.body
     page.evaluate("""() => {
       const cfgRaw = window.__stContext.extensionSettings.wb4_subapi;
       const isStr = typeof cfgRaw === 'string';
       const cfg = isStr ? JSON.parse(cfgRaw) : (cfgRaw || {});
-      cfg.configVersion = 2;
+      cfg.configVersion = 3;
+      cfg.primary = { ...(cfg.primary || {}), model: 'gemini-helium', maxTokens: 0, timeoutMs: 90000 };
+      window.__stContext.extensionSettings.wb4_subapi = isStr ? JSON.stringify(cfg) : cfg;
+      window.__wsEscMaxTokens = [];
+      window.__mockFetchHandler = async (u, init) => {
+        const body = JSON.parse(init.body || '{}');
+        window.__wsEscMaxTokens.push(body.max_tokens);
+        return new Response(JSON.stringify({
+          choices: [{
+            finish_reason: 'stop',
+            message: { content: JSON.stringify({ ops: [{ op: 'entity_create', cat: '角色', name: '直出林医生', summary: '内科医生。' }] }) },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      };
+    }""")
+    open_tab(page, 'workshop')
+    page.locator('[data-ws="instruction"]').fill('新增一名内科医生')
+    page.locator('[data-wb4-action="ws:run"]').click()
+    page.locator('[data-wb4-action="ws:commit"]').wait_for(state='visible', timeout=5000)
+    auto_caps = page.evaluate('() => window.__wsEscMaxTokens')
+    assert auto_caps == [16384], f'Expected auto mode gemini-helium to send [16384] on first attempt, got {auto_caps}'
+
+    page.evaluate("""() => {
+      const cfgRaw = window.__stContext.extensionSettings.wb4_subapi;
+      const isStr = typeof cfgRaw === 'string';
+      const cfg = isStr ? JSON.parse(cfgRaw) : (cfgRaw || {});
+      cfg.configVersion = 3;
       cfg.primary = { ...(cfg.primary || {}), maxTokens: 1800, timeoutMs: 60000 };
       window.__stContext.extensionSettings.wb4_subapi = isStr ? JSON.stringify(cfg) : cfg;
       window.__wsEscMaxTokens = [];
@@ -840,7 +866,6 @@ def run_desktop_flows(browser, url):
         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       };
     }""")
-    open_tab(page, 'workshop')
     page.locator('[data-ws="instruction"]').fill('新增一名心胸外科医生')
     page.locator('[data-wb4-action="ws:run"]').click()
     page.locator('[data-wb4-action="ws:commit"]').wait_for(state='visible', timeout=5000)
@@ -850,19 +875,21 @@ def run_desktop_flows(browser, url):
     assert '8192' in page.locator('[data-ws-notice]').inner_text()
     assert '扩容周医生' in page.locator('#wb4-panel').inner_text()
 
-    # 持续截断 -> 旧预览必须被清空，页内红色错误条持久可见，toast 挂载在 body 下且无内部术语
+    # 持续截断 -> 承接上一轮已学习的会话下限 8192，扩容至硬顶 32768 仍失败；旧预览被清空，页内红色错误条持久可见，toast 挂载在 body 下且无内部术语
     page.evaluate("() => { window.__wsEscMode = 'always_trunc'; window.__wsEscMaxTokens = []; }")
     page.locator('[data-wb4-action="ws:run"]').click()
     page.locator('[data-ws-error]').wait_for(state='visible', timeout=5000)
+    trunc_caps = page.evaluate('() => window.__wsEscMaxTokens')
+    assert trunc_caps == [8192, 16384, 32768], f'Expected adapted escalation [8192, 16384, 32768], got {trunc_caps}'
     err_txt = page.locator('[data-ws-error]').inner_text()
-    assert '16384' in err_txt and '仍被截断' in err_txt, f'Unexpected workshop error banner: {err_txt}'
+    assert '32768' in err_txt and '仍被截断' in err_txt, f'Unexpected workshop error banner: {err_txt}'
     assert page.locator('[data-wb4-action="ws:commit"]').count() == 0, 'Stale workshop preview must be cleared on failure'
     assert page.evaluate('() => document.body.querySelectorAll(":scope > .wb4-toast-host").length') == 1, 'Toast host must mount directly on document.body'
     assert_no_jargon(page, 'desktop:workshop_v441_error')
     page.locator('[data-wb4-action="ws:clear_error"]').click()
     page.wait_for_timeout(80)
     assert page.locator('[data-ws-error]').count() == 0
-    print('  ✓ v4.4.1 workshop MAX_TOKENS auto-escalation, persistent inline error & body toast host verified')
+    print('  ✓ v4.4.1/v4.4.2 auto 16384 mode, bounded adaptive floor [8192->32768], persistent inline error & body toast host verified')
 
     # 暗/浅色主题切换
     theme_btn = page.locator('[data-wb4-action="shell:theme"]')

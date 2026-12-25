@@ -28,6 +28,51 @@ export const GEMINI_SAFETY_BLOCK_NONE = Object.freeze([
 
 const NO_TEMP_MODEL_RE = /(?:claude-(?:opus-4-[78]|fable-5|mythos-5)|(?:^|\/)o[134](?:-|$))/i;
 const GEMINI_HINT_RE = /gemini|generativelanguage/i;
+const REASONING_OR_HIGH_CAP_MODEL_RE = /(?:gemini-(?:2\.5|3|helium|thinking|pro)|deepseek-(?:r1|reasoner)|(?:^|\/)o[134](?:-|$)|qwq|thinking|reasoner)/i;
+
+export const AUTO_PRIMARY_MAX_TOKENS = 8192;
+export const AUTO_PRIMARY_REASONING_MAX_TOKENS = 16384;
+export const AUTO_SELECTOR_MAX_TOKENS = 1024;
+export const AUTO_SELECTOR_REASONING_MAX_TOKENS = 2048;
+export const ADAPTIVE_MAX_TOKENS_CEILING = 32768;
+
+export function isReasoningOrHighCapModel(modelName) {
+  return REASONING_OR_HIGH_CAP_MODEL_RE.test(String(modelName || '').trim());
+}
+
+export function isMaxTokensHttp400Error(httpStatus, errorText) {
+  if (Number(httpStatus) !== 400) return false;
+  return /max[_\s-]?(?:output[_\s-]?)?(?:completion[_\s-]?)?tokens|token[_\s-]?limit|completion\s+tokens|range|too\s+large|exceed/i.test(String(errorText || ''));
+}
+
+export function parseMaxTokensCapFromError(errorText, attemptedMaxTokens) {
+  const attempted = Math.floor(Number(attemptedMaxTokens) || 0);
+  const text = String(errorText || '');
+  const rangeMatch = text.match(/range[^\[]{0,24}\[\s*\d+\s*,\s*(\d{3,6})\s*\]/i);
+  if (rangeMatch) {
+    const parsed = Number(rangeMatch[1]);
+    if (Number.isFinite(parsed) && parsed >= 256 && parsed < attempted) return Math.floor(parsed);
+  }
+  const numMatch = text.match(/(?:at\s+most|maximum(?:\s+allowed)?(?:\s+is)?|<=?|limit(?:\s+is|\s+of)?|supports?\s+up\s+to|max[_\s-]?(?:output|completion)?[_\s-]?tokens[^0-9]{0,20})(\d{3,6})/i);
+  if (numMatch) {
+    const parsed = Number(numMatch[1]);
+    if (Number.isFinite(parsed) && parsed >= 256 && parsed < attempted) return Math.floor(parsed);
+  }
+  if (attempted > 16384) return 16384;
+  if (attempted > 8192) return 8192;
+  if (attempted > 4096) return 4096;
+  if (attempted > 2048) return 2048;
+  return 0;
+}
+
+export function computeInitialSlotMaxTokens(slot, slotName = 'primary', effectiveModel = '') {
+  if (slot && Number(slot.maxTokens) > 0) return Math.floor(Number(slot.maxTokens));
+  const highCap = isReasoningOrHighCapModel(effectiveModel);
+  if (slotName === 'selector') {
+    return highCap ? AUTO_SELECTOR_REASONING_MAX_TOKENS : AUTO_SELECTOR_MAX_TOKENS;
+  }
+  return highCap ? AUTO_PRIMARY_REASONING_MAX_TOKENS : AUTO_PRIMARY_MAX_TOKENS;
+}
 
 function nowMs() {
   try {
@@ -51,7 +96,7 @@ function cleanPlainObject(raw) {
 
 export function createDefaultSubApiConfig() {
   return {
-    configVersion: 2,
+    configVersion: 3,
     enabled: false,
     cadence: 'every_turn', // 'every_turn' | 'every_n_turns' | 'manual'
     batchIntervalTurns: 3,
@@ -68,9 +113,9 @@ export function createDefaultSubApiConfig() {
       baseUrl: '',
       apiKey: '',
       model: '',
-      maxTokens: 4096,
+      maxTokens: 0, // 0 = 自动（常规 8192 / 推理 16384，支持自适应与 400 自动降档）
       temperature: 0.2,
-      timeoutMs: 60000,
+      timeoutMs: 90000,
       geminiSafetyBlockNone: true,
       extraHeaders: {},
       extraBody: {},
@@ -82,7 +127,7 @@ export function createDefaultSubApiConfig() {
       baseUrl: '',
       apiKey: '',
       model: '',
-      maxTokens: 512,
+      maxTokens: 0, // 0 = 自动（常规 1024 / 推理 2048）
       temperature: 0,
       timeoutMs: 3000,
       geminiSafetyBlockNone: true,
@@ -97,7 +142,15 @@ export function createDefaultSubApiConfig() {
 function normalizeSlot(raw, def) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const backend = r.backend === 'st_profile' ? 'st_profile' : 'custom_openai';
-  const maxTokens = Number.isFinite(Number(r.maxTokens)) ? Math.max(64, Math.min(65536, Math.floor(Number(r.maxTokens)))) : def.maxTokens;
+  let maxTokens = def.maxTokens;
+  if (r.maxTokens === 0 || r.maxTokens === '0' || r.maxTokens === '' || r.maxTokens === null) {
+    maxTokens = 0;
+  } else if (r.maxTokens !== undefined) {
+    const n = Number(r.maxTokens);
+    maxTokens = Number.isFinite(n)
+      ? (n <= 0 ? 0 : Math.max(64, Math.min(65536, Math.floor(n))))
+      : def.maxTokens;
+  }
   const temperature = r.temperature === null ? null : (Number.isFinite(Number(r.temperature)) ? Math.max(0, Math.min(2, Number(r.temperature))) : def.temperature);
   const timeoutMs = Number.isFinite(Number(r.timeoutMs)) ? Math.max(50, Math.min(240000, Math.floor(Number(r.timeoutMs)))) : def.timeoutMs;
   return {
@@ -136,13 +189,13 @@ export function normalizeSubApiConfig(raw) {
     ? Math.max(1500, Math.min(32000, Math.floor(Number(raw.extractWorldMaxChars))))
     : def.extractWorldMaxChars;
 
-  const isLegacyV1 = !(Number(raw.configVersion) >= 2);
+  const isLegacyV2 = !(Number(raw.configVersion) >= 3);
   const rawPrimary = raw.primary && typeof raw.primary === 'object' ? { ...raw.primary } : {};
   const rawSelector = raw.selector && typeof raw.selector === 'object' ? { ...raw.selector } : {};
-  if (isLegacyV1) {
-    if (Number(rawPrimary.maxTokens) === 1800) rawPrimary.maxTokens = 4096;
-    if (Number(rawPrimary.timeoutMs) === 45000) rawPrimary.timeoutMs = 60000;
-    if (Number(rawSelector.maxTokens) === 256) rawSelector.maxTokens = 512;
+  if (isLegacyV2) {
+    if (Number(rawPrimary.maxTokens) === 1800 || Number(rawPrimary.maxTokens) === 4096) rawPrimary.maxTokens = 0;
+    if (Number(rawPrimary.timeoutMs) === 45000 || Number(rawPrimary.timeoutMs) === 60000) rawPrimary.timeoutMs = 90000;
+    if (Number(rawSelector.maxTokens) === 256 || Number(rawSelector.maxTokens) === 512) rawSelector.maxTokens = 0;
   }
 
   const primary = normalizeSlot(rawPrimary, def.primary);
@@ -153,7 +206,7 @@ export function normalizeSubApiConfig(raw) {
   };
 
   return {
-    configVersion: 2,
+    configVersion: 3,
     enabled: raw.enabled === true,
     cadence,
     batchIntervalTurns,
@@ -359,19 +412,61 @@ function formatTimeoutError(timeoutMs) {
 export function createSubApiClient(deps = {}) {
   const host = deps.host || null;
   const fetchFn = deps.fetchImpl || (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null);
+  const adaptiveCache = new Map();
+
+  function getSlotMeta(config, slotName = 'primary') {
+    const cfg = normalizeSubApiConfig(config);
+    const slot = resolveSlotConfig(cfg, slotName);
+    const ctx = host && typeof host.getContext === 'function' ? host.getContext() : null;
+    const matchedProfile = slot.backend === 'st_profile'
+      ? listStConnectionProfiles(ctx).find((p) => p.id === slot.stProfileId) || null
+      : null;
+    const effectiveModel = slot.model || (matchedProfile && matchedProfile.model) || '';
+    const endpointKey = slot.backend === 'st_profile'
+      ? slot.stProfileId
+      : buildChatCompletionsUrl(slot.baseUrl);
+    const cacheKey = `${slot.backend}|${endpointKey}|${effectiveModel}|${slotName}`;
+    return { cfg, slot, ctx, effectiveModel, cacheKey };
+  }
+
+  function resolveEffectiveMaxTokens(config, slotName = 'primary', opts = {}) {
+    const { slot, effectiveModel, cacheKey } = getSlotMeta(config, slotName);
+    const base = computeInitialSlotMaxTokens(slot, slotName, effectiveModel);
+    const cached = adaptiveCache.get(cacheKey) || { floorTokens: 0, capTokens: 0 };
+    const minMaxTokens = Number(opts && opts.minMaxTokens) || 0;
+    let val = Math.max(base, minMaxTokens, cached.floorTokens || 0);
+    if (cached.capTokens > 0) val = Math.min(val, cached.capTokens);
+    return Math.max(64, Math.min(65536, Math.floor(val)));
+  }
+
+  function noteAdaptiveFloor(config, slotName = 'primary', tokens = 0) {
+    const t = Math.floor(Number(tokens) || 0);
+    if (t <= 0) return;
+    const { cacheKey } = getSlotMeta(config, slotName);
+    const prev = adaptiveCache.get(cacheKey) || { floorTokens: 0, capTokens: 0 };
+    let nextFloor = Math.min(ADAPTIVE_MAX_TOKENS_CEILING, Math.max(prev.floorTokens || 0, t));
+    if (prev.capTokens > 0) nextFloor = Math.min(nextFloor, prev.capTokens);
+    adaptiveCache.set(cacheKey, { ...prev, floorTokens: nextFloor });
+  }
+
+  function resetAdaptiveCache() {
+    adaptiveCache.clear();
+  }
 
   async function sendSlotRequest(config, slotName, baseMessages, opts = {}) {
     const t0 = nowMs();
-    const cfg = normalizeSubApiConfig(config);
-    const slot = resolveSlotConfig(cfg, slotName);
+    const { cfg, slot, ctx, effectiveModel, cacheKey } = getSlotMeta(config, slotName);
     const isRetry = !!opts.isRetry;
     const applyPrefill = opts.applyPrefill !== false;
     const timeoutMs = Number.isFinite(Number(opts.timeoutMs)) ? Number(opts.timeoutMs) : slot.timeoutMs;
-    const effectiveMaxTokens = Number.isFinite(Number(opts.maxTokens))
+    const cached = adaptiveCache.get(cacheKey) || { floorTokens: 0, capTokens: 0 };
+    let effectiveMaxTokens = (Number.isFinite(Number(opts.maxTokens)) && Number(opts.maxTokens) > 0)
       ? Math.max(64, Math.min(65536, Math.floor(Number(opts.maxTokens))))
-      : slot.maxTokens;
+      : resolveEffectiveMaxTokens(cfg, slotName);
+    if (cached.capTokens > 0 && !opts._downshifted) {
+      effectiveMaxTokens = Math.min(effectiveMaxTokens, cached.capTokens);
+    }
 
-    const ctx = host && typeof host.getContext === 'function' ? host.getContext() : null;
     const { messages, usedWrapper, usedPrefill } = applyWrapperToMessages(
       baseMessages,
       cfg.wrapperPreset,
@@ -471,8 +566,6 @@ export function createSubApiClient(deps = {}) {
           };
         }
 
-        const matchedProfile = listStConnectionProfiles(ctx).find((p) => p.id === slot.stProfileId) || null;
-        const effectiveModel = slot.model || (matchedProfile && matchedProfile.model) || '';
         const customParams = {};
         if (slot.model) {
           customParams.model = slot.model;
@@ -595,6 +688,25 @@ export function createSubApiClient(deps = {}) {
           errorBody: data || rawText,
           content: '',
         });
+        const errMsg = refusal.refused
+          ? refusal.reason
+          : `HTTP ${httpStatus || 'ERR'}: ${String((data && data.error && data.error.message) || rawText || '请求失败').slice(0, 180)}`;
+        if (!refusal.refused && !opts._downshifted && isMaxTokensHttp400Error(httpStatus, errMsg)) {
+          const nextCap = parseMaxTokensCapFromError(errMsg, effectiveMaxTokens);
+          if (nextCap >= 256 && nextCap < effectiveMaxTokens) {
+            const prevEntry = adaptiveCache.get(cacheKey) || { floorTokens: 0, capTokens: 0 };
+            const nextFloor = prevEntry.floorTokens > 0 ? Math.min(prevEntry.floorTokens, nextCap) : 0;
+            adaptiveCache.set(cacheKey, { floorTokens: nextFloor, capTokens: nextCap });
+            if (nextCap > (Number(opts.minUsefulMaxTokens) || 0)) {
+              linked.cleanup();
+              return await sendSlotRequest(cfg, slotName, baseMessages, {
+                ...opts,
+                maxTokens: nextCap,
+                _downshifted: true,
+              });
+            }
+          }
+        }
         return {
           ok: false,
           content: '',
@@ -607,9 +719,7 @@ export function createSubApiClient(deps = {}) {
           truncated: false,
           hasReasoning: false,
           usedMaxTokens: effectiveMaxTokens,
-          error: refusal.refused
-            ? refusal.reason
-            : `HTTP ${httpStatus || 'ERR'}: ${String((data && data.error && data.error.message) || rawText || '请求失败').slice(0, 180)}`,
+          error: errMsg,
           elapsedMs: elapsed(),
           usedWrapper,
           usedPrefill,
@@ -646,12 +756,8 @@ export function createSubApiClient(deps = {}) {
   }
 
   async function testSlotConnection(config, slotName = 'primary') {
-    const slot = resolveSlotConfig(config, slotName);
-    const ctx = host && typeof host.getContext === 'function' ? host.getContext() : null;
-    const matchedProfile = slot.backend === 'st_profile'
-      ? listStConnectionProfiles(ctx).find((p) => p.id === slot.stProfileId) || null
-      : null;
-    const effectiveModel = slot.model || (matchedProfile && matchedProfile.model) || slot.stProfileId || '';
+    const { slot, effectiveModel } = getSlotMeta(config, slotName);
+    const displayModel = effectiveModel || slot.stProfileId || '';
     const testMessages = [
       { role: 'system', content: '你是连通性测试助手，只输出 JSON。' },
       { role: 'user', content: 'Reply with {"ok":true}' },
@@ -664,23 +770,32 @@ export function createSubApiClient(deps = {}) {
       { isRetry: false, applyPrefill: false, timeoutMs: testTimeout }
     );
     if (res.truncated && !res.ok && !res.aborted) {
-      const bumped = Math.max((res.usedMaxTokens || slot.maxTokens || 512) * 2, 2048);
-      res = await sendSlotRequest(
-        config,
-        slotName,
-        testMessages,
-        { isRetry: false, applyPrefill: false, maxTokens: Math.min(65536, bumped), timeoutMs: testTimeout }
-      );
+      const prevMax = res.usedMaxTokens || 1024;
+      const bumped = Math.min(ADAPTIVE_MAX_TOKENS_CEILING, Math.max(prevMax * 2, 2048));
+      if (bumped > prevMax) {
+        res = await sendSlotRequest(
+          config,
+          slotName,
+          testMessages,
+          { isRetry: false, applyPrefill: false, maxTokens: bumped, minUsefulMaxTokens: prevMax, timeoutMs: testTimeout }
+        );
+      }
     }
     return {
       ok: res.ok,
       elapsedMs: res.elapsedMs,
-      model: effectiveModel,
+      model: displayModel,
       error: res.error,
       refusal: res.refusal,
       truncated: !!res.truncated,
     };
   }
 
-  return { sendSlotRequest, testSlotConnection };
+  return {
+    sendSlotRequest,
+    testSlotConnection,
+    resolveEffectiveMaxTokens,
+    noteAdaptiveFloor,
+    resetAdaptiveCache,
+  };
 }

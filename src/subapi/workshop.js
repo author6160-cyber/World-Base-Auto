@@ -350,8 +350,10 @@ function needsTruncationEscalation(r) {
 
 async function callPrimaryForJson(client, config, messages, { signal = null, applyPrefill = false, minMaxTokens = 0 } = {}) {
   const cfg = normalizeSubApiConfig(config);
-  const retryTimeoutMs = Math.max(cfg.primary.timeoutMs || 60000, 60000);
-  let curMax = Math.max(cfg.primary.maxTokens || 4096, Number(minMaxTokens) || 0);
+  const retryTimeoutMs = Math.max(cfg.primary.timeoutMs || 90000, 90000);
+  let curMax = typeof client.resolveEffectiveMaxTokens === 'function'
+    ? client.resolveEffectiveMaxTokens(cfg, 'primary', { minMaxTokens })
+    : Math.max(cfg.primary.maxTokens || 8192, Number(minMaxTokens) || 0);
   let escStep = 0;
   let retriedForMaxTokens = false;
   let providerCapped = false;
@@ -363,6 +365,7 @@ async function callPrimaryForJson(client, config, messages, { signal = null, app
     applyPrefill,
     maxTokens: curMax,
   });
+  if (resp && Number(resp.usedMaxTokens) > 0) curMax = Number(resp.usedMaxTokens);
 
   while (needsTruncationEscalation(resp) && escStep < 2) {
     const nextMax = computeEscalatedMaxTokens(curMax, escStep + 1);
@@ -373,6 +376,7 @@ async function callPrimaryForJson(client, config, messages, { signal = null, app
       isRetry: false,
       applyPrefill: false,
       maxTokens: nextMax,
+      minUsefulMaxTokens: curMax,
       timeoutMs: retryTimeoutMs,
     });
     if (r2.aborted) {
@@ -391,8 +395,13 @@ async function callPrimaryForJson(client, config, messages, { signal = null, app
       resp = prevResp;
       break;
     }
+    if (!r2.ok && r2.truncated && Number(r2.usedMaxTokens) > 0 && Number(r2.usedMaxTokens) <= curMax) {
+      providerCapped = true;
+      resp = r2;
+      break;
+    }
     resp = r2;
-    curMax = nextMax;
+    curMax = Number(r2.usedMaxTokens) > 0 ? Number(r2.usedMaxTokens) : nextMax;
     escStep += 1;
     retriedForMaxTokens = true;
   }
@@ -404,6 +413,7 @@ async function callPrimaryForJson(client, config, messages, { signal = null, app
       applyPrefill,
       maxTokens: curMax,
     });
+    if (resp && Number(resp.usedMaxTokens) > 0) curMax = Number(resp.usedMaxTokens);
     if (!resp.aborted && needsTruncationEscalation(resp)) {
       const nextMax = computeEscalatedMaxTokens(curMax, 1);
       if (nextMax > curMax) {
@@ -413,6 +423,7 @@ async function callPrimaryForJson(client, config, messages, { signal = null, app
           isRetry: true,
           applyPrefill: false,
           maxTokens: nextMax,
+          minUsefulMaxTokens: curMax,
           timeoutMs: retryTimeoutMs,
         });
         if (rEsc.aborted) {
@@ -429,9 +440,12 @@ async function callPrimaryForJson(client, config, messages, { signal = null, app
         if (isMaxTokensHttp400(rEsc)) {
           providerCapped = true;
           resp = prevResp;
+        } else if (!rEsc.ok && rEsc.truncated && Number(rEsc.usedMaxTokens) > 0 && Number(rEsc.usedMaxTokens) <= curMax) {
+          providerCapped = true;
+          resp = rEsc;
         } else {
           resp = rEsc;
-          curMax = nextMax;
+          curMax = Number(rEsc.usedMaxTokens) > 0 ? Number(rEsc.usedMaxTokens) : nextMax;
           retriedForMaxTokens = true;
         }
       }
@@ -485,6 +499,9 @@ async function callPrimaryForJson(client, config, messages, { signal = null, app
   );
 
   if (resp.ok && extracted && extracted.ok) {
+    if (retriedForMaxTokens && typeof client.noteAdaptiveFloor === 'function') {
+      client.noteAdaptiveFloor(cfg, 'primary', curMax);
+    }
     return {
       ok: true,
       resp,

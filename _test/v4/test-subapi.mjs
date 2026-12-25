@@ -27,10 +27,14 @@ import {
 import { computeEscalatedMaxTokens, detectRefusal, isTruncatedFinishReason } from '../../src/subapi/refusal.js';
 import {
   buildChatCompletionsUrl,
+  computeInitialSlotMaxTokens,
   createDefaultSubApiConfig,
   createSubApiClient,
+  isMaxTokensHttp400Error,
+  isReasoningOrHighCapModel,
   listStConnectionProfiles,
   normalizeSubApiConfig,
+  parseMaxTokensCapFromError,
   resolveSlotConfig,
   shouldOmitTemperature,
 } from '../../src/subapi/client.js';
@@ -178,7 +182,7 @@ await test('3. client: strictly 2 slots, sharePrimary inheritance, model tempera
   cfg.primary.model = 'gemini-2.5-flash';
   const selResolved = resolveSlotConfig(cfg, 'selector');
   assert.equal(selResolved.model, 'gemini-2.5-flash');
-  assert.equal(selResolved.maxTokens, 512);
+  assert.equal(selResolved.maxTokens, 0);
 
   assert.equal(buildChatCompletionsUrl('https://api.example.com/v1/'), 'https://api.example.com/v1/chat/completions');
   assert.equal(buildChatCompletionsUrl('https://api.example.com/v1/chat/completions'), 'https://api.example.com/v1/chat/completions');
@@ -1159,30 +1163,40 @@ await test('12. v4.4: read-only history window, cleaning/clipping, 85-entity ful
 });
 
 await test('13. v4.4.1: MAX_TOKENS migration, non-refusal classification, reasoning/Gemini/HTTP-200 envelopes, escalation across workshop/onboarding/archive/extractor, prefill fix & fallbacks', async () => {
-  // 13a. 默认值与 configVersion v2 迁移（仅升级未修改的旧默认值，保留自定义值）
+  // 13a. 默认值与 configVersion v3 迁移（仅升级未修改的旧默认值，保留自定义值）
   const def = createDefaultSubApiConfig();
-  assert.equal(def.configVersion, 2);
-  assert.equal(def.primary.maxTokens, 4096);
-  assert.equal(def.primary.timeoutMs, 60000);
-  assert.equal(def.selector.maxTokens, 512);
+  assert.equal(def.configVersion, 3);
+  assert.equal(def.primary.maxTokens, 0);
+  assert.equal(def.primary.timeoutMs, 90000);
+  assert.equal(def.selector.maxTokens, 0);
 
-  const migrated = normalizeSubApiConfig({
+  const migratedV1 = normalizeSubApiConfig({
     primary: { maxTokens: 1800, timeoutMs: 45000 },
     selector: { maxTokens: 256 },
   });
-  assert.equal(migrated.configVersion, 2);
-  assert.equal(migrated.primary.maxTokens, 4096);
-  assert.equal(migrated.primary.timeoutMs, 60000);
-  assert.equal(migrated.selector.maxTokens, 512);
+  assert.equal(migratedV1.configVersion, 3);
+  assert.equal(migratedV1.primary.maxTokens, 0);
+  assert.equal(migratedV1.primary.timeoutMs, 90000);
+  assert.equal(migratedV1.selector.maxTokens, 0);
 
-  const keptV2 = normalizeSubApiConfig({
+  const migratedV2 = normalizeSubApiConfig({
     configVersion: 2,
+    primary: { maxTokens: 4096, timeoutMs: 60000 },
+    selector: { maxTokens: 512 },
+  });
+  assert.equal(migratedV2.configVersion, 3);
+  assert.equal(migratedV2.primary.maxTokens, 0);
+  assert.equal(migratedV2.primary.timeoutMs, 90000);
+  assert.equal(migratedV2.selector.maxTokens, 0);
+
+  const keptV3 = normalizeSubApiConfig({
+    configVersion: 3,
     primary: { maxTokens: 1800, timeoutMs: 45000 },
     selector: { maxTokens: 256 },
   });
-  assert.equal(keptV2.primary.maxTokens, 1800, 'explicit v2 user value must NOT be overwritten');
-  assert.equal(keptV2.primary.timeoutMs, 45000);
-  assert.equal(keptV2.selector.maxTokens, 256);
+  assert.equal(keptV3.primary.maxTokens, 1800, 'explicit v3 user value must NOT be overwritten');
+  assert.equal(keptV3.primary.timeoutMs, 45000);
+  assert.equal(keptV3.selector.maxTokens, 256);
 
   const keptCustom = normalizeSubApiConfig({
     primary: { maxTokens: 2400, timeoutMs: 30000 },
@@ -1259,7 +1273,7 @@ await test('13. v4.4.1: MAX_TOKENS migration, non-refusal classification, reason
 
   // 13d. Workshop MAX_TOKENS 自动扩容 (1800 -> 8192) 且绝不附带 {"scene": prefill（即使 triggerMode=always）
   const wsCfg = normalizeSubApiConfig({
-    configVersion: 2,
+    configVersion: 3,
     enabled: true,
     primary: { baseUrl: 'https://mock.ws/v1', model: 'gemini-helium', maxTokens: 1800, timeoutMs: 60000 },
     wrapperPreset: { ...createDefaultWrapperPreset(), triggerMode: 'always', prefill: '```json\n{"scene":' },
@@ -1377,7 +1391,7 @@ await test('13. v4.4.1: MAX_TOKENS migration, non-refusal classification, reason
     },
   });
   const stCfg = normalizeSubApiConfig({
-    configVersion: 2,
+    configVersion: 3,
     enabled: true,
     primary: { backend: 'st_profile', stProfileId: 'p1', maxTokens: 1800 },
   });
@@ -1430,6 +1444,144 @@ await test('13. v4.4.1: MAX_TOKENS migration, non-refusal classification, reason
   assert.equal(tc.ok, true);
   assert.equal(testMax.length, 2);
   assert.ok(testMax[1] > testMax[0]);
+});
+
+await test('14. v4.4.2: model-aware auto max_tokens, HTTP-400 cap downshift, bounded session adaptive floor & resetAdaptiveCache', async () => {
+  // 14a. 模型感知自动档位
+  assert.equal(isReasoningOrHighCapModel('gpt-4o-mini'), false);
+  assert.equal(isReasoningOrHighCapModel('gemini-helium'), true);
+  assert.equal(isReasoningOrHighCapModel('gemini-2.5-pro'), true);
+  assert.equal(isReasoningOrHighCapModel('deepseek-reasoner'), true);
+  assert.equal(isReasoningOrHighCapModel('o3'), true);
+
+  assert.equal(computeInitialSlotMaxTokens({ maxTokens: 0 }, 'primary', 'gpt-4o-mini'), 8192);
+  assert.equal(computeInitialSlotMaxTokens({ maxTokens: 0 }, 'selector', 'gpt-4o-mini'), 1024);
+  assert.equal(computeInitialSlotMaxTokens({ maxTokens: 0 }, 'primary', 'gemini-helium'), 16384);
+  assert.equal(computeInitialSlotMaxTokens({ maxTokens: 0 }, 'selector', 'gemini-helium'), 2048);
+  assert.equal(computeInitialSlotMaxTokens({ maxTokens: 0 }, 'primary', 'deepseek-reasoner'), 16384);
+  assert.equal(computeInitialSlotMaxTokens({ maxTokens: 0 }, 'primary', 'o3'), 16384);
+  assert.equal(computeInitialSlotMaxTokens({ maxTokens: 5000 }, 'primary', 'gemini-helium'), 5000);
+
+  const selAutoCfg = normalizeSubApiConfig({
+    enabled: true,
+    primary: { baseUrl: 'https://mock.auto/v1', model: 'gemini-2.5-flash', maxTokens: 0 },
+    selector: { sharePrimary: true, maxTokens: 0 },
+  });
+  const selAutoClient = createSubApiClient({ fetchImpl: async () => makeFakeResp(200, { choices: [{ finish_reason: 'stop', message: { content: '{}' } }] }) });
+  assert.equal(selAutoClient.resolveEffectiveMaxTokens(selAutoCfg, 'selector'), 2048);
+
+  // 14b. HTTP 400 上限识别与数值解析
+  assert.equal(isMaxTokensHttp400Error(400, 'max_tokens range is [1, 8192]'), true);
+  assert.equal(isMaxTokensHttp400Error(500, 'max_tokens range is [1, 8192]'), false);
+  assert.equal(isMaxTokensHttp400Error(400, 'invalid api key'), false);
+  assert.equal(parseMaxTokensCapFromError('invalid max_tokens, valid range [1, 8192]', 16384), 8192);
+  assert.equal(parseMaxTokensCapFromError('max_tokens must be at most 4096', 16384), 4096);
+  assert.equal(parseMaxTokensCapFromError('max_tokens is too large', 16384), 8192);
+  assert.equal(parseMaxTokensCapFromError('max_tokens is too large', 32768), 16384);
+
+  // 14c. 自动模式下 HTTP 400 立即降档重试并记住上限，下次请求零 400
+  const dsCfg = normalizeSubApiConfig({
+    enabled: true,
+    primary: { baseUrl: 'https://mock.ds/v1', model: 'gemini-helium', maxTokens: 0 },
+  });
+  const dsSent = [];
+  const dsClient = createSubApiClient({
+    fetchImpl: async (url, init) => {
+      const mt = JSON.parse(init.body).max_tokens;
+      dsSent.push(mt);
+      if (mt > 8192) {
+        return makeFakeResp(400, { error: { message: 'Invalid max_tokens value, the valid range of max_tokens is [1, 8192]' } });
+      }
+      return makeFakeResp(200, { choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }] });
+    },
+  });
+  const dsFirst = await dsClient.sendSlotRequest(dsCfg, 'primary', [{ role: 'user', content: 'hi' }], { applyPrefill: false });
+  assert.equal(dsFirst.ok, true);
+  assert.equal(dsFirst.usedMaxTokens, 8192);
+  assert.deepEqual(dsSent, [16384, 8192]);
+
+  const dsSecond = await dsClient.sendSlotRequest(dsCfg, 'primary', [{ role: 'user', content: 'hi again' }], { applyPrefill: false });
+  assert.equal(dsSecond.ok, true);
+  assert.equal(dsSecond.usedMaxTokens, 8192);
+  assert.deepEqual(dsSent, [16384, 8192, 8192], 'cached cap should avoid repeat HTTP 400');
+
+  // 14d. 有界会话自适应：常规模型 8192 截断 -> 16384 成功后记住；上限钳制 32768；resetAdaptiveCache 清空回 8192
+  const adCfg = normalizeSubApiConfig({
+    enabled: true,
+    primary: { baseUrl: 'https://mock.ad/v1', model: 'custom-model', maxTokens: 0 },
+  });
+  const adSent = [];
+  const adClient = createSubApiClient({
+    fetchImpl: async (url, init) => {
+      const mt = JSON.parse(init.body).max_tokens;
+      adSent.push(mt);
+      if (adSent.length === 1) {
+        return makeFakeResp(200, { choices: [{ finish_reason: 'MAX_TOKENS', message: { content: '{"ops":[' } }] });
+      }
+      return makeFakeResp(200, {
+        choices: [{
+          finish_reason: 'stop',
+          message: { content: JSON.stringify({ ops: [{ op: 'entity_create', cat: '角色', name: '赵船长', summary: '领航员。' }] }) },
+        }],
+      });
+    },
+  });
+  const adState = createEmptyState();
+  const adWs1 = await runWorkshopInstruction({ client: adClient, config: adCfg, state: adState, instruction: '补一人' });
+  assert.equal(adWs1.ok, true);
+  assert.equal(adWs1.retriedForMaxTokens, true);
+  assert.equal(adWs1.usedMaxTokens, 16384);
+  assert.deepEqual(adSent, [8192, 16384]);
+  assert.equal(adClient.resolveEffectiveMaxTokens(adCfg, 'primary'), 16384);
+
+  const adWs2 = await runWorkshopInstruction({ client: adClient, config: adCfg, state: adState, instruction: '再补一人' });
+  assert.equal(adWs2.ok, true);
+  assert.deepEqual(adSent, [8192, 16384, 16384], 'second workshop call should start at adapted floor 16384');
+
+  adClient.noteAdaptiveFloor(adCfg, 'primary', 99999);
+  assert.equal(adClient.resolveEffectiveMaxTokens(adCfg, 'primary'), 32768, 'adaptive floor must cap at 32768');
+
+  adClient.resetAdaptiveCache();
+  assert.equal(adClient.resolveEffectiveMaxTokens(adCfg, 'primary'), 8192, 'resetAdaptiveCache must restore default auto floor');
+
+  // 14e. 默认自动模式下 gemini-helium 的 workshop 和 extractor 首次即发 16384，单次完成无重试
+  const heliumCfg = normalizeSubApiConfig({
+    enabled: true,
+    primary: { baseUrl: 'https://mock.helium/v1', model: 'gemini-helium', maxTokens: 0 },
+  });
+  const heliumSent = [];
+  const heliumClient = createSubApiClient({
+    fetchImpl: async (url, init) => {
+      heliumSent.push(JSON.parse(init.body).max_tokens);
+      if (heliumSent.length === 1) {
+        return makeFakeResp(200, {
+          choices: [{
+            finish_reason: 'stop',
+            message: { content: JSON.stringify({ ops: [{ op: 'entity_create', cat: '角色', name: '周探员', summary: '档案科。' }] }) },
+          }],
+        });
+      }
+      return makeFakeResp(200, {
+        choices: [{
+          finish_reason: 'stop',
+          message: { content: JSON.stringify({ scene: { locationName: '档案馆' }, ops: [] }) },
+        }],
+      });
+    },
+  });
+  const hWs = await runWorkshopInstruction({ client: heliumClient, config: heliumCfg, state: adState, instruction: '加一个探员' });
+  assert.equal(hWs.ok, true);
+  assert.equal(hWs.retriedForMaxTokens, false);
+  const { store: hStore } = makeMemoryStore();
+  hStore.saveState(adState, { immediate: true });
+  const hExtMgr = createExtractionManager({ client: heliumClient, store: hStore });
+  const hExt = await hExtMgr.extractFloor({
+    config: heliumCfg,
+    chatMessages: [{ is_user: true, mes: '我去档案馆' }, { is_user: false, mes: '灯光很暗' }],
+    floorIndex: 1,
+  });
+  assert.equal(hExt.ok, true);
+  assert.deepEqual(heliumSent, [16384, 16384]);
 });
 
 console.log(`ALL PASSED (${passed} tests)`);
