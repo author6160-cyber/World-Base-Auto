@@ -9,6 +9,7 @@ import {
   createEmptyState,
   createEntity,
   createRelation,
+  createSettingGoal,
   createThread,
   resolveEntityRef,
 } from '../../src/core/schema.js';
@@ -416,7 +417,7 @@ test('12. v4.3.3: alwaysOn character injects full L2 + all relations + secrets i
   assert.ok(sceneD1.includes('联系人10'), 'L2 relations must not truncate at 8');
   assert.ok(sceneD1.includes('<secret_boundaries>') && sceneD1.includes('失踪案底片'), 'alwaysOn character secrets must be in <secret_boundaries>');
 
-  // 普通未提及角色在预算富余时应自动升档为 L2，而不是只剩 L0 裸名
+  // 普通未提及角色在无前台 L2 实体（空场景开局）时温和补入后台 L1（BEFORE_PROMPT d0），不再强塞进 IN_CHAT d1 的 L2
   const s2 = createEmptyState();
   s2.entities.e_a = createEntity({ id: 'e_a', catId: 'cat_char', name: '苏晚', summary: '性格外冷内热的法医，对旧案十分执着。' });
   s2.entities.e_b = createEntity({ id: 'e_b', catId: 'cat_char', name: '周明', summary: '老刑警，苏晚的师父。' });
@@ -425,9 +426,10 @@ test('12. v4.3.3: alwaysOn character injects full L2 + all relations + secrets i
 
   const res2 = runSchedulePipeline(s2, [], { budget: { preset: 'balanced' } });
   const suDec = res2.trace.decisions.find((d) => d.entityId === 'e_a');
-  assert.equal(suDec.finalLod, 'L2', 'unmentioned character should auto-upgrade to L2 when budget is ample');
-  assert.ok(res2.slots[SLOTS.SCENE_D1].includes('性格外冷内热的法医'));
-  assert.ok(res2.slots[SLOTS.SCENE_D1].includes('师父'));
+  assert.equal(suDec.finalLod, 'L1', 'unmentioned character on empty scene should gently land in L1 background, NOT L2');
+  assert.ok(res2.slots[SLOTS.CANON_MID].includes('性格外冷内热的法医'), 'L1 background persona should be in CANON_MID');
+  assert.ok(res2.slots[SLOTS.CANON_MID].includes('师父'), 'L1 background relation should be in CANON_MID');
+  assert.ok(!res2.slots[SLOTS.SCENE_D1].includes('性格外冷内热的法医'), 'unmentioned off-scene character must NOT be forced into IN_CHAT d1');
 });
 
 test('13. v4.3.3: protagonist speaker retention, AI mention L2 threshold, v3.2 adherence laws & clean preview text', () => {
@@ -585,6 +587,96 @@ test('15. v4.4: entity pinMode/muteMode next auto-expires via isOneShotAlive and
   assert.equal(pruneExpiredEntityOneShots(s, chatTurn3), true);
   assert.equal(s.entities.e_legacy.flags.pinMode, 'none');
   assert.equal(s.entities.e_legacy.flags.pinNextAt, -1);
+});
+
+test('16. v4.4.4: anti-shoehorning rules, IN_CHAT d1 vs BEFORE_PROMPT slot separation, 1-hop L1 cap, tag weight cap & off-scene secret isolation', () => {
+  // 16a. 核心规则与贴身锚恢复 v3.2 静默底色纪律与适用边界
+  for (const phrase of ['是本来如此，不是刚刚变动', '静默底色', '禁止顺嘴提一嘴', '只管「不主动硬塞无关设定」，管不着', '露钩子']) {
+    assert.ok(BUILTIN_CORE_RULE_PROMPT.includes(phrase), `BUILTIN_CORE_RULE_PROMPT missing phrase: ${phrase}`);
+  }
+
+  // 16b. 东北纺织厂1998：仅在场陈建国进 d1，一跳邻居在 L1 后台，零分冷门留在 L0 名录
+  const factory = createFactory1998State();
+  const facChat = [
+    { is_user: true, mes: '下班了，去澡堂冲一把。' },
+    { is_user: false, mes: '蒸汽弥漫，你看到门口摆着一排竹牌。' },
+  ];
+  const facRes = runSchedulePipeline(factory, facChat, { budget: { preset: 'balanced' } });
+  const d1 = facRes.slots[SLOTS.SCENE_D1];
+  const mid = facRes.slots[SLOTS.CANON_MID];
+  assert.ok(d1.includes('【最高铁律】') && d1.includes('静默底色，非必提清单') && d1.includes('留白不提'));
+  assert.ok(d1.includes('老机修工，患尘肺多年'), 'in-scene 陈建国 must stay in d1');
+  for (const offName of ['孙玉梅', '林晚', '机修班']) {
+    const dec = facRes.trace.decisions.find((d) => d.name === offName);
+    assert.equal(dec.finalLod, 'L1', `1-hop off-scene neighbor ${offName} must stay at L1, got ${dec.finalLod}`);
+    assert.ok(mid.includes(offName), `${offName} must render in BEFORE_PROMPT canon_mid`);
+  }
+  assert.ok(!d1.includes('手里攥着下岗名单'), 'off-scene 孙玉梅 persona must NOT be in d1');
+  assert.ok(!d1.includes('年轻纺织女工'), 'off-scene 林晚 persona must NOT be in d1');
+  for (const coldName of ['旧仓库钥匙', '1995年原料仓火情']) {
+    const dec = facRes.trace.decisions.find((d) => d.name === coldName);
+    assert.equal(dec.finalLod, 'L0', `cold score=0 entity ${coldName} must stay at L0`);
+    assert.ok(mid.includes('<world_index>') && mid.includes(coldName));
+    assert.ok(!d1.includes(coldName), `cold entity ${coldName} must NOT enter d1`);
+  }
+
+  // 16c. 高分枢纽（在场 + 玩家提及 = 160 -> 150）：未提及的一跳邻居仍封顶 58（L1），绝不挤进 d1
+  const hubState = createEmptyState();
+  hubState.entities.e_hub = createEntity({ id: 'e_hub', catId: 'cat_char', name: '主角甲', summary: '在场核心。' });
+  hubState.entities.e_nb = createEntity({ id: 'e_nb', catId: 'cat_char', name: '老友乙', summary: '远在省城的旧友。' });
+  hubState.relations.r1 = createRelation({ fromId: 'e_hub', toId: 'e_nb', labelAB: '好友', labelBA: '好友' });
+  hubState.scene.presentEntityIds = ['e_hub'];
+  const hubChat = [{ is_user: true, mes: '主角甲走进院子。' }];
+  const expanded = expandGraphScores(hubState, scoreEntities(hubState, hubChat).scoresMap).scoresMap;
+  assert.ok(expanded.get('e_nb').total <= 58, `1-hop graph-only score must cap <= 58, got ${expanded.get('e_nb').total}`);
+  assert.equal(expanded.get('e_nb').targetLod, 'L1');
+  const hubRes = runSchedulePipeline(hubState, hubChat, { budget: { preset: 'balanced' } });
+  assert.ok(!hubRes.slots[SLOTS.SCENE_D1].includes('远在省城的旧友'));
+  assert.ok(hubRes.slots[SLOTS.CANON_MID].includes('远在省城的旧友'));
+
+  // 16d. 通用 tags 降权为 L1 背景，直接 name/alias 命中才进 L2 d1
+  const tagState = createEmptyState();
+  tagState.entities.e_tag = createEntity({ id: 'e_tag', catId: 'cat_char', name: '周医生', tags: ['医生'], summary: '城南医院内科大夫。' });
+  tagState.entities.e_direct = createEntity({ id: 'e_direct', catId: 'cat_char', name: '林晚', aliases: ['阿晚'], summary: '直接点名的调查记者。' });
+  const tagChat = [{ is_user: true, mes: '我想先找医生看看，顺便联系阿晚。' }];
+  const tagScores = scoreEntities(tagState, tagChat).scoresMap;
+  assert.ok(tagScores.get('e_tag').total < 60 && tagScores.get('e_tag').total >= 30, `tag-only score should land in L1, got ${tagScores.get('e_tag').total}`);
+  assert.equal(tagScores.get('e_tag').targetLod, 'L1');
+  assert.equal(tagScores.get('e_direct').targetLod, 'L2');
+  const tagRes = runSchedulePipeline(tagState, tagChat, { budget: { preset: 'balanced' } });
+  assert.ok(tagRes.slots[SLOTS.SCENE_D1].includes('直接点名的调查记者'));
+  assert.ok(!tagRes.slots[SLOTS.SCENE_D1].includes('城南医院内科大夫'));
+  assert.ok(tagRes.slots[SLOTS.CANON_MID].includes('城南医院内科大夫'));
+
+  // 16e. chronicle / active_threads / setting_goals 均落在 CANON_MID；已解决线索不主动注入；不在场角色秘密不进 d1
+  const bgState = createEmptyState();
+  bgState.entities.e_on = createEntity({
+    id: 'e_on', catId: 'cat_char', name: '沈砚',
+    canon: { summary: '在场掌柜。', secrets: [{ text: '柜台下有暗门', knownBy: ['e_on'] }] },
+  });
+  bgState.entities.e_off = createEntity({
+    id: 'e_off', catId: 'cat_char', name: '陆远舟',
+    canon: { summary: '不在场航运商。', secrets: [{ text: '藏有海外账户', knownBy: ['e_off'] }] },
+  });
+  bgState.relations.r_on_off = createRelation({ fromId: 'e_on', toId: 'e_off', labelAB: '熟人', labelBA: '熟人' });
+  bgState.scene.presentEntityIds = ['e_on'];
+  bgState.chronicle.events.push(createChronicleEvent({
+    id: 'ev_1', floorIndex: 1, title: '旧案复查', detail: '翻出陈年档案。', participantIds: ['e_off'],
+  }));
+  bgState.threads.th_act = createThread({ id: 'th_act', kind: 'mystery', title: '失踪的船票', detail: '去向不明', status: 'active', relatedEntityIds: ['e_off'] });
+  bgState.threads.th_res = createThread({ id: 'th_res', kind: 'clue', title: '早已查清的旧账', detail: '已结案', status: 'resolved', relatedEntityIds: ['e_off'] });
+  bgState.goals.g1 = createSettingGoal({ id: 'g1', text: '逐步拓展城北商帮', on: true, done: false });
+
+  const bgRes = runSchedulePipeline(bgState, [{ is_user: true, mes: '沈砚，给我泡壶茶。' }], { budget: { preset: 'balanced' } });
+  const bgD1 = bgRes.slots[SLOTS.SCENE_D1];
+  const bgMid = bgRes.slots[SLOTS.CANON_MID];
+  assert.ok(bgMid.includes('<chronicle>') && bgMid.includes('旧案复查'));
+  assert.ok(bgMid.includes('<active_threads>') && bgMid.includes('失踪的船票'));
+  assert.ok(!bgMid.includes('早已查清的旧账'), 'unmentioned resolved thread must be skipped');
+  assert.ok(bgMid.includes('<setting_goals>') && bgMid.includes('逐步拓展城北商帮'));
+  assert.ok(!bgD1.includes('<chronicle>') && !bgD1.includes('<active_threads>') && !bgD1.includes('<setting_goals>'));
+  assert.ok(bgD1.includes('柜台下有暗门'), 'in-scene character secret must stay in d1');
+  assert.ok(!bgD1.includes('藏有海外账户'), 'off-scene character secret must NOT enter d1');
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

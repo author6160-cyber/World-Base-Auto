@@ -15,6 +15,7 @@ export const DEFAULT_GRAPH_CONFIG = Object.freeze({
   maxHop1PerSource: 5,
   maxHop2Total: 12,
   minSeedScore: 35,
+  maxHop1CapScore: 58,
   maxHop2CapScore: 55,
 });
 
@@ -157,17 +158,20 @@ export function expandGraphScores(state, scoresMap, config = {}) {
   for (const [targetId, info] of hop1Best.entries()) {
     const entry = cloned.get(targetId);
     if (!entry) continue;
-    entry.breakdown.graph = Math.max(entry.breakdown.graph, info.score);
-    entry.total = Number((
+    const preGraph =
       entry.breakdown.override +
       entry.breakdown.scene +
       (entry.breakdown.protagonist || 0) +
       entry.breakdown.mention +
       entry.breakdown.prewarm +
-      entry.breakdown.graph +
-      entry.breakdown.decay
-    ).toFixed(2));
-    entry.targetLod = classifyTargetLod(entry.total, scorerCfg, { pinned: entry.pinned, inScene: entry.inScene });
+      entry.breakdown.decay;
+    // 单靠 1 跳图谱扩散绝不越过 L2 阈值，避免不在场邻居涌入 IN_CHAT d1
+    const allowedGraph = Math.max(0, Math.min(info.score, cfg.maxHop1CapScore - preGraph));
+    if (allowedGraph > 0) {
+      entry.breakdown.graph = Number(Math.max(entry.breakdown.graph, allowedGraph).toFixed(2));
+      entry.total = Number((preGraph + entry.breakdown.graph).toFixed(2));
+      entry.targetLod = classifyTargetLod(entry.total, scorerCfg, { pinned: entry.pinned, inScene: entry.inScene });
+    }
   }
 
   for (const [targetId, info] of hop2Selected) {

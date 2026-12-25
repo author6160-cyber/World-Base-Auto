@@ -18,6 +18,7 @@ export const DEFAULT_SCORER_CONFIG = Object.freeze({
   userMentionScore: 75,
   protagonistScore: 72,
   aiMentionScore: 65,
+  tagMentionWeight: 0.45,
   mentionDecay: 0.65,
   prewarmScore: 45,
   heatDecayBase: 28,
@@ -333,8 +334,30 @@ export function scoreEntities(state, chatMessages = [], opts = {}) {
       && [ent.name, ...(ent.aliases || [])].some((n) => activeSpeakerSet.has(String(n || '').trim().toLowerCase()));
     const protagonist = isProtagonist ? (cfg.protagonistScore || 0) : 0;
 
-    const terms = [ent.name, ...(ent.aliases || []), ...(ent.tags || [])];
-    const mentionRes = bestTermMention(messages, terms, latestUserIdx, latestAiIdx, cfg);
+    const primaryTerms = [ent.name, ...(ent.aliases || [])]
+      .map((t) => String(t || '').trim())
+      .filter(Boolean);
+    const primaryLowerSet = new Set(primaryTerms.map((t) => t.toLowerCase()));
+    const tagTerms = (ent.tags || [])
+      .map((t) => String(t || '').trim())
+      .filter((t) => t && !primaryLowerSet.has(t.toLowerCase()));
+
+    const primaryRes = bestTermMention(messages, primaryTerms, latestUserIdx, latestAiIdx, cfg);
+    const tagWeight = Number.isFinite(Number(cfg.tagMentionWeight)) ? Math.max(0, Number(cfg.tagMentionWeight)) : 0.45;
+    const tagRes = tagTerms.length
+      ? bestTermMention(messages, tagTerms, latestUserIdx, latestAiIdx, cfg)
+      : { score: 0, matchedTerms: [] };
+    const weightedTagScore = Number((tagRes.score * tagWeight).toFixed(2));
+    const mentionScore = Math.max(primaryRes.score, weightedTagScore);
+    const mergedTerms = [];
+    const seenMatched = new Set();
+    for (const term of [...primaryRes.matchedTerms, ...tagRes.matchedTerms]) {
+      const k = term.toLowerCase();
+      if (seenMatched.has(k)) continue;
+      seenMatched.add(k);
+      mergedTerms.push(term);
+    }
+    const mentionRes = { score: mentionScore, matchedTerms: mergedTerms };
     const prewarm = prewarmSet.has(ent.id) ? cfg.prewarmScore : 0;
 
     const lastHeatFloor = Math.max(
@@ -427,7 +450,7 @@ export function scoreChronicleAndThreads(state, entityScoresMap, chatMessages = 
   for (const th of Object.values((state && state.threads) || {})) {
     const mentionRes = bestTermMention(messages, [th.title], latestUserIdx, latestAiIdx, cfg);
     const prewarm = prewarmSet.has(th.id) ? cfg.prewarmScore : 0;
-    if (th.status === 'abandoned' && mentionRes.score === 0 && prewarm === 0) continue;
+    if ((th.status === 'abandoned' || th.status === 'resolved') && mentionRes.score === 0 && prewarm === 0) continue;
     const statusBonus = th.status === 'active' ? 40 : (th.status === 'dormant' ? 12 : 4);
     const overlap = (th.relatedEntityIds || []).filter((id) => highScoreEntitySet.has(id)).length;
     const total = Number((statusBonus + Math.min(45, overlap * 15) + mentionRes.score * 0.8 + prewarm).toFixed(2));

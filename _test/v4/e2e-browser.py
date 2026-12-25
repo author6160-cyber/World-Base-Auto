@@ -423,7 +423,7 @@ def run_desktop_flows(browser, url):
     assert '无限制催眠' in final_sum, f'Appended ability missing! got: {final_sum}'
     print('  ✓ workshop sanitizes messy AI response, hides IDs/JSON, preserves persona')
 
-    # 4. 提示词注入 E2E：给沈砚设 alwaysOn + 秘密，玩家只说「我推门走进房间。」
+    # 4. 提示词注入 E2E：给沈砚设 alwaysOn + 秘密，加不在场带秘密角色 + 编年史 + 活跃线索，玩家只说「我推门走进房间。」
     page.evaluate("""() => {
       const s = window.__stContext.chatMetadata.wb4_state;
       s.entities.ent_shen = {
@@ -439,25 +439,61 @@ def run_desktop_flows(browser, url):
         heat: { lastMentionFloor: -1, lastSceneFloor: -1 },
         meta: { aiCreated: false, stickyHint: 0, followHint: false },
       };
+      s.entities.ent_offscene = {
+        id: 'ent_offscene', catId: 'cat_char', name: '陆远舟', aliases: [], tags: [],
+        canon: {
+          summary: '远在北城的航运老板，性格多疑。',
+          secrets: [{ text: '暗中转运旧账册去南港', knownBy: ['ent_offscene'] }],
+        },
+        state: { locationId: null, locationText: '北城码头', statusText: '出海', fields: {}, inventory: [], updatedAtFloor: -1 },
+        lod: { l0: '陆远舟(角色)', l1: '北城航运老板' },
+        visibility: 'public', knownBy: [],
+        flags: { enabled: true, locked: false, alwaysOn: false, pinMode: 'none', muteMode: 'none' },
+        heat: { lastMentionFloor: -1, lastSceneFloor: -1 },
+        meta: { aiCreated: false, stickyHint: 0, followHint: false },
+      };
+      s.chronicle = s.chronicle || { events: [], chapters: [] };
+      s.chronicle.events.push({
+        id: 'ev_e2e_1', floorIndex: 1, inWorldTime: '昨日', locationId: null,
+        title: '码头对账', detail: '双方核对过货运清单。', participantIds: ['ent_offscene'],
+        visibility: 'public', knownBy: [], chapterId: null,
+      });
+      s.threads = s.threads || {};
+      s.threads.th_e2e_1 = {
+        id: 'th_e2e_1', kind: 'clue', title: '失踪的船票', detail: '票根去向不明。',
+        status: 'active', relatedEntityIds: ['ent_offscene'], progress: [],
+        visibility: 'public', knownBy: [],
+      };
     }""")
     page.evaluate("async () => { await window.worldBaseV4Interceptor(window.__stContext.chat); }")
     injected = page.evaluate('() => window.__injectedPrompts')
     rules_top = injected['wb4_rules_top']
+    canon_mid = injected['wb4_canon_mid']
     scene_d1 = injected['wb4_scene_d1']
     assert rules_top['pos'] == 0 and rules_top['depth'] == 0 and rules_top['scan'] is False
     assert '基底即事实' in rules_top['val']
-    assert '设定优先于既有剧情' in rules_top['val']
+    assert '是本来如此，不是刚刚变动' in rules_top['val']
+    assert '静默底色' in rules_top['val']
     assert '沈砚' not in rules_top['val'], 'alwaysOn character must NOT be placed in rules_top!'
 
+    assert canon_mid['pos'] == 2 and canon_mid['depth'] == 0 and canon_mid['scan'] is False
+    assert '<chronicle>' in canon_mid['val'] and '码头对账' in canon_mid['val']
+    assert '<active_threads>' in canon_mid['val'] and '失踪的船票' in canon_mid['val']
+    assert '陆远舟' in canon_mid['val'], 'off-scene entity should stay in BEFORE_PROMPT canon_mid index'
+
     assert scene_d1['pos'] == 1 and scene_d1['depth'] == 1 and scene_d1['scan'] is False
-    assert '【最高铁律】' in scene_d1['val']
+    assert '【最高铁律】' in scene_d1['val'] and '静默底色，非必提清单' in scene_d1['val']
     assert '外冷内热的古书修复师' in scene_d1['val']
     assert '微皱眉头' in scene_d1['val']
     assert '<secret_boundaries>' in scene_d1['val'] and '假印章' in scene_d1['val']
     assert '原有人设必须完整保留' in scene_d1['val'], 'Protagonist 林洋 must stay in IN_CHAT d1 even when user writes 我'
     assert '无限制催眠' in scene_d1['val']
     assert '生父' in scene_d1['val']
-    print('  ✓ SillyTavern prompt injection verified (v3.2 rules + protagonist + alwaysOn char + secrets)')
+    assert '北城的航运老板' not in scene_d1['val'], 'off-scene character persona must NOT leak into IN_CHAT d1'
+    assert '暗中转运旧账册' not in scene_d1['val'], 'off-scene character secret must NOT leak into IN_CHAT d1'
+    assert '<chronicle>' not in scene_d1['val'], '<chronicle> must stay out of IN_CHAT d1'
+    assert '<active_threads>' not in scene_d1['val'], '<active_threads> must stay out of IN_CHAT d1'
+    print('  ✓ SillyTavern prompt injection verified (v3.2 quiet rules, slot separation, protagonist, alwaysOn char & secrets)')
 
     # 5. v4.4: 精简为 2 组 8 主视图导航，遍历校验去黑话、设置高级折叠区打开调度预览并返回、总览集成导演与分类过滤
     all_tabs = ['dashboard', 'archive', 'graph', 'chronicle', 'review', 'workshop', 'templates', 'settings']
