@@ -2476,5 +2476,201 @@ await test('16. v4.4.1: body-mounted toast host, fallback toast, persistent inli
   }
 });
 
+await test('17. v4.4.3: batch AI_QUESTION toolbar, selection toggle, single-call batch resolution, partial commit & inline batch error', async () => {
+  const s = createEmptyState();
+  s.entities.ent_yaoxi = createEntity({ id: 'ent_yaoxi', catId: 'cat_char', name: '姚曦', summary: '公司高管。' });
+  const q1 = createPendingChange({
+    id: 'pend_b1',
+    floorKey: 'fk_b4',
+    floorIndex: 4,
+    riskReason: 'AI_QUESTION',
+    op: null,
+    targetId: null,
+    targetName: 'ent_yaoxi',
+    note: '保姆称呼具体是谁？',
+  });
+  const q2 = createPendingChange({
+    id: 'pend_b2',
+    floorKey: 'fk_b4',
+    floorIndex: 4,
+    riskReason: 'AI_QUESTION',
+    op: null,
+    targetId: null,
+    targetName: '林场接应司机',
+    note: '司机具体归属哪边？',
+  });
+  const q3 = createPendingChange({
+    id: 'pend_b3',
+    floorKey: 'fk_b5',
+    floorIndex: 5,
+    riskReason: 'AI_QUESTION',
+    op: null,
+    targetId: null,
+    targetName: '旧怀表',
+    note: '怀表是否属于关键信物？',
+  });
+
+  // 1 条提问 -> 不显示合并栏
+  const oneHtml = reviewView.render({
+    state: { ...s, pendingQueue: [q1] },
+    opsLog: { v: 4, patches: {}, patchOrder: [] },
+    trash: { snapshots: [] },
+    uiState: { reviewSubTab: 'pending' },
+  });
+  assert.ok(!oneHtml.includes('data-q-batch-bar'), 'single question must NOT show batch bar');
+  assert.ok(!oneHtml.includes('wb4-q-pick'), 'single question must NOT show selection checkbox');
+
+  // 3 条提问 -> 显示合并栏与勾选框，且仍不显示「全部采纳」
+  const multiState = { ...s, pendingQueue: [q1, q2, q3] };
+  const multiUi = { reviewSubTab: 'pending', selectedQuestionIds: [] };
+  const multiHtml = reviewView.render({
+    state: multiState,
+    opsLog: { v: 4, patches: {}, patchOrder: [] },
+    trash: { snapshots: [] },
+    uiState: multiUi,
+  });
+  assert.ok(multiHtml.includes('data-q-batch-bar'), '3 questions must show batch toolbar');
+  assert.ok(multiHtml.includes('合并让 AI 定 (全部 3 条)'), 'default label should mention all 3 items');
+  assert.ok(multiHtml.includes('wb4-q-pick'), 'cards must render selection checkboxes');
+  assert.ok(!multiHtml.includes('全部采纳'), 'must still hide 全部采纳 when no op items exist');
+  assert.ok(!multiHtml.includes('ent_yaoxi'), 'must NOT leak raw entity ID');
+
+  // 勾选 2 条 -> 文案更新为「合并让 AI 定 (2 条)」；全选/取消全选切换正常
+  await reviewView.handleAction('review:toggle_q_select', { getAttribute: () => 'pend_b1', checked: true }, { state: multiState, uiState: multiUi, rerender() {} });
+  await reviewView.handleAction('review:toggle_q_select', { getAttribute: () => 'pend_b2', checked: true }, { state: multiState, uiState: multiUi, rerender() {} });
+  const twoSelHtml = reviewView.render({
+    state: multiState,
+    opsLog: { v: 4, patches: {}, patchOrder: [] },
+    trash: { snapshots: [] },
+    uiState: multiUi,
+  });
+  assert.ok(twoSelHtml.includes('合并让 AI 定 (2 条)'));
+
+  await reviewView.handleAction('review:toggle_q_select_all', null, { state: multiState, uiState: multiUi, rerender() {} });
+  assert.deepEqual(multiUi.selectedQuestionIds, ['pend_b1', 'pend_b2', 'pend_b3']);
+  await reviewView.handleAction('review:toggle_q_select_all', null, { state: multiState, uiState: multiUi, rerender() {} });
+  assert.deepEqual(multiUi.selectedQuestionIds, []);
+
+  // 合并失败 -> 清空旧草稿并显示持久页内错误条
+  const errUi = {
+    reviewSubTab: 'pending',
+    selectedQuestionIds: ['pend_b1', 'pend_b2'],
+    pendingResolveDraft: { isBatch: true, pendingIds: ['pend_b1', 'pend_b2'], mode: 'ai_decide', preview: { previews: [] } },
+  };
+  await reviewView.handleAction('review:ai_decide_batch', { getAttribute: () => null }, {
+    state: multiState,
+    uiState: errUi,
+    panelEl: { querySelector: () => null },
+    modal: { toast() {} },
+    rerender() {},
+    actions: { proposeQuestionResolutionBatch: async () => ({ ok: false, error: '合并请求超时' }) },
+  });
+  assert.equal(errUi.pendingResolveDraft, null, 'stale batch draft must be cleared on failure');
+  const errHtml = reviewView.render({
+    state: multiState,
+    opsLog: { v: 4, patches: {}, patchOrder: [] },
+    trash: { snapshots: [] },
+    uiState: errUi,
+  });
+  assert.ok(errHtml.includes('data-pr-error="__batch__"') && errHtml.includes('合并请求超时'));
+
+  // 端到端运行时：仅发 1 次请求合并解决 2 条，提交后关闭 2 条并保留第 3 条
+  const rtEnv = makeMockHostEnv(730);
+  const chat_metadata = { [KEYS.CHAT_STATE]: JSON.stringify(multiState) };
+  let fetchCount = 0;
+  let capturedPrompt = '';
+  const fakeST = {
+    getContext: () => ({
+      chatMetadata: chat_metadata,
+      chat: [
+        { is_user: true, mes: '出发吧', swipe_id: 0 },
+        { is_user: false, mes: '开场。', swipe_id: 0 },
+        { is_user: true, mes: '去哪', swipe_id: 0 },
+        { is_user: false, mes: '后山。', swipe_id: 0 },
+        { is_user: false, mes: '姚曦让保姆叫了接应司机送大家去松林。', swipe_id: 0 },
+        { is_user: false, mes: '桌上放着一块旧怀表。', swipe_id: 0 },
+      ],
+      chatId: 'v443_batch',
+      getCurrentChatId: () => 'v443_batch',
+      extensionSettings: {
+        [KEYS.GLOBAL_SUBAPI]: JSON.stringify({
+          primary: { backend: 'custom_openai', baseUrl: 'https://mock.v443/v1', apiKey: 'k', model: 'mock' },
+          selector: { sharePrimary: true },
+        }),
+      },
+      event_types: {},
+      extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+      eventSource: { on() {}, removeListener() {} },
+      accountStorage: { getItem: () => null, setItem() {} },
+      setExtensionPrompt() {},
+      saveMetadata() {},
+      saveSettingsDebounced() {},
+    }),
+  };
+  const rt = createWorldBaseV4Runtime({
+    getST: () => fakeST,
+    win: rtEnv.win,
+    doc: rtEnv.doc,
+    fetchImpl: async (url, init) => {
+      fetchCount += 1;
+      capturedPrompt = JSON.parse(init.body).messages.map((m) => m.content).join('\n');
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          choices: [{
+            finish_reason: 'stop',
+            message: {
+              content: JSON.stringify({
+                ops: [
+                  { op: 'entity_create', cat: '角色', name: '王姨', summary: '住家保姆。', reason: '对应第 1 条' },
+                  { op: 'entity_patch_canon', target: '姚曦', canonAppend: '往返西山林场常由家里雇的专职司机接送。', reason: '对应第 2 条' },
+                ],
+              }),
+            },
+          }],
+        }),
+      };
+    },
+  });
+  rt.activate();
+  const batchRes = await rt.actions.proposeQuestionResolutionBatch(['pend_b1', 'pend_b2']);
+  assert.equal(fetchCount, 1, 'batch resolution must send exactly 1 request');
+  assert.equal(batchRes.ok, true);
+  assert.equal(batchRes.previews.length, 2);
+  assert.deepEqual(batchRes.pendingIds, ['pend_b1', 'pend_b2']);
+  const instrPart = capturedPrompt.split('[作者工坊指令]')[1] || '';
+  assert.ok(instrPart.includes('姚曦') && !instrPart.includes('ent_yaoxi'));
+  assert.ok(instrPart.includes('林场接应司机'));
+  assert.ok((instrPart.match(/【楼层 #4 摘录】/g) || []).length === 1, 'same floor excerpt should be deduplicated');
+
+  // 渲染批量预览 HTML 做无内部术语与 XSS 检查
+  const previewHtml = reviewView.render({
+    state: multiState,
+    opsLog: { v: 4, patches: {}, patchOrder: [] },
+    trash: { snapshots: [] },
+    uiState: {
+      reviewSubTab: 'pending',
+      selectedQuestionIds: ['pend_b1', 'pend_b2'],
+      pendingResolveDraft: { isBatch: true, pendingIds: ['pend_b1', 'pend_b2'], mode: 'ai_decide', preview: batchRes },
+    },
+  });
+  assert.ok(previewHtml.includes('data-pr-box="__batch__"'));
+  assert.ok(previewHtml.includes('覆盖 2 条提问 · 2 项变更'));
+  assert.ok(previewHtml.includes('采纳勾选并关闭这 2 条提问'));
+  const plainPrev = previewHtml.replace(/<[^>]+>/g, ' ');
+  for (const bad of ['__USER__', '目标实体', '副 API', 'IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE', 'ent_yaoxi']) {
+    assert.ok(!plainPrev.includes(bad), `batch preview leaked forbidden text: ${bad}`);
+  }
+
+  assert.equal(rt.actions.commitQuestionResolution(['pend_b1', 'pend_b2'], batchRes.ops), true);
+  const after = rt.getState();
+  assert.deepEqual(after.pendingQueue.map((p) => p.id), ['pend_b3'], 'batch commit must close only covered items and keep pend_b3');
+  assert.ok(Object.values(after.entities).some((e) => e.name === '王姨'));
+  assert.ok(after.entities.ent_yaoxi.canon.summary.includes('专职司机'));
+
+  rt.teardown();
+});
+
 console.log(`ALL PASSED (${passed} tests)`);
 

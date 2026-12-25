@@ -85,6 +85,7 @@ import { countUnsyncedFloors, createExtractionManager } from '../subapi/extracto
 import { runPreTurnSelector } from '../subapi/selector.js';
 import {
   archiveChronicleEvents,
+  buildBatchQuestionResolutionInstruction,
   buildLocalAnswerFallbackPreview,
   buildQuestionResolutionInstruction,
   commitWorkshopPreview,
@@ -713,7 +714,48 @@ export function createWorldBaseV4Runtime(opts = {}) {
       }
       return res;
     },
-    commitQuestionResolution(pendingId, approvedOps = []) {
+    async proposeQuestionResolutionBatch(pendingIds = []) {
+      const s = store.loadState();
+      const requested = Array.isArray(pendingIds) ? pendingIds : [];
+      const reqSet = new Set(requested.map((x) => String(x || '').trim()).filter(Boolean));
+      const queue = Array.isArray(s.pendingQueue) ? s.pendingQueue : [];
+      const items = queue.filter((p) => p && !p.op && reqSet.has(p.id));
+      if (!items.length) {
+        return { ok: false, ops: [], rejectedOps: [], previews: [], pendingIds: [], error: '未找到可合并处理的待确认提问' };
+      }
+      if (items.length === 1) {
+        const single = await actions.proposeQuestionResolution(items[0].id, { mode: 'ai_decide' });
+        return { ...single, pendingIds: [items[0].id] };
+      }
+      const chat = chatArray();
+      const excerptsByFloor = {};
+      let floorCount = 0;
+      for (const item of items) {
+        if (floorCount >= 4) break;
+        const fi = Number(item.floorIndex);
+        if (!Number.isFinite(fi) || fi < 0 || excerptsByFloor[fi] !== undefined) continue;
+        const msg = chat[fi];
+        if (msg && typeof msg.mes === 'string') {
+          excerptsByFloor[fi] = stripNonStoryBlocks(msg.mes).slice(0, 600);
+          floorCount += 1;
+        }
+      }
+      const instruction = buildBatchQuestionResolutionInstruction(s, items, { excerptsByFloor });
+      const res = await runWorkshopInstruction({
+        client,
+        config: loadSubApiConfig(),
+        state: s,
+        instruction,
+        scopeEntityIds: [],
+      });
+      if (!res.ok) {
+        toast(res.error || '合并生成补全方案失败', 'error');
+      } else if (!Array.isArray(res.previews) || !res.previews.length) {
+        toast('后台模型未生成有效补充项，可重试或改用「记为待解伏笔」', 'warn');
+      }
+      return { ...res, pendingIds: items.map((x) => x.id) };
+    },
+    commitQuestionResolution(pendingIdOrIds, approvedOps = []) {
       if (!host.isChatReady()) {
         toast('当前尚未打开聊天，无法写入设定', 'warn');
         return false;
@@ -722,17 +764,30 @@ export function createWorldBaseV4Runtime(opts = {}) {
         toast('请至少勾选 1 项补充提案', 'warn');
         return false;
       }
+      const rawIds = Array.isArray(pendingIdOrIds)
+        ? pendingIdOrIds
+        : (pendingIdOrIds ? [pendingIdOrIds] : []);
+      const idSet = new Set(rawIds.map((x) => String(x || '').trim()).filter(Boolean));
       const curState = store.loadState();
       const curOps = store.loadOps();
+      const curQueue = Array.isArray(curState.pendingQueue) ? curState.pendingQueue : [];
+      const nextQueue = curQueue.filter((p) => !p || !idSet.has(p.id));
+      const closedCount = Math.max(0, curQueue.length - nextQueue.length);
       const cleanedState = {
         ...curState,
-        pendingQueue: (Array.isArray(curState.pendingQueue) ? curState.pendingQueue : []).filter((p) => !p || p.id !== pendingId),
+        pendingQueue: nextQueue,
       };
-      const res = commitWorkshopPreview(cleanedState, curOps, approvedOps, '采纳提问补全方案');
+      const reason = closedCount > 1 ? '批量采纳提问补全方案' : '采纳提问补全方案';
+      const res = commitWorkshopPreview(cleanedState, curOps, approvedOps, reason);
       store.saveState(res.state, { immediate: true });
       store.saveOps(res.opsLog, { immediate: true });
       reinjectCurrent({ state: res.state });
-      toast(`已写入 ${approvedOps.length} 项设定并关闭该提问`, 'info');
+      toast(
+        closedCount > 1
+          ? `已写入 ${approvedOps.length} 项设定并关闭 ${closedCount} 条提问`
+          : `已写入 ${approvedOps.length} 项设定并关闭该提问`,
+        'info'
+      );
       refreshHud();
       if (shell.isOpen()) shell.rerender();
       return true;

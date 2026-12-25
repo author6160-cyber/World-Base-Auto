@@ -502,10 +502,17 @@ export function validateSubApiExtraction(rawPayload) {
   }
 
   const questions = [];
+  const seenQuestions = new Set();
+  const maxQuestions = Math.max(0, Number(LIMITS.MAX_QUESTIONS_PER_FLOOR) || 1);
   if (Array.isArray(rawPayload.questions)) {
     for (let i = 0; i < rawPayload.questions.length; i++) {
+      if (questions.length >= maxQuestions) break;
       const qr = QUESTION_SCHEMA.parse(rawPayload.questions[i], `questions[${i}]`);
-      if (qr.ok) questions.push(qr.value);
+      if (!qr.ok) continue;
+      const dedupKey = `${String(qr.value.target || '').trim().toLowerCase()}|${String(qr.value.question || '').trim().toLowerCase()}`;
+      if (seenQuestions.has(dedupKey)) continue;
+      seenQuestions.add(dedupKey);
+      questions.push(qr.value);
     }
   }
 

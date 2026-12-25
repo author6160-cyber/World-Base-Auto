@@ -160,6 +160,17 @@ await test('validator: partial fault isolation in validateSubApiExtraction & sel
   assert.equal(res.conflicts.length, 1);
   assert.equal(res.questions.length, 1);
 
+  const capped = validateSubApiExtraction({
+    questions: [
+      { target: '陈浩', question: '他是否已知底单下落？' },
+      { target: '陈浩', question: '他是否已知底单下落？' },
+      { target: '林场接应司机', question: '司机归属于哪一方势力？' },
+    ],
+  });
+  assert.equal(capped.ok, true);
+  assert.equal(capped.questions.length, 1, 'validateSubApiExtraction must cap questions per floor to MAX_QUESTIONS_PER_FLOOR (1)');
+  assert.equal(capped.questions[0].target, '陈浩');
+
   assert.equal(validateOp({ op: 'relation_delete' }).ok, false);
   assert.equal(validateSelectorResponse({ l2: ['e1'], l1: ['e2'], drop: ['e3'] }).ok, true);
 });

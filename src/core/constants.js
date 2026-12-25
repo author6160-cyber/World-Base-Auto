@@ -6,7 +6,7 @@
  * MVU stat_data 彻底隔离。
  * ============================================================ */
 
-export const WB4_VERSION = '4.4.2';
+export const WB4_VERSION = '4.4.3';
 export const SCHEMA_VERSION = 4;
 export const USER_TOKEN = '__USER__';
 
@@ -246,6 +246,7 @@ export const LIMITS = Object.freeze({
   MAX_STATUS_TEXT: 600,
   MAX_ALIASES: 24,
   MAX_TAGS: 24,
+  MAX_QUESTIONS_PER_FLOOR: 1,
 });
 
 export const OP_TYPES = Object.freeze({

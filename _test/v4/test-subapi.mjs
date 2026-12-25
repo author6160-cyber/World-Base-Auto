@@ -48,6 +48,7 @@ import {
 } from '../../src/subapi/extractor.js';
 import {
   archiveChronicleEvents,
+  buildBatchQuestionResolutionInstruction,
   buildLocalAnswerFallbackPreview,
   buildQuestionResolutionInstruction,
   commitWorkshopPreview,
@@ -1582,6 +1583,71 @@ await test('14. v4.4.2: model-aware auto max_tokens, HTTP-400 cap downshift, bou
   });
   assert.equal(hExt.ok, true);
   assert.deepEqual(heliumSent, [16384, 16384]);
+});
+
+await test('15. v4.4.3: progressive-disclosure extraction prompt & additive batch question resolution builder', () => {
+  const st = createEmptyState();
+  st.entities.ent_yaoxi = createEntity({ id: 'ent_yaoxi', catId: 'cat_char', name: '姚曦', summary: '公司高管。' });
+
+  // 15a. 提取提示词包含渐进建档与极度克制提问约束
+  const exMsgs = buildExtractionMessages(st, { userMessage: '上车', aiMessage: '司机把三人送到后山松林入口。', floorIndex: 4 });
+  const sysText = exMsgs[0].content;
+  for (const phrase of ['渐进建档', '一次性路人', '绝大多数楼层返回 []', '单轮最多 1 条', '严禁因为新出场角色/物品/组织', '绝不在 questions 中质疑回复是否截断', '禁止输出 ent_xxx']) {
+    assert.ok(sysText.includes(phrase), `extraction prompt missing v4.4.3 phrase: ${phrase}`);
+  }
+  assert.ok(!sysText.includes('绝不对日常寒暄或一次性称呼发问'), 'must keep genuine disambiguation allowed');
+
+  // 15b. 批量指令合并多条、去重同楼层摘录、翻译 ID 且绝不含覆盖触发词
+  const q1 = createPendingChange({
+    id: 'pend_1',
+    floorKey: 'fk_4',
+    floorIndex: 4,
+    riskReason: 'AI_QUESTION',
+    op: null,
+    targetName: 'ent_yaoxi',
+    note: '保姆王姨是否是住家帮厨？',
+  });
+  const q2 = createPendingChange({
+    id: 'pend_2',
+    floorKey: 'fk_4',
+    floorIndex: 4,
+    riskReason: 'AI_QUESTION',
+    op: null,
+    targetName: '林场接应司机',
+    note: '司机具体归属哪一方？',
+  });
+  const q3 = createPendingChange({
+    id: 'pend_3',
+    floorKey: 'fk_5',
+    floorIndex: 5,
+    riskReason: 'CONFLICT',
+    op: null,
+    targetName: '姚曦',
+    note: '与之前在北郊的地点描述不一致。',
+  });
+
+  const batchInstr = buildBatchQuestionResolutionInstruction(st, [q1, q2, q3], {
+    excerptsByFloor: {
+      4: '姚曦让保姆叫来接应司机送三人去松林入口。',
+      5: '姚曦已返回城西公寓。',
+    },
+  });
+  assert.ok(batchInstr.includes('合并处理以下 3 条'));
+  assert.ok(batchInstr.includes('1. [相关对象：姚曦｜待定疑问｜楼层 #4] 保姆王姨是否是住家帮厨？'));
+  assert.ok(batchInstr.includes('2. [相关对象：林场接应司机｜待定疑问｜楼层 #4] 司机具体归属哪一方？'));
+  assert.ok(batchInstr.includes('3. [相关对象：姚曦｜设定冲突｜楼层 #5]'));
+  assert.ok(!batchInstr.includes('ent_yaoxi'), 'batch instruction must resolve entity ID to name');
+  assert.equal((batchInstr.match(/【楼层 #4 摘录】/g) || []).length, 1, 'same floor excerpt must be deduplicated');
+  assert.ok((batchInstr.match(/【楼层 #5 摘录】/g) || []).length === 1);
+  assert.ok(!/(?:重写|替换|覆盖|改写全部|推翻|清空|重构)/.test(batchInstr), 'batch instruction must NOT trigger overwrite mode');
+  const norm = normalizeWorkshopOps(st, [{ op: 'entity_patch_canon', target: '姚曦', canonSummary: '家中有一名专职接送司机。' }], [], { instruction: batchInstr });
+  assert.equal(norm.ops[0].canonSummary, undefined, 'batch instruction must preserve additive canonAppend semantics');
+  assert.ok(norm.ops[0].canonAppend.includes('专职接送司机'));
+
+  // 15c. 单条委托复用单条构建器；空数组返回空串
+  const singleInstr = buildBatchQuestionResolutionInstruction(st, [q1], { excerptsByFloor: { 4: '楼层四摘录' } });
+  assert.ok(singleInstr.includes('作者暂时还没决定下面这个细节') && singleInstr.includes('楼层四摘录'));
+  assert.equal(buildBatchQuestionResolutionInstruction(st, []), '');
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

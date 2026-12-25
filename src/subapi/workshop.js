@@ -746,6 +746,66 @@ export function buildQuestionResolutionInstruction(state, pendingItem, opts = {}
 }
 
 /**
+ * 将多条「AI 提问待确认 / 设定冲突」合并为单次工坊增量补充指令（不含覆盖/清空/重写/替换等字眼，确保走追加模式）。
+ */
+export function buildBatchQuestionResolutionInstruction(state, pendingItems = [], opts = {}) {
+  const items = Array.isArray(pendingItems) ? pendingItems.filter((it) => it && typeof it === 'object') : [];
+  if (!items.length) return '';
+
+  const excerptsByFloor = (opts && opts.excerptsByFloor && typeof opts.excerptsByFloor === 'object') ? opts.excerptsByFloor : {};
+  const excerptsById = (opts && opts.excerptsById && typeof opts.excerptsById === 'object') ? opts.excerptsById : {};
+
+  if (items.length === 1) {
+    const only = items[0];
+    const floorExcerpt = (only.floorIndex >= 0 && excerptsByFloor[only.floorIndex]) || excerptsById[only.id] || '';
+    return buildQuestionResolutionInstruction(state, only, { mode: 'ai_decide', floorExcerpt });
+  }
+
+  const itemLines = items.map((item, idx) => {
+    const targetName = resolvePendingTargetDisplay(state, item);
+    const kindLabel = item.riskReason === 'CONFLICT' ? '设定冲突' : '待定疑问';
+    const floorTag = item.floorIndex >= 0 ? `｜楼层 #${item.floorIndex}` : '';
+    const question = String(item.note || '').trim();
+    return `${idx + 1}. [相关对象：${targetName}｜${kindLabel}${floorTag}] ${question}`;
+  });
+
+  const excerptBlocks = [];
+  const seenFloors = new Set();
+  const seenExcerptTexts = new Set();
+  let totalExcerptLen = 0;
+  for (const item of items) {
+    if (excerptBlocks.length >= 4 || totalExcerptLen >= 2000) break;
+    const hasFloor = Number.isFinite(Number(item.floorIndex)) && Number(item.floorIndex) >= 0;
+    const fi = hasFloor ? Number(item.floorIndex) : -1;
+    let rawText = '';
+    if (hasFloor && excerptsByFloor[fi]) {
+      if (seenFloors.has(fi)) continue;
+      seenFloors.add(fi);
+      rawText = String(excerptsByFloor[fi] || '').trim();
+    } else if (excerptsById[item.id]) {
+      rawText = String(excerptsById[item.id] || '').trim();
+    }
+    if (!rawText) continue;
+    const clipped = rawText.slice(0, 600);
+    if (seenExcerptTexts.has(clipped)) continue;
+    const remaining = 2000 - totalExcerptLen;
+    if (remaining <= 40) break;
+    const finalText = clipped.length > remaining ? clipped.slice(0, remaining) : clipped;
+    seenExcerptTexts.add(clipped);
+    excerptBlocks.push(hasFloor ? `【楼层 #${fi} 摘录】\n${finalText}` : finalText);
+    totalExcerptLen += finalText.length;
+  }
+
+  const lines = [
+    `作者希望一次合并处理以下 ${items.length} 条待定细节。请针对每一条给出自然、克制、贴合现有设定的增量补充方案，统一输出在一个 ops 数组中（仅做增量补充，保留原有人设）：`,
+    itemLines.join('\n'),
+    excerptBlocks.length ? `对应楼层正文摘录：\n${excerptBlocks.join('\n\n')}` : '',
+    '要求：若某条涉及未明确的人物/亲属/帮手，请新建简练的「角色」条目（summary 控制在 1-2 句，不强求完整履历）并酌情用 relation_upsert 建立关系；若只是已有对象的背景细节，请用 entity_patch_canon 的 canonAppend 追加 1-2 句；每个 op 的 reason 中简要注明对应第几条；避免狗血、过度加戏和无关改动。',
+  ].filter(Boolean);
+  return lines.join('\n');
+}
+
+/**
  * 当用户选择「回答并入库」且尚未配置后台模型时，生成本地可预览的增量补充方案。
  */
 export function buildLocalAnswerFallbackPreview(state, pendingItem, answerText) {

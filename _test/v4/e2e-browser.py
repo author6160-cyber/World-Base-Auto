@@ -805,6 +805,92 @@ def run_desktop_flows(browser, url):
     assert_no_jargon(page, 'desktop:review_v436')
     print('  ✓ v4.3.6 AI_QUESTION resolution flows (AI decide + commit + save as mystery) verified')
 
+    # 8b. v4.4.3: 批量合并让 AI 定案（3 条中勾选 2 条 -> 仅发 1 次请求 -> 提交后关闭 2 条保留 1 条）
+    page.evaluate("""() => {
+      const stRaw = window.__stContext.chatMetadata.wb4_state;
+      const isStr = typeof stRaw === 'string';
+      const st = isStr ? JSON.parse(stRaw) : stRaw;
+      const firstEnt = Object.values(st.entities || {})[0];
+      st.pendingQueue = [
+        {
+          id: 'pend_batch_1',
+          floorKey: 'fk_b1',
+          floorIndex: 1,
+          riskReason: 'AI_QUESTION',
+          op: null,
+          targetId: null,
+          targetName: firstEnt.id,
+          note: '保姆王姨是否是住家帮厨？',
+          createdAt: Date.now(),
+        },
+        {
+          id: 'pend_batch_2',
+          floorKey: 'fk_b2',
+          floorIndex: 1,
+          riskReason: 'AI_QUESTION',
+          op: null,
+          targetId: null,
+          targetName: '林场接应司机',
+          note: '司机具体归属哪一方？',
+          createdAt: Date.now(),
+        },
+        {
+          id: 'pend_batch_3',
+          floorKey: 'fk_b3',
+          floorIndex: 1,
+          riskReason: 'AI_QUESTION',
+          op: null,
+          targetId: null,
+          targetName: '旧怀表',
+          note: '旧怀表是否属于关键遗物？',
+          createdAt: Date.now(),
+        },
+      ];
+      window.__stContext.chatMetadata.wb4_state = isStr ? JSON.stringify(st) : st;
+      window.__batchFetchCount = 0;
+      window.__mockFetchHandler = async () => {
+        window.__batchFetchCount += 1;
+        return new Response(JSON.stringify({
+          choices: [{
+            finish_reason: 'stop',
+            message: {
+              content: JSON.stringify({
+                ops: [
+                  { op: 'entity_create', cat: '角色', name: '批量王姨', summary: '住家保姆。', reason: '对应第 1 条' },
+                  { op: 'entity_create', cat: '角色', name: '接应司机老周', summary: '负责西山林场接送。', reason: '对应第 2 条' },
+                ],
+              }),
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      };
+    }""")
+    open_tab(page, 'review')
+    page.locator('[data-q-batch-bar]').wait_for(state='visible', timeout=5000)
+    page.locator('input.wb4-q-pick[data-id="pend_batch_1"]').check()
+    page.locator('input.wb4-q-pick[data-id="pend_batch_2"]').check()
+    assert '合并让 AI 定 (2 条)' in page.locator('[data-q-batch-bar]').inner_text()
+    page.locator('[data-wb4-action="review:ai_decide_batch"]').click()
+    page.locator('[data-pr-box="__batch__"]').wait_for(state='visible', timeout=5000)
+    assert page.evaluate('() => window.__batchFetchCount') == 1, 'Batch AI resolution must make exactly 1 request'
+    assert_no_jargon(page, 'desktop:review_v443_batch_preview')
+    page.locator('[data-wb4-action="review:commit_question_batch"]').click()
+    page.wait_for_timeout(180)
+    batch_after = page.evaluate("""() => {
+      const s = window.__stContext.chatMetadata.wb4_state;
+      const obj = typeof s === 'string' ? JSON.parse(s) : s;
+      const names = Object.values(obj.entities || {}).map(e => e.name);
+      return {
+        remainingIds: (obj.pendingQueue || []).map(p => p.id),
+        hasWang: names.includes('批量王姨'),
+        hasDriver: names.includes('接应司机老周'),
+      };
+    }""")
+    assert batch_after['remainingIds'] == ['pend_batch_3'], f'Expected only pend_batch_3 left, got {batch_after}'
+    assert batch_after['hasWang'] and batch_after['hasDriver']
+    assert page.locator('[data-q-batch-bar]').count() == 0, 'Batch bar must hide once <2 questions remain'
+    print('  ✓ v4.4.3 batch AI_QUESTION selection, single-call resolution & partial commit verified')
+
     # 9. v4.4.1 + v4.4.2: 自动模式（gemini-helium 首轮直给 16384）+ 显式 1800 自动扩容 + 持续截断页内报错 + toast 挂载在 document.body
     page.evaluate("""() => {
       const cfgRaw = window.__stContext.extensionSettings.wb4_subapi;
@@ -1012,32 +1098,46 @@ def run_mobile_flows(browser, url):
     overflow_ws_err = page.evaluate("() => { const p = document.getElementById('wb4-panel'); return { sw: p.scrollWidth, cw: p.clientWidth }; }")
     assert overflow_ws_err['sw'] <= overflow_ws_err['cw'] + 2, f'Mobile workshop error banner overflow: {overflow_ws_err}'
 
-    # 移动端 AI 提问待确认卡片（4 按钮）与零横向溢出
+    # 移动端 AI 提问待确认卡片（合并栏 + 勾选框 + 4 按钮）与零横向溢出
     page.evaluate("""(linId) => {
       const stRaw = window.__stContext.chatMetadata.wb4_state;
       const isStr = typeof stRaw === 'string';
       const st = isStr ? JSON.parse(stRaw) : stRaw;
-      st.pendingQueue = [{
-        id: 'pend_mob_aunt',
-        floorKey: 'fk_mob',
-        floorIndex: 2,
-        riskReason: 'AI_QUESTION',
-        op: null,
-        targetId: null,
-        targetName: linId,
-        note: '正文提及“去阿姨那儿吃”，此处“阿姨”是指家中保姆/亲属还是另有其人？',
-        createdAt: Date.now(),
-      }];
+      st.pendingQueue = [
+        {
+          id: 'pend_mob_aunt',
+          floorKey: 'fk_mob',
+          floorIndex: 2,
+          riskReason: 'AI_QUESTION',
+          op: null,
+          targetId: null,
+          targetName: linId,
+          note: '正文提及“去阿姨那儿吃”，此处“阿姨”是指家中保姆/亲属还是另有其人？',
+          createdAt: Date.now(),
+        },
+        {
+          id: 'pend_mob_driver',
+          floorKey: 'fk_mob_2',
+          floorIndex: 2,
+          riskReason: 'AI_QUESTION',
+          op: null,
+          targetId: null,
+          targetName: '林场接应司机',
+          note: '本轮将三人送至后山松林入口的司机具体归属于哪一方？',
+          createdAt: Date.now(),
+        },
+      ];
       window.__stContext.chatMetadata.wb4_state = isStr ? JSON.stringify(st) : st;
     }""", mob_lin_id)
     open_tab(page, 'review')
+    page.locator('[data-q-batch-bar]').wait_for(state='visible', timeout=5000)
     mob_rev_txt = page.locator('#wb4-panel').inner_text()
-    for lbl in ['回答并入库', '让 AI 帮我定', '记为待解伏笔', '先不管']:
+    for lbl in ['合并让 AI 定', '回答并入库', '让 AI 帮我定', '记为待解伏笔', '先不管']:
         assert lbl in mob_rev_txt, f'Mobile review missing "{lbl}"'
     assert mob_lin_id not in mob_rev_txt
     assert_no_jargon(page, 'mobile:review_v436')
     overflow_rev = page.evaluate("() => { const p = document.getElementById('wb4-panel'); return { sw: p.scrollWidth, cw: p.clientWidth }; }")
-    assert overflow_rev['sw'] <= overflow_rev['cw'] + 2, f'Mobile review overflow on 4-button AI_QUESTION card: {overflow_rev}'
+    assert overflow_rev['sw'] <= overflow_rev['cw'] + 2, f'Mobile review overflow on batch bar + 4-button AI_QUESTION card: {overflow_rev}'
 
     assert not console_errors, f'Mobile console errors: {console_errors}'
     assert not page_errors, f'Mobile page errors: {page_errors}'
