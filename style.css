@@ -1,8 +1,58 @@
-/* 世界基底（自动）v5.0.2 · ST 原生扩展样式入口 */
-@import url('./src/ui/theme.css?v=5.0.2');
+/* 世界基底（自动） · ST 原生扩展样式
+ * 1. 显示层防闪烁兜底：若浏览器把 <world_edit> 解析成自定义元素，第一时间隐藏
+ * 2. 酒馆「扩展」面板内的原生设置抽屉样式 */
 
-/* 旧版迁移聊天的显示层防闪烁兜底：隐藏历史消息中的 <world_edit> 标签 */
 .mes_text world_edit,
 .mes_text custom-world_edit {
   display: none !important;
+}
+
+#sjda-ext-settings .sjda-exts-meta {
+  font-size: 12px;
+  opacity: 0.85;
+  margin: 4px 0 8px;
+  line-height: 1.5;
+}
+
+#sjda-ext-settings .sjda-exts-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+
+#sjda-ext-settings .sjda-exts-actions .menu_button {
+  margin: 0;
+  flex: 1 1 140px;
+  justify-content: center;
+}
+
+#sjda-ext-settings .sjda-exts-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 6px 0;
+  cursor: pointer;
+  line-height: 1.45;
+}
+
+#sjda-ext-settings .sjda-exts-row input[type="checkbox"] {
+  margin-top: 3px;
+  flex: 0 0 auto;
+}
+
+#sjda-ext-settings .sjda-exts-sub {
+  display: block;
+  font-size: 12px;
+  opacity: 0.78;
+}
+
+#sjda-ext-settings .sjda-exts-warn {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(217, 119, 6, 0.55);
+  background: rgba(217, 119, 6, 0.12);
+  font-size: 12px;
+  line-height: 1.45;
 }
