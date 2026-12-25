@@ -11,10 +11,11 @@
 import { LIMITS } from '../core/constants.js';
 import { applyFloorBatch, compactOpsLog, rebuildFromChat } from '../core/event-sourcing.js';
 import { floorKeyOf } from '../core/schema.js';
-import { extractJsonPayload, validateSubApiExtraction } from '../core/validator.js';
+import { extractJsonPayload, looksLikeTruncatedJson, validateSubApiExtraction } from '../core/validator.js';
 import { readMvuSnapshot } from '../scheduler/mvu-bridge.js';
 import { normalizeSubApiConfig } from './client.js';
 import { buildExtractionMessages } from './prompts.js';
+import { computeEscalatedMaxTokens } from './refusal.js';
 
 export const FLOOR_STATUS = Object.freeze({
   IDLE: 'idle',
@@ -276,16 +277,58 @@ export function createExtractionManager(deps = {}) {
         hardenedNeutral: false,
       });
 
+      const isMaxTokensHttp400 = (r) => Boolean(
+        r
+        && r.httpStatus === 400
+        && /max[_\s-]?(?:output[_\s-]?)?(?:completion[_\s-]?)?tokens|token[_\s-]?limit|range|too\s+large|exceed/i.test(String(r.error || ''))
+      );
+      const needsEscalation = (r) => Boolean(
+        r
+        && !r.aborted
+        && ((r.truncated && !r.ok) || (r.ok && !extractJsonPayload(r.content).ok && looksLikeTruncatedJson(r.content)))
+      );
+
       let usedWrapperRetry = false;
+      let curMaxTokens = cfg.primary.maxTokens || 4096;
+      const retryTimeoutMs = Math.max(cfg.primary.timeoutMs || 60000, 60000);
+      let escStep = 0;
+      let providerCapped = false;
+
       let resp = await client.sendSlotRequest(cfg, 'primary', messages1, {
         signal: controller.signal,
         isRetry: false,
         applyPrefill: true,
+        maxTokens: curMaxTokens,
       });
 
       if (controller.signal.aborted || resp.aborted) {
         if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
         return { ok: false, aborted: true, floorKey };
+      }
+
+      while (needsEscalation(resp) && escStep < 2) {
+        const nextMax = computeEscalatedMaxTokens(curMaxTokens, escStep + 1);
+        if (nextMax <= curMaxTokens) break;
+        const prevResp = resp;
+        const rEsc = await client.sendSlotRequest(cfg, 'primary', messages1, {
+          signal: controller.signal,
+          isRetry: false,
+          applyPrefill: false,
+          maxTokens: nextMax,
+          timeoutMs: retryTimeoutMs,
+        });
+        if (controller.signal.aborted || rEsc.aborted) {
+          if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
+          return { ok: false, aborted: true, floorKey };
+        }
+        if (isMaxTokensHttp400(rEsc)) {
+          providerCapped = true;
+          resp = prevResp;
+          break;
+        }
+        resp = rEsc;
+        curMaxTokens = nextMax;
+        escStep += 1;
       }
 
       // 第四层防拒答：首次拒答 → 自动挂载包装预设 + 中性加固模板静默重试 1 次
@@ -299,11 +342,37 @@ export function createExtractionManager(deps = {}) {
           signal: controller.signal,
           isRetry: true,
           applyPrefill: true,
+          maxTokens: curMaxTokens,
         });
 
         if (controller.signal.aborted || resp.aborted) {
           if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
           return { ok: false, aborted: true, floorKey };
+        }
+
+        if (needsEscalation(resp)) {
+          const nextMax = computeEscalatedMaxTokens(curMaxTokens, 1);
+          if (nextMax > curMaxTokens) {
+            const prevResp = resp;
+            const rEsc = await client.sendSlotRequest(cfg, 'primary', messages2, {
+              signal: controller.signal,
+              isRetry: true,
+              applyPrefill: false,
+              maxTokens: nextMax,
+              timeoutMs: retryTimeoutMs,
+            });
+            if (controller.signal.aborted || rEsc.aborted) {
+              if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
+              return { ok: false, aborted: true, floorKey };
+            }
+            if (isMaxTokensHttp400(rEsc)) {
+              providerCapped = true;
+              resp = prevResp;
+            } else {
+              resp = rEsc;
+              curMaxTokens = nextMax;
+            }
+          }
         }
       }
 
@@ -321,7 +390,12 @@ export function createExtractionManager(deps = {}) {
       }
 
       if (!resp.ok) {
-        const errText = resp.error || '副 API 请求失败';
+        const isTrunc = !!resp.truncated;
+        const errText = isTrunc
+          ? (providerCapped
+              ? `输出达到当前接口允许的长度上限（${curMaxTokens}），可在「设置 → 高级与诊断」确认模型上限后重试`
+              : `输出达到长度上限（已自动扩容至 ${curMaxTokens} 仍被截断），可在「设置 → 高级与诊断」调大最大输出长度后重试`)
+          : (resp.error || '副 API 请求失败');
         setStatus(floorKey, {
           status: FLOOR_STATUS.ERROR,
           floorIndex,
@@ -329,11 +403,11 @@ export function createExtractionManager(deps = {}) {
           retryable: true,
           usedWrapperRetry,
         });
-        return { ok: false, error: errText, floorKey, usedWrapperRetry };
+        return { ok: false, error: errText, floorKey, usedWrapperRetry, ...(isTrunc ? { truncated: true } : {}) };
       }
 
       let extracted = extractJsonPayload(resp.content);
-      if (!extracted.ok && !usedWrapperRetry) {
+      if (!extracted.ok && !usedWrapperRetry && !needsEscalation(resp)) {
         usedWrapperRetry = true;
         const messagesRetry = buildExtractionMessages(stateSnapshot, {
           ...extractPromptOpts,
@@ -343,6 +417,7 @@ export function createExtractionManager(deps = {}) {
           signal: controller.signal,
           isRetry: true,
           applyPrefill: false,
+          maxTokens: curMaxTokens,
         });
         if (controller.signal.aborted || resp2.aborted) {
           if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
@@ -358,6 +433,8 @@ export function createExtractionManager(deps = {}) {
           } else {
             extracted = ex2;
           }
+        } else if (resp2.truncated) {
+          resp = resp2;
         }
       }
 
@@ -375,7 +452,10 @@ export function createExtractionManager(deps = {}) {
       }
 
       if (!extracted.ok) {
-        const errText = `模型未返回有效设定格式（${extracted.error}）`;
+        const isTrunc = Boolean(resp.truncated || looksLikeTruncatedJson(resp.content));
+        const errText = isTrunc
+          ? `输出达到长度上限（已自动扩容至 ${curMaxTokens} 仍被截断），可在「设置 → 高级与诊断」调大最大输出长度后重试`
+          : `模型未返回有效设定格式（${extracted.error}）`;
         setStatus(floorKey, {
           status: FLOOR_STATUS.ERROR,
           floorIndex,
@@ -383,7 +463,7 @@ export function createExtractionManager(deps = {}) {
           retryable: true,
           usedWrapperRetry,
         });
-        return { ok: false, error: errText, floorKey, usedWrapperRetry };
+        return { ok: false, error: errText, floorKey, usedWrapperRetry, ...(isTrunc ? { truncated: true } : {}) };
       }
 
       const validated = validateSubApiExtraction(extracted.data);

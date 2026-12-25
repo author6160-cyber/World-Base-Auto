@@ -2256,5 +2256,192 @@ await test('15. v4.4: quiet HUD mode, simplified 8-tab nav, dashboard integrated
   }
 });
 
+await test('16. v4.4.1: body-mounted toast host, fallback toast, persistent inline errors across all views, stale preview clearing & copy audit', async () => {
+  const s = createEmptyState();
+  s.entities.ent_a = createEntity({ id: 'ent_a', catId: 'cat_char', name: '林晚' });
+  s.pendingQueue.push({
+    id: 'pend_q1',
+    floorKey: 'fk_q1',
+    floorIndex: 1,
+    riskReason: 'AI_QUESTION',
+    op: null,
+    targetId: 'ent_a',
+    targetName: '林晚',
+    note: '这个角色与主角是什么关系？',
+    createdAt: Date.now(),
+  });
+
+  // 16a. modal.js mounts .wb4-toast-host on doc.body (not inside panel) and cleans up on teardown
+  const bodyChildren = [];
+  const panelChildren = [];
+  const makeSimpleEl = (tag) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag || 'div').toUpperCase(),
+      className: '',
+      textContent: '',
+      parentNode: null,
+      children: [],
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      addEventListener(ev, cb) { listeners.set(ev, [...(listeners.get(ev) || []), cb]); },
+      emit(ev) { for (const cb of listeners.get(ev) || []) cb({ target: el }); },
+      appendChild(ch) { ch.parentNode = el; el.children.push(ch); return ch; },
+      removeChild(ch) { el.children = el.children.filter((x) => x !== ch); ch.parentNode = null; },
+    };
+    return el;
+  };
+  const body = {
+    children: bodyChildren,
+    appendChild(ch) { ch.parentNode = body; bodyChildren.push(ch); return ch; },
+    removeChild(ch) { const i = bodyChildren.indexOf(ch); if (i >= 0) bodyChildren.splice(i, 1); ch.parentNode = null; },
+  };
+  const fakePanelRoot = {
+    getAttribute: (k) => (k === 'data-wb4-theme' ? 'light' : null),
+    appendChild(ch) { ch.parentNode = fakePanelRoot; panelChildren.push(ch); return ch; },
+  };
+  const mockDoc = { body, createElement: (t) => makeSimpleEl(t) };
+  const modal = createModalController(fakePanelRoot, mockDoc);
+  modal.toast('生成失败：超过输出上限', 'error', 60000);
+  assert.equal(panelChildren.length, 0, 'toast host must NOT be mounted inside #wb4-panel');
+  assert.equal(bodyChildren.length, 1, 'toast host must be mounted on document.body');
+  assert.equal(bodyChildren[0].className, 'wb4-toast-host');
+  assert.equal(bodyChildren[0].getAttribute('data-wb4-theme'), 'light', 'toast host must sync panel theme');
+  assert.equal(bodyChildren[0].children.length, 1);
+  // 点击可提前关闭 toast
+  bodyChildren[0].children[0].emit('click');
+  assert.equal(bodyChildren[0].children.length, 0, 'clicking toast must dismiss it early');
+  modal.teardown();
+  assert.equal(bodyChildren.length, 0, 'modal.teardown must remove toast host');
+
+  // 16b. shell.showToast() works even before shell.open() via fallback toast host
+  const fbEnv = makeMockHostEnv(1280);
+  const fbShell = createWorkbenchShell({
+    doc: fbEnv.doc,
+    win: fbEnv.win,
+    getContextData: () => ({
+      state: s, opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] }, trash: { v: 4, items: [], snapshots: [] },
+      subApiConfig: createDefaultSubApiConfig(), uiPrefs: createDefaultUiPrefs(), stProfiles: [],
+      templateLib: { v: 4, defaultId: '', list: [] }, itemSnippetLib: { v: 4, list: [] },
+      hasGlobalStorage: true, chatMessages: [], scheduleResult: null, directorActive: false, syncing: false,
+    }),
+    actions: { cycleTheme() {} },
+  });
+  fbShell.showToast('后台整理异常', 'error', 60000);
+  const fbToasts = fbEnv.doc.body.children.filter((el) => el && el.className === 'wb4-toast-host');
+  assert.equal(fbToasts.length, 1, 'shell.showToast must render fallback toast host before workbench opens');
+  assert.equal(fbToasts[0].children.length, 1);
+  fbShell.teardown();
+  assert.equal(fbEnv.doc.body.children.filter((el) => el && el.className === 'wb4-toast-host').length, 0, 'shell.teardown must clean up fallback toast host');
+
+  // 16c. Workshop: failure clears stale preview, persists inline error, auto-escalation shows notice; onboarding expands on error
+  const wsUi = { workshopPreview: { previews: [{ op: { op: 'entity_create', name: '旧提案' } }] }, workshopInstruction: '补 2 名医生' };
+  await workshopView.handleAction('ws:run', null, {
+    state: s,
+    uiState: wsUi,
+    panelEl: { querySelector: (sel) => (sel === '[data-ws="instruction"]' ? { value: '补 2 名医生' } : null) },
+    modal: { toast() {} },
+    rerender() {},
+    actions: {
+      runWorkshop: async () => ({
+        ok: false,
+        error: '生成内容超过模型输出上限（已自动扩容至 16384 仍被截断）。请精简本次指令分批生成，或在「设置 → 高级与诊断」中调大最大输出长度。',
+      }),
+    },
+  });
+  assert.equal(wsUi.workshopPreview, null, 'stale preview must be cleared on failure');
+  assert.ok(wsUi.workshopError.includes('16384'));
+  const wsErrHtml = workshopView.render({ state: s, uiState: wsUi });
+  assert.ok(wsErrHtml.includes('data-ws-error') && wsErrHtml.includes('已自动扩容至 16384') && wsErrHtml.includes('data-wb4-action="ws:clear_error"'));
+
+  const wsEscUi = { workshopInstruction: '补 1 名医生' };
+  await workshopView.handleAction('ws:run', null, {
+    state: s,
+    uiState: wsEscUi,
+    panelEl: { querySelector: (sel) => (sel === '[data-ws="instruction"]' ? { value: '补 1 名医生' } : null) },
+    modal: { toast() {} },
+    rerender() {},
+    actions: {
+      runWorkshop: async () => ({
+        ok: true,
+        previews: [{ op: { op: 'entity_create', cat: '角色', name: '周医生', summary: '外科医生' }, governance: { decision: 'auto' } }],
+        rejectedOps: [{ error: '关系端点不存在：A ↔ B' }],
+        retriedForMaxTokens: true,
+        usedMaxTokens: 8192,
+      }),
+    },
+  });
+  const wsNoticeHtml = workshopView.render({ state: s, uiState: wsEscUi });
+  assert.ok(wsNoticeHtml.includes('data-ws-notice') && wsNoticeHtml.includes('8192'));
+  assert.ok(wsNoticeHtml.includes('关系端点不存在：A ↔ B'), 'rejectedHint should include concrete rejection reasons');
+
+  // onboarding error expands card automatically
+  const onbErrHtml = workshopView.render({ state: s, uiState: { onboardingError: '拆解失败：超出上限' } });
+  assert.ok(!onbErrHtml.includes('<summary>开局一键拆解') && onbErrHtml.includes('data-onb-error'));
+
+  // 16d. Review AI_QUESTION inline error + Chronicle inline archive error + Dashboard failedFloors + Settings inline slot test result
+  const revUi = { reviewSubTab: 'pending' };
+  await reviewView.handleAction('review:ai_decide_question', { getAttribute: () => 'pend_q1' }, {
+    state: s,
+    uiState: revUi,
+    panelEl: { querySelector: () => null },
+    modal: { toast() {} },
+    rerender() {},
+    actions: { proposeQuestionResolution: async () => ({ ok: false, error: '生成内容超过模型输出上限' }) },
+  });
+  const revErrHtml = reviewView.render({ state: s, opsLog: { patchOrder: [], patches: {} }, trash: { snapshots: [] }, uiState: revUi });
+  assert.ok(revErrHtml.includes('data-pr-error="pend_q1"') && revErrHtml.includes('生成内容超过模型输出上限'));
+
+  const chronUi = {};
+  await chronicleView.handleAction('chron:archive_now', null, {
+    state: s,
+    uiState: chronUi,
+    modal: { toast() {} },
+    rerender() {},
+    actions: { archiveChronicleNow: async () => ({ ok: false, error: '章节归档超过上限' }) },
+  });
+  const chronErrHtml = chronicleView.render({ state: s, uiState: chronUi });
+  assert.ok(chronErrHtml.includes('data-chron-error') && chronErrHtml.includes('章节归档超过上限'));
+
+  const dashErrHtml = dashboardView.render({
+    state: s,
+    opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] },
+    chatMessages: [],
+    unsyncedCount: 1,
+    failedFloors: [{ floorIndex: 4, status: 'error', error: '输出达到长度上限（已自动扩容至 16384 仍被截断）' }],
+    uiState: { dashCatchupError: '有 1 层整理失败：输出达到长度上限' },
+  });
+  assert.ok(dashErrHtml.includes('data-dash-error') && dashErrHtml.includes('data-dash-floor-errors') && dashErrHtml.includes('楼层 #4'));
+
+  const setUi = {};
+  await settingsView.handleAction('set:test_slot', { getAttribute: () => 'primary' }, {
+    panelEl: { querySelector: () => null },
+    subApiConfig: createDefaultSubApiConfig(),
+    uiPrefs: createDefaultUiPrefs(),
+    uiState: setUi,
+    modal: { toast() {} },
+    rerender() {},
+    actions: {
+      saveSettings() {},
+      testSubApiSlot: async () => ({ ok: false, error: '输出达到长度上限（4096）' }),
+    },
+  });
+  const setErrHtml = settingsView.render({
+    subApiConfig: createDefaultSubApiConfig(),
+    uiPrefs: createDefaultUiPrefs(),
+    stProfiles: [],
+    state: s,
+    uiState: setUi,
+  });
+  assert.ok(setErrHtml.includes('data-slot-test-result="primary"') && setErrHtml.includes('输出达到长度上限（4096）'));
+
+  // Plain-language jargon audit on all new error banners
+  const allNewText = [wsErrHtml, wsNoticeHtml, onbErrHtml, revErrHtml, chronErrHtml, dashErrHtml, setErrHtml].join('\n').replace(/<[^>]+>/g, ' ');
+  for (const bad of ['__USER__', '目标实体', '副 API', 'IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE']) {
+    assert.ok(!allNewText.includes(bad), `v4.4.1 inline alerts must not leak forbidden copy: ${bad}`);
+  }
+});
+
 console.log(`ALL PASSED (${passed} tests)`);
 

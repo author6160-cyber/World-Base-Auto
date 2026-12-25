@@ -24,12 +24,13 @@ import {
   shouldAttachWrapper,
   stitchPrefillContent,
 } from '../../src/subapi/wrapper-preset.js';
-import { detectRefusal } from '../../src/subapi/refusal.js';
+import { computeEscalatedMaxTokens, detectRefusal, isTruncatedFinishReason } from '../../src/subapi/refusal.js';
 import {
   buildChatCompletionsUrl,
   createDefaultSubApiConfig,
   createSubApiClient,
   listStConnectionProfiles,
+  normalizeSubApiConfig,
   resolveSlotConfig,
   shouldOmitTemperature,
 } from '../../src/subapi/client.js';
@@ -177,7 +178,7 @@ await test('3. client: strictly 2 slots, sharePrimary inheritance, model tempera
   cfg.primary.model = 'gemini-2.5-flash';
   const selResolved = resolveSlotConfig(cfg, 'selector');
   assert.equal(selResolved.model, 'gemini-2.5-flash');
-  assert.equal(selResolved.maxTokens, 256);
+  assert.equal(selResolved.maxTokens, 512);
 
   assert.equal(buildChatCompletionsUrl('https://api.example.com/v1/'), 'https://api.example.com/v1/chat/completions');
   assert.equal(buildChatCompletionsUrl('https://api.example.com/v1/chat/completions'), 'https://api.example.com/v1/chat/completions');
@@ -1155,6 +1156,280 @@ await test('12. v4.4: read-only history window, cleaning/clipping, 85-entity ful
     assert.ok(usrText.includes('ent_bg_82') && usrText.includes('labelAB=父亲'), `attempt ${idx + 1} missing full catalog / relations`);
     assert.ok(!usrText.includes('开场草稿') && !usrText.includes('思维链噪声'), `attempt ${idx + 1} leaked draft/think from history`);
   }
+});
+
+await test('13. v4.4.1: MAX_TOKENS migration, non-refusal classification, reasoning/Gemini/HTTP-200 envelopes, escalation across workshop/onboarding/archive/extractor, prefill fix & fallbacks', async () => {
+  // 13a. 默认值与 configVersion v2 迁移（仅升级未修改的旧默认值，保留自定义值）
+  const def = createDefaultSubApiConfig();
+  assert.equal(def.configVersion, 2);
+  assert.equal(def.primary.maxTokens, 4096);
+  assert.equal(def.primary.timeoutMs, 60000);
+  assert.equal(def.selector.maxTokens, 512);
+
+  const migrated = normalizeSubApiConfig({
+    primary: { maxTokens: 1800, timeoutMs: 45000 },
+    selector: { maxTokens: 256 },
+  });
+  assert.equal(migrated.configVersion, 2);
+  assert.equal(migrated.primary.maxTokens, 4096);
+  assert.equal(migrated.primary.timeoutMs, 60000);
+  assert.equal(migrated.selector.maxTokens, 512);
+
+  const keptV2 = normalizeSubApiConfig({
+    configVersion: 2,
+    primary: { maxTokens: 1800, timeoutMs: 45000 },
+    selector: { maxTokens: 256 },
+  });
+  assert.equal(keptV2.primary.maxTokens, 1800, 'explicit v2 user value must NOT be overwritten');
+  assert.equal(keptV2.primary.timeoutMs, 45000);
+  assert.equal(keptV2.selector.maxTokens, 256);
+
+  const keptCustom = normalizeSubApiConfig({
+    primary: { maxTokens: 2400, timeoutMs: 30000 },
+    selector: { maxTokens: 320 },
+  });
+  assert.equal(keptCustom.primary.maxTokens, 2400);
+  assert.equal(keptCustom.primary.timeoutMs, 30000);
+  assert.equal(keptCustom.selector.maxTokens, 320);
+
+  // 13b. 截断判定绝不误判为拒答
+  assert.equal(isTruncatedFinishReason('MAX_TOKENS'), true);
+  assert.equal(isTruncatedFinishReason('length'), true);
+  assert.equal(isTruncatedFinishReason('max_output_tokens'), true);
+  assert.equal(isTruncatedFinishReason('stop'), false);
+  assert.equal(computeEscalatedMaxTokens(1800, 1), 8192);
+  assert.equal(computeEscalatedMaxTokens(8192, 2), 16384);
+  assert.equal(detectRefusal({ finishReason: 'MAX_TOKENS', content: '', rawContent: '' }).refused, false);
+  assert.equal(detectRefusal({ finishReason: 'length', content: '', rawContent: '' }).refused, false);
+
+  // 13c. Gemini thought:true、数组 content、HTTP-200 error 信封解析
+  const baseCfg = createDefaultSubApiConfig();
+  baseCfg.enabled = true;
+  baseCfg.primary.baseUrl = 'https://mock.env/v1';
+  baseCfg.primary.model = 'gemini-helium';
+  let envMode = 'gemini';
+  const envClient = createSubApiClient({
+    fetchImpl: async () => {
+      if (envMode === 'gemini') {
+        return makeFakeResp(200, {
+          candidates: [{
+            finishReason: 'STOP',
+            content: {
+              parts: [
+                { thought: true, text: '先思考一下...' },
+                { text: '{"ops":[]}' },
+              ],
+            },
+          }],
+        });
+      }
+      if (envMode === 'array') {
+        return makeFakeResp(200, {
+          choices: [{
+            finish_reason: 'length',
+            message: {
+              content: [
+                { type: 'thinking', text: '正在推理' },
+                { type: 'text', text: '{"ops":[{"op":"entity_create"' },
+              ],
+            },
+          }],
+        });
+      }
+      return makeFakeResp(200, { error: { code: 'bad_gateway', message: 'upstream failed' } });
+    },
+  });
+  const gemRes = await envClient.sendSlotRequest(baseCfg, 'primary', [{ role: 'user', content: 'hi' }], { applyPrefill: false });
+  assert.equal(gemRes.ok, true);
+  assert.equal(gemRes.content, '{"ops":[]}');
+  assert.equal(gemRes.hasReasoning, true);
+
+  envMode = 'array';
+  const arrRes = await envClient.sendSlotRequest(baseCfg, 'primary', [{ role: 'user', content: 'hi' }], { applyPrefill: false });
+  assert.equal(arrRes.ok, false);
+  assert.equal(arrRes.truncated, true);
+  assert.equal(arrRes.hasReasoning, true);
+  assert.ok(arrRes.error.includes('中途被截断'));
+
+  envMode = 'http200err';
+  const errEnvRes = await envClient.sendSlotRequest(baseCfg, 'primary', [{ role: 'user', content: 'hi' }], { applyPrefill: false });
+  assert.equal(errEnvRes.ok, false);
+  assert.equal(errEnvRes.truncated, false);
+  assert.ok(errEnvRes.error.includes('upstream failed'));
+
+  // 13d. Workshop MAX_TOKENS 自动扩容 (1800 -> 8192) 且绝不附带 {"scene": prefill（即使 triggerMode=always）
+  const wsCfg = normalizeSubApiConfig({
+    configVersion: 2,
+    enabled: true,
+    primary: { baseUrl: 'https://mock.ws/v1', model: 'gemini-helium', maxTokens: 1800, timeoutMs: 60000 },
+    wrapperPreset: { ...createDefaultWrapperPreset(), triggerMode: 'always', prefill: '```json\n{"scene":' },
+  });
+  const wsBodies = [];
+  const wsClient = createSubApiClient({
+    fetchImpl: async (url, init) => {
+      const b = JSON.parse(init.body);
+      wsBodies.push(b);
+      if (wsBodies.length === 1) {
+        return makeFakeResp(200, { choices: [{ finish_reason: 'MAX_TOKENS', message: { content: '' } }] });
+      }
+      return makeFakeResp(200, {
+        choices: [{
+          finish_reason: 'stop',
+          message: { content: JSON.stringify({ ops: [{ op: 'entity_create', cat: '角色', name: '林医生', summary: '外科主刀。' }] }) },
+        }],
+      });
+    },
+  });
+  const s = createEmptyState();
+  const wsRes = await runWorkshopInstruction({ client: wsClient, config: wsCfg, state: s, instruction: '补一名医生' });
+  assert.equal(wsRes.ok, true);
+  assert.equal(wsRes.retriedForMaxTokens, true);
+  assert.equal(wsRes.usedMaxTokens, 8192);
+  assert.deepEqual(wsBodies.map((b) => b.max_tokens), [1800, 8192]);
+  assert.ok(!wsBodies[0].messages.some((m) => m.role === 'assistant'), 'workshop must NOT attach assistant scene prefill');
+
+  // 13e. Workshop 连续截断 (1800 -> 8192 -> 16384) 仍失败 -> 返回清晰中文提示
+  const truncBodies = [];
+  const truncClient = createSubApiClient({
+    fetchImpl: async (url, init) => {
+      truncBodies.push(JSON.parse(init.body).max_tokens);
+      return makeFakeResp(200, {
+        choices: [{ finish_reason: 'MAX_TOKENS', message: { reasoning_content: '想太多了', content: '' } }],
+      });
+    },
+  });
+  const wsFail = await runWorkshopInstruction({ client: truncClient, config: wsCfg, state: s, instruction: '生成十个角色' });
+  assert.equal(wsFail.ok, false);
+  assert.equal(wsFail.truncated, true);
+  assert.deepEqual(truncBodies, [1800, 8192, 16384]);
+  assert.ok(wsFail.error.includes('16384') && wsFail.error.includes('思考过程'), wsFail.error);
+
+  // 13f. Provider HTTP 400 max_tokens 上限保护：保留截断提示而非裸 HTTP 400
+  const capBodies = [];
+  const capClient = createSubApiClient({
+    fetchImpl: async (url, init) => {
+      const mt = JSON.parse(init.body).max_tokens;
+      capBodies.push(mt);
+      if (mt > 4096) {
+        return makeFakeResp(400, { error: { message: 'max_tokens exceeds model limit 4096' } });
+      }
+      return makeFakeResp(200, { choices: [{ finish_reason: 'MAX_TOKENS', message: { content: '{"ops":[' } }] });
+    },
+  });
+  const capCfg = normalizeSubApiConfig({ ...wsCfg, primary: { ...wsCfg.primary, maxTokens: 4096 } });
+  const wsCap = await runWorkshopInstruction({ client: capClient, config: capCfg, state: s, instruction: '批量生成' });
+  assert.equal(wsCap.ok, false);
+  assert.equal(wsCap.truncated, true);
+  assert.deepEqual(capBodies, [4096, 8192]);
+  assert.ok(wsCap.error.includes('当前接口允许的最大输出长度（4096）'), wsCap.error);
+
+  // 13g. Onboarding (minMaxTokens=4096) 与 Chronicle Archive 无 prefill 且支持截断扩容
+  const onbBodies = [];
+  const onbClient = createSubApiClient({
+    fetchImpl: async (url, init) => {
+      const b = JSON.parse(init.body);
+      onbBodies.push(b);
+      if (onbBodies.length === 1) {
+        return makeFakeResp(200, { choices: [{ finish_reason: 'length', message: { content: '{"scene":{' } }] });
+      }
+      return makeFakeResp(200, { choices: [{ finish_reason: 'stop', message: { content: '{"scene":{"locationName":"医院"},"ops":[]}' } }] });
+    },
+  });
+  const onbRes = await runOnboardingDecompose({ client: onbClient, config: wsCfg, rawSourceText: '城南医院背景设定' });
+  assert.equal(onbRes.ok, true);
+  assert.deepEqual(onbBodies.map((b) => b.max_tokens), [4096, 8192]);
+  assert.ok(!onbBodies[0].messages.some((m) => m.role === 'assistant'), 'onboarding must NOT attach scene prefill');
+
+  const archBodies = [];
+  const archClient = createSubApiClient({
+    fetchImpl: async (url, init) => {
+      const b = JSON.parse(init.body);
+      archBodies.push(b);
+      if (archBodies.length === 1) {
+        return makeFakeResp(200, { choices: [{ finish_reason: 'MAX_TOKENS', message: { content: '{"title":"第' } }] });
+      }
+      return makeFakeResp(200, { choices: [{ finish_reason: 'stop', message: { content: '{"title":"第一章","summary":"总结","keyFacts":[]}' } }] });
+    },
+  });
+  const sArch = createEmptyState();
+  for (let i = 1; i <= 7; i++) {
+    sArch.chronicle.events.push(createChronicleEvent({ id: `ev_${i}`, floorIndex: i, title: `事件${i}`, detail: `详情${i}` }));
+  }
+  const archRes = await archiveChronicleEvents({ client: archClient, config: wsCfg, state: sArch, keepRecent: 2 });
+  assert.equal(archRes.ok, true);
+  assert.deepEqual(archBodies.map((b) => b.max_tokens), [1800, 8192]);
+  assert.ok(!archBodies[0].messages.some((m) => m.role === 'assistant'), 'archive must NOT attach scene prefill');
+
+  // 13h. st_profile 丢失 finishReason 时仍能凭未闭合 JSON 触发扩容重试
+  const stMaxTokens = [];
+  const stClient = createSubApiClient({
+    host: {
+      getContext: () => ({
+        extensionSettings: { connectionManager: { profiles: [{ id: 'p1', name: 'P1', api: 'openai', model: 'm1' }] } },
+        ConnectionManagerRequestService: {
+          async sendRequest(profileId, messages, maxTokens) {
+            stMaxTokens.push(maxTokens);
+            if (stMaxTokens.length === 1) return '{"ops":[{"op":"entity_create","name":"半截';
+            return '{"ops":[{"op":"entity_create","cat":"角色","name":"完整","summary":"ok"}]}';
+          },
+        },
+      }),
+    },
+  });
+  const stCfg = normalizeSubApiConfig({
+    configVersion: 2,
+    enabled: true,
+    primary: { backend: 'st_profile', stProfileId: 'p1', maxTokens: 1800 },
+  });
+  const stWs = await runWorkshopInstruction({ client: stClient, config: stCfg, state: s, instruction: '补一人' });
+  assert.equal(stWs.ok, true);
+  assert.equal(stWs.retriedForMaxTokens, true);
+  assert.deepEqual(stMaxTokens, [1800, 8192]);
+
+  // 13i. Extractor MAX_TOKENS 自动扩容成功
+  const { store } = makeMemoryStore();
+  store.saveState(s, { immediate: true });
+  const extMax = [];
+  const extClient = createSubApiClient({
+    fetchImpl: async (url, init) => {
+      extMax.push(JSON.parse(init.body).max_tokens);
+      if (extMax.length === 1) {
+        return makeFakeResp(200, { choices: [{ finish_reason: 'MAX_TOKENS', message: { content: '' } }] });
+      }
+      return makeFakeResp(200, { choices: [{ finish_reason: 'stop', message: { content: '{"scene":{"locationName":"医院"},"ops":[]}' } }] });
+    },
+  });
+  const extMgr = createExtractionManager({ client: extClient, store });
+  const extChat = [{ is_user: true, mes: '我去医院' }, { is_user: false, mes: '大厅很安静' }];
+  const extRes = await extMgr.extractFloor({ config: wsCfg, chatMessages: extChat, floorIndex: 1 });
+  assert.equal(extRes.ok, true);
+  assert.deepEqual(extMax, [1800, 8192]);
+
+  // 13j. Selector 截断降级提示 & testSlotConnection 截断重试
+  const selCfg = normalizeSubApiConfig({ ...wsCfg, enablePreTurnSelector: true, selector: { sharePrimary: true, maxTokens: 256 } });
+  const selClient = createSubApiClient({
+    fetchImpl: async () => makeFakeResp(200, { choices: [{ finish_reason: 'MAX_TOKENS', message: { content: '' } }] }),
+  });
+  const sSel = createEmptyState();
+  sSel.entities.e1 = createEntity({ id: 'e1', catId: 'cat_char', name: '甲' });
+  const selRes = await runPreTurnSelector({ client: selClient, config: selCfg, state: sSel, chatMessages: extChat });
+  assert.equal(selRes.mode, 'selector_fallback');
+  assert.ok(selRes.fallbackReason.includes('长度上限'));
+
+  const testMax = [];
+  const testClient = createSubApiClient({
+    fetchImpl: async (url, init) => {
+      testMax.push(JSON.parse(init.body).max_tokens);
+      if (testMax.length === 1) {
+        return makeFakeResp(200, { choices: [{ finish_reason: 'length', message: { content: '' } }] });
+      }
+      return makeFakeResp(200, { choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }] });
+    },
+  });
+  const tc = await testClient.testSlotConnection(wsCfg, 'primary');
+  assert.equal(tc.ok, true);
+  assert.equal(testMax.length, 2);
+  assert.ok(testMax[1] > testMax[0]);
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

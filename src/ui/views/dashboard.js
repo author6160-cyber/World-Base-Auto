@@ -142,6 +142,25 @@ export function render(viewCtx) {
     if (fd && fd.key) fieldLabelMap[fd.key] = fd.label || fd.key;
   }
 
+  const failedFloors = Array.isArray(viewCtx && viewCtx.failedFloors) ? viewCtx.failedFloors : [];
+  const dashErrHtml = (uiState && uiState.dashCatchupError)
+    ? `<div class="wb4-inline-alert wb4-inline-alert-error" data-dash-error role="alert">
+        <div class="wb4-inline-alert-text"><strong>整理失败：</strong>${escapeHtml(uiState.dashCatchupError)}</div>
+        <div class="wb4-inline-alert-acts">
+          ${unsyncedCount > 0 ? `<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="dash:catchup" ${catchupBusy ? 'disabled' : ''}>重试</button>` : ''}
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="dash:clear_error">关闭</button>
+        </div>
+      </div>`
+    : '';
+  const failedFloorsHtml = failedFloors.length
+    ? `<div class="wb4-inline-alert wb4-inline-alert-error" data-dash-floor-errors role="alert">
+        <div class="wb4-inline-alert-text">
+          <strong>最近有楼层整理失败：</strong>
+          ${failedFloors.map((f) => `<div class="wb4-sub" style="margin-top:2px;">楼层 #${escapeHtml(f.floorIndex)}：${escapeHtml(truncate(f.error || f.refusalReason || '整理失败', 120))} <button type="button" class="wb4-btn wb4-btn-sm" style="margin-left:4px;padding:1px 6px;" data-wb4-action="review:retry_floor" data-fi="${escapeHtml(f.floorIndex)}">重试</button></div>`).join('')}
+        </div>
+      </div>`
+    : '';
+
   const sceneHtml = `
     <div class="wb4-card">
       <div class="wb4-card-head">
@@ -160,6 +179,8 @@ export function render(viewCtx) {
         <div><div class="wb4-sub">世界规模</div><strong>${totalEntities} 条目 · ${totalRels} 关系 · ${totalChapters} 章/${totalEvents} 事</strong></div>
       </div>
       ${sc.atmosphere ? `<div class="wb4-sub" style="margin-top:8px;">当前局面：${escapeHtml(sc.atmosphere)}</div>` : ''}
+      ${dashErrHtml}
+      ${failedFloorsHtml}
     </div>`;
 
   const quickDirHtml = renderIntegratedDirector(state, chatMessages, uiState);
@@ -298,14 +319,28 @@ export async function handleAction(action, el, viewCtx) {
     }
     return true;
   }
+  if (action === 'dash:clear_error') {
+    uiState.dashCatchupError = '';
+    viewCtx.rerender();
+    return true;
+  }
   if (action === 'dash:catchup') {
     if (uiState.dashCatchupBusy) return true;
     uiState.dashCatchupBusy = true;
+    uiState.dashCatchupError = '';
     viewCtx.rerender();
     try {
       if (actions && typeof actions.catchUpUnsynced === 'function') {
-        await actions.catchUpUnsynced();
+        const res = await actions.catchUpUnsynced();
+        if (res && Number(res.failCount || 0) > 0) {
+          uiState.dashCatchupError = res.firstError
+            ? `有 ${res.failCount} 层整理失败：${res.firstError}`
+            : `有 ${res.failCount} 层整理失败，可在下方重试。`;
+        }
       }
+    } catch (err) {
+      uiState.dashCatchupError = `补扫异常：${(err && err.message) || err}`;
+      if (modal && typeof modal.toast === 'function') modal.toast(uiState.dashCatchupError, 'error');
     } finally {
       uiState.dashCatchupBusy = false;
       viewCtx.rerender();

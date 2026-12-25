@@ -17,6 +17,27 @@ export const API_REFUSAL_FINISH_REASONS = new Set([
   'other_safety',
 ]);
 
+export const MAX_TOKENS_FINISH_REASONS = new Set([
+  'length',
+  'max_tokens',
+  'max_output_tokens',
+  'model_length',
+  'token_limit',
+]);
+
+export function isTruncatedFinishReason(finishReason) {
+  const norm = String(finishReason || '').trim().toLowerCase();
+  return Boolean(norm && MAX_TOKENS_FINISH_REASONS.has(norm));
+}
+
+export function computeEscalatedMaxTokens(currentMaxTokens, step = 1) {
+  const cur = Math.max(64, Math.floor(Number(currentMaxTokens) || 4096));
+  if (step <= 1) {
+    return cur < 8192 ? 8192 : Math.min(32768, cur * 2);
+  }
+  return Math.min(32768, Math.max(cur * 2, 16384));
+}
+
 const HTTP_SAFETY_ERR_RE = /content[_\s-]?filter|safety|prohibited|moderation|policy|blocked|unsafe|recitation|sensitive/i;
 
 const TEXT_REFUSAL_PATTERNS = [
@@ -97,6 +118,14 @@ export function detectRefusal(input = {}) {
         retryable: true,
       };
     }
+  }
+  if (status >= 400) {
+    return { refused: false, kind: null, reason: '', retryable: false };
+  }
+
+  // 1.25 输出因达到 max_tokens 上限截断（含思考耗尽导致的空正文）绝不误判为拒答
+  if (isTruncatedFinishReason(finishReason)) {
+    return { refused: false, kind: null, reason: '', retryable: false };
   }
 
   // 1.5 原始响应为空时直接判 empty_output，绝不被预填开头掩盖

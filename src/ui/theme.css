@@ -704,11 +704,70 @@
   border-radius: 8px;
   padding: 8px 12px;
   font-size: 12px;
+  line-height: 1.45;
+  max-width: min(440px, calc(100vw - 24px));
+  word-break: break-word;
+  pointer-events: auto;
+  cursor: pointer;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
 }
 
 .wb4-toast-warn { border-left-color: var(--wb4-warn); }
 .wb4-toast-error { border-left-color: var(--wb4-danger); }
+
+#wb4-panel .wb4-inline-alert {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--wb4-border-strong);
+  border-left: 3px solid var(--wb4-info);
+  background: var(--wb4-info-soft);
+  color: var(--wb4-text);
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+#wb4-panel .wb4-inline-alert-text {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+#wb4-panel .wb4-inline-alert-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#wb4-panel .wb4-inline-alert-error {
+  background: var(--wb4-danger-soft);
+  border-color: rgba(239, 68, 68, 0.35);
+  border-left-color: var(--wb4-danger);
+}
+
+#wb4-panel .wb4-inline-alert-warn {
+  background: var(--wb4-warn-soft);
+  border-color: rgba(245, 158, 11, 0.35);
+  border-left-color: var(--wb4-warn);
+}
+
+#wb4-panel .wb4-inline-alert-info {
+  background: var(--wb4-info-soft);
+  border-color: rgba(59, 130, 246, 0.35);
+  border-left-color: var(--wb4-info);
+}
+
+#wb4-panel .wb4-inline-alert-ok {
+  background: var(--wb4-accent-soft);
+  border-color: rgba(16, 185, 129, 0.35);
+  border-left-color: var(--wb4-accent);
+}
 
 /* ---------- 6. 聊天区楼层微胶囊 & 悬浮状态球 ---------- */
 .wb4-capsule {

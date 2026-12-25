@@ -805,6 +805,65 @@ def run_desktop_flows(browser, url):
     assert_no_jargon(page, 'desktop:review_v436')
     print('  ✓ v4.3.6 AI_QUESTION resolution flows (AI decide + commit + save as mystery) verified')
 
+    # 9. v4.4.1: 设定工坊 MAX_TOKENS 自动扩容成功 + 持续截断时页内持久报错 + toast 挂载在 document.body
+    page.evaluate("""() => {
+      const cfgRaw = window.__stContext.extensionSettings.wb4_subapi;
+      const isStr = typeof cfgRaw === 'string';
+      const cfg = isStr ? JSON.parse(cfgRaw) : (cfgRaw || {});
+      cfg.configVersion = 2;
+      cfg.primary = { ...(cfg.primary || {}), maxTokens: 1800, timeoutMs: 60000 };
+      window.__stContext.extensionSettings.wb4_subapi = isStr ? JSON.stringify(cfg) : cfg;
+      window.__wsEscMaxTokens = [];
+      window.__wsEscMode = 'recover';
+      window.__mockFetchHandler = async (u, init) => {
+        const body = JSON.parse(init.body || '{}');
+        window.__wsEscMaxTokens.push(body.max_tokens);
+        if (window.__wsEscMode === 'recover' && window.__wsEscMaxTokens.length === 1) {
+          return new Response(JSON.stringify({
+            choices: [{ finish_reason: 'MAX_TOKENS', message: { content: '' } }],
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (window.__wsEscMode === 'recover') {
+          return new Response(JSON.stringify({
+            choices: [{
+              finish_reason: 'stop',
+              message: {
+                content: JSON.stringify({
+                  ops: [{ op: 'entity_create', cat: '角色', name: '扩容周医生', summary: '心胸外科主任。' }],
+                }),
+              },
+            }],
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({
+          choices: [{ finish_reason: 'MAX_TOKENS', message: { content: '{"ops":[{"op":"entity_create"' } }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      };
+    }""")
+    open_tab(page, 'workshop')
+    page.locator('[data-ws="instruction"]').fill('新增一名心胸外科医生')
+    page.locator('[data-wb4-action="ws:run"]').click()
+    page.locator('[data-wb4-action="ws:commit"]').wait_for(state='visible', timeout=5000)
+    esc_caps = page.evaluate('() => window.__wsEscMaxTokens')
+    assert esc_caps == [1800, 8192], f'Expected auto-escalation [1800, 8192], got {esc_caps}'
+    assert page.locator('[data-ws-notice]').count() == 1
+    assert '8192' in page.locator('[data-ws-notice]').inner_text()
+    assert '扩容周医生' in page.locator('#wb4-panel').inner_text()
+
+    # 持续截断 -> 旧预览必须被清空，页内红色错误条持久可见，toast 挂载在 body 下且无内部术语
+    page.evaluate("() => { window.__wsEscMode = 'always_trunc'; window.__wsEscMaxTokens = []; }")
+    page.locator('[data-wb4-action="ws:run"]').click()
+    page.locator('[data-ws-error]').wait_for(state='visible', timeout=5000)
+    err_txt = page.locator('[data-ws-error]').inner_text()
+    assert '16384' in err_txt and '仍被截断' in err_txt, f'Unexpected workshop error banner: {err_txt}'
+    assert page.locator('[data-wb4-action="ws:commit"]').count() == 0, 'Stale workshop preview must be cleared on failure'
+    assert page.evaluate('() => document.body.querySelectorAll(":scope > .wb4-toast-host").length') == 1, 'Toast host must mount directly on document.body'
+    assert_no_jargon(page, 'desktop:workshop_v441_error')
+    page.locator('[data-wb4-action="ws:clear_error"]').click()
+    page.wait_for_timeout(80)
+    assert page.locator('[data-ws-error]').count() == 0
+    print('  ✓ v4.4.1 workshop MAX_TOKENS auto-escalation, persistent inline error & body toast host verified')
+
     # 暗/浅色主题切换
     theme_btn = page.locator('[data-wb4-action="shell:theme"]')
     if theme_btn.count() > 0:
@@ -913,6 +972,18 @@ def run_mobile_flows(browser, url):
     assert '追加设定：新增敏捷强化' in mob_ws_txt
     overflow_ws = page.evaluate("() => { const p = document.getElementById('wb4-panel'); return { sw: p.scrollWidth, cw: p.clientWidth }; }")
     assert overflow_ws['sw'] <= overflow_ws['cw'] + 2, f'Mobile workshop overflow with preview: {overflow_ws}'
+
+    # 移动端工坊页内错误条零溢出、无内部术语
+    page.evaluate("""() => {
+      window.__mockFetchHandler = async () => new Response(JSON.stringify({
+        choices: [{ finish_reason: 'MAX_TOKENS', message: { content: '' } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }""")
+    page.locator('[data-wb4-action="ws:run"]').click()
+    page.locator('[data-ws-error]').wait_for(state='visible', timeout=5000)
+    assert_no_jargon(page, 'mobile:workshop_v441_error')
+    overflow_ws_err = page.evaluate("() => { const p = document.getElementById('wb4-panel'); return { sw: p.scrollWidth, cw: p.clientWidth }; }")
+    assert overflow_ws_err['sw'] <= overflow_ws_err['cw'] + 2, f'Mobile workshop error banner overflow: {overflow_ws_err}'
 
     # 移动端 AI 提问待确认卡片（4 按钮）与零横向溢出
     page.evaluate("""(linId) => {

@@ -28,6 +28,7 @@ import {
 import {
   classifyOpGovernance,
   extractJsonPayload,
+  looksLikeTruncatedJson,
   v,
   validateOp,
   validateSelectorResponse,
@@ -453,6 +454,52 @@ await test('v4.4: reversed-direction equivalent relation_upsert is auto, genuine
   });
   assert.equal(revLocked.decision, 'pending');
   assert.equal(revLocked.riskReason, HIGH_RISK_REASONS.LOCKED);
+});
+
+await test('v4.4.1: looksLikeTruncatedJson, unclosed <think>, clamp, scalarString & optional ENTITY_CREATE.summary', () => {
+  assert.equal(looksLikeTruncatedJson('<think>一直思考没有结束'), true);
+  assert.equal(looksLikeTruncatedJson('{"ops":[{"op":"entity_create","name":"张'), true);
+  assert.equal(looksLikeTruncatedJson('```json\n{"scene":{"locationName":"医院"}'), true);
+  assert.equal(looksLikeTruncatedJson('{"ops":[]}'), false);
+  assert.equal(looksLikeTruncatedJson('这里没有 JSON 对象'), false);
+
+  const unclosedThink = extractJsonPayload('<think>分析半天没闭合');
+  assert.equal(unclosedThink.ok, false);
+  assert.equal(unclosedThink.truncatedHint, true);
+
+  const unclosedJson = extractJsonPayload('{"ops":[{"op":"entity_create"');
+  assert.equal(unclosedJson.ok, false);
+  assert.equal(unclosedJson.truncatedHint, true);
+
+  // clamp: false remains strict; clamp: true slices safely
+  assert.equal(v.string({ max: 3 }).parse('abcdef').ok, false);
+  assert.deepEqual(v.string({ max: 3, clamp: true }).parse('abcdef'), { ok: true, value: 'abc' });
+  assert.deepEqual(v.scalarString({ max: 10, clamp: true }).parse(42), { ok: true, value: '42' });
+  assert.deepEqual(v.scalarString({ max: 10, clamp: true }).parse(true), { ok: true, value: 'true' });
+
+  // ENTITY_CREATE without summary falls back to l1; numeric/boolean state fields coerce cleanly; long detail clamps
+  const val = validateSubApiExtraction({
+    ops: [
+      {
+        op: 'entity_create',
+        cat: '角色',
+        name: '周医生',
+        l1: '城南医院主刀医生，沉稳克制。',
+        state: { fields: { age: 38, onDuty: true } },
+      },
+      {
+        op: 'chronicle_append',
+        title: '长事件',
+        detail: '甲'.repeat(1200),
+      },
+    ],
+  });
+  assert.equal(val.ok, true);
+  assert.equal(val.rejectedOps.length, 0, JSON.stringify(val.rejectedOps));
+  assert.equal(val.ops[0].summary, '城南医院主刀医生，沉稳克制。');
+  assert.equal(val.ops[0].state.fields.age, '38');
+  assert.equal(val.ops[0].state.fields.onDuty, 'true');
+  assert.equal(val.ops[1].detail.length, 800);
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

@@ -70,6 +70,8 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
   let lastRenderedTab = '';
   let styleLinkEl = null;
   let modal = null;
+  let fallbackToastHost = null;
+  const fallbackToastTimers = new Set();
   let isOpen = false;
   let openCleanups = [];
   let pendingTimers = new Set();
@@ -89,15 +91,28 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     graphSelectedId: '',
     directorScope: 'character',
     dashDirectorExpanded: false,
+    dashCatchupError: '',
     settingsAdvOpen: false,
+    testingSlot: '',
+    slotTestResult: null,
     expandedChapters: {},
+    chronicleArchiveBusy: false,
+    chronicleArchiveError: '',
     reviewSubTab: 'pending',
+    pendingResolveError: null,
+    reviewActionError: '',
+    reviewCatchupBusy: false,
+    reviewBusyFloor: null,
     sandboxInput: '',
     sandboxResult: null,
     workshopInstruction: '',
     workshopPreview: null,
+    workshopError: '',
+    workshopNotice: '',
     onboardingRaw: '',
     onboardingPreview: null,
+    onboardingError: '',
+    onboardingNotice: '',
     presetExtract: null,
     tplPickerOpen: false,
     tplPickerKind: 'full',
@@ -882,10 +897,52 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     if (panelEl) panelEl.classList.add('wb4-hidden');
   }
 
+  function showFallbackToast(message, kind = 'info', durationMs = null) {
+    if (!D || !D.body || typeof D.createElement !== 'function') return;
+    if (!fallbackToastHost || !fallbackToastHost.parentNode) {
+      fallbackToastHost = D.createElement('div');
+      fallbackToastHost.className = 'wb4-toast-host';
+      D.body.appendChild(fallbackToastHost);
+    }
+    const theme = (panelEl && typeof panelEl.getAttribute === 'function' && panelEl.getAttribute('data-wb4-theme')) || 'dark';
+    fallbackToastHost.setAttribute('data-wb4-theme', theme === 'light' ? 'light' : 'dark');
+    const ms = durationMs == null
+      ? (kind === 'error' ? 7000 : (kind === 'warn' ? 5500 : 3000))
+      : durationMs;
+    const el = D.createElement('div');
+    el.className = `wb4-toast wb4-toast-${kind}`;
+    el.textContent = String(message == null ? '' : message);
+    let t = null;
+    const removeNow = () => {
+      if (t) {
+        clearTimeout(t);
+        fallbackToastTimers.delete(t);
+        t = null;
+      }
+      if (el.parentNode) el.parentNode.removeChild(el);
+    };
+    if (typeof el.addEventListener === 'function') el.addEventListener('click', removeNow);
+    fallbackToastHost.appendChild(el);
+    t = setTimeout(removeNow, ms);
+    fallbackToastTimers.add(t);
+  }
+
+  function showToast(message, kind = 'info', durationMs = null) {
+    if (modal && typeof modal.toast === 'function') {
+      modal.toast(message, kind, durationMs);
+      return;
+    }
+    showFallbackToast(message, kind, durationMs);
+  }
+
   function teardown() {
     close();
     if (modal) modal.teardown();
     modal = null;
+    for (const t of fallbackToastTimers) clearTimeout(t);
+    fallbackToastTimers.clear();
+    if (fallbackToastHost && fallbackToastHost.parentNode) fallbackToastHost.parentNode.removeChild(fallbackToastHost);
+    fallbackToastHost = null;
     if (panelEl && panelEl.parentNode) panelEl.parentNode.removeChild(panelEl);
     panelEl = null;
     shellEl = null;
@@ -915,6 +972,7 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     isOpen: () => isOpen,
     getUiState: () => uiState,
     getModal: () => modal,
+    showToast,
     syncPanelH,
   };
 }

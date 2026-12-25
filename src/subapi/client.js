@@ -9,7 +9,8 @@
  *   1. st_profile    ：复用 SillyTavern Connection Manager Profile
  *   2. custom_openai ：独立 OpenAI 兼容端点（含模型 temperature 兼容与 Gemini BLOCK_NONE）
  * ============================================================ */
-import { detectRefusal } from './refusal.js';
+import { extractJsonPayload } from '../core/validator.js';
+import { detectRefusal, isTruncatedFinishReason } from './refusal.js';
 import {
   applyWrapperToMessages,
   createDefaultWrapperPreset,
@@ -50,6 +51,7 @@ function cleanPlainObject(raw) {
 
 export function createDefaultSubApiConfig() {
   return {
+    configVersion: 2,
     enabled: false,
     cadence: 'every_turn', // 'every_turn' | 'every_n_turns' | 'manual'
     batchIntervalTurns: 3,
@@ -66,9 +68,9 @@ export function createDefaultSubApiConfig() {
       baseUrl: '',
       apiKey: '',
       model: '',
-      maxTokens: 1800,
+      maxTokens: 4096,
       temperature: 0.2,
-      timeoutMs: 45000,
+      timeoutMs: 60000,
       geminiSafetyBlockNone: true,
       extraHeaders: {},
       extraBody: {},
@@ -80,7 +82,7 @@ export function createDefaultSubApiConfig() {
       baseUrl: '',
       apiKey: '',
       model: '',
-      maxTokens: 256,
+      maxTokens: 512,
       temperature: 0,
       timeoutMs: 3000,
       geminiSafetyBlockNone: true,
@@ -95,9 +97,9 @@ export function createDefaultSubApiConfig() {
 function normalizeSlot(raw, def) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const backend = r.backend === 'st_profile' ? 'st_profile' : 'custom_openai';
-  const maxTokens = Number.isFinite(Number(r.maxTokens)) ? Math.max(64, Math.min(16384, Math.floor(Number(r.maxTokens)))) : def.maxTokens;
+  const maxTokens = Number.isFinite(Number(r.maxTokens)) ? Math.max(64, Math.min(65536, Math.floor(Number(r.maxTokens)))) : def.maxTokens;
   const temperature = r.temperature === null ? null : (Number.isFinite(Number(r.temperature)) ? Math.max(0, Math.min(2, Number(r.temperature))) : def.temperature);
-  const timeoutMs = Number.isFinite(Number(r.timeoutMs)) ? Math.max(50, Math.min(180000, Math.floor(Number(r.timeoutMs)))) : def.timeoutMs;
+  const timeoutMs = Number.isFinite(Number(r.timeoutMs)) ? Math.max(50, Math.min(240000, Math.floor(Number(r.timeoutMs)))) : def.timeoutMs;
   return {
     backend,
     stProfileId: String(r.stProfileId || '').trim(),
@@ -134,14 +136,24 @@ export function normalizeSubApiConfig(raw) {
     ? Math.max(1500, Math.min(32000, Math.floor(Number(raw.extractWorldMaxChars))))
     : def.extractWorldMaxChars;
 
-  const primary = normalizeSlot(raw.primary, def.primary);
-  const selectorBase = normalizeSlot(raw.selector, def.selector);
+  const isLegacyV1 = !(Number(raw.configVersion) >= 2);
+  const rawPrimary = raw.primary && typeof raw.primary === 'object' ? { ...raw.primary } : {};
+  const rawSelector = raw.selector && typeof raw.selector === 'object' ? { ...raw.selector } : {};
+  if (isLegacyV1) {
+    if (Number(rawPrimary.maxTokens) === 1800) rawPrimary.maxTokens = 4096;
+    if (Number(rawPrimary.timeoutMs) === 45000) rawPrimary.timeoutMs = 60000;
+    if (Number(rawSelector.maxTokens) === 256) rawSelector.maxTokens = 512;
+  }
+
+  const primary = normalizeSlot(rawPrimary, def.primary);
+  const selectorBase = normalizeSlot(rawSelector, def.selector);
   const selector = {
     sharePrimary: raw.selector && typeof raw.selector.sharePrimary === 'boolean' ? raw.selector.sharePrimary : true,
     ...selectorBase,
   };
 
   return {
+    configVersion: 2,
     enabled: raw.enabled === true,
     cadence,
     batchIntervalTurns,
@@ -243,42 +255,105 @@ function createLinkedAbort(parentSignal, timeoutMs) {
 
 function extractOpenAiFields(data) {
   if (!data || typeof data !== 'object') {
-    return { rawContent: '', finishReason: '', refusalField: '', rawChoicesCount: null, promptBlockReason: '' };
+    return { rawContent: '', finishReason: '', refusalField: '', rawChoicesCount: null, promptBlockReason: '', hasReasoning: false, envelopeError: '', envelopeErrorCode: '' };
   }
   const promptBlockReason = (data.promptFeedback && data.promptFeedback.blockReason) || '';
+  if (data.error && !Array.isArray(data.choices) && !Array.isArray(data.candidates)) {
+    const errCode = String((data.error && (data.error.code || data.error.status || data.error.type)) || '');
+    const errMsg = String(
+      (data.error && data.error.message)
+      || (typeof data.error === 'string' ? data.error : JSON.stringify(data.error))
+    ).slice(0, 220);
+    return {
+      rawContent: '',
+      finishReason: isTruncatedFinishReason(errCode) ? errCode : '',
+      refusalField: '',
+      rawChoicesCount: null,
+      promptBlockReason: String(promptBlockReason || ''),
+      hasReasoning: false,
+      envelopeError: errMsg,
+      envelopeErrorCode: errCode,
+    };
+  }
   if (Array.isArray(data.choices)) {
     const first = data.choices[0];
     const msg = first && first.message ? first.message : {};
-    const content = typeof msg.content === 'string'
-      ? msg.content
-      : (typeof (first && first.text) === 'string' ? first.text : '');
+    let content = '';
+    let hasThinkingPart = false;
+    if (typeof msg.content === 'string') {
+      content = msg.content;
+    } else if (Array.isArray(msg.content)) {
+      const textParts = [];
+      for (const p of msg.content) {
+        if (!p || typeof p !== 'object') {
+          if (typeof p === 'string') textParts.push(p);
+          continue;
+        }
+        if (p.type === 'thinking' || p.type === 'reasoning') {
+          hasThinkingPart = true;
+          continue;
+        }
+        if (typeof p.text === 'string') textParts.push(p.text);
+      }
+      content = textParts.join('');
+    } else if (typeof (first && first.text) === 'string') {
+      content = first.text;
+    }
+    const hasReasoning = Boolean(msg.reasoning_content || msg.reasoning || hasThinkingPart);
     return {
       rawContent: content,
-      finishReason: String((first && first.finish_reason) || ''),
+      finishReason: String((first && (first.finish_reason || first.finishReason)) || ''),
       refusalField: String(msg.refusal || ''),
       rawChoicesCount: data.choices.length,
       promptBlockReason: String(promptBlockReason || ''),
+      hasReasoning,
+      envelopeError: '',
+      envelopeErrorCode: '',
     };
   }
   if (Array.isArray(data.candidates)) {
     const first = data.candidates[0];
     const parts = first && first.content && Array.isArray(first.content.parts) ? first.content.parts : [];
-    const content = parts.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('');
+    const hasReasoning = parts.some((p) => p && p.thought === true);
+    const content = parts
+      .filter((p) => p && p.thought !== true && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('');
     return {
       rawContent: content,
       finishReason: String((first && first.finishReason) || ''),
       refusalField: '',
       rawChoicesCount: data.candidates.length,
       promptBlockReason: String(promptBlockReason || ''),
+      hasReasoning,
+      envelopeError: '',
+      envelopeErrorCode: '',
     };
   }
   return {
     rawContent: typeof data.content === 'string' ? data.content : '',
-    finishReason: String(data.finish_reason || ''),
+    finishReason: String(data.finish_reason || data.finishReason || ''),
     refusalField: String(data.refusal || ''),
     rawChoicesCount: null,
     promptBlockReason: String(promptBlockReason || ''),
+    hasReasoning: Boolean(data.reasoning || data.reasoning_content),
+    envelopeError: '',
+    envelopeErrorCode: '',
   };
+}
+
+function buildTruncatedError(rawContent, hasReasoning, effectiveMaxTokens) {
+  if (!String(rawContent || '').trim()) {
+    return hasReasoning
+      ? `输出达到长度上限（${effectiveMaxTokens}），思考过程占满了全部长度，未能生成正文`
+      : `输出达到长度上限（${effectiveMaxTokens}），未能返回内容`;
+  }
+  return `输出达到长度上限（${effectiveMaxTokens}），内容中途被截断`;
+}
+
+function formatTimeoutError(timeoutMs) {
+  const sec = Math.max(1, Math.round((Number(timeoutMs) || 60000) / 1000));
+  return `请求超时（超过 ${sec} 秒未返回）`;
 }
 
 export function createSubApiClient(deps = {}) {
@@ -292,6 +367,9 @@ export function createSubApiClient(deps = {}) {
     const isRetry = !!opts.isRetry;
     const applyPrefill = opts.applyPrefill !== false;
     const timeoutMs = Number.isFinite(Number(opts.timeoutMs)) ? Number(opts.timeoutMs) : slot.timeoutMs;
+    const effectiveMaxTokens = Number.isFinite(Number(opts.maxTokens))
+      ? Math.max(64, Math.min(65536, Math.floor(Number(opts.maxTokens))))
+      : slot.maxTokens;
 
     const ctx = host && typeof host.getContext === 'function' ? host.getContext() : null;
     const { messages, usedWrapper, usedPrefill } = applyWrapperToMessages(
@@ -302,6 +380,54 @@ export function createSubApiClient(deps = {}) {
 
     const linked = createLinkedAbort(opts.signal, timeoutMs);
     const elapsed = () => Number(Math.max(0, nowMs() - t0).toFixed(2));
+
+    const finalizeSuccessFields = (fields, httpStatus) => {
+      if (fields.envelopeError && !isTruncatedFinishReason(fields.finishReason)) {
+        return {
+          ok: false,
+          content: '',
+          rawContent: fields.rawContent,
+          finishReason: fields.finishReason,
+          refusal: { refused: false, kind: null, reason: '', retryable: false },
+          httpStatus,
+          aborted: false,
+          timedOut: false,
+          truncated: false,
+          hasReasoning: !!fields.hasReasoning,
+          usedMaxTokens: effectiveMaxTokens,
+          error: fields.envelopeError,
+          elapsedMs: elapsed(),
+          usedWrapper,
+          usedPrefill,
+        };
+      }
+      const content = (usedPrefill && String(fields.rawContent || '').trim())
+        ? stitchPrefillContent(fields.rawContent, usedPrefill)
+        : fields.rawContent;
+      const refusal = detectRefusal({ ...fields, content, rawContent: fields.rawContent, httpStatus });
+      const truncated = isTruncatedFinishReason(fields.finishReason);
+      const parsedOk = Boolean(String(content || '').trim() && extractJsonPayload(content).ok);
+      const truncatedIncomplete = truncated && !parsedOk;
+      return {
+        ok: !refusal.refused && !truncatedIncomplete,
+        content,
+        rawContent: fields.rawContent,
+        finishReason: fields.finishReason,
+        refusal,
+        httpStatus,
+        aborted: false,
+        timedOut: false,
+        truncated,
+        hasReasoning: !!fields.hasReasoning,
+        usedMaxTokens: effectiveMaxTokens,
+        error: refusal.refused
+          ? refusal.reason
+          : (truncatedIncomplete ? buildTruncatedError(fields.rawContent, fields.hasReasoning, effectiveMaxTokens) : null),
+        elapsedMs: elapsed(),
+        usedWrapper,
+        usedPrefill,
+      };
+    };
 
     try {
       if (slot.backend === 'st_profile') {
@@ -316,6 +442,9 @@ export function createSubApiClient(deps = {}) {
             httpStatus: 0,
             aborted: false,
             timedOut: false,
+            truncated: false,
+            hasReasoning: false,
+            usedMaxTokens: effectiveMaxTokens,
             error: '当前酒馆环境未开放连接配置调用服务',
             elapsedMs: elapsed(),
             usedWrapper,
@@ -332,6 +461,9 @@ export function createSubApiClient(deps = {}) {
             httpStatus: 0,
             aborted: false,
             timedOut: false,
+            truncated: false,
+            hasReasoning: false,
+            usedMaxTokens: effectiveMaxTokens,
             error: '未选择酒馆连接配置',
             elapsedMs: elapsed(),
             usedWrapper,
@@ -353,7 +485,7 @@ export function createSubApiClient(deps = {}) {
         }
 
         const rawResp = await Promise.race([
-          svc.sendRequest(slot.stProfileId, messages, slot.maxTokens, {
+          svc.sendRequest(slot.stProfileId, messages, effectiveMaxTokens, {
             stream: false,
             signal: linked.signal,
             extractData: true,
@@ -372,26 +504,9 @@ export function createSubApiClient(deps = {}) {
         ]);
 
         const fields = typeof rawResp === 'string'
-          ? { rawContent: rawResp, finishReason: '', refusalField: '', rawChoicesCount: null, promptBlockReason: '' }
+          ? { rawContent: rawResp, finishReason: '', refusalField: '', rawChoicesCount: null, promptBlockReason: '', hasReasoning: false, envelopeError: '', envelopeErrorCode: '' }
           : extractOpenAiFields(rawResp);
-        const content = (usedPrefill && String(fields.rawContent || '').trim())
-          ? stitchPrefillContent(fields.rawContent, usedPrefill)
-          : fields.rawContent;
-        const refusal = detectRefusal({ ...fields, content, rawContent: fields.rawContent, httpStatus: 200 });
-        return {
-          ok: !refusal.refused,
-          content,
-          rawContent: fields.rawContent,
-          finishReason: fields.finishReason,
-          refusal,
-          httpStatus: 200,
-          aborted: false,
-          timedOut: false,
-          error: refusal.refused ? refusal.reason : null,
-          elapsedMs: elapsed(),
-          usedWrapper,
-          usedPrefill,
-        };
+        return finalizeSuccessFields(fields, 200);
       }
 
       // custom_openai 路径
@@ -405,6 +520,9 @@ export function createSubApiClient(deps = {}) {
           httpStatus: 0,
           aborted: false,
           timedOut: false,
+          truncated: false,
+          hasReasoning: false,
+          usedMaxTokens: effectiveMaxTokens,
           error: '当前运行环境缺少 fetch 实现',
           elapsedMs: elapsed(),
           usedWrapper,
@@ -422,6 +540,9 @@ export function createSubApiClient(deps = {}) {
           httpStatus: 0,
           aborted: false,
           timedOut: false,
+          truncated: false,
+          hasReasoning: false,
+          usedMaxTokens: effectiveMaxTokens,
           error: '未配置后台模型接口地址',
           elapsedMs: elapsed(),
           usedWrapper,
@@ -433,7 +554,7 @@ export function createSubApiClient(deps = {}) {
         ...slot.extraBody,
         model: slot.model,
         messages,
-        max_tokens: slot.maxTokens,
+        max_tokens: effectiveMaxTokens,
         stream: false,
       };
       if (!shouldOmitTemperature(slot.model) && slot.temperature !== null) {
@@ -483,6 +604,9 @@ export function createSubApiClient(deps = {}) {
           httpStatus,
           aborted: false,
           timedOut: false,
+          truncated: false,
+          hasReasoning: false,
+          usedMaxTokens: effectiveMaxTokens,
           error: refusal.refused
             ? refusal.reason
             : `HTTP ${httpStatus || 'ERR'}: ${String((data && data.error && data.error.message) || rawText || '请求失败').slice(0, 180)}`,
@@ -493,24 +617,7 @@ export function createSubApiClient(deps = {}) {
       }
 
       const fields = extractOpenAiFields(data || { content: rawText });
-      const content = (usedPrefill && String(fields.rawContent || '').trim())
-        ? stitchPrefillContent(fields.rawContent, usedPrefill)
-        : fields.rawContent;
-      const refusal = detectRefusal({ ...fields, httpStatus, content, rawContent: fields.rawContent });
-      return {
-        ok: !refusal.refused,
-        content,
-        rawContent: fields.rawContent,
-        finishReason: fields.finishReason,
-        refusal,
-        httpStatus,
-        aborted: false,
-        timedOut: false,
-        error: refusal.refused ? refusal.reason : null,
-        elapsedMs: elapsed(),
-        usedWrapper,
-        usedPrefill,
-      };
+      return finalizeSuccessFields(fields, httpStatus);
     } catch (err) {
       const timedOut = linked.wasTimedOut() || (err && err.message === 'SUBAPI_TIMEOUT');
       const aborted = timedOut || linked.signal.aborted || (err && (err.name === 'AbortError' || err.message === 'SUBAPI_ABORTED'));
@@ -523,8 +630,11 @@ export function createSubApiClient(deps = {}) {
         httpStatus: 0,
         aborted: !!aborted,
         timedOut: !!timedOut,
+        truncated: false,
+        hasReasoning: false,
+        usedMaxTokens: effectiveMaxTokens,
         error: timedOut
-          ? `请求超时（>${timeoutMs}ms）`
+          ? formatTimeoutError(timeoutMs)
           : (aborted ? '请求已取消' : String((err && err.message) || err || '网络异常')),
         elapsedMs: elapsed(),
         usedWrapper,
@@ -542,21 +652,33 @@ export function createSubApiClient(deps = {}) {
       ? listStConnectionProfiles(ctx).find((p) => p.id === slot.stProfileId) || null
       : null;
     const effectiveModel = slot.model || (matchedProfile && matchedProfile.model) || slot.stProfileId || '';
-    const res = await sendSlotRequest(
+    const testMessages = [
+      { role: 'system', content: '你是连通性测试助手，只输出 JSON。' },
+      { role: 'user', content: 'Reply with {"ok":true}' },
+    ];
+    const testTimeout = Math.min(Math.max(slot.timeoutMs || 20000, 20000), 30000);
+    let res = await sendSlotRequest(
       config,
       slotName,
-      [
-        { role: 'system', content: '你是连通性测试助手，只输出 JSON。' },
-        { role: 'user', content: 'Reply with {"ok":true}' },
-      ],
-      { isRetry: false, applyPrefill: false, timeoutMs: Math.min(slot.timeoutMs || 10000, 15000) }
+      testMessages,
+      { isRetry: false, applyPrefill: false, timeoutMs: testTimeout }
     );
+    if (res.truncated && !res.ok && !res.aborted) {
+      const bumped = Math.max((res.usedMaxTokens || slot.maxTokens || 512) * 2, 2048);
+      res = await sendSlotRequest(
+        config,
+        slotName,
+        testMessages,
+        { isRetry: false, applyPrefill: false, maxTokens: Math.min(65536, bumped), timeoutMs: testTimeout }
+      );
+    }
     return {
       ok: res.ok,
       elapsedMs: res.elapsedMs,
       model: effectiveModel,
       error: res.error,
       refusal: res.refusal,
+      truncated: !!res.truncated,
     };
   }
 

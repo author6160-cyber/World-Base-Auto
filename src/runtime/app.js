@@ -312,7 +312,11 @@ export function createWorldBaseV4Runtime(opts = {}) {
     return true;
   }
 
-  function toast(msg, kind = 'info', durationMs = 2800) {
+  function toast(msg, kind = 'info', durationMs = null) {
+    if (shell && typeof shell.showToast === 'function') {
+      shell.showToast(msg, kind, durationMs);
+      return;
+    }
     const m = shell.getModal();
     if (m) m.toast(msg, kind, durationMs);
   }
@@ -629,7 +633,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
         keepRecent: 5,
       });
       if (!res.ok) {
-        toast(res.error || '归档失败', 'warn');
+        toast(res.error || '归档失败', 'error');
         return res;
       }
       commitManualState(res.state, `编年史归档「${res.chapter.title}」`);
@@ -703,7 +707,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
         scopeEntityIds: [],
       });
       if (!res.ok) {
-        toast(res.error || '生成补全方案失败', 'warn');
+        toast(res.error || '生成补全方案失败', 'error');
       } else if (!Array.isArray(res.previews) || !res.previews.length) {
         toast('后台模型未生成有效补充项，可重试或改用「记为待解伏笔」', 'warn');
       }
@@ -796,7 +800,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
         reinjectCurrent();
         toast(`楼层 #${floorIndex} 同步完成`, 'info');
       } else if (!res.aborted) {
-        toast(res.error || (res.refusal && res.refusal.reason) || '同步失败', 'warn');
+        toast(res.error || (res.refusal && res.refusal.reason) || '同步失败', 'error');
       }
       refreshHud();
       if (shell.isOpen()) shell.rerender();
@@ -812,16 +816,23 @@ export function createWorldBaseV4Runtime(opts = {}) {
       if (shell.isOpen()) shell.rerender();
       if (!res.results.length) {
         toast('当前没有未整理的正式对话楼层', 'info');
-        return res;
+        return { ...res, okCount: 0, failCount: 0, firstError: '' };
       }
       const okCount = res.results.filter((r) => r && r.ok).length;
-      const failCount = res.results.length - okCount;
+      const failedList = res.results.filter((r) => !r || !r.ok);
+      const failCount = failedList.length;
+      const firstFailed = failedList[0] || null;
+      const firstError = firstFailed ? (firstFailed.error || (firstFailed.refusal && firstFailed.refusal.reason) || '') : '';
       if (failCount > 0) {
-        toast(`补扫完成：成功 ${okCount} 层，失败 ${failCount} 层（可在对应楼层点击重新整理）`, 'warn', 4200);
+        toast(
+          `补扫完成：成功 ${okCount} 层，失败 ${failCount} 层${firstError ? `（${firstError}）` : '（可在对应楼层点击重新整理）'}`,
+          'error',
+          6500
+        );
       } else {
         toast(`补扫完成（已整理 ${okCount} 层）`, 'info');
       }
-      return res;
+      return { ...res, okCount, failCount, firstError };
     },
     createSnapshot(reason) {
       store.pushSnapshot(reason, store.loadState(), { immediate: true });
@@ -885,7 +896,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
         state: getActiveState(),
         instruction,
       });
-      if (!res.ok) toast(res.error || '工坊生成失败', 'warn');
+      if (!res.ok) toast(res.error || '工坊生成失败', 'error');
       return res;
     },
     commitWorkshop(approvedOps) {
@@ -944,7 +955,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
         rawSourceText,
         genrePreset,
       });
-      if (!res.ok) toast(res.error || '拆解失败', 'warn');
+      if (!res.ok) toast(res.error || '拆解失败', 'error');
       return res;
     },
     commitOnboarding(preview) {
@@ -1383,7 +1394,12 @@ export function createWorldBaseV4Runtime(opts = {}) {
       };
       const chatList = chatArray();
       const opsNow = store.loadOps();
-      const unsyncedCount = countUnsyncedFloors(chatList, opsNow, extractor.getAllStatuses());
+      const allStatuses = extractor.getAllStatuses();
+      const unsyncedCount = countUnsyncedFloors(chatList, opsNow, allStatuses);
+      const failedFloors = Object.values(allStatuses)
+        .filter((rec) => rec && (rec.status === 'error' || rec.status === 'refused') && Number(rec.floorIndex) >= 0)
+        .sort((a, b) => (Number(b.floorIndex) || 0) - (Number(a.floorIndex) || 0))
+        .slice(0, 3);
       return {
         state: activeState,
         opsLog: opsNow,
@@ -1393,6 +1409,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
         stProfiles: listStConnectionProfiles(hostCtx),
         stMainPresetInfo,
         unsyncedCount,
+        failedFloors,
         editingTemplate,
         templateLib,
         itemSnippetLib,

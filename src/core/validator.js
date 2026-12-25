@@ -27,13 +27,27 @@ export const v = {
     const min = opts.min != null ? opts.min : 0;
     const max = opts.max != null ? opts.max : 4000;
     const trim = opts.trim !== false;
+    const clamp = opts.clamp === true;
     return {
       parse(val, path = 'value') {
         if (typeof val !== 'string') return fail(`${path} 必须是字符串`);
-        const s = trim ? val.trim() : val;
+        let s = trim ? val.trim() : val;
         if (s.length < min) return fail(`${path} 长度不能小于 ${min}`);
-        if (s.length > max) return fail(`${path} 长度不能超过 ${max}`);
+        if (s.length > max) {
+          if (clamp) s = s.slice(0, max);
+          else return fail(`${path} 长度不能超过 ${max}`);
+        }
         return ok(s);
+      },
+    };
+  },
+  scalarString(opts = {}) {
+    const inner = v.string(opts);
+    return {
+      parse(val, path = 'value') {
+        if (typeof val === 'number' && Number.isFinite(val)) return inner.parse(String(val), path);
+        if (typeof val === 'boolean') return inner.parse(String(val), path);
+        return inner.parse(val, path);
       },
     };
   },
@@ -189,6 +203,23 @@ function stripTrailingCommas(jsonText) {
   return out;
 }
 
+export function looksLikeTruncatedJson(rawText) {
+  if (typeof rawText !== 'string') return false;
+  let text = rawText.replace(/^\uFEFF/, '');
+  text = text.replace(/<think>[\s\S]*?<\/think>/gi, '');
+  text = text.replace(/<thinking>[\s\S]*?<\/thinking>/gi, '');
+  text = text.trim();
+  if (!text) return false;
+  if (/<think(?:ing)?>/i.test(text)) return true;
+  const fenceMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenceMatch
+    ? fenceMatch[1].trim()
+    : text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  if (candidate.includes('{') && !findBalancedJsonObject(candidate)) return true;
+  if (text.includes('{') && !findBalancedJsonObject(text)) return true;
+  return false;
+}
+
 export function extractJsonPayload(rawText) {
   if (typeof rawText !== 'string') {
     return { ok: false, data: null, error: '响应不是字符串', cleaned: '' };
@@ -200,6 +231,9 @@ export function extractJsonPayload(rawText) {
   text = text.trim();
   if (!text) {
     return { ok: false, data: null, error: '响应内容为空', cleaned: '' };
+  }
+  if (/<think(?:ing)?>/i.test(text)) {
+    return { ok: false, data: null, error: '模型思考过程未结束即被截断', cleaned: '', truncatedHint: true };
   }
 
   const fenceMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -227,7 +261,14 @@ export function extractJsonPayload(rawText) {
 
   const balanced = findBalancedJsonObject(candidate) || findBalancedJsonObject(text);
   if (!balanced) {
-    return { ok: false, data: null, error: attempt.error || '未找到合法 JSON 对象', cleaned: candidate };
+    const truncatedHint = candidate.includes('{') || text.includes('{');
+    return {
+      ok: false,
+      data: null,
+      error: attempt.error || '未找到合法 JSON 对象',
+      cleaned: candidate,
+      ...(truncatedHint ? { truncatedHint: true } : {}),
+    };
   }
   attempt = tryParse(balanced);
   if (attempt.ok && attempt.data && typeof attempt.data === 'object' && !Array.isArray(attempt.data)) {
@@ -247,22 +288,22 @@ const OP_SCHEMAS = {
     cat: v.optional(v.string({ min: 1, max: 40 })),
     catId: v.optional(v.string({ min: 1, max: 64 })),
     name: v.string({ min: 1, max: LIMITS.MAX_ENTITY_NAME }),
-    summary: v.string({ min: 0, max: LIMITS.MAX_CANON_SUMMARY }),
+    summary: v.optional(v.string({ min: 0, max: LIMITS.MAX_CANON_SUMMARY, clamp: true })),
     aliases: strList(LIMITS.MAX_ALIASES, 48),
     tags: strList(LIMITS.MAX_TAGS, 32),
-    l0: v.optional(v.string({ min: 1, max: LIMITS.MAX_L0 })),
-    l1: v.optional(v.string({ min: 1, max: LIMITS.MAX_L1 })),
+    l0: v.optional(v.string({ min: 1, max: LIMITS.MAX_L0, clamp: true })),
+    l1: v.optional(v.string({ min: 1, max: LIMITS.MAX_L1, clamp: true })),
     state: v.optional(
       v.object({
-        locationText: v.optional(v.string({ max: 120 })),
-        statusText: v.optional(v.string({ max: LIMITS.MAX_STATUS_TEXT })),
-        fields: v.optional(v.record(v.string({ max: 240 }), { maxKeys: 24 })),
+        locationText: v.optional(v.string({ max: 120, clamp: true })),
+        statusText: v.optional(v.string({ max: LIMITS.MAX_STATUS_TEXT, clamp: true })),
+        fields: v.optional(v.record(v.scalarString({ max: 240, clamp: true }), { maxKeys: 24 })),
         inventory: strList(32, 80),
       })
     ),
     visibility: visibilitySchema,
     knownBy: strList(32, 80),
-    reason: v.optional(v.string({ max: 240 })),
+    reason: v.optional(v.string({ max: 240, clamp: true })),
   }),
 
   [OP_TYPES.ENTITY_PATCH_STATE]: v.object({
@@ -270,35 +311,35 @@ const OP_SCHEMAS = {
     target: v.string({ min: 1, max: LIMITS.MAX_ENTITY_NAME }),
     cat: v.optional(v.string({ min: 1, max: 40 })),
     patch: v.object({
-      locationText: v.optional(v.string({ max: 120 })),
-      statusText: v.optional(v.string({ max: LIMITS.MAX_STATUS_TEXT })),
-      fields: v.optional(v.record(v.string({ max: 240 }), { maxKeys: 24 })),
+      locationText: v.optional(v.string({ max: 120, clamp: true })),
+      statusText: v.optional(v.string({ max: LIMITS.MAX_STATUS_TEXT, clamp: true })),
+      fields: v.optional(v.record(v.scalarString({ max: 240, clamp: true }), { maxKeys: 24 })),
       inventorySet: strList(32, 80),
       inventoryAdd: strList(24, 80),
       inventoryRemove: strList(24, 80),
     }),
-    reason: v.optional(v.string({ max: 240 })),
+    reason: v.optional(v.string({ max: 240, clamp: true })),
   }),
 
   [OP_TYPES.ENTITY_PATCH_CANON]: v.object({
     op: v.enumOf([OP_TYPES.ENTITY_PATCH_CANON]),
     target: v.string({ min: 1, max: LIMITS.MAX_ENTITY_NAME }),
     cat: v.optional(v.string({ min: 1, max: 40 })),
-    canonSummary: v.optional(v.string({ min: 1, max: LIMITS.MAX_CANON_SUMMARY })),
-    canonAppend: v.optional(v.string({ min: 1, max: 1200 })),
-    l0: v.optional(v.string({ min: 1, max: LIMITS.MAX_L0 })),
-    l1: v.optional(v.string({ min: 1, max: LIMITS.MAX_L1 })),
+    canonSummary: v.optional(v.string({ min: 1, max: LIMITS.MAX_CANON_SUMMARY, clamp: true })),
+    canonAppend: v.optional(v.string({ min: 1, max: 1200, clamp: true })),
+    l0: v.optional(v.string({ min: 1, max: LIMITS.MAX_L0, clamp: true })),
+    l1: v.optional(v.string({ min: 1, max: LIMITS.MAX_L1, clamp: true })),
     visibility: visibilitySchema,
     knownBy: strList(32, 80),
     riskHint: v.optional(v.string({ max: 64 })),
-    reason: v.optional(v.string({ max: 240 })),
+    reason: v.optional(v.string({ max: 240, clamp: true })),
   }),
 
   [OP_TYPES.ENTITY_DELETE]: v.object({
     op: v.enumOf([OP_TYPES.ENTITY_DELETE]),
     target: v.string({ min: 1, max: LIMITS.MAX_ENTITY_NAME }),
     cat: v.optional(v.string({ min: 1, max: 40 })),
-    reason: v.optional(v.string({ max: 240 })),
+    reason: v.optional(v.string({ max: 240, clamp: true })),
   }),
 
   [OP_TYPES.RELATION_UPSERT]: v.object({
@@ -308,10 +349,10 @@ const OP_SCHEMAS = {
     labelAB: v.string({ min: 1, max: 48 }),
     labelBA: v.optional(v.string({ max: 48 })),
     group: v.optional(v.string({ min: 1, max: 24 })),
-    note: v.optional(v.string({ max: 300 })),
+    note: v.optional(v.string({ max: 300, clamp: true })),
     visibility: visibilitySchema,
     knownBy: strList(32, 80),
-    reason: v.optional(v.string({ max: 240 })),
+    reason: v.optional(v.string({ max: 240, clamp: true })),
   }),
 
   [OP_TYPES.RELATION_DELETE]: v.object({
@@ -320,15 +361,15 @@ const OP_SCHEMAS = {
     to: v.optional(v.string({ min: 1, max: LIMITS.MAX_ENTITY_NAME })),
     labelAB: v.optional(v.string({ max: 48 })),
     relId: v.optional(v.string({ min: 1, max: 80 })),
-    reason: v.optional(v.string({ max: 240 })),
+    reason: v.optional(v.string({ max: 240, clamp: true })),
   }),
 
   [OP_TYPES.CHRONICLE_APPEND]: v.object({
     op: v.enumOf([OP_TYPES.CHRONICLE_APPEND]),
     title: v.string({ min: 1, max: 120 }),
-    detail: v.string({ min: 1, max: 800 }),
+    detail: v.string({ min: 1, max: 800, clamp: true }),
     inWorldTime: v.optional(v.string({ max: 64 })),
-    locationName: v.optional(v.string({ max: 80 })),
+    locationName: v.optional(v.string({ max: 80, clamp: true })),
     participants: strList(24, 80),
     visibility: visibilitySchema,
     knownBy: strList(32, 80),
@@ -339,10 +380,10 @@ const OP_SCHEMAS = {
     id: v.optional(v.string({ min: 1, max: 80 })),
     kind: v.optional(v.enumOf(['foreshadow', 'clue', 'quest', 'mystery'])),
     title: v.string({ min: 1, max: 120 }),
-    detail: v.optional(v.string({ max: 800 })),
+    detail: v.optional(v.string({ max: 800, clamp: true })),
     status: v.optional(v.enumOf(['active', 'resolved', 'dormant', 'abandoned'])),
     relatedNames: strList(24, 80),
-    progressNote: v.optional(v.string({ max: 300 })),
+    progressNote: v.optional(v.string({ max: 300, clamp: true })),
     visibility: visibilitySchema,
     knownBy: strList(32, 80),
   }),
@@ -352,7 +393,7 @@ const OP_SCHEMAS = {
     goalId: v.optional(v.string({ min: 1, max: 80 })),
     goalText: v.optional(v.string({ min: 1, max: 240 })),
     done: v.optional(v.boolean()),
-    note: v.optional(v.string({ max: 200 })),
+    note: v.optional(v.string({ max: 200, clamp: true })),
   }),
 
   [OP_TYPES.ALIAS_ADD]: v.object({
@@ -365,20 +406,20 @@ const OP_SCHEMAS = {
 
 const SCENE_SCHEMA = v.object({
   inWorldTime: v.optional(v.string({ max: 64 })),
-  locationName: v.optional(v.string({ max: 80 })),
+  locationName: v.optional(v.string({ max: 80, clamp: true })),
   presentNames: strList(24, 80),
-  atmosphere: v.optional(v.string({ max: 240 })),
+  atmosphere: v.optional(v.string({ max: 240, clamp: true })),
 });
 
 const CONFLICT_SCHEMA = v.object({
   target: v.optional(v.string({ max: LIMITS.MAX_ENTITY_NAME })),
-  desc: v.string({ min: 1, max: 500 }),
-  suggestion: v.optional(v.string({ max: 300 })),
+  desc: v.string({ min: 1, max: 500, clamp: true }),
+  suggestion: v.optional(v.string({ max: 300, clamp: true })),
 });
 
 const QUESTION_SCHEMA = v.object({
   target: v.optional(v.string({ max: LIMITS.MAX_ENTITY_NAME })),
-  question: v.string({ min: 1, max: 500 }),
+  question: v.string({ min: 1, max: 500, clamp: true }),
 });
 
 const SELECTOR_SCHEMA = v.object({
@@ -399,6 +440,9 @@ export function validateOp(rawOp, idx = 0) {
   const res = OP_SCHEMAS[opName].parse(rawOp, `ops[${idx}]`);
   if (!res.ok) return res;
   const val = res.value;
+  if (opName === OP_TYPES.ENTITY_CREATE && val.summary === undefined) {
+    val.summary = val.l1 || '';
+  }
   if (opName === OP_TYPES.ENTITY_PATCH_CANON && !val.canonSummary && !val.canonAppend && !val.l0 && !val.l1 && !val.visibility) {
     return fail(`ops[${idx}] (${opName}) 缺少可更新的核心字段`);
   }

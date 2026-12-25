@@ -15,8 +15,9 @@ import {
   resolveEntityRef,
   resolvePendingTargetDisplay,
 } from '../core/schema.js';
-import { classifyOpGovernance, extractJsonPayload, validateSubApiExtraction } from '../core/validator.js';
+import { classifyOpGovernance, extractJsonPayload, looksLikeTruncatedJson, validateSubApiExtraction } from '../core/validator.js';
 import { normalizeSubApiConfig } from './client.js';
+import { computeEscalatedMaxTokens } from './refusal.js';
 import {
   buildArchiveChapterMessages,
   buildInitWorldMessages,
@@ -143,7 +144,9 @@ export function normalizeWorkshopOps(state, rawOps = [], existingRejected = [], 
     } else if (op.op === OP_TYPES.RELATION_UPSERT || op.op === OP_TYPES.RELATION_DELETE) {
       if (op.op === OP_TYPES.RELATION_UPSERT || (op.from && op.to)) {
         if (!canResolve(op.from) || !canResolve(op.to)) {
-          rejectedOps.push({ index: i, raw: orig, error: `关系端点不存在：${op.from} ↔ ${op.to}` });
+          const fromLabel = resolveDisplayName(state, op.from);
+          const toLabel = resolveDisplayName(state, op.to);
+          rejectedOps.push({ index: i, raw: orig, error: `关系端点不存在：${fromLabel} ↔ ${toLabel}` });
           continue;
         }
         const fromRef = resolveEntityRef(state, op.from);
@@ -330,21 +333,191 @@ export function formatWorkshopOpPreview(state, op, governance = null) {
   }
 }
 
-async function callPrimaryWithRetry(client, config, messages, { signal = null } = {}) {
+function isMaxTokensHttp400(r) {
+  return Boolean(
+    r
+    && r.httpStatus === 400
+    && /max[_\s-]?(?:output[_\s-]?)?(?:completion[_\s-]?)?tokens|token[_\s-]?limit|range|too\s+large|exceed/i.test(String(r.error || ''))
+  );
+}
+
+function needsTruncationEscalation(r) {
+  if (!r || r.aborted) return false;
+  if (r.truncated && !r.ok) return true;
+  if (r.ok && !extractJsonPayload(r.content).ok && looksLikeTruncatedJson(r.content)) return true;
+  return false;
+}
+
+async function callPrimaryForJson(client, config, messages, { signal = null, applyPrefill = false, minMaxTokens = 0 } = {}) {
   const cfg = normalizeSubApiConfig(config);
+  const retryTimeoutMs = Math.max(cfg.primary.timeoutMs || 60000, 60000);
+  let curMax = Math.max(cfg.primary.maxTokens || 4096, Number(minMaxTokens) || 0);
+  let escStep = 0;
+  let retriedForMaxTokens = false;
+  let providerCapped = false;
+  let didFormatRetry = false;
+
   let resp = await client.sendSlotRequest(cfg, 'primary', messages, {
     signal,
     isRetry: false,
-    applyPrefill: true,
+    applyPrefill,
+    maxTokens: curMax,
   });
+
+  while (needsTruncationEscalation(resp) && escStep < 2) {
+    const nextMax = computeEscalatedMaxTokens(curMax, escStep + 1);
+    if (nextMax <= curMax) break;
+    const prevResp = resp;
+    const r2 = await client.sendSlotRequest(cfg, 'primary', messages, {
+      signal,
+      isRetry: false,
+      applyPrefill: false,
+      maxTokens: nextMax,
+      timeoutMs: retryTimeoutMs,
+    });
+    if (r2.aborted) {
+      return {
+        ok: false,
+        resp: r2,
+        extracted: null,
+        truncated: false,
+        retriedForMaxTokens,
+        usedMaxTokens: nextMax,
+        error: r2.error || '请求已取消',
+      };
+    }
+    if (isMaxTokensHttp400(r2)) {
+      providerCapped = true;
+      resp = prevResp;
+      break;
+    }
+    resp = r2;
+    curMax = nextMax;
+    escStep += 1;
+    retriedForMaxTokens = true;
+  }
+
   if (resp.refusal && resp.refusal.refused && !resp.aborted) {
     resp = await client.sendSlotRequest(cfg, 'primary', messages, {
       signal,
       isRetry: true,
-      applyPrefill: true,
+      applyPrefill,
+      maxTokens: curMax,
     });
+    if (!resp.aborted && needsTruncationEscalation(resp)) {
+      const nextMax = computeEscalatedMaxTokens(curMax, 1);
+      if (nextMax > curMax) {
+        const prevResp = resp;
+        const rEsc = await client.sendSlotRequest(cfg, 'primary', messages, {
+          signal,
+          isRetry: true,
+          applyPrefill: false,
+          maxTokens: nextMax,
+          timeoutMs: retryTimeoutMs,
+        });
+        if (rEsc.aborted) {
+          return {
+            ok: false,
+            resp: rEsc,
+            extracted: null,
+            truncated: false,
+            retriedForMaxTokens: true,
+            usedMaxTokens: nextMax,
+            error: rEsc.error || '请求已取消',
+          };
+        }
+        if (isMaxTokensHttp400(rEsc)) {
+          providerCapped = true;
+          resp = prevResp;
+        } else {
+          resp = rEsc;
+          curMax = nextMax;
+          retriedForMaxTokens = true;
+        }
+      }
+    }
   }
-  return resp;
+
+  let extracted = resp.ok ? extractJsonPayload(resp.content) : null;
+  if (resp.ok && extracted && !extracted.ok && !needsTruncationEscalation(resp) && !didFormatRetry) {
+    didFormatRetry = true;
+    const rFmt = await client.sendSlotRequest(cfg, 'primary', messages, {
+      signal,
+      isRetry: true,
+      applyPrefill: false,
+      maxTokens: curMax,
+    });
+    if (rFmt.aborted) {
+      return {
+        ok: false,
+        resp: rFmt,
+        extracted: null,
+        truncated: false,
+        retriedForMaxTokens,
+        usedMaxTokens: curMax,
+        error: rFmt.error || '请求已取消',
+      };
+    }
+    if (rFmt.refusal && rFmt.refusal.refused) {
+      resp = rFmt;
+      extracted = null;
+    } else if (rFmt.ok) {
+      const ex2 = extractJsonPayload(rFmt.content);
+      if (ex2.ok) {
+        resp = rFmt;
+        extracted = ex2;
+      } else {
+        resp = rFmt;
+        extracted = ex2;
+      }
+    } else if (rFmt.truncated) {
+      resp = rFmt;
+      extracted = null;
+    }
+  }
+
+  const isTruncated = Boolean(
+    !resp.aborted
+    && (
+      (resp.truncated && !resp.ok)
+      || (resp.ok && extracted && !extracted.ok && looksLikeTruncatedJson(resp.content))
+    )
+  );
+
+  if (resp.ok && extracted && extracted.ok) {
+    return {
+      ok: true,
+      resp,
+      extracted,
+      truncated: false,
+      retriedForMaxTokens,
+      usedMaxTokens: curMax,
+      error: null,
+    };
+  }
+
+  let error = '';
+  if (isTruncated && providerCapped) {
+    error = `生成内容超过当前接口允许的最大输出长度（${curMax}），请精简本次指令分批生成。`;
+  } else if (isTruncated) {
+    error = `生成内容超过模型输出上限（已自动扩容至 ${curMax} 仍被截断${resp.hasReasoning ? '，可能因思考过程占用较多长度' : ''}）。请精简本次指令分批生成，或在「设置 → 高级与诊断」中调大最大输出长度。`;
+  } else if (resp.refusal && resp.refusal.refused) {
+    error = `后台模型拒绝生成：${resp.refusal.reason}`;
+  } else if (!resp.ok) {
+    error = resp.error || '后台请求失败';
+  } else {
+    error = `后台模型未返回有效设定格式（${(extracted && extracted.error) || '解析失败'}），请重试或更换更稳定的模型。`;
+  }
+
+  return {
+    ok: false,
+    resp,
+    extracted,
+    truncated: isTruncated,
+    retriedForMaxTokens,
+    usedMaxTokens: curMax,
+    error,
+  };
 }
 
 export async function runWorkshopInstruction({
@@ -356,24 +529,23 @@ export async function runWorkshopInstruction({
   signal = null,
 } = {}) {
   const text = String(instruction || '').trim();
-  if (!text) return { ok: false, ops: [], rejectedOps: [], previews: [], refusal: null, error: '指令不能为空' };
+  if (!text) return { ok: false, ops: [], rejectedOps: [], previews: [], refusal: null, error: '指令不能为空', truncated: false, retriedForMaxTokens: false, usedMaxTokens: 0 };
   const messages = buildWorkshopMessages(state, text, scopeEntityIds);
-  const resp = await callPrimaryWithRetry(client, config, messages, { signal });
-  if (!resp.ok) {
+  const call = await callPrimaryForJson(client, config, messages, { signal, applyPrefill: false });
+  if (!call.ok) {
     return {
       ok: false,
       ops: [],
       rejectedOps: [],
       previews: [],
-      refusal: resp.refusal,
-      error: resp.error || '工坊请求失败',
+      refusal: call.resp && call.resp.refusal && call.resp.refusal.refused ? call.resp.refusal : null,
+      error: call.error || '工坊请求失败',
+      truncated: call.truncated,
+      retriedForMaxTokens: call.retriedForMaxTokens,
+      usedMaxTokens: call.usedMaxTokens,
     };
   }
-  const ex = extractJsonPayload(resp.content);
-  if (!ex.ok) {
-    return { ok: false, ops: [], rejectedOps: [], previews: [], refusal: null, error: `JSON 解析失败：${ex.error}` };
-  }
-  const val = validateSubApiExtraction(ex.data);
+  const val = validateSubApiExtraction(call.extracted.data);
   const normalized = normalizeWorkshopOps(state, val.ops, val.rejectedOps, { instruction: text });
   const previews = normalized.ops.map((op) => {
     const governance = classifyOpGovernance(state, op);
@@ -390,6 +562,9 @@ export async function runWorkshopInstruction({
     previews,
     refusal: null,
     error: null,
+    truncated: false,
+    retriedForMaxTokens: call.retriedForMaxTokens,
+    usedMaxTokens: call.usedMaxTokens,
   };
 }
 
@@ -432,33 +607,33 @@ export async function archiveChronicleEvents({
   }
 
   const messages = buildArchiveChapterMessages(nextState, targets);
-  const resp = await callPrimaryWithRetry(client, config, messages, { signal });
-  if (!resp.ok) {
+  const call = await callPrimaryForJson(client, config, messages, { signal, applyPrefill: false });
+  if (!call.ok) {
     return {
       ok: false,
       state: normalizeState(state),
       chapter: null,
       archivedCount: 0,
-      refusal: resp.refusal,
-      error: resp.error || '章节归档请求失败',
+      refusal: call.resp && call.resp.refusal && call.resp.refusal.refused ? call.resp.refusal : null,
+      error: call.error || '章节归档请求失败',
+      truncated: call.truncated,
+      retriedForMaxTokens: call.retriedForMaxTokens,
+      usedMaxTokens: call.usedMaxTokens,
     };
   }
-  const ex = extractJsonPayload(resp.content);
-  if (!ex.ok) {
-    return { ok: false, state: normalizeState(state), chapter: null, archivedCount: 0, refusal: null, error: `JSON 解析失败：${ex.error}` };
-  }
+  const exData = call.extracted.data;
 
   const floors = targets.map((e) => e.floorIndex).filter((n) => Number.isFinite(n) && n >= 0);
   const floorRange = floors.length ? [Math.min(...floors), Math.max(...floors)] : [0, 0];
-  const entityIds = Array.isArray(ex.data.entityIds) && ex.data.entityIds.length
-    ? ex.data.entityIds
+  const entityIds = Array.isArray(exData.entityIds) && exData.entityIds.length
+    ? exData.entityIds
     : Array.from(new Set(targets.flatMap((e) => e.participantIds || [])));
   const chapter = createChronicleChapter({
-    id: deterministicId('chap', `${floorRange[0]}-${floorRange[1]}|${ex.data.title || targets.length}`),
-    title: String(ex.data.title || `阶段归档 #${floorRange[0]}-${floorRange[1]}`).trim(),
+    id: deterministicId('chap', `${floorRange[0]}-${floorRange[1]}|${exData.title || targets.length}`),
+    title: String(exData.title || `阶段归档 #${floorRange[0]}-${floorRange[1]}`).trim(),
     floorRange,
-    summary: String(ex.data.summary || '').trim(),
-    keyFacts: Array.isArray(ex.data.keyFacts) ? ex.data.keyFacts : [],
+    summary: String(exData.summary || '').trim(),
+    keyFacts: Array.isArray(exData.keyFacts) ? exData.keyFacts : [],
     entityIds,
     eventIds: targets.map((e) => e.id),
   });
@@ -478,6 +653,9 @@ export async function archiveChronicleEvents({
     archivedCount: targets.length,
     refusal: null,
     error: null,
+    truncated: false,
+    retriedForMaxTokens: call.retriedForMaxTokens,
+    usedMaxTokens: call.usedMaxTokens,
   };
 }
 
@@ -489,17 +667,23 @@ export async function runOnboardingDecompose({
   signal = null,
 } = {}) {
   const src = String(rawSourceText || '').trim();
-  if (!src) return { ok: false, scene: null, ops: [], rejectedOps: [], refusal: null, error: '设定文本不能为空' };
+  if (!src) return { ok: false, scene: null, ops: [], rejectedOps: [], refusal: null, error: '设定文本不能为空', truncated: false, retriedForMaxTokens: false, usedMaxTokens: 0 };
   const messages = buildInitWorldMessages(src, genrePreset);
-  const resp = await callPrimaryWithRetry(client, config, messages, { signal });
-  if (!resp.ok) {
-    return { ok: false, scene: null, ops: [], rejectedOps: [], refusal: resp.refusal, error: resp.error || '开局拆解失败' };
+  const call = await callPrimaryForJson(client, config, messages, { signal, applyPrefill: false, minMaxTokens: 4096 });
+  if (!call.ok) {
+    return {
+      ok: false,
+      scene: null,
+      ops: [],
+      rejectedOps: [],
+      refusal: call.resp && call.resp.refusal && call.resp.refusal.refused ? call.resp.refusal : null,
+      error: call.error || '开局拆解失败',
+      truncated: call.truncated,
+      retriedForMaxTokens: call.retriedForMaxTokens,
+      usedMaxTokens: call.usedMaxTokens,
+    };
   }
-  const ex = extractJsonPayload(resp.content);
-  if (!ex.ok) {
-    return { ok: false, scene: null, ops: [], rejectedOps: [], refusal: null, error: `JSON 解析失败：${ex.error}` };
-  }
-  const val = validateSubApiExtraction(ex.data);
+  const val = validateSubApiExtraction(call.extracted.data);
   return {
     ok: true,
     scene: val.scene,
@@ -507,6 +691,9 @@ export async function runOnboardingDecompose({
     rejectedOps: val.rejectedOps,
     refusal: null,
     error: null,
+    truncated: false,
+    retriedForMaxTokens: call.retriedForMaxTokens,
+    usedMaxTokens: call.usedMaxTokens,
   };
 }
 

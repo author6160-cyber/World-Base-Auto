@@ -77,6 +77,17 @@ export function render(viewCtx) {
     </div>`;
   }).join('');
 
+  const archiveBusy = !!uiState.chronicleArchiveBusy;
+  const archiveErrHtml = uiState.chronicleArchiveError
+    ? `<div class="wb4-inline-alert wb4-inline-alert-error" data-chron-error role="alert">
+        <div class="wb4-inline-alert-text"><strong>归档失败：</strong>${escapeHtml(uiState.chronicleArchiveError)}</div>
+        <div class="wb4-inline-alert-acts">
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="chron:archive_now" ${archiveBusy ? 'disabled' : ''}>重试</button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="chron:clear_error">关闭</button>
+        </div>
+      </div>`
+    : '';
+
   return `
     <div class="wb4-split wb4-split-chronicle">
       <div>
@@ -84,12 +95,13 @@ export function render(viewCtx) {
           <div class="wb4-card-head">
             <div class="wb4-card-info"><h3 class="wb4-card-title">编年史时间线</h3><div class="wb4-sub">${chapters.length ? `未归档 ${unarchived.length} 条 · 已归档 ${chapters.length} 章` : `共 ${unarchived.length} 条记录`}</div></div>
             <div class="wb4-card-acts">
-              ${unarchived.length >= 8 ? '<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="chron:archive_now">归档早期</button>' : ''}
+              ${unarchived.length >= 8 ? `<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="chron:archive_now" ${archiveBusy ? 'disabled' : ''}>${archiveBusy ? '归档中…' : '归档早期'}</button>` : ''}
               <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="chron:add_event">+ 手动记事</button>
             </div>
           </div>
+          ${archiveErrHtml}
           ${chapterHtml}
-          <div style="${chapterHtml ? 'margin-top:10px;' : ''}">${eventHtml}</div>
+          <div style="${chapterHtml || archiveErrHtml ? 'margin-top:10px;' : ''}">${eventHtml}</div>
         </div>
       </div>
       <div class="wb4-card">
@@ -106,6 +118,11 @@ export function render(viewCtx) {
 
 export async function handleAction(action, el, viewCtx) {
   const { state, actions, modal, uiState } = viewCtx;
+  if (action === 'chron:clear_error') {
+    uiState.chronicleArchiveError = '';
+    viewCtx.rerender();
+    return true;
+  }
   if (action === 'chron:toggle_chap') {
     const id = el.getAttribute('data-id');
     uiState.expandedChapters = uiState.expandedChapters || {};
@@ -114,7 +131,22 @@ export async function handleAction(action, el, viewCtx) {
     return true;
   }
   if (action === 'chron:archive_now') {
-    await actions.archiveChronicleNow();
+    if (uiState.chronicleArchiveBusy) return true;
+    uiState.chronicleArchiveBusy = true;
+    uiState.chronicleArchiveError = '';
+    viewCtx.rerender();
+    try {
+      const res = await actions.archiveChronicleNow();
+      if (!res || !res.ok) {
+        uiState.chronicleArchiveError = (res && res.error) || '章节归档失败，请检查模型设置后重试。';
+      }
+    } catch (err) {
+      uiState.chronicleArchiveError = `章节归档异常：${(err && err.message) || err}`;
+      if (modal && typeof modal.toast === 'function') modal.toast(uiState.chronicleArchiveError, 'error');
+    } finally {
+      uiState.chronicleArchiveBusy = false;
+      viewCtx.rerender();
+    }
     return true;
   }
   if (action === 'chron:add_event') {

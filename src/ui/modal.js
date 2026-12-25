@@ -30,25 +30,40 @@ export function createModalController(hostRoot, doc) {
   const timers = new Set();
 
   function ensureToastHost() {
-    if (toastHost && toastHost.parentNode) return toastHost;
-    if (!doc || !doc.body) return null;
-    toastHost = doc.createElement('div');
-    toastHost.className = 'wb4-toast-host';
-    (hostRoot || doc.body).appendChild(toastHost);
+    if (!doc || (!doc.body && !hostRoot)) return null;
+    if (!toastHost || !toastHost.parentNode) {
+      toastHost = doc.createElement('div');
+      toastHost.className = 'wb4-toast-host';
+      (doc.body || hostRoot).appendChild(toastHost);
+    }
+    const theme = (hostRoot && typeof hostRoot.getAttribute === 'function' && hostRoot.getAttribute('data-wb4-theme')) || 'dark';
+    toastHost.setAttribute('data-wb4-theme', theme === 'light' ? 'light' : 'dark');
     return toastHost;
   }
 
-  function toast(message, kind = 'info', durationMs = 2800) {
+  function toast(message, kind = 'info', durationMs = null) {
     const host = ensureToastHost();
     if (!host) return;
+    const ms = durationMs == null
+      ? (kind === 'error' ? 7000 : (kind === 'warn' ? 5500 : 3000))
+      : durationMs;
     const el = doc.createElement('div');
     el.className = `wb4-toast wb4-toast-${kind}`;
     el.textContent = String(message == null ? '' : message);
-    host.appendChild(el);
-    const t = setTimeout(() => {
-      timers.delete(t);
+    let t = null;
+    const removeNow = () => {
+      if (t) {
+        clearTimeout(t);
+        timers.delete(t);
+        t = null;
+      }
       if (el.parentNode) el.parentNode.removeChild(el);
-    }, durationMs);
+    };
+    if (typeof el.addEventListener === 'function') {
+      el.addEventListener('click', removeNow);
+    }
+    host.appendChild(el);
+    t = setTimeout(removeNow, ms);
     timers.add(t);
   }
 

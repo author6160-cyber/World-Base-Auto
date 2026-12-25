@@ -53,8 +53,19 @@ function slotConnectionHtml(prefix, slot, profiles) {
     ${connectionFieldsHtml}`;
 }
 
+function slotTestResultHtml(slotName, uiState) {
+  const res = uiState && uiState.slotTestResult;
+  if (!res || res.slot !== slotName || !res.message) return '';
+  const cls = res.ok ? 'wb4-inline-alert-ok' : 'wb4-inline-alert-error';
+  return `<div class="wb4-inline-alert ${cls}" data-slot-test-result="${escapeHtml(slotName)}" role="${res.ok ? 'status' : 'alert'}">
+    <div class="wb4-inline-alert-text">${escapeHtml(res.message)}</div>
+  </div>`;
+}
+
 function slotFormHtml(prefix, title, slot, profiles, opts = {}) {
-  const { extraHeaderHtml = '', sharePrimary = false } = opts;
+  const { extraHeaderHtml = '', sharePrimary = false, uiState = null } = opts;
+  const testing = !!(uiState && uiState.testingSlot === prefix);
+  const resultHtml = slotTestResultHtml(prefix, uiState);
   if (sharePrimary) {
     return `
       <div class="wb4-card" style="background:var(--wb4-bg);" data-slot="${escapeHtml(prefix)}">
@@ -65,7 +76,7 @@ function slotFormHtml(prefix, title, slot, profiles, opts = {}) {
           </div>
           <div class="wb4-card-acts">
             ${extraHeaderHtml}
-            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:test_slot" data-slot="${escapeHtml(prefix)}">测试连通</button>
+            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:test_slot" data-slot="${escapeHtml(prefix)}" ${testing ? 'disabled' : ''}>${testing ? '测试中…' : '测试连通'}</button>
           </div>
         </div>
         <div class="wb4-grid-3">
@@ -73,6 +84,7 @@ function slotFormHtml(prefix, title, slot, profiles, opts = {}) {
           <div class="wb4-field"><label>随机度（Temperature）</label><input class="wb4-input" type="number" step="0.1" data-set="${prefix}.temperature" value="${escapeHtml(slot.temperature == null ? '' : slot.temperature)}" /></div>
           <div class="wb4-field"><label>超时时间（毫秒）</label><input class="wb4-input" type="number" data-set="${prefix}.timeoutMs" value="${escapeHtml(slot.timeoutMs)}" /></div>
         </div>
+        ${resultHtml}
       </div>`;
   }
 
@@ -82,7 +94,7 @@ function slotFormHtml(prefix, title, slot, profiles, opts = {}) {
         <div class="wb4-card-info"><h4 class="wb4-card-title" style="font-size:13px;">${escapeHtml(title)}</h4></div>
         <div class="wb4-card-acts">
           ${extraHeaderHtml}
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:test_slot" data-slot="${escapeHtml(prefix)}">测试连通</button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:test_slot" data-slot="${escapeHtml(prefix)}" ${testing ? 'disabled' : ''}>${testing ? '测试中…' : '测试连通'}</button>
         </div>
       </div>
       ${slotConnectionHtml(prefix, slot, profiles)}
@@ -91,6 +103,7 @@ function slotFormHtml(prefix, title, slot, profiles, opts = {}) {
         <div class="wb4-field"><label>随机度（Temperature）</label><input class="wb4-input" type="number" step="0.1" data-set="${prefix}.temperature" value="${escapeHtml(slot.temperature == null ? '' : slot.temperature)}" /></div>
         <div class="wb4-field"><label>超时时间（毫秒）</label><input class="wb4-input" type="number" data-set="${prefix}.timeoutMs" value="${escapeHtml(slot.timeoutMs)}" /></div>
       </div>
+      ${resultHtml}
     </div>`;
 }
 
@@ -148,6 +161,7 @@ export function render(viewCtx) {
     : '';
 
   const showBatchInterval = cfg.cadence === 'every_n_turns';
+  const primaryTesting = !!(uiState && uiState.testingSlot === 'primary');
   const selectorSectionHtml = cfg.enablePreTurnSelector
     ? `
       <div class="wb4-field" style="max-width:260px;margin-top:8px;">
@@ -161,6 +175,7 @@ export function render(viewCtx) {
         stProfiles || [],
         {
           sharePrimary: !!cfg.selector.sharePrimary,
+          uiState,
           extraHeaderHtml: `<label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-set="selector.sharePrimary" data-wb4-change="set:sync_form" ${cfg.selector.sharePrimary ? 'checked' : ''} />共用主力模型</label>`,
         }
       )}`
@@ -175,7 +190,7 @@ export function render(viewCtx) {
             <div class="wb4-sub">在每轮对话后自动记录设定与状态变化，不拖慢正文生成。</div>
           </div>
           <div class="wb4-card-acts">
-            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:test_slot" data-slot="primary">测试连通</button>
+            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:test_slot" data-slot="primary" ${primaryTesting ? 'disabled' : ''}>${primaryTesting ? '测试中…' : '测试连通'}</button>
             <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="set:save">保存全部设置</button>
           </div>
         </div>
@@ -193,6 +208,7 @@ export function render(viewCtx) {
           ${showBatchInterval ? `<div class="wb4-field"><label>批量间隔轮数</label><input class="wb4-input" type="number" min="2" max="20" data-set="batchIntervalTurns" value="${escapeHtml(cfg.batchIntervalTurns)}" /></div>` : ''}
         </div>
         ${slotConnectionHtml('primary', cfg.primary, stProfiles || [])}
+        ${slotTestResultHtml('primary', uiState)}
       </div>
 
       <div class="wb4-card">
@@ -363,9 +379,9 @@ function collectSettings(panelEl, currentSubApi, currentUiPrefs) {
       baseUrl: valOrKeep('primary.baseUrl', currentSubApi.primary.baseUrl || ''),
       apiKey: valOrKeep('primary.apiKey', currentSubApi.primary.apiKey || ''),
       model: valOrKeep('primary.model', currentSubApi.primary.model || ''),
-      maxTokens: numOrKeep('primary.maxTokens', currentSubApi.primary.maxTokens || 1800),
+      maxTokens: numOrKeep('primary.maxTokens', currentSubApi.primary.maxTokens || 4096),
       temperature: tempOrKeep('primary.temperature', currentSubApi.primary.temperature),
-      timeoutMs: numOrKeep('primary.timeoutMs', currentSubApi.primary.timeoutMs || 45000),
+      timeoutMs: numOrKeep('primary.timeoutMs', currentSubApi.primary.timeoutMs || 60000),
       geminiSafetyBlockNone: chkOrKeep('wp.geminiSafetyBlockNone', currentSubApi.primary.geminiSafetyBlockNone !== false),
     },
     selector: {
@@ -376,7 +392,7 @@ function collectSettings(panelEl, currentSubApi, currentUiPrefs) {
       baseUrl: valOrKeep('selector.baseUrl', currentSubApi.selector.baseUrl || ''),
       apiKey: valOrKeep('selector.apiKey', currentSubApi.selector.apiKey || ''),
       model: valOrKeep('selector.model', currentSubApi.selector.model || ''),
-      maxTokens: numOrKeep('selector.maxTokens', currentSubApi.selector.maxTokens || 256),
+      maxTokens: numOrKeep('selector.maxTokens', currentSubApi.selector.maxTokens || 512),
       temperature: tempOrKeep('selector.temperature', currentSubApi.selector.temperature),
       timeoutMs: numOrKeep('selector.timeoutMs', currentSubApi.selector.timeoutMs || 3000),
       geminiSafetyBlockNone: chkOrKeep('wp.geminiSafetyBlockNone', currentSubApi.selector.geminiSafetyBlockNone !== false),
@@ -436,10 +452,30 @@ export async function handleAction(action, el, viewCtx) {
   }
   if (action === 'set:test_slot') {
     const slot = el.getAttribute('data-slot') || 'primary';
+    if (uiState && uiState.testingSlot === slot) return true;
     if (slot === 'selector' && uiState) uiState.settingsAdvOpen = true;
     const next = collectSettings(panelEl, subApiConfig, uiPrefs);
     actions.saveSettings(next.subApi, next.uiPrefs);
-    await actions.testSubApiSlot(slot);
+    if (uiState) {
+      uiState.testingSlot = slot;
+      uiState.slotTestResult = null;
+    }
+    viewCtx.rerender();
+    try {
+      const res = await actions.testSubApiSlot(slot);
+      if (uiState) {
+        uiState.slotTestResult = res && res.ok
+          ? { slot, ok: true, message: `连通成功（${res.elapsedMs}ms${res.model ? ` · ${res.model}` : ''}）` }
+          : { slot, ok: false, message: `连接失败：${(res && (res.error || (res.refusal && res.refusal.reason))) || '未知错误'}` };
+      }
+    } catch (err) {
+      const msg = `连接异常：${(err && err.message) || err}`;
+      if (uiState) uiState.slotTestResult = { slot, ok: false, message: msg };
+      if (modal && typeof modal.toast === 'function') modal.toast(msg, 'error');
+    } finally {
+      if (uiState) uiState.testingSlot = '';
+      viewCtx.rerender();
+    }
     return true;
   }
   if (action === 'set:budget_preset') {

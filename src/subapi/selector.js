@@ -80,11 +80,14 @@ export async function runPreTurnSelector({
     });
 
     if (!resp || !resp.ok) {
+      const reason = (resp && resp.truncated)
+        ? '精筛输出超出长度上限，已自动回退本地挑选'
+        : ((resp && (resp.error || (resp.refusal && resp.refusal.reason))) || '精筛请求失败');
       return {
         mode: 'selector_fallback',
         selectorResult: null,
         fallback: true,
-        fallbackReason: (resp && (resp.error || (resp.refusal && resp.refusal.reason))) || '精筛请求失败',
+        fallbackReason: reason,
         elapsedMs: elapsed(),
       };
     }

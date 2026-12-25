@@ -11,9 +11,29 @@ export function render(viewCtx) {
   const onbPreview = uiState.onboardingPreview || null;
   const goals = Object.values((state && state.goals) || {});
 
-  const rejectedCount = wsPreview && Array.isArray(wsPreview.rejectedOps) ? wsPreview.rejectedOps.length : 0;
+  const rejectedOps = wsPreview && Array.isArray(wsPreview.rejectedOps) ? wsPreview.rejectedOps : [];
+  const rejectedCount = rejectedOps.length;
+  const rejectedReasons = rejectedOps
+    .slice(0, 3)
+    .map((r) => (r && r.error ? String(r.error) : ''))
+    .filter(Boolean)
+    .join('；');
   const rejectedHint = rejectedCount > 0
-    ? `<div class="wb4-sub" style="margin-bottom:6px;color:var(--wb4-warn);">已自动过滤 ${rejectedCount} 项无效提案（如目标条目或关系端点不存在）。</div>`
+    ? `<div class="wb4-sub" style="margin-bottom:6px;color:var(--wb4-warn);">已自动过滤 ${rejectedCount} 项无效提案${rejectedReasons ? `（${escapeHtml(truncate(rejectedReasons, 140))}）` : ''}。</div>`
+    : '';
+
+  const wsErrorHtml = uiState.workshopError
+    ? `<div class="wb4-inline-alert wb4-inline-alert-error" data-ws-error role="alert">
+        <div class="wb4-inline-alert-text"><strong>生成失败：</strong>${escapeHtml(uiState.workshopError)}</div>
+        <div class="wb4-inline-alert-acts">
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:run" ${uiState.workshopBusy ? 'disabled' : ''}>重试</button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:clear_error">关闭</button>
+        </div>
+      </div>`
+    : '';
+
+  const wsNoticeHtml = !uiState.workshopError && uiState.workshopNotice
+    ? `<div class="wb4-inline-alert wb4-inline-alert-info" data-ws-notice>${escapeHtml(uiState.workshopNotice)}</div>`
     : '';
 
   const wsPreviewHtml = wsPreview && Array.isArray(wsPreview.previews)
@@ -41,6 +61,20 @@ export function render(viewCtx) {
           </label>`;
         }).join('')}
       </div>`
+    : '';
+
+  const onbErrorHtml = uiState.onboardingError
+    ? `<div class="wb4-inline-alert wb4-inline-alert-error" data-onb-error role="alert">
+        <div class="wb4-inline-alert-text"><strong>拆解失败：</strong>${escapeHtml(uiState.onboardingError)}</div>
+        <div class="wb4-inline-alert-acts">
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:onb_run" ${uiState.onboardingBusy ? 'disabled' : ''}>重试</button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:clear_onb_error">关闭</button>
+        </div>
+      </div>`
+    : '';
+
+  const onbNoticeHtml = !uiState.onboardingError && uiState.onboardingNotice
+    ? `<div class="wb4-inline-alert wb4-inline-alert-info" data-onb-notice>${escapeHtml(uiState.onboardingNotice)}</div>`
     : '';
 
   const onbHtml = onbPreview && Array.isArray(onbPreview.ops)
@@ -80,7 +114,7 @@ export function render(viewCtx) {
     .join('');
 
   const hasEntities = Object.keys((state && state.entities) || {}).length > 0;
-  const collapseOnb = hasEntities && !onbPreview && !String(uiState.onboardingRaw || '').trim();
+  const collapseOnb = hasEntities && !onbPreview && !uiState.onboardingError && !String(uiState.onboardingRaw || '').trim();
   const onbBodyHtml = `
       <div class="wb4-sub" style="margin-bottom:8px;">粘贴角色卡设定或世界观大纲，自动拆分为角色、势力、器物、关系网与伏笔。</div>
       <div class="wb4-field"><label>题材模板</label><select class="wb4-select" data-onb="genre">${genreOpts}</select></div>
@@ -89,6 +123,8 @@ export function render(viewCtx) {
         <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:onb_pull_card">读取当前角色卡</button>
         <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="ws:onb_run" ${uiState.onboardingBusy ? 'disabled' : ''}>${uiState.onboardingBusy ? '拆解中…' : '自动拆解预览'}</button>
       </div>
+      ${onbErrorHtml}
+      ${onbNoticeHtml}
       ${onbHtml}`;
 
   const onbCardHtml = collapseOnb
@@ -112,6 +148,8 @@ export function render(viewCtx) {
       <div class="wb4-row" style="margin-top:8px;justify-content:flex-end;">
         <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="ws:run" ${uiState.workshopBusy ? 'disabled' : ''}>${uiState.workshopBusy ? '生成中…' : '生成变更预览'}</button>
       </div>
+      ${wsErrorHtml}
+      ${wsNoticeHtml}
       ${wsPreviewHtml}
     </div>
 
@@ -128,20 +166,52 @@ export function render(viewCtx) {
 
 export async function handleAction(action, el, viewCtx) {
   const { actions, modal, uiState, panelEl } = viewCtx;
+  if (action === 'ws:clear_error') {
+    uiState.workshopError = '';
+    viewCtx.rerender();
+    return true;
+  }
+  if (action === 'ws:clear_onb_error') {
+    uiState.onboardingError = '';
+    viewCtx.rerender();
+    return true;
+  }
   if (action === 'ws:run') {
     if (uiState.workshopBusy) return true;
     const inp = panelEl && panelEl.querySelector('[data-ws="instruction"]');
-    const instruction = inp ? inp.value.trim() : '';
+    const instruction = inp ? inp.value.trim() : String(uiState.workshopInstruction || '').trim();
     uiState.workshopInstruction = instruction;
     if (!instruction) {
       if (modal && typeof modal.toast === 'function') modal.toast('请先输入要生成的设定指令', 'warn');
       return true;
     }
     uiState.workshopBusy = true;
+    uiState.workshopError = '';
+    uiState.workshopNotice = '';
+    uiState.workshopPreview = null;
     viewCtx.rerender();
     try {
       const res = await actions.runWorkshop(instruction);
-      if (res && res.ok) uiState.workshopPreview = res;
+      if (res && res.ok) {
+        const previews = Array.isArray(res.previews) ? res.previews : [];
+        if (previews.length > 0) {
+          uiState.workshopPreview = res;
+          if (res.retriedForMaxTokens) {
+            uiState.workshopNotice = `内容较长，已自动扩大输出上限（${res.usedMaxTokens || 8192}）并完成生成。`;
+          }
+        } else {
+          const rejList = Array.isArray(res.rejectedOps) ? res.rejectedOps : [];
+          const rejText = rejList.slice(0, 3).map((r) => (r && r.error ? String(r.error) : '')).filter(Boolean).join('；');
+          uiState.workshopError = rejText
+            ? `后台模型未产出可用提案（已过滤 ${rejList.length} 项：${truncate(rejText, 140)}）`
+            : '后台模型未返回有效变更提案，请补充说明后重试。';
+        }
+      } else {
+        uiState.workshopError = (res && res.error) || '工坊生成失败，请检查模型设置后重试。';
+      }
+    } catch (err) {
+      uiState.workshopError = `工坊生成异常：${(err && err.message) || err}`;
+      if (modal && typeof modal.toast === 'function') modal.toast(uiState.workshopError, 'error');
     } finally {
       uiState.workshopBusy = false;
       viewCtx.rerender();
@@ -165,6 +235,8 @@ export async function handleAction(action, el, viewCtx) {
     const ok = actions.commitWorkshop(approved);
     if (ok !== false) {
       uiState.workshopPreview = null;
+      uiState.workshopError = '';
+      uiState.workshopNotice = '';
       uiState.workshopInstruction = '';
     }
     viewCtx.rerender();
@@ -200,17 +272,39 @@ export async function handleAction(action, el, viewCtx) {
     if (uiState.onboardingBusy) return true;
     const rawEl = panelEl && panelEl.querySelector('[data-onb="raw"]');
     const genreEl = panelEl && panelEl.querySelector('[data-onb="genre"]');
-    const raw = rawEl ? rawEl.value.trim() : '';
+    const raw = rawEl ? rawEl.value.trim() : String(uiState.onboardingRaw || '').trim();
     uiState.onboardingRaw = raw;
     if (!raw) {
       if (modal && typeof modal.toast === 'function') modal.toast('请先粘贴设定文本或读取当前角色卡', 'warn');
       return true;
     }
     uiState.onboardingBusy = true;
+    uiState.onboardingError = '';
+    uiState.onboardingNotice = '';
+    uiState.onboardingPreview = null;
     viewCtx.rerender();
     try {
       const res = await actions.runOnboarding(raw, genreEl ? genreEl.value : 'general');
-      if (res && res.ok) uiState.onboardingPreview = res;
+      if (res && res.ok) {
+        const ops = Array.isArray(res.ops) ? res.ops : [];
+        if (ops.length > 0 || res.scene) {
+          uiState.onboardingPreview = res;
+          if (res.retriedForMaxTokens) {
+            uiState.onboardingNotice = `设定较长，已自动扩大输出上限（${res.usedMaxTokens || 8192}）并完成拆解。`;
+          }
+        } else {
+          const rejList = Array.isArray(res.rejectedOps) ? res.rejectedOps : [];
+          const rejText = rejList.slice(0, 3).map((r) => (r && r.error ? String(r.error) : '')).filter(Boolean).join('；');
+          uiState.onboardingError = rejText
+            ? `未能拆解出有效条目（已过滤 ${rejList.length} 项：${truncate(rejText, 140)}）`
+            : '后台模型未能从文本中拆解出有效条目，请补充设定细节后重试。';
+        }
+      } else {
+        uiState.onboardingError = (res && res.error) || '开局拆解失败，请检查模型设置后重试。';
+      }
+    } catch (err) {
+      uiState.onboardingError = `开局拆解异常：${(err && err.message) || err}`;
+      if (modal && typeof modal.toast === 'function') modal.toast(uiState.onboardingError, 'error');
     } finally {
       uiState.onboardingBusy = false;
       viewCtx.rerender();
@@ -222,6 +316,8 @@ export async function handleAction(action, el, viewCtx) {
     if (!pv) return true;
     actions.commitOnboarding(pv);
     uiState.onboardingPreview = null;
+    uiState.onboardingError = '';
+    uiState.onboardingNotice = '';
     viewCtx.rerender();
     return true;
   }
