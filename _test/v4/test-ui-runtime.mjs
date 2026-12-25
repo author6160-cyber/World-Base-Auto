@@ -2836,5 +2836,158 @@ await test('v4.4.5: runtime hooks (GENERATION_AFTER_COMMANDS, unconditional MESS
   rt.teardown();
 });
 
+await test('v4.4.6: regenerate/swipe pre-gen rollback, director preserves rollback patches & rebases at===now+1, dryRun/quiet guards & continue', async () => {
+  const rtEnv = makeMockHostEnv(730);
+  const listeners = new Map();
+  const prompts = new Map();
+  const chatMetadata = {};
+  const chat = [
+    { is_user: false, mes: '欢迎来到旧宅大厅。', name: '沈砚', swipe_id: 0 },
+    { is_user: true, mes: '我推开楼梯间的木门。', name: '林洋', swipe_id: 0 },
+  ];
+  const ctx = {
+    chatMetadata,
+    chat,
+    chatId: 'v446_regen_chat',
+    getCurrentChatId: () => 'v446_regen_chat',
+    extensionSettings: {
+      [KEYS.GLOBAL_SUBAPI]: JSON.stringify({
+        enabled: true,
+        cadence: 'every_turn',
+        primary: { backend: 'custom_openai', baseUrl: 'https://mock.v446/v1', apiKey: 'k', model: 'flash' },
+        selector: { sharePrimary: true },
+      }),
+    },
+    event_types: {
+      GENERATION_AFTER_COMMANDS: 'generation_after_commands',
+      MESSAGE_SENT: 'message_sent',
+      MESSAGE_RECEIVED: 'message_received',
+      GENERATION_ENDED: 'generation_ended',
+      MESSAGE_SWIPED: 'message_swiped',
+      MESSAGE_EDITED: 'message_edited',
+      MESSAGE_DELETED: 'message_deleted',
+      CHAT_CHANGED: 'chat_changed',
+      CHAT_LOADED: 'chat_loaded',
+      CHAT_CREATED: 'chat_created',
+      PERSONA_CHANGED: 'persona_changed',
+      CHARACTER_MESSAGE_RENDERED: 'character_message_rendered',
+    },
+    extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+    eventSource: {
+      on(ev, cb) { listeners.set(ev, [...(listeners.get(ev) || []), cb]); },
+      removeListener(ev, cb) { listeners.set(ev, (listeners.get(ev) || []).filter((x) => x !== cb)); },
+    },
+    accountStorage: { getItem: () => null, setItem() {} },
+    setExtensionPrompt(key, value, pos, depth, scan) {
+      prompts.set(key, { value, pos, depth, scan });
+    },
+    saveMetadata() {},
+    saveSettingsDebounced() {},
+  };
+  let extractMode = 'attic';
+  const rt = createWorldBaseV4Runtime({
+    getST: () => ({ getContext: () => ctx }),
+    win: rtEnv.win,
+    doc: rtEnv.doc,
+    fetchImpl: async () => {
+      const payload = extractMode === 'attic'
+        ? {
+            scene: { locationName: '二楼阁楼', presentNames: ['林洋'] },
+            ops: [
+              { op: 'entity_patch_state', target: '林洋', patch: { inventoryAdd: ['铜钥匙'] } },
+              { op: 'chronicle_append', title: '拿到铜钥匙', detail: '在二楼阁楼暗格找到铜钥匙。' },
+            ],
+          }
+        : (extractMode === 'swipe_new'
+            ? {
+                scene: { locationName: '一楼客厅', presentNames: ['林洋'] },
+                ops: [
+                  { op: 'entity_patch_state', target: '林洋', patch: { inventoryAdd: ['手电筒'] } },
+                  { op: 'chronicle_append', title: '发现手电筒', detail: '客厅抽屉里找到手电筒。' },
+                ],
+              }
+            : {
+                scene: { locationName: '后院井边', presentNames: ['林洋'] },
+                ops: [
+                  { op: 'entity_patch_state', target: '林洋', patch: { inventoryAdd: ['麻绳'] } },
+                ],
+              });
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(payload) } }] }),
+      };
+    },
+  });
+  const emit = async (name, ...args) => {
+    const ev = ctx.event_types[name] || name;
+    for (const cb of [...(listeners.get(ev) || [])]) await cb(...args);
+  };
+
+  rt.activate();
+  rt.actions.updateScene({ locationName: '旧宅大厅' });
+  const lin = rt.actions.createEntityManual({ name: '林洋', catId: 'cat_char', summary: '探访者。' });
+  rt.actions.updateScene({ locationName: '旧宅大厅', presentEntityIds: [lin.id] });
+
+  // 1. 落地楼层 #2（ai1: 二楼阁楼 + 铜钥匙 + 拿到铜钥匙）
+  chat.push({ is_user: false, mes: '你在二楼阁楼里拿到了一把铜钥匙。', name: '沈砚', swipe_id: 0 });
+  await emit('MESSAGE_RECEIVED', 2, 'normal');
+  assert.equal(rt.getState().scene.locationName, '二楼阁楼');
+  assert.deepEqual(rt.getState().entities[lin.id].state.inventory, ['铜钥匙']);
+  assert.equal(rt.getState().chronicle.events.length, 1);
+
+  // 2. 在 ai1 之上设置导演指令 -> 绝不能清空 wb4_ops.patches！
+  rt.actions.setDirectorNote('本轮改成在一楼客厅遇到停电');
+  const opsAfterDir = chatMetadata[KEYS.CHAT_OPS];
+  assert.equal(opsAfterDir.patchOrder.length, 1, 'setDirectorNote must NOT wipe wb4_ops rollback patches');
+
+  // 3. 点「重新生成」：ST 先弹出 ai1 再触发 GENERATION_AFTER_COMMANDS('regenerate') 和 interceptor(..., 'regenerate')
+  const savedAi1 = chat.pop();
+  await emit('GENERATION_AFTER_COMMANDS', 'regenerate', {}, false);
+  await rt.interceptor([...chat], 4096, () => {}, 'regenerate');
+  const d1AfterRegen = prompts.get(SLOTS.SCENE_D1)?.value || '';
+  const midAfterRegen = prompts.get(SLOTS.CANON_MID)?.value || '';
+  const dirAfterRegen = prompts.get(SLOTS.DIRECTOR_D0)?.value || '';
+  assert.ok(!d1AfterRegen.includes('二楼阁楼') && !d1AfterRegen.includes('铜钥匙'), 'regenerated reply must NOT see discarded floor state');
+  assert.ok(!midAfterRegen.includes('拿到铜钥匙'), 'regenerated reply must NOT see discarded chronicle');
+  assert.ok(dirAfterRegen.includes('本轮改成在一楼客厅遇到停电'), 'director note set right before regenerate must be rebased and kept');
+
+  // 4. dryRun=true 与 quiet 均不得改动状态或槽位
+  const prevD1 = d1AfterRegen;
+  chat.push(savedAi1);
+  await emit('GENERATION_AFTER_COMMANDS', 'regenerate', {}, true);
+  await rt.interceptor([...chat], 4096, () => {}, 'quiet');
+  assert.equal(prompts.get(SLOTS.SCENE_D1)?.value || '', prevD1, 'dryRun/quiet must NOT overwrite prompt slots');
+
+  // 5. swipe 场景：恢复 ai1 并补回楼层 #2 补丁，生成 swipe 时末尾仍挂旧 AI -> 仅内存回滚注入，落盘保留旧补丁直到新 swipe 落地（即使 eventType=undefined）
+  extractMode = 'attic';
+  await emit('MESSAGE_RECEIVED', 2, 'normal');
+  assert.equal(rt.getState().scene.locationName, '二楼阁楼');
+  await emit('GENERATION_AFTER_COMMANDS', 'swipe', {}, false);
+  await rt.interceptor([...chat], 4096, () => {}, 'swipe');
+  assert.ok(!(prompts.get(SLOTS.SCENE_D1)?.value || '').includes('铜钥匙'), 'swipe prompt must hide old swipe state in memory');
+  assert.equal(rt.getState().scene.locationName, '二楼阁楼', 'swipe preview must NOT erase persisted state before reply lands');
+
+  // 新 swipe 落地（故意不传 eventType = undefined）-> 仍须自动识别旧补丁失配并回滚后提取新楼层
+  extractMode = 'swipe_new';
+  chat[2] = { is_user: false, mes: '你留在一楼客厅找到了手电筒。', name: '沈砚', swipe_id: 1 };
+  await emit('MESSAGE_RECEIVED', 2, undefined);
+  assert.equal(rt.getState().scene.locationName, '一楼客厅');
+  assert.deepEqual(rt.getState().entities[lin.id].state.inventory, ['手电筒'], 'old 铜钥匙 must be rolled back on swipe landing');
+  assert.equal(rt.getState().chronicle.events.length, 1);
+  assert.equal(rt.getState().chronicle.events[0].title, '发现手电筒');
+
+  // 6. continue 场景：续写前保留当前楼层状态，落地后替换旧指纹补丁并重新提取完整续写楼层
+  await emit('GENERATION_AFTER_COMMANDS', 'continue', {}, false);
+  assert.ok((prompts.get(SLOTS.SCENE_D1)?.value || '').includes('一楼客厅'), 'continue MUST keep current floor state before continuation');
+  extractMode = 'continue_full';
+  chat[2] = { is_user: false, mes: '你留在一楼客厅找到了手电筒。随后走到后院井边拾起麻绳。', name: '沈砚', swipe_id: 1 };
+  await emit('MESSAGE_RECEIVED', 2, 'continue');
+  assert.equal(rt.getState().scene.locationName, '后院井边');
+  assert.deepEqual(rt.getState().entities[lin.id].state.inventory, ['麻绳']);
+
+  rt.teardown();
+});
+
 console.log(`ALL PASSED (${passed} tests)`);
 

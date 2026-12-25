@@ -1650,4 +1650,77 @@ await test('15. v4.4.3: progressive-disclosure extraction prompt & additive batc
   assert.equal(buildBatchQuestionResolutionInstruction(st, []), '');
 });
 
+await test('16. v4.4.6: live-chat stale-floor guard aborts discarded reply commit and cancelStaleFloors clears SYNCING', async () => {
+  const { store } = makeMemoryStore();
+  const cfg = createDefaultSubApiConfig();
+  cfg.enabled = true;
+  cfg.primary.baseUrl = 'https://mock.stale/v1';
+  cfg.primary.model = 'flash';
+
+  const chat = [
+    { is_user: false, mes: '开场白', swipe_id: 0 },
+    { is_user: true, mes: '推开门', swipe_id: 0 },
+    { is_user: false, mes: '旧回复拿到黑匣子', swipe_id: 0 },
+  ];
+  const oldKey = floorKeyOf(chat[2]);
+  const liveCtx = { chat };
+  let releaseResp;
+  const respGate = new Promise((resolve) => { releaseResp = resolve; });
+
+  const mgr = createExtractionManager({
+    store,
+    host: { getContext: () => liveCtx },
+    client: {
+      async sendSlotRequest() {
+        await respGate;
+        return {
+          ok: true,
+          content: JSON.stringify({
+            scene: { locationName: '地下室' },
+            ops: [{ op: 'entity_create', cat: '器物', name: '黑匣子', summary: '丢弃楼层里的道具' }],
+          }),
+          refusal: { refused: false },
+        };
+      },
+    },
+  });
+
+  // 16a. 发起提取后，在 HTTP 返回前将 chat[2] 替换为新回复（模拟未及时 abort 的慢响应）
+  const pStale = mgr.extractFloor({ config: cfg, chatMessages: [...chat], floorIndex: 2 });
+  assert.equal(mgr.getFloorStatus(oldKey).status, FLOOR_STATUS.SYNCING);
+  chat[2] = { is_user: false, mes: '新回复走向庭院', swipe_id: 1 };
+  releaseResp();
+  const rStale = await pStale;
+  assert.equal(rStale.ok, false);
+  assert.equal(rStale.aborted, true);
+  assert.equal(rStale.stale, true);
+  assert.equal(mgr.getFloorStatus(oldKey), null, 'stale SYNCING status must be cleared');
+  assert.equal(Object.keys(store.loadState().entities).length, 0, 'stale floor must NOT write to store');
+
+  // 16b. cancelStaleFloors 仅中止/清理已失效楼层，保留有效楼层
+  const validKey = floorKeyOf(chat[2]);
+  let releaseValid;
+  const validGate = new Promise((resolve) => { releaseValid = resolve; });
+  const mgr2 = createExtractionManager({
+    store,
+    host: { getContext: () => liveCtx },
+    client: {
+      async sendSlotRequest(_c, _s, _m, opt) {
+        await validGate;
+        if (opt && opt.signal && opt.signal.aborted) return { ok: false, aborted: true };
+        return { ok: true, content: '{"scene":{"locationName":"庭院"},"ops":[]}', refusal: { refused: false } };
+      },
+    },
+  });
+  const pKeep = mgr2.extractFloor({ config: cfg, chatMessages: chat, floorIndex: 2 });
+  assert.equal(mgr2.getFloorStatus(validKey).status, FLOOR_STATUS.SYNCING);
+  assert.equal(mgr2.cancelStaleFloors(new Set([validKey])), 0);
+  assert.equal(mgr2.getFloorStatus(validKey).status, FLOOR_STATUS.SYNCING);
+  assert.equal(mgr2.cancelStaleFloors(new Set()), 2, 'must abort inFlight and clear floorStatuses for removed floor');
+  releaseValid();
+  const rCanceled = await pKeep;
+  assert.equal(rCanceled.aborted, true);
+  assert.equal(mgr2.getFloorStatus(validKey), null);
+});
+
 console.log(`ALL PASSED (${passed} tests)`);

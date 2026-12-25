@@ -6,7 +6,7 @@
  * MVU stat_data 彻底隔离。
  * ============================================================ */
 
-export const WB4_VERSION = '4.4.5';
+export const WB4_VERSION = '4.4.6';
 export const SCHEMA_VERSION = 4;
 export const USER_TOKEN = '__USER__';
 

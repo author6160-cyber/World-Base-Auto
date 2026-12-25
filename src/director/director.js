@@ -218,6 +218,54 @@ export function pruneExpiredEntityOneShots(state, chatMessages) {
   return changed;
 }
 
+/**
+ * 重新生成/swipe 移除了末尾 AI 消息时，将刚在该楼层之上设置（at === now + 1）
+ * 的一次性导演指令、场景微操、上帝模式收尾计数与实体单轮标记对齐到当前有效深度，
+ * 避免被误判为过期而清空；更早的过期锚点保持不动。
+ */
+export function rebaseOneShotsForRegenerate(state, effectiveChatMessages) {
+  if (!state || typeof state !== 'object') return false;
+  const now = aiDepthOf(effectiveChatMessages);
+  let changed = false;
+
+  if (state.director && typeof state.director === 'object') {
+    const ds = normalizeDirectorState(state.director);
+    let dirChanged = false;
+    if (ds.note && ds.note.at === now + 1) {
+      ds.note = { ...ds.note, at: now };
+      dirChanged = true;
+    }
+    if (hasAnyOverrides(ds.sceneOverrides) && ds.sceneOverrides.at === now + 1) {
+      ds.sceneOverrides = { ...ds.sceneOverrides, at: now };
+      dirChanged = true;
+    }
+    if (!ds.godMode.on && ds.godMode.offFrom === now + 1) {
+      ds.godMode = { ...ds.godMode, offFrom: now };
+      dirChanged = true;
+    }
+    if (dirChanged) {
+      state.director = ds;
+      changed = true;
+    }
+  }
+
+  if (state.entities && typeof state.entities === 'object') {
+    for (const ent of Object.values(state.entities)) {
+      if (!ent || !ent.flags || typeof ent.flags !== 'object') continue;
+      if (ent.flags.pinMode === 'next' && ent.flags.pinNextAt === now + 1) {
+        ent.flags.pinNextAt = now;
+        changed = true;
+      }
+      if (ent.flags.muteMode === 'next' && ent.flags.muteNextAt === now + 1) {
+        ent.flags.muteNextAt = now;
+        changed = true;
+      }
+    }
+  }
+
+  return changed;
+}
+
 export function getGodModeCooldownRemaining(directorState, chatMessages) {
   const ds = normalizeDirectorState(directorState);
   if (!ds.enabled || ds.godMode.on === true || ds.godMode.offFrom < 0) return 0;

@@ -177,6 +177,16 @@ export function createExtractionManager(deps = {}) {
     return next;
   }
 
+  function clearAbortedSyncing(floorKey) {
+    const cur = floorStatuses.get(floorKey);
+    if (cur && cur.status === FLOOR_STATUS.SYNCING) {
+      floorStatuses.delete(floorKey);
+      if (typeof onStatusChange === 'function') {
+        try { onStatusChange(floorKey, null); } catch (e) {}
+      }
+    }
+  }
+
   function runSerial(task) {
     const p = writeChain.then(task, task);
     writeChain = p.catch(() => {});
@@ -217,6 +227,28 @@ export function createExtractionManager(deps = {}) {
     return count;
   }
 
+  function cancelStaleFloors(validFloorKeys) {
+    const validSet = validFloorKeys instanceof Set
+      ? validFloorKeys
+      : new Set(Array.isArray(validFloorKeys) ? validFloorKeys : []);
+    let count = 0;
+    for (const [fk, ctrl] of Array.from(inFlight.entries())) {
+      if (validSet.has(fk)) continue;
+      inFlight.delete(fk);
+      try { ctrl.abort(new Error('STALE_FLOOR_CANCELED')); } catch (e) {}
+      count += 1;
+    }
+    for (const fk of Array.from(floorStatuses.keys())) {
+      if (validSet.has(fk)) continue;
+      floorStatuses.delete(fk);
+      if (typeof onStatusChange === 'function') {
+        try { onStatusChange(fk, null); } catch (e) {}
+      }
+      count += 1;
+    }
+    return count;
+  }
+
   async function extractFloor({ config, chatMessages, floorIndex, force = false } = {}) {
     const cfg = normalizeSubApiConfig(config);
     if (!Array.isArray(chatMessages) || floorIndex < 0 || floorIndex >= chatMessages.length) {
@@ -239,6 +271,12 @@ export function createExtractionManager(deps = {}) {
       return { ok: false, skipped: true, floorKey };
     }
 
+    const initCtx = host && typeof host.getContext === 'function' ? host.getContext() : null;
+    const initLiveChat = initCtx && Array.isArray(initCtx.chat) ? initCtx.chat : null;
+    const startedInLiveChat = Boolean(
+      initLiveChat && initLiveChat.some((m) => m && !m.is_user && floorKeyOf(m) === floorKey)
+    );
+
     // 同楼层抢占取消旧请求
     cancelFloor(floorKey);
     const controller = new AbortController();
@@ -258,7 +296,7 @@ export function createExtractionManager(deps = {}) {
       const userMessage = findPrevUserMessage(chatMessages, floorIndex);
       const aiMessage = typeof aiMsg.mes === 'string' ? aiMsg.mes : '';
       const historyMessages = collectExtractionHistory(chatMessages, floorIndex, cfg);
-      const ctx = host && typeof host.getContext === 'function' ? host.getContext() : null;
+      const ctx = initCtx;
       const mvu = readMvuSnapshot(ctx, { enabled: cfg.mvuReadOnlyBridge });
 
       const extractPromptOpts = {
@@ -307,6 +345,7 @@ export function createExtractionManager(deps = {}) {
 
       if (controller.signal.aborted || resp.aborted) {
         if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
+        clearAbortedSyncing(floorKey);
         return { ok: false, aborted: true, floorKey };
       }
 
@@ -324,6 +363,7 @@ export function createExtractionManager(deps = {}) {
         });
         if (controller.signal.aborted || rEsc.aborted) {
           if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
+          clearAbortedSyncing(floorKey);
           return { ok: false, aborted: true, floorKey };
         }
         if (isMaxTokensHttp400(rEsc)) {
@@ -359,6 +399,7 @@ export function createExtractionManager(deps = {}) {
 
         if (controller.signal.aborted || resp.aborted) {
           if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
+          clearAbortedSyncing(floorKey);
           return { ok: false, aborted: true, floorKey };
         }
 
@@ -376,6 +417,7 @@ export function createExtractionManager(deps = {}) {
             });
             if (controller.signal.aborted || rEsc.aborted) {
               if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
+              clearAbortedSyncing(floorKey);
               return { ok: false, aborted: true, floorKey };
             }
             if (isMaxTokensHttp400(rEsc)) {
@@ -438,6 +480,7 @@ export function createExtractionManager(deps = {}) {
         });
         if (controller.signal.aborted || resp2.aborted) {
           if (inFlight.get(floorKey) === controller) inFlight.delete(floorKey);
+          clearAbortedSyncing(floorKey);
           return { ok: false, aborted: true, floorKey };
         }
         if (resp2.refusal && resp2.refusal.refused) {
@@ -503,8 +546,20 @@ export function createExtractionManager(deps = {}) {
       // 串行提交，绝不与其他在途提取竞态覆盖
       return await runSerial(() => {
         if (controller.signal.aborted) {
+          clearAbortedSyncing(floorKey);
           return { ok: false, aborted: true, floorKey };
         }
+        const liveCtx = host && typeof host.getContext === 'function' ? host.getContext() : null;
+        const liveChat = liveCtx && Array.isArray(liveCtx.chat) ? liveCtx.chat : null;
+        if (startedInLiveChat && liveChat) {
+          const stillAlive = liveChat.some((m) => m && !m.is_user && floorKeyOf(m) === floorKey);
+          if (!stillAlive) {
+            clearAbortedSyncing(floorKey);
+            return { ok: false, aborted: true, stale: true, floorKey };
+          }
+        }
+        const effectiveChat = (startedInLiveChat && liveChat) ? liveChat : chatMessages;
+
         const curState = store.loadState();
         const curOps = store.loadOps();
         const hadPendingForFloor = Array.isArray(curState.pendingQueue)
@@ -518,7 +573,7 @@ export function createExtractionManager(deps = {}) {
         const laterPatches = [];
         if (curOps.patches && curOps.patches[floorKey] && curOps.basis) {
           const liveIndexByKey = new Map();
-          chatMessages.forEach((msg, idx) => {
+          effectiveChat.forEach((msg, idx) => {
             if (msg && !msg.is_user) liveIndexByKey.set(floorKeyOf(msg), idx);
           });
           const prePatches = {};
@@ -542,7 +597,7 @@ export function createExtractionManager(deps = {}) {
             }
           }
           const preOps = { ...curOps, patches: prePatches, patchOrder: preOrder };
-          const preRebuilt = rebuildFromChat(preOps, chatMessages, cleanedState);
+          const preRebuilt = rebuildFromChat(preOps, effectiveChat, cleanedState);
           baseState = preRebuilt.state;
           baseOps = preRebuilt.opsLog;
         }
@@ -566,12 +621,12 @@ export function createExtractionManager(deps = {}) {
             finalOps.patches[lk] = lp;
             if (!finalOps.patchOrder.includes(lk)) finalOps.patchOrder.push(lk);
           }
-          const fullRebuilt = rebuildFromChat(finalOps, chatMessages, applied.state);
+          const fullRebuilt = rebuildFromChat(finalOps, effectiveChat, applied.state);
           finalState = fullRebuilt.state;
           finalOps = fullRebuilt.opsLog;
         }
 
-        const { opsLog: compacted } = compactOpsLog(finalOps, chatMessages, LIMITS.MAX_OPS_WINDOW);
+        const { opsLog: compacted } = compactOpsLog(finalOps, effectiveChat, LIMITS.MAX_OPS_WINDOW);
         store.saveState(finalState);
         store.saveOps(compacted);
 
@@ -603,6 +658,7 @@ export function createExtractionManager(deps = {}) {
       });
     } catch (err) {
       if (controller.signal.aborted) {
+        clearAbortedSyncing(floorKey);
         return { ok: false, aborted: true, floorKey };
       }
       const msg = String((err && err.message) || err || '提取异常');
@@ -684,6 +740,7 @@ export function createExtractionManager(deps = {}) {
     applyQuickNote,
     cancelFloor,
     cancelAll,
+    cancelStaleFloors,
     getFloorStatus: (fk) => (floorStatuses.has(fk) ? { ...floorStatuses.get(fk) } : null),
     getAllStatuses: () => Object.fromEntries(Array.from(floorStatuses.entries()).map(([k, v]) => [k, { ...v }])),
     isBusy: () => inFlight.size > 0,

@@ -64,6 +64,7 @@ import {
   clearDirectorNote,
   pruneExpiredEntityOneShots,
   pruneExpiredOneShots,
+  rebaseOneShotsForRegenerate,
   setDirectorNote,
   setGodMode,
   setSceneOverride,
@@ -285,6 +286,26 @@ export function createWorldBaseV4Runtime(opts = {}) {
       return cleaned;
     }
     return commitManualState(nextState, reason);
+  }
+
+  /**
+   * 仅更新导演/上帝模式/本轮微操等瞬态控制字段，绝不推进 wb4_ops.basis 或清空 patches，
+   * 确保随后点「重新生成 / swipe / 删楼」仍能精确回滚被替换 AI 楼层的状态补丁。
+   */
+  function commitDirectorState(nextState) {
+    if (!host.isChatReady()) {
+      toast('当前尚未打开聊天；如需提前搭建设定，请前往「模板库」新建或选择模板编辑', 'warn', 4200);
+      return null;
+    }
+    const saved = store.saveState(nextState, { immediate: true });
+    if (!saved) {
+      toast('保存失败：未能写入当前聊天存档', 'error');
+      return null;
+    }
+    reinjectCurrent({ state: nextState });
+    refreshHud();
+    if (shell.isOpen()) shell.rerender();
+    return nextState;
   }
 
   function maybeAutoMountTemplate() {
@@ -1057,24 +1078,24 @@ export function createWorldBaseV4Runtime(opts = {}) {
     toggleDirectorEnabled() {
       const s = store.loadState();
       s.director.enabled = !s.director.enabled;
-      commitManualState(s, '切换导演子模块开关');
+      commitDirectorState(s);
     },
     setDirectorNote(text) {
       const s = store.loadState();
       const trimmed = String(text || '').trim();
       s.director = setDirectorNote(s.director, trimmed, chatArray());
-      commitManualState(s, trimmed ? '设定导演指令' : '清空导演指令');
+      commitDirectorState(s);
       toast(trimmed ? '导演指令已就绪（下一轮生效）' : '已清空导演指令', 'info');
     },
     clearDirectorNote() {
       const s = store.loadState();
       s.director = clearDirectorNote(s.director);
-      commitManualState(s, '取消导演指令');
+      commitDirectorState(s);
     },
     toggleGodMode() {
       const s = store.loadState();
       s.director = setGodMode(s.director, !(s.director.godMode && s.director.godMode.on), chatArray());
-      commitManualState(s, '切换上帝模式');
+      commitDirectorState(s);
     },
     toggleSceneOverride(kind, entityId) {
       const s = store.loadState();
@@ -1083,12 +1104,12 @@ export function createWorldBaseV4Runtime(opts = {}) {
         : [];
       const next = cur.includes(entityId) ? cur.filter((x) => x !== entityId) : [...cur, entityId];
       s.director = setSceneOverride(s.director, { [kind]: next }, chatArray());
-      commitManualState(s, '调整本轮出场微调');
+      commitDirectorState(s);
     },
     clearSceneOverrides() {
       const s = store.loadState();
       s.director = clearSceneOverrides(s.director);
-      commitManualState(s, '复位本轮出场微调');
+      commitDirectorState(s);
     },
     saveSettings(nextSubApi, nextUiPrefs) {
       saveSubApiConfig(nextSubApi);
@@ -1657,17 +1678,81 @@ export function createWorldBaseV4Runtime(opts = {}) {
     eventBindings = [];
   }
 
-  function pruneOneShotsAndSave(state, chat) {
+  function syncRollbackIfStale(chatMessages, opts = {}) {
+    const msgs = Array.isArray(chatMessages) ? chatMessages : chatArray();
+    const surviving = new Set();
+    for (const m of msgs) {
+      if (m && !m.is_user) surviving.add(floorKeyOf(m));
+    }
+    const ops = store.loadOps();
+    const curState = opts.state || store.loadState();
+    const hasStalePatch = Object.keys((ops && ops.patches) || {}).some((k) => !surviving.has(k));
+    const hasStalePending = Array.isArray(curState.pendingQueue)
+      && curState.pendingQueue.some((p) => p && p.floorKey && !surviving.has(p.floorKey));
+    if (!hasStalePatch && !hasStalePending) {
+      return { rolledBack: false, state: curState, opsLog: ops, prunedKeys: [] };
+    }
+    const rebuilt = rebuildFromChat(ops, msgs, curState);
+    if (opts.persist !== false) {
+      store.saveState(rebuilt.state, { immediate: true });
+      store.saveOps(rebuilt.opsLog, { immediate: true });
+    }
+    return {
+      rolledBack: true,
+      state: rebuilt.state,
+      opsLog: rebuilt.opsLog,
+      prunedKeys: rebuilt.prunedKeys,
+    };
+  }
+
+  function pruneOneShotsAndSave(state, chat, opts = {}) {
     const s = state || store.loadState();
     const msgs = Array.isArray(chat) ? chat : chatArray();
     const beforeDir = JSON.stringify(s.director || null);
     s.director = pruneExpiredOneShots(s.director, msgs);
     const dirChanged = JSON.stringify(s.director || null) !== beforeDir;
     const entChanged = pruneExpiredEntityOneShots(s, msgs);
-    if (dirChanged || entChanged) {
+    if (opts.persist !== false && (dirChanged || entChanged)) {
       store.saveState(s);
     }
     return s;
+  }
+
+  function prepareGenerationContext(rawChat, genType) {
+    const evType = String(genType || '').toLowerCase();
+    if (evType === 'quiet') return { skip: true };
+    let effectiveMsgs = Array.isArray(rawChat) ? rawChat : chatArray();
+    const isRegen = evType === 'regenerate' || evType === 'swipe';
+    if (
+      isRegen
+      && effectiveMsgs.length > 0
+      && effectiveMsgs[effectiveMsgs.length - 1]
+      && !effectiveMsgs[effectiveMsgs.length - 1].is_user
+    ) {
+      effectiveMsgs = effectiveMsgs.slice(0, -1);
+    }
+    const survivingKeys = new Set(
+      effectiveMsgs.filter((m) => m && !m.is_user).map((m) => floorKeyOf(m))
+    );
+    extractor.cancelStaleFloors(survivingKeys);
+    const shouldPersist = evType !== 'swipe';
+    const rb = syncRollbackIfStale(effectiveMsgs, { persist: shouldPersist });
+    let state = shouldPersist ? rb.state : deepClone(rb.state);
+    if (isRegen) {
+      const rebased = rebaseOneShotsForRegenerate(state, effectiveMsgs);
+      if (rebased && shouldPersist) {
+        store.saveState(state, { immediate: true });
+      }
+    }
+    if (evType !== 'impersonate') {
+      state = pruneOneShotsAndSave(state, effectiveMsgs, { persist: shouldPersist });
+    }
+    return {
+      skip: false,
+      effectiveMsgs,
+      state,
+      rolledBack: rb.rolledBack,
+    };
   }
 
   function handleRollbackEvent() {
@@ -1705,7 +1790,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
     if (shell.isOpen()) shell.rerender();
   }
 
-  async function interceptor(chat) {
+  async function interceptor(chat, contextSize, abort, type) {
     if (!active) return;
     // 1. 浅克隆移除历史中的旧版 <world_edit>（绝不原地改动原始 ctx.chat[i].mes）
     if (Array.isArray(chat)) {
@@ -1720,8 +1805,11 @@ export function createWorldBaseV4Runtime(opts = {}) {
       }
     }
 
-    const msgs = Array.isArray(chat) ? chat : chatArray();
-    const state = pruneOneShotsAndSave(store.loadState(), msgs);
+    const prep = prepareGenerationContext(chat, type);
+    if (prep.skip) return;
+
+    const msgs = prep.effectiveMsgs;
+    const state = prep.state;
     const cfg = loadSubApiConfig();
     let selectorResult = null;
     let selectorFallback = false;
@@ -1742,6 +1830,10 @@ export function createWorldBaseV4Runtime(opts = {}) {
     }
 
     reinjectCurrent({ chat: msgs, state, selectorResult, selectorFallback });
+    if (prep.rolledBack) {
+      refreshHud();
+      if (shell.isOpen()) shell.rerender();
+    }
   }
 
   function activate() {
@@ -1750,10 +1842,15 @@ export function createWorldBaseV4Runtime(opts = {}) {
     lifecycleCleanup = store.bindLifecycleFlush(W);
     unbindHostEvents();
 
-    onHostEvent('GENERATION_AFTER_COMMANDS', () => {
-      const chat = chatArray();
-      const s = pruneOneShotsAndSave(store.loadState(), chat);
-      reinjectCurrent({ state: s, chat });
+    onHostEvent('GENERATION_AFTER_COMMANDS', (type, params, dryRun) => {
+      if (dryRun === true) return;
+      const prep = prepareGenerationContext(chatArray(), type);
+      if (prep.skip) return;
+      reinjectCurrent({ state: prep.state, chat: prep.effectiveMsgs });
+      if (prep.rolledBack) {
+        refreshHud();
+        if (shell.isOpen()) shell.rerender();
+      }
     });
     onHostEvent('MESSAGE_SENT', () => {
       const chat = chatArray();
@@ -1763,12 +1860,11 @@ export function createWorldBaseV4Runtime(opts = {}) {
     onHostEvent('MESSAGE_RECEIVED', async (mesId, eventType) => {
       const chat = chatArray();
       const idx = Number.isInteger(Number(mesId)) ? Number(mesId) : chat.length - 1;
-      const evType = String(eventType || '').toLowerCase();
-      if (evType === 'continue' || evType === 'append' || evType === 'appendfinal' || evType === 'regenerate' || evType === 'swipe') {
-        const rebuilt = rebuildFromChat(store.loadOps(), chat, store.loadState());
-        store.saveState(rebuilt.state, { immediate: true });
-        store.saveOps(rebuilt.opsLog, { immediate: true });
-      }
+      const survivingKeys = new Set(
+        chat.filter((m) => m && !m.is_user).map((m) => floorKeyOf(m))
+      );
+      extractor.cancelStaleFloors(survivingKeys);
+      syncRollbackIfStale(chat, { persist: true });
       const sNow = pruneOneShotsAndSave(store.loadState(), chat);
       reinjectCurrent({ state: sNow, chat });
       refreshHud();
@@ -1795,7 +1891,12 @@ export function createWorldBaseV4Runtime(opts = {}) {
     onHostEvent('CHARACTER_MESSAGE_RENDERED', () => refreshHud());
     onHostEvent('GENERATION_ENDED', () => {
       const chat = chatArray();
-      const s = pruneOneShotsAndSave(store.loadState(), chat);
+      const survivingKeys = new Set(
+        chat.filter((m) => m && !m.is_user).map((m) => floorKeyOf(m))
+      );
+      extractor.cancelStaleFloors(survivingKeys);
+      const rb = syncRollbackIfStale(chat, { persist: true });
+      const s = pruneOneShotsAndSave(rb.state, chat);
       reinjectCurrent({ state: s, chat });
       refreshHud();
       if (shell.isOpen()) shell.rerender();

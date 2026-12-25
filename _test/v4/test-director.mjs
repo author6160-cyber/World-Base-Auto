@@ -6,6 +6,7 @@ import {
   isDirectorUsed,
   isOneShotAlive,
   pruneExpiredOneShots,
+  rebaseOneShotsForRegenerate,
   renderDirectorBlock,
   renderGodBlock,
   setDirectorNote,
@@ -138,6 +139,40 @@ test('v4.4.5: <special_system> priority wrapper, anti-meta rules & getGodModeCoo
 
   const c4 = [...c3, { is_user: false, mes: 'a3' }];
   assert.equal(getGodModeCooldownRemaining(ds, c4), 0);
+});
+
+test('v4.4.6: rebaseOneShotsForRegenerate aligns at===now+1 anchors without reviving older expired ones', () => {
+  // 当前末尾含待重生成的 AI 回复（aiDepth=2）
+  const chatWithOldAi = [
+    { is_user: true, mes: 'u0' },
+    { is_user: false, mes: 'a0' },
+    { is_user: true, mes: 'u1' },
+    { is_user: false, mes: 'a1_discarded' },
+  ];
+  // 去掉待重生成 AI 后有效深度为 1
+  const effectiveChat = chatWithOldAi.slice(0, -1);
+
+  let ds = setDirectorNote(createDefaultDirectorState(), '重生成时让老周拒绝签字', chatWithOldAi);
+  ds = setSceneOverride(ds, { forcePresentIds: ['ent_zhou'] }, chatWithOldAi);
+  ds.godMode = { on: false, offFrom: 2 };
+  const state = {
+    director: ds,
+    entities: {
+      e_fresh: { id: 'e_fresh', flags: { pinMode: 'next', pinNextAt: 2, muteMode: 'none', muteNextAt: -1 } },
+      e_mute: { id: 'e_mute', flags: { pinMode: 'none', pinNextAt: -1, muteMode: 'next', muteNextAt: 2 } },
+      e_old: { id: 'e_old', flags: { pinMode: 'next', pinNextAt: 0, muteMode: 'none', muteNextAt: -1 } },
+    },
+  };
+
+  assert.equal(rebaseOneShotsForRegenerate(state, effectiveChat), true);
+  assert.equal(state.director.note.at, 1);
+  assert.equal(state.director.sceneOverrides.at, 1);
+  assert.equal(state.director.godMode.offFrom, 1);
+  assert.equal(state.entities.e_fresh.flags.pinNextAt, 1);
+  assert.equal(state.entities.e_mute.flags.muteNextAt, 1);
+  assert.equal(state.entities.e_old.flags.pinNextAt, 0, 'older expired anchor must stay untouched');
+  assert.equal(isOneShotAlive(state.director.note.at, effectiveChat), true);
+  assert.equal(rebaseOneShotsForRegenerate(state, effectiveChat), false, 'second rebase must be idempotent');
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

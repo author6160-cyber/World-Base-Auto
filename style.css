@@ -1,5 +1,5 @@
 /* 世界基底（自动）v4.0 · ST 原生扩展样式入口 */
-@import url('./src/ui/theme.css?v=4.4.5');
+@import url('./src/ui/theme.css?v=4.4.6');
 
 /* 旧版迁移聊天的显示层防闪烁兜底：隐藏历史消息中的 <world_edit> 标签 */
 .mes_text world_edit,
