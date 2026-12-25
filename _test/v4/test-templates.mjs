@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { KEYS, USER_TOKEN } from '../../src/core/constants.js';
-import { createEmptyState, createEntity, createRelation } from '../../src/core/schema.js';
+import {
+  createChronicleChapter,
+  createChronicleEvent,
+  createEmptyState,
+  createEntity,
+  createRelation,
+  createSettingGoal,
+  createThread,
+} from '../../src/core/schema.js';
 import {
   bindTemplateToPersona,
   checkPersonaTemplateNotice,
@@ -16,6 +24,7 @@ import {
   importTemplatesBundle,
   listStPersonas,
   mergeItemSnippetIntoState,
+  mergeWorldStates,
   normalizeTemplateLib,
   renameTemplate,
   resolveAutoMountTemplate,
@@ -350,6 +359,75 @@ await test('5. Subset extraction, non-destructive item snippet merge, bundle exp
   const unavailHtml = templatesView.render({ hasGlobalStorage: false });
   assert.ok(unavailHtml.includes('暂不可用'));
   assert.ok(unavailHtml.includes('不受影响'));
+});
+
+await test('6. v4.4.5: mergeWorldStates 4-collision idempotent rules & actions.importWorldJson merge mode', () => {
+  const dst = createEmptyState();
+  dst.scene.locationName = '城南茶馆';
+  dst.entities.e_same = createEntity({ id: 'e_same', catId: 'cat_char', name: '沈砚', summary: '茶馆掌柜。' });
+  dst.entities.e_diff = createEntity({ id: 'e_diff', catId: 'cat_char', name: '林晚', summary: '报社记者。' });
+  dst.entities.e_body = createEntity({ id: 'e_body', catId: 'cat_item', name: '旧怀表', summary: '黄铜壳停摆怀表。' });
+  dst.relations.r_exist = createRelation({ id: 'r_exist', fromId: 'e_same', toId: 'e_diff', labelAB: '熟人', labelBA: '熟人' });
+  dst.chronicle.chapters.push(createChronicleChapter({ id: 'ch_1', title: '第一章', summary: '雨夜重逢', entityIds: ['e_same'] }));
+  dst.threads.th_1 = createThread({ id: 'th_1', kind: 'clue', title: '旧信去向', relatedEntityIds: ['e_diff'] });
+  dst.goals.g_1 = createSettingGoal({ id: 'g_1', kind: 'auto', text: '逐步揭示茶馆来历' });
+
+  const src = createEmptyState();
+  src.categories.push({ id: 'cat_custom_used', name: '民俗', role: 'other', fixed: false, isRuleCategory: false, order: 7 });
+  src.categories.push({ id: 'cat_custom_empty', name: '空壳分类', role: 'other', fixed: false, isRuleCategory: false, order: 8 });
+  src.scene.locationName = '不应该覆盖已有地点';
+  src.scene.inWorldTime = '民国十二年秋';
+  src.entities.s_same = createEntity({ id: 's_same', catId: 'cat_char', name: '沈砚', summary: '茶馆掌柜。' }); // ① 完全相同 -> 跳过并映射
+  src.entities.s_diff = createEntity({ id: 's_diff', catId: 'cat_char', name: '林晚', summary: '另一位同名女医师。' }); // ② 同名异义 -> 两者都留
+  src.entities.s_body = createEntity({ id: 's_body', catId: 'cat_other', name: '古董铜表', summary: '黄铜壳停摆怀表。' }); // ③ 跨分类同正文 -> 跳过
+  src.entities.s_new = createEntity({ id: 's_new', catId: 'cat_custom_used', name: '送灯习俗', summary: '中秋河灯祭祖。' }); // ④ 全新 -> 按需建分类
+  src.entities.s_empty_cat_dup = createEntity({ id: 's_empty_cat_dup', catId: 'cat_custom_empty', name: '重复表', summary: '黄铜壳停摆怀表。' });
+  src.relations.sr_dup = createRelation({ id: 'sr_dup', fromId: 's_diff', toId: 's_same', labelAB: '熟人', labelBA: '熟人' }); // 与 e_same<->e_diff 不重复（因为 s_diff 是新建同名异义）
+  src.relations.sr_same_rev = createRelation({ id: 'sr_same_rev', fromId: 's_same', toId: 'e_diff', labelAB: '熟人', labelBA: '熟人' }); // 已有关系 -> 去重
+  src.relations.sr_new = createRelation({ id: 'sr_new', fromId: 's_same', toId: 's_new', labelAB: '熟知', labelBA: '传承' });
+  src.chronicle.chapters.push(createChronicleChapter({ id: 'ch_dup', title: '第一章', summary: '雨夜重逢', entityIds: ['s_same'] }));
+  src.chronicle.events.push(createChronicleEvent({ id: 'ev_new', floorIndex: 3, title: '河灯漂远', detail: '灯火熄于桥洞。', participantIds: ['s_same', 's_new'] }));
+  src.threads.th_dup = createThread({ id: 'th_dup', kind: 'clue', title: '旧信去向' });
+  src.threads.th_new = createThread({ id: 'th_new', kind: 'mystery', title: '熄灭的河灯', relatedEntityIds: ['s_new'] });
+  src.goals.g_dup = createSettingGoal({ id: 'g_dup', kind: 'auto', text: '逐步揭示茶馆来历' });
+  src.goals.g_new = createSettingGoal({ id: 'g_new', kind: 'auto', text: '拓展水乡民俗背景' });
+
+  const m1 = mergeWorldStates(dst, src);
+  assert.equal(m1.addedCategories, 1, 'only used custom category should be created (no empty shell)');
+  assert.ok(!m1.state.categories.some((c) => c.name === '空壳分类'));
+  assert.ok(m1.state.categories.some((c) => c.name === '民俗'));
+  assert.equal(m1.skippedIdentical, 1);
+  assert.equal(m1.keptNameConflicts, 1);
+  assert.equal(m1.skippedDupBody, 2);
+  assert.equal(m1.addedEntities, 2);
+  assert.equal(m1.addedRelations, 2);
+  assert.equal(m1.addedChapters, 0);
+  assert.equal(m1.addedEvents, 1);
+  assert.equal(m1.addedThreads, 1);
+  assert.equal(m1.addedGoals, 1);
+  assert.equal(m1.state.scene.locationName, '城南茶馆', 'existing scene field must not be overwritten');
+  assert.equal(m1.state.scene.inWorldTime, '民国十二年秋', 'blank scene field should be filled');
+
+  // 再次合并同一份 src 必须完全幂等（0 新增条目/关系/事件/线索/方向）
+  const m2 = mergeWorldStates(m1.state, src);
+  assert.equal(m2.addedEntities, 0, 'second merge must be idempotent');
+  assert.equal(m2.addedRelations, 0);
+  assert.equal(m2.addedEvents, 0);
+  assert.equal(m2.addedThreads, 0);
+  assert.equal(m2.addedGoals, 0);
+
+  // 运行时 actions.importWorldJson({ mode: 'merge' })：保留现有设定、写快照、幂等去重
+  const env = makeRuntimeEnv({ chatId: 'merge_chat_1' });
+  env.rt.activate();
+  const baseEnt = env.rt.actions.createEntityManual({ name: '沈砚', catId: 'cat_char', summary: '茶馆掌柜。' });
+  assert.ok(baseEnt);
+  const resMerge = env.rt.actions.importWorldJson(JSON.stringify(src), { mode: 'merge' });
+  assert.ok(resMerge && resMerge.addedEntities >= 2);
+  assert.ok(Object.values(env.rt.getState().entities).some((e) => e.name === '沈砚'));
+  assert.ok(Object.values(env.rt.getState().entities).some((e) => e.name === '送灯习俗'));
+  const trash = env.chat_metadata[KEYS.CHAT_TRASH];
+  assert.ok(trash && trash.snapshots.some((sn) => sn.reason.includes('合并导入 JSON 前备份')));
+  env.rt.teardown();
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

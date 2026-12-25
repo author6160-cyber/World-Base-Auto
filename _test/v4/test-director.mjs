@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   createDefaultDirectorState,
   getActiveSceneOverrides,
+  getGodModeCooldownRemaining,
   isDirectorUsed,
   isOneShotAlive,
   pruneExpiredOneShots,
@@ -104,6 +105,39 @@ test('one-shot scene overrides & master enabled=false zero output', () => {
   assert.equal(getActiveSceneOverrides(ds, cNext), null);
   ds = pruneExpiredOneShots(ds, cNext);
   assert.deepEqual(ds.sceneOverrides.forcePresentIds, []);
+});
+
+test('v4.4.5: <special_system> priority wrapper, anti-meta rules & getGodModeCooldownRemaining', () => {
+  const c0 = [{ is_user: true, mes: 'u0' }];
+  let ds = setDirectorNote(createDefaultDirectorState(), '老周摔下账本转身就走', c0);
+  const dirBlock = renderDirectorBlock(ds, c0);
+  assert.ok(dirBlock.includes('不破戏、不解释来源'));
+  assert.ok(dirBlock.includes('不质疑其合理性'));
+  assert.ok(dirBlock.includes('另有隐情/误会'));
+  assert.ok(dirBlock.includes('<special_system>'));
+
+  ds = setGodMode(ds, true, c0);
+  assert.equal(getGodModeCooldownRemaining(ds, c0), 0);
+  const godOn = renderGodBlock(ds, c0);
+  assert.ok(godOn.startsWith('<special_system>'));
+  assert.ok(godOn.endsWith('</special_system>'));
+  assert.ok(godOn.includes('<god_mode>'));
+  assert.ok(godOn.includes('不解释来源、不点破这是外部指令、不质疑其合理性'));
+  assert.ok(godOn.includes('本轮若同时出现 <director_note>，两者均有效'));
+
+  const c2 = [{ is_user: false, mes: 'a0' }, { is_user: false, mes: 'a1' }];
+  ds = setGodMode(ds, false, c2);
+  assert.equal(getGodModeCooldownRemaining(ds, c2), 2);
+  const godOff = renderGodBlock(ds, c2);
+  assert.ok(godOff.startsWith('<special_system>'));
+  assert.ok(godOff.includes('<god_mode_off>'));
+  assert.ok(godOff.includes('不质疑其合理性'));
+
+  const c3 = [...c2, { is_user: false, mes: 'a2' }];
+  assert.equal(getGodModeCooldownRemaining(ds, c3), 1);
+
+  const c4 = [...c3, { is_user: false, mes: 'a3' }];
+  assert.equal(getGodModeCooldownRemaining(ds, c4), 0);
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

@@ -9,10 +9,14 @@
  * ============================================================ */
 import { USER_TOKEN } from './constants.js';
 import {
+  createChronicleChapter,
+  createChronicleEvent,
   createDefaultDirectorState,
   createEmptyState,
   createEntity,
   createRelation,
+  createSettingGoal,
+  createThread,
   deepClone,
   normalizeState,
   randomId,
@@ -511,6 +515,281 @@ export function mergeItemSnippetIntoState(targetState, snippet) {
   }
 
   return { state: normalizeState(s), addedEntities, addedRelations, skippedCount };
+}
+
+/**
+ * 幂等合并两份世界状态（继承 v3.2.0 mergeBase 四重判重纪律）：
+ *   1. 同分类同名且摘要完全一致 -> 跳过并复用目标 ID；
+ *   2. 同分类同名但摘要不同 -> 两者都保留（防止覆盖用户改动）；
+ *   3. 跨分类摘要完全一致 -> 跳过重复正文并复用目标 ID；
+ *   4. 分类按需新建（不生成空壳分类）；关系/章节/事件/线索/方向自动重连去重；
+ *      场景仅补空字段，保留目标 director 与 pendingQueue。
+ */
+export function mergeWorldStates(targetState, sourceState) {
+  const dst = normalizeState(targetState || createEmptyState());
+  const src = normalizeState(sourceState || createEmptyState());
+
+  const srcCatById = new Map((src.categories || []).map((c) => [c.id, c]));
+  const catIdMap = new Map();
+  let addedCategories = 0;
+
+  const findExistingCat = (srcCatId) => {
+    if (catIdMap.has(srcCatId)) return dst.categories.find((c) => c.id === catIdMap.get(srcCatId)) || null;
+    const sc = srcCatById.get(srcCatId);
+    if (sc) {
+      const hit = dst.categories.find((x) => x.id === sc.id || String(x.name || '').trim().toLowerCase() === String(sc.name || '').trim().toLowerCase());
+      if (hit) {
+        catIdMap.set(srcCatId, hit.id);
+        return hit;
+      }
+      return null;
+    }
+    const direct = dst.categories.find((x) => x.id === srcCatId);
+    if (direct) {
+      catIdMap.set(srcCatId, direct.id);
+      return direct;
+    }
+    return dst.categories.find((x) => x.id === 'cat_other') || dst.categories[0] || null;
+  };
+
+  const ensureCatFor = (srcCatId) => {
+    const existing = findExistingCat(srcCatId);
+    if (existing) return existing;
+    const sc = srcCatById.get(srcCatId);
+    if (!sc || !sc.name) return dst.categories.find((x) => x.id === 'cat_other') || dst.categories[0];
+    const newCat = {
+      id: sc.id && !dst.categories.some((x) => x.id === sc.id) ? sc.id : randomId('cat'),
+      name: String(sc.name).trim().slice(0, 32),
+      role: sc.role || 'other',
+      fixed: false,
+      isRuleCategory: !!sc.isRuleCategory,
+      order: dst.categories.length,
+    };
+    dst.categories.push(newCat);
+    catIdMap.set(srcCatId, newCat.id);
+    addedCategories += 1;
+    return newCat;
+  };
+
+  const bodyIdx = new Map();
+  const byCatAndName = new Map();
+  for (const ent of Object.values(dst.entities || {})) {
+    if (!ent) continue;
+    const nm = String(ent.name || '').trim().toLowerCase();
+    const bt = String((ent.canon && ent.canon.summary) || '').trim();
+    if (nm) {
+      const key = `${ent.catId}|${nm}`;
+      if (!byCatAndName.has(key)) byCatAndName.set(key, []);
+      byCatAndName.get(key).push(ent);
+    }
+    if (bt && !bodyIdx.has(bt)) bodyIdx.set(bt, ent.id);
+  }
+
+  const idMap = new Map();
+  let addedEntities = 0;
+  let skippedIdentical = 0;
+  let skippedDupBody = 0;
+  let keptNameConflicts = 0;
+
+  for (const rawEnt of Object.values(src.entities || {})) {
+    if (!rawEnt) continue;
+    const nm = String(rawEnt.name || '').trim();
+    const nmKey = nm.toLowerCase();
+    const bt = String((rawEnt.canon && rawEnt.canon.summary) || '').trim();
+    if (!nm && !bt) continue;
+
+    const existingCat = findExistingCat(rawEnt.catId);
+    const sameList = (existingCat && nmKey) ? (byCatAndName.get(`${existingCat.id}|${nmKey}`) || []) : [];
+
+    if (sameList.length > 0) {
+      const identical = sameList.find((x) => String((x.canon && x.canon.summary) || '').trim() === bt);
+      if (identical) {
+        idMap.set(rawEnt.id, identical.id);
+        skippedIdentical += 1;
+        continue;
+      }
+      const cat = ensureCatFor(rawEnt.catId);
+      const newId = randomId('ent');
+      const ent = createEntity({
+        ...deepClone(rawEnt),
+        id: newId,
+        catId: cat.id,
+        catName: cat.name,
+      });
+      dst.entities[newId] = ent;
+      const k = `${cat.id}|${nmKey}`;
+      if (!byCatAndName.has(k)) byCatAndName.set(k, []);
+      byCatAndName.get(k).push(ent);
+      if (bt && !bodyIdx.has(bt)) bodyIdx.set(bt, newId);
+      idMap.set(rawEnt.id, newId);
+      addedEntities += 1;
+      keptNameConflicts += 1;
+      continue;
+    }
+
+    if (bt && bodyIdx.has(bt)) {
+      idMap.set(rawEnt.id, bodyIdx.get(bt));
+      skippedDupBody += 1;
+      continue;
+    }
+
+    const cat = ensureCatFor(rawEnt.catId);
+    const newId = rawEnt.id && !dst.entities[rawEnt.id] ? rawEnt.id : randomId('ent');
+    const ent = createEntity({
+      ...deepClone(rawEnt),
+      id: newId,
+      catId: cat.id,
+      catName: cat.name,
+    });
+    dst.entities[newId] = ent;
+    if (nmKey) {
+      const k = `${cat.id}|${nmKey}`;
+      if (!byCatAndName.has(k)) byCatAndName.set(k, []);
+      byCatAndName.get(k).push(ent);
+    }
+    if (bt && !bodyIdx.has(bt)) bodyIdx.set(bt, newId);
+    idMap.set(rawEnt.id, newId);
+    addedEntities += 1;
+  }
+
+  const mapEndpoint = (ep) => {
+    const clean = String(ep || '').trim();
+    if (!clean) return null;
+    if (clean === USER_TOKEN) return USER_TOKEN;
+    if (idMap.has(clean)) return idMap.get(clean);
+    return dst.entities[clean] ? clean : null;
+  };
+  const remapIds = (list) => {
+    const out = [];
+    const seen = new Set();
+    for (const id of Array.isArray(list) ? list : []) {
+      const mapped = mapEndpoint(id);
+      if (!mapped || seen.has(mapped)) continue;
+      seen.add(mapped);
+      out.push(mapped);
+    }
+    return out;
+  };
+
+  const existingRelKeys = new Set();
+  for (const r of Object.values(dst.relations || {})) {
+    if (!r) continue;
+    existingRelKeys.add(`${r.fromId}|${r.toId}|${r.labelAB || ''}|${r.labelBA || ''}`);
+    existingRelKeys.add(`${r.toId}|${r.fromId}|${r.labelBA || ''}|${r.labelAB || ''}`);
+  }
+  let addedRelations = 0;
+  for (const r of Object.values(src.relations || {})) {
+    if (!r) continue;
+    const fromId = mapEndpoint(r.fromId);
+    const toId = mapEndpoint(r.toId);
+    if (!fromId || !toId || fromId === toId) continue;
+    const fKey = `${fromId}|${toId}|${r.labelAB || ''}|${r.labelBA || ''}`;
+    const rKey = `${toId}|${fromId}|${r.labelBA || ''}|${r.labelAB || ''}`;
+    if (existingRelKeys.has(fKey) || existingRelKeys.has(rKey)) continue;
+    const relId = r.id && !dst.relations[r.id] ? r.id : randomId('rel');
+    const rel = createRelation({ ...deepClone(r), id: relId, fromId, toId });
+    if (!rel.labelAB && !rel.labelBA) continue;
+    dst.relations[rel.id] = rel;
+    existingRelKeys.add(fKey);
+    existingRelKeys.add(rKey);
+    addedRelations += 1;
+  }
+
+  const chapterKeys = new Set(
+    (dst.chronicle.chapters || []).map((c) => `${String(c.title || '').trim()}|${String(c.summary || '').trim()}`)
+  );
+  let addedChapters = 0;
+  for (const ch of (src.chronicle && Array.isArray(src.chronicle.chapters) ? src.chronicle.chapters : [])) {
+    if (!ch) continue;
+    const k = `${String(ch.title || '').trim()}|${String(ch.summary || '').trim()}`;
+    if (k === '|' || chapterKeys.has(k)) continue;
+    const id = ch.id && !dst.chronicle.chapters.some((x) => x.id === ch.id) ? ch.id : randomId('chap');
+    dst.chronicle.chapters.push(createChronicleChapter({
+      ...deepClone(ch),
+      id,
+      entityIds: remapIds(ch.entityIds),
+    }));
+    chapterKeys.add(k);
+    addedChapters += 1;
+  }
+
+  const eventKeys = new Set(
+    (dst.chronicle.events || []).map((e) => `${String(e.title || '').trim()}|${String(e.detail || '').trim()}|${Number.isFinite(Number(e.floorIndex)) ? Number(e.floorIndex) : -1}`)
+  );
+  let addedEvents = 0;
+  for (const ev of (src.chronicle && Array.isArray(src.chronicle.events) ? src.chronicle.events : [])) {
+    if (!ev) continue;
+    const fi = Number.isFinite(Number(ev.floorIndex)) ? Number(ev.floorIndex) : -1;
+    const k = `${String(ev.title || '').trim()}|${String(ev.detail || '').trim()}|${fi}`;
+    if (k === `||${fi}` || eventKeys.has(k)) continue;
+    const id = ev.id && !dst.chronicle.events.some((x) => x.id === ev.id) ? ev.id : randomId('ev');
+    dst.chronicle.events.push(createChronicleEvent({
+      ...deepClone(ev),
+      id,
+      participantIds: remapIds(ev.participantIds),
+      locationId: ev.locationId ? mapEndpoint(ev.locationId) : null,
+    }));
+    eventKeys.add(k);
+    addedEvents += 1;
+  }
+
+  const threadKeys = new Set(
+    Object.values(dst.threads || {}).map((t) => `${t.kind}|${String(t.title || '').trim().toLowerCase()}`)
+  );
+  let addedThreads = 0;
+  for (const th of Object.values(src.threads || {})) {
+    if (!th || !th.title) continue;
+    const k = `${th.kind}|${String(th.title || '').trim().toLowerCase()}`;
+    if (threadKeys.has(k)) continue;
+    const id = th.id && !dst.threads[th.id] ? th.id : randomId('th');
+    dst.threads[id] = createThread({
+      ...deepClone(th),
+      id,
+      relatedEntityIds: remapIds(th.relatedEntityIds),
+    });
+    threadKeys.add(k);
+    addedThreads += 1;
+  }
+
+  const goalKeys = new Set(
+    Object.values(dst.goals || {}).map((g) => `${g.kind}|${String(g.text || '').trim().toLowerCase()}`)
+  );
+  let addedGoals = 0;
+  for (const g of Object.values(src.goals || {})) {
+    if (!g || !g.text) continue;
+    const k = `${g.kind}|${String(g.text || '').trim().toLowerCase()}`;
+    if (goalKeys.has(k)) continue;
+    const id = g.id && !dst.goals[g.id] ? g.id : randomId('goal');
+    dst.goals[id] = createSettingGoal({ ...deepClone(g), id });
+    goalKeys.add(k);
+    addedGoals += 1;
+  }
+
+  if (src.scene && typeof src.scene === 'object') {
+    if (!String(dst.scene.inWorldTime || '').trim() && String(src.scene.inWorldTime || '').trim()) {
+      dst.scene.inWorldTime = String(src.scene.inWorldTime).trim();
+    }
+    if (!String(dst.scene.locationName || '').trim() && String(src.scene.locationName || '').trim()) {
+      dst.scene.locationName = String(src.scene.locationName).trim();
+    }
+    if (!String(dst.scene.atmosphere || '').trim() && String(src.scene.atmosphere || '').trim()) {
+      dst.scene.atmosphere = String(src.scene.atmosphere).trim();
+    }
+  }
+
+  return {
+    state: normalizeState(dst),
+    addedCategories,
+    addedEntities,
+    addedRelations,
+    addedChapters,
+    addedEvents,
+    addedThreads,
+    addedGoals,
+    skippedIdentical,
+    skippedDupBody,
+    keptNameConflicts,
+  };
 }
 
 /* ============================================================

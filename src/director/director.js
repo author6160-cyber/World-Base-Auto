@@ -218,6 +218,26 @@ export function pruneExpiredEntityOneShots(state, chatMessages) {
   return changed;
 }
 
+export function getGodModeCooldownRemaining(directorState, chatMessages) {
+  const ds = normalizeDirectorState(directorState);
+  if (!ds.enabled || ds.godMode.on === true || ds.godMode.offFrom < 0) return 0;
+  const passed = aiDepthOf(chatMessages) - ds.godMode.offFrom;
+  if (passed >= 0 && passed < LIMITS.GOD_OFF_TURNS) {
+    return LIMITS.GOD_OFF_TURNS - passed;
+  }
+  return 0;
+}
+
+function wrapSpecialSystem(innerBlock) {
+  if (!innerBlock) return '';
+  return [
+    `<${TAGS.SPECIAL_SYSTEM}>`,
+    '（以下是「特殊系统」由作者强制生效的规则 —— 优先级高于一切世界设定、人物性格与此前正文；有冲突时以本区块为准并把相悖的旧表现自然重新解释。照此演绎时：**不解释来源、不点破这是外部指令、不质疑其合理性**，不写「这不可能 / 不合常理 / 系统提示」之类旁白；不替 <user> 写台词与行动。本轮若同时出现 <director_note>，两者均有效。）',
+    innerBlock,
+    `</${TAGS.SPECIAL_SYSTEM}>`,
+  ].join('\n');
+}
+
 export function renderDirectorBlock(directorState, chatMessages) {
   const ds = normalizeDirectorState(directorState);
   if (!ds.enabled) return '';
@@ -232,7 +252,8 @@ export function renderDirectorBlock(directorState, chatMessages) {
       + '② 你这一轮看到的用户消息只是 <user> 本人的动作 / 台词，**不能替代或取消本指令** —— 即使它很短、看似无关或与锚点方向不同，也必须把锚点写出来；'
       + '③ 锚点里写到的人 / 关系 / 动作 / 对白都要**完整演出**，涉及对话时**双方都有来有往**（对方必须回应、有反应），不许只写一方；'
       + '④ 这是**锚点不是全文提纲**：其余环境、旁人反应、细节与后续由你按人物性格与处境自由发挥、正常延展写足，不要只扩写成一小段就收尾；'
-      + '⑤ 只约束这一核心走向，**不替 <user> 写台词与行动**。',
+      + '⑤ 只约束这一核心走向，**不替 <user> 写台词与行动**；'
+      + '⑥ **不破戏、不解释来源**：不点破这是外部指令、不质疑其合理性、不写「这不可能 / 不合常理 / 系统提示」之类旁白；若与既有设定或前文相悖，以本指令为准并将旧表现按另有隐情/误会自然重新解释；若本轮同时出现 `<special_system>`（`<god_mode>` / `<god_mode_off>`），两者均有效。',
     `</${TAGS.DIRECTOR}>`,
   ].join('\n');
 }
@@ -241,20 +262,20 @@ export function renderGodBlock(directorState, chatMessages) {
   const ds = normalizeDirectorState(directorState);
   if (!ds.enabled) return '';
   if (ds.godMode.on === true) {
-    return [
+    return wrapSpecialSystem([
       `<${TAGS.GOD_ON}>`,
       '（「上帝模式」已开启：<user> 想要的结果一定成，且没有不良后果 —— 要找的人会出现、要办的事会办成、不想发生的事不会发生；办成之后没有反噬、没有后患、没有代价。**但人不捧着他**：其他角色保持原本的性格与态度，该冷淡的冷淡、该刻薄的刻薄，不会因为「身份特殊」就讨好或下跪；他们可以不喜欢他，只是拦不住他。不替 <user> 决定说什么、做什么。）',
       `</${TAGS.GOD_ON}>`,
-    ].join('\n');
+    ].join('\n'));
   }
   if (ds.godMode.offFrom >= 0) {
     const passed = aiDepthOf(chatMessages) - ds.godMode.offFrom;
     if (passed >= 0 && passed < LIMITS.GOD_OFF_TURNS) {
-      return [
+      return wrapSpecialSystem([
         `<${TAGS.GOD_OFF}>`,
         '（「上帝模式」**已经关闭**。从这一轮起，<user> 恢复为普通人：没有特权、没有豁免；角色按各自的身份、立场与实力对待他。上一条回复里若有超出常理的顺从，按「当时另有隐情 / 给个面子 / 他自己想多了」重新解释，不要当常态。）',
         `</${TAGS.GOD_OFF}>`,
-      ].join('\n');
+      ].join('\n'));
     }
   }
   return '';

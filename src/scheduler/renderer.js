@@ -18,9 +18,10 @@ export const BUILTIN_CORE_RULE_PROMPT = [
   '2. 是本来如此，不是刚刚变动：这些设定不是「最近才出现的变化」——正文不演它「怎么变成这样」，不为它解释由来，不借角色之口点评设定，也不惊讶追问；作者新增或修改设定后立即成立并视为「一直如此」（设定优先于既有剧情），仅与新设定相悖的旧表现按另有隐情或误会重新解释，绝不沿用旧状态。',
   '3. 静默底色，绝非本轮必提清单（严禁强行提一嘴）：注入设定是供你避免穿帮的背景参考，**不是**要求你每轮都展示或报菜名的任务。禁止顺嘴提一嘴、禁止借角色莫名想起或内心念叨、禁止旁白强行科普、禁止借他人之口报设定、禁止把不在场的人事物生拉硬拽进当前场景；连续多轮完全不提某条注入设定是完全正常且应当的。本条只管「不主动硬塞无关设定」，管不着「当前戏份自然涉及时的真实演绎」——一旦剧情自然触及，或在场角色的反应受其性格、立场、关系、能力或伤势影响，仍须严格以基底为准。',
   '4. 严守场景与状态：严格遵循 `<scene_now>` 的时间、地点与在场名单，以及各实体的实时状态（位置、伤势、情绪、持物），不得凭空瞬移或重置状态。',
-  '5. 读准关系与秘密边界：准确按双方称谓演绎关系，不可反读；若出现 `<secret_boundaries>`，必须严格遵守知情者范围，严禁让不知情角色说破、暗示或表现得提前知晓秘密（保密管嘴不管手，亦禁写「似乎藏着什么」「眼里闪过难以言说」等露钩子描写）。',
+  '5. 读准关系与秘密边界：准确按双方称谓演绎关系，不可反读（如「与 角色B（对方是女儿，本方是父亲）」表示对方是女儿、本方是父亲）；若出现 `<secret_boundaries>`，必须严格遵守知情者范围，严禁让不知情角色说破、暗示或表现得提前知晓秘密（保密管嘴不管手，亦禁写「似乎藏着什么」「眼里闪过难以言说」等露钩子描写）。',
   '6. 是底色不是结局：设定决定世界的本来面貌与人物基础，角色如何回应由其性格、立场与处境自然推出，不强行顺从。',
   '7. 后台备忘与名录：`<world_index>` 仅用于避免起冲突新名；`<chronicle>`、`<active_threads>` 与 `<setting_goals>` 均为后台背景备忘，未自然涉及时保持静默，无需强行提起或推进。你只需专注高质量正文演绎，无需在正文末尾附加任何设定更新、摘要或元数据区块。',
+  '8. 特殊干预优先：若本轮同时注入了 `<director_note>` 或 `<special_system>`（含 `<god_mode>` / `<god_mode_off>`），它们属于作者级强制干预，优先级高于一切世界设定、角色性格与前文；发生冲突时以特殊干预为准并自然重新解释旧表现，严禁点破外部指令、解释来源或质疑合理性，两者同现时同时生效。',
   '</world_base_rules>',
 ].join('\n');
 
@@ -75,16 +76,35 @@ function formatStateLine(state, ent) {
   return parts.join(' | ');
 }
 
-function formatEntityRelations(state, ent, limit = 6) {
+function formatEntityRelations(state, ent, limit = 6, opts = {}) {
   const rels = Object.values((state && state.relations) || {}).filter(
     (r) => r && (r.fromId === ent.id || r.toId === ent.id)
   );
   if (!rels.length) return '';
-  const chunks = [];
-  for (const r of rels.slice(0, limit)) {
+  const emittedPairs = opts && opts.emittedRelPairs instanceof Set ? opts.emittedRelPairs : null;
+  const entities = (state && state.entities) || {};
+  const groups = new Map();
+
+  for (const r of rels) {
     const isFrom = r.fromId === ent.id;
     const otherId = isFrom ? r.toId : r.fromId;
-    const otherName = entityDisplayName(state, otherId);
+    if (!otherId || otherId === ent.id) continue;
+    if (otherId !== USER_TOKEN && !entities[otherId]) continue;
+    const pairKey = ent.id < otherId ? `${ent.id}|${otherId}` : `${otherId}|${ent.id}`;
+    if (emittedPairs && emittedPairs.has(pairKey)) continue;
+
+    let group = groups.get(otherId);
+    if (!group) {
+      if (groups.size >= limit) continue;
+      group = {
+        pairKey,
+        otherName: entityDisplayName(state, otherId),
+        parts: [],
+        seen: new Set(),
+      };
+      groups.set(otherId, group);
+    }
+
     const selfRole = String(isFrom ? (r.labelAB || '') : (r.labelBA || '')).trim();
     const otherRole = String(isFrom ? (r.labelBA || '') : (r.labelAB || '')).trim();
     let label = '';
@@ -97,12 +117,23 @@ function formatEntityRelations(state, ent, limit = 6) {
     }
     const secretMark = r.visibility === 'secret' ? '·秘密' : '';
     const notePart = r.note ? `/${r.note}` : '';
-    chunks.push(`与 ${otherName}（${label}${notePart}${secretMark}）`);
+    const part = `${label}${notePart}${secretMark}`;
+    if (part && !group.seen.has(part)) {
+      group.seen.add(part);
+      group.parts.push(part);
+    }
+  }
+
+  const chunks = [];
+  for (const group of groups.values()) {
+    if (!group.parts.length) continue;
+    if (emittedPairs) emittedPairs.add(group.pairKey);
+    chunks.push(`与 ${group.otherName}（${group.parts.join('、')}）`);
   }
   return chunks.join('；');
 }
 
-export function formatEntityL2(state, ent) {
+export function formatEntityL2(state, ent, opts = {}) {
   if (!ent) return '';
   const cat = catNameOf(state, ent.catId);
   const aliasPart = Array.isArray(ent.aliases) && ent.aliases.length
@@ -115,12 +146,12 @@ export function formatEntityL2(state, ent) {
   }
   const stLine = formatStateLine(state, ent);
   if (stLine) lines.push(`  状态: ${stLine}`);
-  const relLine = formatEntityRelations(state, ent, 24);
+  const relLine = formatEntityRelations(state, ent, 24, opts);
   if (relLine) lines.push(`  关系: ${relLine}`);
   return lines.join('\n');
 }
 
-export function formatEntityL1(state, ent) {
+export function formatEntityL1(state, ent, opts = {}) {
   if (!ent) return '';
   const cat = catNameOf(state, ent.catId);
   const lines = [`【${cat}·概要】${ent.name}`];
@@ -131,7 +162,7 @@ export function formatEntityL1(state, ent) {
   }
   const stLine = formatStateLine(state, ent);
   if (stLine) lines.push(`  状态: ${stLine}`);
-  const relLine = formatEntityRelations(state, ent, 8);
+  const relLine = formatEntityRelations(state, ent, 8, opts);
   if (relLine) lines.push(`  关系: ${relLine}`);
   return lines.join('\n');
 }
@@ -323,7 +354,9 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
   // 1. wb4_rules_top（高度稳定，利好 Prompt Cache；仅放常驻规则）
   const rulesTop = renderRulesTopSlot(state, alwaysOnRules);
 
-  // 2. wb4_scene_d1 前台实体筛选与 wb4_canon_mid 后台实体分流
+  // 2. wb4_scene_d1 前台实体筛选与 wb4_canon_mid 后台实体分流（单边关系去重：前台先输出，后台跳过已输出对）
+  const emittedRelPairs = new Set();
+  const relOpts = { emittedRelPairs };
   const d1EntityIds = new Set();
   const activeEntities = [];
   const backgroundEntities = [];
@@ -337,13 +370,13 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
   for (const e of alwaysOnChars) {
     if (!e || d1EntityIds.has(e.id)) continue;
     d1EntityIds.add(e.id);
-    activeEntities.push(formatEntityL2(state, e));
+    activeEntities.push(formatEntityL2(state, e, relOpts));
   }
   for (const e of ((allocation && allocation.selectedEntities && allocation.selectedEntities.L2) || [])) {
     if (!e || d1EntityIds.has(e.id)) continue;
     if (isForegroundD1(e)) {
       d1EntityIds.add(e.id);
-      activeEntities.push(formatEntityL2(state, e));
+      activeEntities.push(formatEntityL2(state, e, relOpts));
     } else {
       pushBackground(e);
     }
@@ -352,7 +385,7 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
     if (!e || d1EntityIds.has(e.id)) continue;
     if (presentSet.has(e.id) || e.id === locationId) {
       d1EntityIds.add(e.id);
-      activeEntities.push(formatEntityL1(state, e));
+      activeEntities.push(formatEntityL1(state, e, relOpts));
     } else {
       pushBackground(e);
     }
@@ -369,7 +402,7 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
     midParts.push(`<${TAGS.CHRONICLE}>\n（已发生往事背景，仅作记忆连贯参考；当前对话未谈及时不必重提）\n[近期事件]\n${recentEvents.map((ev) => formatChronicleEvent(state, ev)).join('\n')}\n</${TAGS.CHRONICLE}>`);
   }
   if (backgroundEntities.length) {
-    midParts.push(`<background_entities>\n（后台参考档案：以下为非当前在场对象，仅在剧情自然谈及或后续登场时保持设定一致；未涉及时直接留白，严禁顺嘴提一嘴或强行拉出场）\n${backgroundEntities.map((e) => formatEntityL1(state, e)).join('\n\n')}\n</background_entities>`);
+    midParts.push(`<background_entities>\n（后台参考档案：以下为非当前在场对象，仅在剧情自然谈及或后续登场时保持设定一致；未涉及时直接留白，严禁顺嘴提一嘴或强行拉出场）\n${backgroundEntities.map((e) => formatEntityL1(state, e, relOpts)).join('\n\n')}\n</background_entities>`);
   }
   const threads = (allocation && allocation.selectedThreads) || [];
   if (threads.length) {

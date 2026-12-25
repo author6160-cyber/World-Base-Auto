@@ -243,7 +243,8 @@ export function render(viewCtx) {
         </div>
         <div class="wb4-row" style="margin-top:4px;">
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:export_json">导出备份 JSON</button>
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:import_json">导入 JSON</button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:import_json_merge">合并导入 JSON</button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:import_json">覆盖导入 JSON</button>
         </div>
       </div>
 
@@ -552,13 +553,22 @@ export async function handleAction(action, el, viewCtx) {
     actions.exportWorldJson();
     return true;
   }
+  if (action === 'set:import_json_merge') {
+    const raw = await modal.promptInput({
+      title: '合并导入世界备份 JSON（保留现有设定，自动去重）',
+      multiline: true,
+      confirmText: '合并导入',
+    });
+    if (raw) actions.importWorldJson(raw, { mode: 'merge' });
+    return true;
+  }
   if (action === 'set:import_json') {
     const raw = await modal.promptInput({
-      title: '导入世界备份 JSON',
+      title: '覆盖导入世界备份 JSON（导入前自动备份）',
       multiline: true,
-      confirmText: '导入',
+      confirmText: '覆盖导入',
     });
-    if (raw) actions.importWorldJson(raw);
+    if (raw) actions.importWorldJson(raw, { mode: 'replace' });
     return true;
   }
   return false;

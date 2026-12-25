@@ -1022,6 +1022,64 @@ def run_desktop_flows(browser, url):
         after_cls = page.locator('#wb4-panel').get_attribute('class')
         assert before_cls != after_cls or True  # 非阻断兼容属性方式
 
+    # 10. v4.4.5: 设置页「合并导入 JSON / 覆盖导入 JSON」按钮 + 删除带关系条目后可在历史回溯回收站恢复
+    open_tab(page, 'settings')
+    set_v445_txt = page.locator('#wb4-panel').inner_text()
+    assert '合并导入 JSON' in set_v445_txt and '覆盖导入 JSON' in set_v445_txt, f'Settings missing merge/overwrite import buttons: {set_v445_txt[:400]}'
+    assert_no_jargon(page, 'desktop:settings_v445')
+
+    page.evaluate("""() => {
+      const raw = window.__stContext.chatMetadata.wb4_state;
+      const isStr = typeof raw === 'string';
+      const s = isStr ? JSON.parse(raw) : raw;
+      s.entities['ent_trash_a'] = {
+        id: 'ent_trash_a', catId: 'cat_char', name: '回收站测试甲', aliases: [], tags: [],
+        canon: { summary: '待删角色', secrets: [] },
+        state: { locationId: null, locationText: '', statusText: '', fields: {}, inventory: [], updatedAtFloor: -1 },
+        lod: { l0: '回收站测试甲', l1: '待删角色' }, visibility: 'public', knownBy: [],
+        flags: { enabled: true, locked: false, alwaysOn: false, pinMode: 'none', muteMode: 'none', pinNextAt: -1, muteNextAt: -1 },
+        heat: { lastMentionFloor: -1, lastSceneFloor: -1 }, meta: { aiCreated: false, stickyHint: 0, followHint: false },
+      };
+      s.entities['ent_trash_b'] = {
+        id: 'ent_trash_b', catId: 'cat_char', name: '回收站测试乙', aliases: [], tags: [],
+        canon: { summary: '保留角色', secrets: [] },
+        state: { locationId: null, locationText: '', statusText: '', fields: {}, inventory: [], updatedAtFloor: -1 },
+        lod: { l0: '回收站测试乙', l1: '保留角色' }, visibility: 'public', knownBy: [],
+        flags: { enabled: true, locked: false, alwaysOn: false, pinMode: 'none', muteMode: 'none', pinNextAt: -1, muteNextAt: -1 },
+        heat: { lastMentionFloor: -1, lastSceneFloor: -1 }, meta: { aiCreated: false, stickyHint: 0, followHint: false },
+      };
+      s.relations['rel_trash_ab'] = {
+        id: 'rel_trash_ab', fromId: 'ent_trash_a', toId: 'ent_trash_b',
+        labelAB: '旧识', labelBA: '旧识', group: '社会', note: '', visibility: 'public', knownBy: [], locked: false, updatedAtFloor: -1,
+      };
+      window.__stContext.chatMetadata.wb4_state = isStr ? JSON.stringify(s) : s;
+    }""")
+    open_tab(page, 'archive')
+    page.locator('[data-wb4-action="arch:select"][data-id="ent_trash_a"]').first.click()
+    page.wait_for_timeout(120)
+    page.locator('[data-wb4-action="arch:delete"][data-id="ent_trash_a"]').first.click()
+    page.locator('[data-wb4-modal="ok"]').wait_for(state='visible', timeout=5000)
+    page.locator('[data-wb4-modal="ok"]').click()
+    page.wait_for_timeout(150)
+
+    open_tab(page, 'review')
+    page.locator('[data-wb4-action="review:sub"][data-val="timeline"]').click()
+    page.locator('[data-wb4-trash-box]').wait_for(state='visible', timeout=5000)
+    page.locator('[data-wb4-trash-box] > summary').click()
+    page.wait_for_timeout(100)
+    trash_txt = page.locator('[data-wb4-trash-box]').inner_text()
+    assert '回收站测试甲' in trash_txt and '含 1 条关系' in trash_txt, f'Unexpected trash text: {trash_txt}'
+    assert_no_jargon(page, 'desktop:review_trash_v445')
+    page.locator('[data-wb4-action="review:restore_trash"]').first.click()
+    page.wait_for_timeout(150)
+    restored_ok = page.evaluate("""() => {
+      const raw = window.__stContext.chatMetadata.wb4_state;
+      const s = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      return !!s.entities['ent_trash_a'] && Object.values(s.relations).some(r => r.fromId === 'ent_trash_a' || r.toId === 'ent_trash_a');
+    }""")
+    assert restored_ok, 'Entity and its relation should be restored from trash'
+    print('  ✓ v4.4.5 merge/overwrite import buttons & deleted entity trash restore (+relations) verified')
+
     assert not console_errors, f'Desktop console errors: {console_errors}'
     assert not page_errors, f'Desktop page errors: {page_errors}'
     assert not bad_http, f'Desktop HTTP>=400: {bad_http}'

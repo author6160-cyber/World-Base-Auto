@@ -6,7 +6,7 @@
  * ============================================================ */
 import { getRiskLabel } from '../../core/constants.js';
 import { getEntityRole, resolvePendingTargetDisplay } from '../../core/schema.js';
-import { isDirectorUsed, isOneShotAlive } from '../../director/director.js';
+import { getGodModeCooldownRemaining, isDirectorUsed, isOneShotAlive } from '../../director/director.js';
 import { escapeHtml, truncate } from '../dom.js';
 import * as archiveView from './archive.js';
 
@@ -30,6 +30,10 @@ function renderIntegratedDirector(state, chatMessages, uiState) {
   const expanded = !!(uiState && uiState.dashDirectorExpanded);
   const alive = ds.note && isOneShotAlive(ds.note.at, chatMessages);
   const used = ds.note && isDirectorUsed(ds, chatMessages);
+  const godCooling = getGodModeCooldownRemaining(ds, chatMessages);
+  const godLabel = ds.godMode && ds.godMode.on
+    ? '上帝模式：开'
+    : (godCooling > 0 ? `上帝模式：收尾(${godCooling}轮)` : '上帝模式');
   const statusText = !ds.note
     ? '未设置'
     : (alive ? (used ? '已生效 · 可重新生成重试' : '待生效（下一轮生效）') : '已过期');
@@ -102,7 +106,7 @@ function renderIntegratedDirector(state, chatMessages, uiState) {
         <div class="wb4-sub">写一句本轮希望发生的剧情，发送后自动生效。</div>
       </div>
       <div class="wb4-card-acts">
-        <button type="button" class="wb4-btn wb4-btn-sm ${ds.godMode && ds.godMode.on ? 'active' : ''}" data-wb4-action="dash:toggle_god">${ds.godMode && ds.godMode.on ? '上帝模式：开' : '上帝模式'}</button>
+        <button type="button" class="wb4-btn wb4-btn-sm ${ds.godMode && ds.godMode.on ? 'active' : ''}" data-wb4-action="dash:toggle_god">${godLabel}</button>
         <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="dash:toggle_dir_more">${expanded ? '收起' : '展开更多'}</button>
       </div>
     </div>

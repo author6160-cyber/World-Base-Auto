@@ -6,7 +6,7 @@
  * MVU stat_data 彻底隔离。
  * ============================================================ */
 
-export const WB4_VERSION = '4.4.4';
+export const WB4_VERSION = '4.4.5';
 export const SCHEMA_VERSION = 4;
 export const USER_TOKEN = '__USER__';
 
@@ -46,6 +46,7 @@ export const TAGS = Object.freeze({
   THREADS: 'active_threads',
   INDEX: 'world_index',
   DIRECTOR: 'director_note',
+  SPECIAL_SYSTEM: 'special_system',
   GOD_ON: 'god_mode',
   GOD_OFF: 'god_mode_off',
 });

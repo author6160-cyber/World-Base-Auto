@@ -679,4 +679,33 @@ test('16. v4.4.4: anti-shoehorning rules, IN_CHAT d1 vs BEFORE_PROMPT slot separ
   assert.ok(!bgD1.includes('藏有海外账户'), 'off-scene character secret must NOT enter d1');
 });
 
+test('17. v4.4.5: rule 5 example & rule 8 special-system yield, multi-relation aggregation, single-side dedup & dangling filter', () => {
+  assert.ok(BUILTIN_CORE_RULE_PROMPT.includes('对方是女儿，本方是父亲'));
+  assert.ok(BUILTIN_CORE_RULE_PROMPT.includes('特殊干预优先') && BUILTIN_CORE_RULE_PROMPT.includes('<special_system>'));
+
+  const s = createEmptyState();
+  s.entities.e_a = createEntity({ id: 'e_a', catId: 'cat_char', name: '沈砚', summary: '在场核心A。' });
+  s.entities.e_b = createEntity({ id: 'e_b', catId: 'cat_char', name: '林晚', summary: '在场核心B。' });
+  s.entities.e_c = createEntity({ id: 'e_c', catId: 'cat_char', name: '陆远舟', summary: '后台一跳邻居C。' });
+  // 同对多关系（同学 + 恋人）应聚合成一项，不得拆成两条
+  s.relations.r_ab1 = createRelation({ id: 'r_ab1', fromId: 'e_a', toId: 'e_b', labelAB: '同学', labelBA: '同学' });
+  s.relations.r_ab2 = createRelation({ id: 'r_ab2', fromId: 'e_a', toId: 'e_b', labelAB: '恋人', labelBA: '恋人' });
+  // e_a 与后台 e_c 的关系应仅挂在前台 e_a 上，后台 e_c 不重复打印
+  s.relations.r_ac = createRelation({ id: 'r_ac', fromId: 'e_a', toId: 'e_c', labelAB: '旧友', labelBA: '旧友' });
+  // 悬空已删除实体关系不应泄漏裸 ID
+  s.relations.r_dead = createRelation({ id: 'r_dead', fromId: 'e_a', toId: 'ent_deleted_ghost', labelAB: '仇人', labelBA: '仇人' });
+  s.scene.presentEntityIds = ['e_a', 'e_b'];
+
+  const res = runSchedulePipeline(s, [{ is_user: true, mes: '沈砚和林晚对坐喝茶。' }], { budget: { preset: 'balanced' } });
+  const d1 = res.slots[SLOTS.SCENE_D1];
+  const mid = res.slots[SLOTS.CANON_MID];
+
+  assert.ok(d1.includes('与 林晚（同学、恋人）'), `expected aggregated relation in d1, got:\n${d1}`);
+  const relOccurrencesAB = (d1.match(/与 林晚（/g) || []).length + (d1.match(/与 沈砚（/g) || []).length;
+  assert.equal(relOccurrencesAB, 1, 'reciprocal relation between two d1 entities must emit only once');
+  assert.ok(d1.includes('与 陆远舟（旧友）'), 'd1 entity should carry relation to background neighbor');
+  assert.ok(!mid.includes('与 沈砚（旧友）'), 'background entity must NOT duplicate relation already emitted in d1');
+  assert.ok(!d1.includes('ent_deleted_ghost') && !mid.includes('ent_deleted_ghost'), 'dangling relation must be skipped');
+});
+
 console.log(`ALL PASSED (${passed} tests)`);

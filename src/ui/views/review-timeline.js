@@ -287,7 +287,31 @@ export function render(viewCtx) {
       </div>`
     : '';
 
-  return switcher + snapHtml + timelineHtml;
+  const trashItems = (trash && Array.isArray(trash.items)) ? trash.items : [];
+  const catNameMap = new Map(((state && Array.isArray(state.categories)) ? state.categories : []).map((c) => [c.id, c.name]));
+  const trashItemsHtml = trashItems.length
+    ? `<div class="wb4-card">
+        <details class="wb4-details" data-wb4-trash-box>
+          <summary>已删除条目回收站 (${trashItems.length})</summary>
+          <div style="margin-top:8px;">
+            ${trashItems.map((rec) => {
+              const payload = (rec && rec.payload && typeof rec.payload === 'object') ? rec.payload : {};
+              const ent = payload.entity && typeof payload.entity === 'object' ? payload.entity : payload;
+              const name = ent && ent.name ? String(ent.name) : '未命名条目';
+              const catName = (ent && catNameMap.get(ent.catId)) || '其他';
+              const relCount = Array.isArray(payload.relations) ? payload.relations.length : 0;
+              const meta = `${catName}${relCount > 0 ? ` · 含 ${relCount} 条关系` : ''} · ${formatTimeShort(rec.at)}`;
+              return `<div class="wb4-row" style="justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--wb4-border);">
+                <span class="wb4-sub"><strong>${escapeHtml(name)}</strong> · ${escapeHtml(meta)}</span>
+                <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:restore_trash" data-id="${escapeHtml(rec.id)}">恢复</button>
+              </div>`;
+            }).join('')}
+          </div>
+        </details>
+      </div>`
+    : '';
+
+  return switcher + snapHtml + trashItemsHtml + timelineHtml;
 }
 
 export async function handleAction(action, el, viewCtx) {
@@ -685,6 +709,12 @@ export async function handleAction(action, el, viewCtx) {
       confirmText: '还原快照',
     });
     if (ok) actions.restoreSnapshot(el.getAttribute('data-id'));
+    return true;
+  }
+  if (action === 'review:restore_trash') {
+    if (typeof actions.restoreTrashItem === 'function') {
+      actions.restoreTrashItem(el.getAttribute('data-id'));
+    }
     return true;
   }
   return false;

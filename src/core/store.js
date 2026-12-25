@@ -7,11 +7,13 @@
  *   3. 优先调用 saveMetadata()（兼容单聊与群聊），再兜底 saveMetadataDebounced / saveChat；
  *   4. 防抖合并高频写入 + 页面隐藏/卸载强制 flushPersist() + teardown() 零泄漏。
  * ============================================================ */
-import { KEYS, LIMITS } from './constants.js';
+import { KEYS, LIMITS, USER_TOKEN } from './constants.js';
 import {
   createEmptyOpsLog,
   createEmptyState,
   createEmptyTrash,
+  createEntity,
+  createRelation,
   deepClone,
   normalizeState,
   randomId,
@@ -316,6 +318,71 @@ export function createStore(host, opts = {}) {
     return { ok: true, state: nextState, backupSnapshot };
   }
 
+  /**
+   * 还原单条已删除条目（兼容旧版纯实体与新版 { entity, relations } 载荷）。
+   */
+  function restoreTrashItem(trashId, currentState) {
+    const trash = loadTrash();
+    const idx = trash.items.findIndex((x) => x && x.id === trashId);
+    if (idx < 0) return { ok: false, state: null, entity: null, restoredRelations: 0 };
+    const rec = trash.items[idx];
+    const payload = rec && rec.payload && typeof rec.payload === 'object' ? rec.payload : null;
+    const rawEnt = payload ? (payload.entity && typeof payload.entity === 'object' ? payload.entity : payload) : null;
+    if (!rawEnt || !rawEnt.name) {
+      return { ok: false, state: null, entity: null, restoredRelations: 0 };
+    }
+    const rawRels = payload && Array.isArray(payload.relations) ? payload.relations : [];
+    const nextState = normalizeState(currentState || loadState());
+    const catId = nextState.categories.some((c) => c.id === rawEnt.catId) ? rawEnt.catId : 'cat_other';
+    const cat = nextState.categories.find((c) => c.id === catId);
+    const oldId = rawEnt.id ? String(rawEnt.id) : '';
+    const entId = (!oldId || nextState.entities[oldId]) ? randomId('ent') : oldId;
+    const entity = createEntity({
+      ...deepClone(rawEnt),
+      id: entId,
+      catId,
+      catName: cat ? cat.name : '',
+    });
+    nextState.entities[entId] = entity;
+
+    const existingRelKeys = new Set();
+    for (const r of Object.values(nextState.relations || {})) {
+      if (!r) continue;
+      existingRelKeys.add(`${r.fromId}|${r.toId}|${r.labelAB || ''}|${r.labelBA || ''}`);
+      existingRelKeys.add(`${r.toId}|${r.fromId}|${r.labelBA || ''}|${r.labelAB || ''}`);
+    }
+
+    let restoredRelations = 0;
+    for (const rr of rawRels) {
+      if (!rr || typeof rr !== 'object') continue;
+      const fromId = rr.fromId === oldId ? entId : String(rr.fromId || '').trim();
+      const toId = rr.toId === oldId ? entId : String(rr.toId || '').trim();
+      if (!fromId || !toId || fromId === toId) continue;
+      const fromOk = fromId === USER_TOKEN || !!nextState.entities[fromId];
+      const toOk = toId === USER_TOKEN || !!nextState.entities[toId];
+      if (!fromOk || !toOk) continue;
+      const fKey = `${fromId}|${toId}|${rr.labelAB || ''}|${rr.labelBA || ''}`;
+      const rKey = `${toId}|${fromId}|${rr.labelBA || ''}|${rr.labelAB || ''}`;
+      if (existingRelKeys.has(fKey) || existingRelKeys.has(rKey)) continue;
+      const relId = rr.id && !nextState.relations[rr.id] ? String(rr.id) : randomId('rel');
+      const rel = createRelation({ ...deepClone(rr), id: relId, fromId, toId });
+      if (!rel.labelAB && !rel.labelBA) continue;
+      nextState.relations[rel.id] = rel;
+      existingRelKeys.add(fKey);
+      existingRelKeys.add(rKey);
+      restoredRelations += 1;
+    }
+
+    trash.items.splice(idx, 1);
+    saveTrash(trash, { immediate: true });
+    return {
+      ok: true,
+      state: normalizeState(nextState),
+      entity: nextState.entities[entId],
+      restoredRelations,
+    };
+  }
+
   function bindLifecycleFlush(win) {
     if (lifecycleCleanup) {
       lifecycleCleanup();
@@ -364,6 +431,7 @@ export function createStore(host, opts = {}) {
     pushTrashItem,
     pushSnapshot,
     restoreSnapshot,
+    restoreTrashItem,
     flushPersist,
     bindLifecycleFlush,
     isDirty: () => dirty,

@@ -513,5 +513,46 @@ await test('v4.4.1: looksLikeTruncatedJson, unclosed <think>, clamp, scalarStrin
   assert.equal(val.ops[1].detail.length, 800);
 });
 
+await test('v4.4.5: store.restoreTrashItem recovers entity+relations, filters orphans, supports legacy payload & ID collision', () => {
+  const meta = {};
+  const fakeST = {
+    getContext: () => ({
+      chatMetadata: meta,
+      chatId: 'trash_test_chat',
+      getCurrentChatId: () => 'trash_test_chat',
+      saveMetadata() {},
+    }),
+  };
+  const store = createStore(createHostAdapter(() => fakeST));
+  const cur = createEmptyState();
+  cur.entities.e_keep = createEntity({ id: 'e_keep', catId: 'cat_char', name: '沈砚', summary: '留守角色' });
+
+  const deletedEnt = createEntity({ id: 'e_del', catId: 'cat_char', name: '林晚', summary: '被删角色' });
+  const relAlive = createRelation({ id: 'r_alive', fromId: 'e_del', toId: 'e_keep', labelAB: '同事', labelBA: '同事' });
+  const relOrphan = createRelation({ id: 'r_orphan', fromId: 'e_del', toId: 'e_gone', labelAB: '旧友', labelBA: '旧友' });
+  const tr1 = store.pushTrashItem('entity', { entity: deletedEnt, relations: [relAlive, relOrphan] }, { immediate: true });
+
+  const r1 = store.restoreTrashItem(tr1.id, cur);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.entity.id, 'e_del');
+  assert.equal(r1.restoredRelations, 1, 'should restore surviving relation and drop orphan');
+  assert.ok(r1.state.entities.e_del);
+  assert.ok(r1.state.relations.r_alive);
+  assert.equal(r1.state.relations.r_orphan, undefined);
+  assert.equal(store.loadTrash().items.length, 0);
+
+  // 旧版纯实体载荷 + ID 冲突 -> 自动分配新 ID 且不覆盖已有条目
+  const collidingLegacy = createEntity({ id: 'e_keep', catId: 'cat_missing', name: '同名旧档', summary: '旧回收站纯实体' });
+  const tr2 = store.pushTrashItem('entity', collidingLegacy, { immediate: true });
+  const r2 = store.restoreTrashItem(tr2.id, r1.state);
+  assert.equal(r2.ok, true);
+  assert.notEqual(r2.entity.id, 'e_keep', 'ID collision must allocate fresh id');
+  assert.equal(r2.entity.catId, 'cat_other', 'missing category must fall back to cat_other');
+  assert.equal(r2.state.entities.e_keep.name, '沈砚', 'existing entity must not be overwritten');
+  assert.equal(r2.state.entities[r2.entity.id].name, '同名旧档');
+
+  assert.equal(store.restoreTrashItem('non_existent', r2.state).ok, false);
+});
+
 console.log(`ALL PASSED (${passed} tests)`);
 

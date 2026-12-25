@@ -2672,5 +2672,169 @@ await test('17. v4.4.3: batch AI_QUESTION toolbar, selection toggle, single-call
   rt.teardown();
 });
 
+await test('v4.4.5: runtime hooks (GENERATION_AFTER_COMMANDS, unconditional MESSAGE_RECEIVED/GENERATION_ENDED), trash restore UI, rename location sync, legacy worldbook warning & God Mode cooldown label', async () => {
+  const rtEnv = makeMockHostEnv(730);
+  const listeners = new Map();
+  const prompts = new Map();
+  const chatMetadata = {};
+  const chat = [
+    { is_user: false, mes: '开场。', name: '沈砚' },
+    { is_user: true, mes: '我们先在茶室聊聊。', name: '林洋' },
+  ];
+  const ctx = {
+    chatMetadata,
+    chat,
+    chatId: 'v445_runtime_chat',
+    getCurrentChatId: () => 'v445_runtime_chat',
+    extensionSettings: {
+      world_info: {
+        selected_world_info: ['【世界基底（自动）】'],
+      },
+      [KEYS.GLOBAL_SUBAPI]: JSON.stringify({
+        enabled: false,
+        primary: { backend: 'custom_openai', baseUrl: '', apiKey: '', model: '' },
+        selector: { sharePrimary: true },
+      }),
+    },
+    event_types: {
+      GENERATION_AFTER_COMMANDS: 'generation_after_commands',
+      MESSAGE_SENT: 'message_sent',
+      MESSAGE_RECEIVED: 'message_received',
+      GENERATION_ENDED: 'generation_ended',
+      MESSAGE_SWIPED: 'message_swiped',
+      MESSAGE_EDITED: 'message_edited',
+      MESSAGE_DELETED: 'message_deleted',
+      CHAT_CHANGED: 'chat_changed',
+      CHAT_LOADED: 'chat_loaded',
+      CHAT_CREATED: 'chat_created',
+      PERSONA_CHANGED: 'persona_changed',
+      CHARACTER_MESSAGE_RENDERED: 'character_message_rendered',
+    },
+    extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+    eventSource: {
+      on(ev, cb) { listeners.set(ev, [...(listeners.get(ev) || []), cb]); },
+      removeListener(ev, cb) { listeners.set(ev, (listeners.get(ev) || []).filter((x) => x !== cb)); },
+    },
+    accountStorage: { getItem: () => null, setItem() {} },
+    setExtensionPrompt(key, value, pos, depth, scan) {
+      prompts.set(key, { value, pos, depth, scan });
+    },
+    saveMetadata() {},
+    saveSettingsDebounced() {},
+  };
+  const env = {
+    win: rtEnv.win,
+    doc: rtEnv.doc,
+    ctx,
+    chat,
+    chatMetadata,
+    prompts,
+    st: { getContext: () => ctx },
+    async emit(name, ...args) {
+      const ev = ctx.event_types[name] || name;
+      for (const cb of [...(listeners.get(ev) || [])]) {
+        await cb(...args);
+      }
+    },
+  };
+  const rt = createWorldBaseV4Runtime({
+    getST: () => env.st,
+    win: env.win,
+    doc: env.doc,
+  });
+  rt.activate();
+
+  // 1. 旧版 v3 世界书冲突提醒出现在 ST 扩展抽屉
+  const drawer = env.doc.getElementById('wb4-ext-settings');
+  assert.ok(drawer && drawer.innerHTML.includes('wb4-legacy-warn') && drawer.innerHTML.includes('【世界基底（自动）】'));
+
+  // 2. 重命名当前场景 locationId 对应实体同步更新 scene.locationName
+  const loc = rt.actions.createEntityManual({ name: '老茶室', catId: 'cat_geo', summary: '木窗朝南的旧茶室。' });
+  const a = rt.actions.createEntityManual({ name: '沈砚', catId: 'cat_char', summary: '茶室掌柜。' });
+  const b = rt.actions.createEntityManual({ name: '陆远舟', catId: 'cat_char', summary: '远方客商。' });
+  const sSeed = rt.getState();
+  sSeed.scene.locationId = loc.id;
+  sSeed.scene.locationName = '老茶室';
+  sSeed.scene.presentEntityIds = [a.id];
+  env.chatMetadata[KEYS.CHAT_STATE] = sSeed;
+  rt.actions.saveEntityManual(loc.id, { name: '听雨茶寮' });
+  assert.equal(rt.getState().scene.locationName, '听雨茶寮', 'renaming current location entity must sync scene.locationName');
+
+  // 3. 删除带关系的地点条目 -> 清理 scene.locationId，存入回收站 { entity, relations }，并可通过 UI 恢复
+  rt.actions.addRelationManual({ fromId: loc.id, toId: a.id, labelAB: '驻守人', labelBA: '常驻地', group: '社会' });
+  rt.actions.addRelationManual({ fromId: loc.id, toId: b.id, labelAB: '老主顾', labelBA: '熟铺', group: '社会' });
+  rt.actions.deleteEntityManual(loc.id);
+  const afterDel = rt.getState();
+  assert.equal(afterDel.entities[loc.id], undefined);
+  assert.equal(afterDel.scene.locationId, null, 'deleting current location entity must clear scene.locationId');
+  assert.equal(Object.keys(afterDel.relations).length, 0);
+  const trash = env.chatMetadata[KEYS.CHAT_TRASH];
+  assert.equal(trash.items.length, 1);
+  assert.equal(trash.items[0].payload.entity.name, '听雨茶寮');
+  assert.equal(trash.items[0].payload.relations.length, 2);
+
+  const tlHtml = reviewView.render({
+    state: afterDel,
+    opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] },
+    trash,
+    uiState: { reviewSubTab: 'timeline' },
+  });
+  assert.ok(tlHtml.includes('已删除条目回收站 (1)'));
+  assert.ok(tlHtml.includes('听雨茶寮') && tlHtml.includes('含 2 条关系'));
+  assert.ok(tlHtml.includes('data-wb4-action="review:restore_trash"'));
+
+  assert.equal(rt.actions.restoreTrashItem(trash.items[0].id), true);
+  const afterRestore = rt.getState();
+  assert.ok(afterRestore.entities[loc.id], 'restored entity must reappear');
+  assert.equal(Object.keys(afterRestore.relations).length, 2, 'restored entity must recover surviving relations');
+  assert.equal(env.chatMetadata[KEYS.CHAT_TRASH].items.length, 0);
+
+  // 4. 副 API 关闭时：GENERATION_AFTER_COMMANDS / MESSAGE_RECEIVED / GENERATION_ENDED 仍必须重注入 & 清理过期状态
+  const sDir = rt.getState();
+  sDir.director.enabled = true;
+  sDir.director.godMode = { on: true, offFrom: -1 };
+  env.chatMetadata[KEYS.CHAT_STATE] = sDir;
+
+  // 关闭上帝模式 -> 进入 2 轮收尾冷却（offFrom = 1）
+  rt.actions.toggleGodMode();
+  const cooledHtml1 = dashboardView.render({
+    state: rt.getState(),
+    opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] },
+    chatMessages: env.chat,
+    uiState: {},
+  });
+  assert.ok(cooledHtml1.includes('上帝模式：收尾(2轮)'), `expected cooldown(2) label, got: ${cooledHtml1.slice(0, 400)}`);
+
+  // GENERATION_AFTER_COMMANDS 注入最新状态（含 <special_system><god_mode_off>）
+  env.prompts.delete(SLOTS.SCENE_D1);
+  await env.emit('GENERATION_AFTER_COMMANDS');
+  assert.ok((env.prompts.get(SLOTS.SCENE_D1)?.value || '').includes('<special_system>'));
+  assert.ok((env.prompts.get(SLOTS.SCENE_D1)?.value || '').includes('<god_mode_off>'));
+
+  // 落地 1 条 AI 回复（副 API 关闭！）-> MESSAGE_RECEIVED 仍重算冷却为 1 轮并更新注入
+  env.chat.push({ is_user: false, mes: '陆远舟托人捎来消息。', name: '沈砚' });
+  await env.emit('MESSAGE_RECEIVED', env.chat.length - 1, 'normal');
+  const cooledHtml2 = dashboardView.render({
+    state: rt.getState(),
+    opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] },
+    chatMessages: env.chat,
+    uiState: {},
+  });
+  assert.ok(cooledHtml2.includes('上帝模式：收尾(1轮)'));
+  assert.ok(
+    (env.prompts.get(SLOTS.SCENE_D1)?.value || '').includes('陆远舟'),
+    'MESSAGE_RECEIVED must refresh foreground prompt slots even when sub-API is off'
+  );
+
+  // 再落地 1 条 AI 回复 -> GENERATION_ENDED 清理过期 offFrom 并撤掉 <god_mode_off>
+  env.chat.push({ is_user: true, mes: '继续聊。', name: '林洋' });
+  env.chat.push({ is_user: false, mes: '茶水见底。', name: '沈砚' });
+  await env.emit('GENERATION_ENDED');
+  assert.equal(rt.getState().director.godMode.offFrom, -1, 'GENERATION_ENDED must prune expired godMode cooldown');
+  assert.ok(!(env.prompts.get(SLOTS.SCENE_D1)?.value || '').includes('<god_mode_off>'));
+
+  rt.teardown();
+});
+
 console.log(`ALL PASSED (${passed} tests)`);
 

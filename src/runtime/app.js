@@ -49,6 +49,7 @@ import {
   importTemplatesBundle as parseTemplatesBundle,
   listStPersonas,
   mergeItemSnippetIntoState,
+  mergeWorldStates,
   normalizeItemSnippetLib,
   normalizeTemplateLib,
   renameTemplate as renameTemplateInLib,
@@ -417,6 +418,9 @@ export function createWorldBaseV4Runtime(opts = {}) {
       const oldAutoL1 = autoMakeL1(ent.canon.summary);
 
       ent.name = String(patch.name || ent.name).trim() || ent.name;
+      if (s.scene && s.scene.locationId === id) {
+        s.scene.locationName = ent.name;
+      }
       ent.catId = patch.catId || ent.catId;
       ent.canon.summary = patch.summary != null ? String(patch.summary) : ent.canon.summary;
       if (patch.aliases) ent.aliases = patch.aliases;
@@ -468,13 +472,29 @@ export function createWorldBaseV4Runtime(opts = {}) {
       const s = getActiveState();
       const ent = s.entities[id];
       if (!ent) return;
-      if (!editingTemplateId) store.pushTrashItem('entity', ent, { immediate: true });
-      for (const [rid, rel] of Object.entries(s.relations)) {
-        if (rel.fromId === id || rel.toId === id) delete s.relations[rid];
+      const deletedRelations = Object.values(s.relations).filter((r) => r && (r.fromId === id || r.toId === id));
+      if (!editingTemplateId) {
+        store.pushTrashItem('entity', { entity: ent, relations: deletedRelations }, { immediate: true });
+      }
+      for (const rel of deletedRelations) {
+        delete s.relations[rel.id];
       }
       delete s.entities[id];
       s.scene.presentEntityIds = s.scene.presentEntityIds.filter((x) => x !== id);
+      if (s.scene && s.scene.locationId === id) {
+        s.scene.locationId = null;
+      }
       commitActiveState(s, `删除条目「${ent.name}」`);
+    },
+    restoreTrashItem(trashId) {
+      const res = store.restoreTrashItem(trashId, store.loadState());
+      if (!res.ok) {
+        toast('找不到该回收站条目', 'warn');
+        return false;
+      }
+      commitManualState(res.state, `恢复已删除条目「${res.entity.name}」`);
+      toast(`已恢复「${res.entity.name}」${res.restoredRelations ? `（含 ${res.restoredRelations} 条关系）` : ''}`, 'info');
+      return true;
     },
     addEntitySecret(id, text, knownBy) {
       const s = getActiveState();
@@ -1129,29 +1149,47 @@ export function createWorldBaseV4Runtime(opts = {}) {
       toast(editingTemplateId ? '已将当前编辑模板 JSON 复制到剪贴板' : '已将当前世界备份 JSON 复制到剪贴板', 'info');
       return text;
     },
-    importWorldJson(raw) {
+    importWorldJson(raw, opts = {}) {
       try {
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed !== 'object') {
           toast('导入失败：内容必须是有效的 JSON 对象', 'error');
-          return;
+          return null;
         }
         if (Array.isArray(parsed['分类'])) {
           toast('已不再支持 4.0 之前的旧版格式导入，请使用新版备份 JSON', 'error');
-          return;
+          return null;
+        }
+        const mode = opts && opts.mode === 'merge' ? 'merge' : 'replace';
+        if (mode === 'merge') {
+          const curActive = getActiveState();
+          if (!editingTemplateId && hasWorldContent(curActive)) {
+            store.pushSnapshot('合并导入 JSON 前备份', curActive, { immediate: true });
+          }
+          const merged = mergeWorldStates(curActive, parsed);
+          commitActiveState(merged.state, editingTemplateId ? '合并导入 JSON 到模板' : '合并导入 JSON');
+          const parts = [`新增 ${merged.addedEntities} 条目`];
+          if (merged.addedRelations > 0) parts.push(`${merged.addedRelations} 关系`);
+          const skipped = merged.skippedIdentical + merged.skippedDupBody;
+          if (skipped > 0) parts.push(`跳过重复 ${skipped} 条`);
+          if (merged.keptNameConflicts > 0) parts.push(`保留同名异义 ${merged.keptNameConflicts} 条`);
+          toast(`合并导入完成：${parts.join(' / ')}`, 'info');
+          return merged;
         }
         if (editingTemplateId) {
           commitActiveState(parsed, '导入 JSON 到模板');
           toast('已导入至当前编辑模板', 'info');
-          return;
+          return { mode: 'replace' };
         }
         const cur = store.loadState();
         store.pushSnapshot('导入 JSON 前备份', cur, { immediate: true });
         writeTplUsed(null);
         commitManualState(parsed, '导入 JSON');
         toast('世界数据导入成功', 'info');
+        return { mode: 'replace' };
       } catch (e) {
         toast(`导入失败：${e.message}`, 'error');
+        return null;
       }
     },
     /* ---------- 全局模板库与人物自动挂载 ---------- */
@@ -1551,10 +1589,30 @@ export function createWorldBaseV4Runtime(opts = {}) {
     }
   }
 
+  function detectLegacyV3Worldbooks() {
+    const legacyNames = ['【世界基底（自动）】', '【特殊系统】', '世界基底-自动-世界书'];
+    const found = [];
+    try {
+      const c = host.getContext();
+      const wiSelected = c && c.extensionSettings && c.extensionSettings.world_info && Array.isArray(c.extensionSettings.world_info.selected_world_info)
+        ? c.extensionSettings.world_info.selected_world_info
+        : (W && Array.isArray(W.selected_world_info) ? W.selected_world_info : []);
+      for (const nm of wiSelected) {
+        const s = String(nm || '').trim();
+        if (legacyNames.includes(s) && !found.includes(s)) found.push(s);
+      }
+    } catch (e) {}
+    return found;
+  }
+
   function mountSettingsDrawer() {
     if (!D || !D.getElementById) return;
     const hostEl = D.getElementById('extensions_settings2') || D.getElementById('extensions_settings');
     if (!hostEl || D.getElementById(DOM.SETTINGS_ID)) return;
+    const legacyBooks = detectLegacyV3Worldbooks();
+    const legacyWarnHtml = legacyBooks.length
+      ? `<div class="wb4-exts-warn" data-wb4-legacy-warn>提示：检测到旧版世界书「${escapeHtml(legacyBooks.join('、'))}」仍处于启用状态，建议取消勾选以免与内置规则重复冲突。</div>`
+      : '';
     const el = D.createElement('div');
     el.id = DOM.SETTINGS_ID;
     el.className = 'extension_container';
@@ -1566,6 +1624,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
           <button type="button" class="menu_button" data-wb4-drawer-open="dashboard">打开工作台</button>
           <button type="button" class="menu_button" data-wb4-drawer-open="settings">模型与设置</button>
         </div>
+        ${legacyWarnHtml}
       </div>
     </div>`;
     el.addEventListener('click', (ev) => {
@@ -1596,6 +1655,19 @@ export function createWorldBaseV4Runtime(opts = {}) {
       } catch (e) {}
     }
     eventBindings = [];
+  }
+
+  function pruneOneShotsAndSave(state, chat) {
+    const s = state || store.loadState();
+    const msgs = Array.isArray(chat) ? chat : chatArray();
+    const beforeDir = JSON.stringify(s.director || null);
+    s.director = pruneExpiredOneShots(s.director, msgs);
+    const dirChanged = JSON.stringify(s.director || null) !== beforeDir;
+    const entChanged = pruneExpiredEntityOneShots(s, msgs);
+    if (dirChanged || entChanged) {
+      store.saveState(s);
+    }
+    return s;
   }
 
   function handleRollbackEvent() {
@@ -1648,14 +1720,16 @@ export function createWorldBaseV4Runtime(opts = {}) {
       }
     }
 
-    const state = store.loadState();
     const msgs = Array.isArray(chat) ? chat : chatArray();
+    const state = pruneOneShotsAndSave(store.loadState(), msgs);
     const cfg = loadSubApiConfig();
     let selectorResult = null;
     let selectorFallback = false;
 
     if (cfg.enablePreTurnSelector) {
-      const base = expandGraphScores(state, scoreEntities(state, msgs).scoresMap);
+      const c = host.getContext();
+      const activeSpeakerNames = c ? [c.name1, c.name2].filter(Boolean) : [];
+      const base = expandGraphScores(state, scoreEntities(state, msgs, { activeSpeakerNames }).scoresMap);
       const sel = await runPreTurnSelector({
         client,
         config: cfg,
@@ -1676,13 +1750,15 @@ export function createWorldBaseV4Runtime(opts = {}) {
     lifecycleCleanup = store.bindLifecycleFlush(W);
     unbindHostEvents();
 
-    onHostEvent('MESSAGE_SENT', () => {
-      const s = store.loadState();
+    onHostEvent('GENERATION_AFTER_COMMANDS', () => {
       const chat = chatArray();
-      s.director = pruneExpiredOneShots(s.director, chat);
-      pruneExpiredEntityOneShots(s, chat);
-      store.saveState(s);
-      reinjectCurrent({ state: s });
+      const s = pruneOneShotsAndSave(store.loadState(), chat);
+      reinjectCurrent({ state: s, chat });
+    });
+    onHostEvent('MESSAGE_SENT', () => {
+      const chat = chatArray();
+      const s = pruneOneShotsAndSave(store.loadState(), chat);
+      reinjectCurrent({ state: s, chat });
     });
     onHostEvent('MESSAGE_RECEIVED', async (mesId, eventType) => {
       const chat = chatArray();
@@ -1693,6 +1769,11 @@ export function createWorldBaseV4Runtime(opts = {}) {
         store.saveState(rebuilt.state, { immediate: true });
         store.saveOps(rebuilt.opsLog, { immediate: true });
       }
+      const sNow = pruneOneShotsAndSave(store.loadState(), chat);
+      reinjectCurrent({ state: sNow, chat });
+      refreshHud();
+      if (shell.isOpen()) shell.rerender();
+
       const cfg = loadSubApiConfig();
       if (extractor.shouldAutoExtractOnTurn(cfg, chat, { floorIndex: idx, eventType })) {
         await extractor.extractFloor({ config: cfg, chatMessages: chat, floorIndex: idx });
@@ -1700,9 +1781,9 @@ export function createWorldBaseV4Runtime(opts = {}) {
         if (shouldAutoArchiveChronicle(store.loadState())) {
           await actions.archiveChronicleNow();
         }
+        refreshHud();
+        if (shell.isOpen()) shell.rerender();
       }
-      refreshHud();
-      if (shell.isOpen()) shell.rerender();
     });
     onHostEvent('MESSAGE_SWIPED', handleRollbackEvent);
     onHostEvent('MESSAGE_EDITED', handleRollbackEvent);
@@ -1712,7 +1793,13 @@ export function createWorldBaseV4Runtime(opts = {}) {
     onHostEvent('CHAT_CREATED', handleChatChanged);
     onHostEvent('PERSONA_CHANGED', handlePersonaChanged);
     onHostEvent('CHARACTER_MESSAGE_RENDERED', () => refreshHud());
-    onHostEvent('GENERATION_ENDED', () => refreshHud());
+    onHostEvent('GENERATION_ENDED', () => {
+      const chat = chatArray();
+      const s = pruneOneShotsAndSave(store.loadState(), chat);
+      reinjectCurrent({ state: s, chat });
+      refreshHud();
+      if (shell.isOpen()) shell.rerender();
+    });
 
     mountWandMenu();
     mountSettingsDrawer();

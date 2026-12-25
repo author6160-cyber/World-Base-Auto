@@ -863,6 +863,17 @@
   margin: 8px 0;
 }
 
+#wb4-ext-settings .wb4-exts-warn {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #f5c26b;
+  background: rgba(245, 194, 107, 0.12);
+  border: 1px solid rgba(245, 194, 107, 0.35);
+}
+
 /* ---------- 8. 移动端自适应（<960px，遵循 #sheld 策略，零 55vh 骤缩） ---------- */
 @media (max-width: 960px) {
   #wb4-panel {
