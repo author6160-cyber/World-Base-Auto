@@ -200,13 +200,17 @@ export function createChatHud({ doc, win, getUiPrefs, onCommand } = {}) {
 
     mountBallIfNeeded();
 
-    const prefs = typeof getUiPrefs === 'function' ? getUiPrefs() : { showFloorCapsules: true };
-    if (!prefs || prefs.showFloorCapsules === false) {
+    const prefs = typeof getUiPrefs === 'function' ? getUiPrefs() : { showFloorCapsules: true, floorCapsuleMode: 'issues' };
+    const capsuleMode = ['issues', 'all', 'off'].includes(prefs && prefs.floorCapsuleMode)
+      ? prefs.floorCapsuleMode
+      : (prefs && prefs.showFloorCapsules === false ? 'off' : 'issues');
+    if (capsuleMode === 'off') {
       removeCapsules();
       return;
     }
     if (!doc || typeof doc.querySelector !== 'function') return;
 
+    const ISSUE_STATUSES = new Set(['syncing', 'queued', 'pending_review', 'refused', 'error']);
     const theme = themeNow();
     for (let i = 0; i < lastChat.length; i++) {
       const msg = lastChat[i];
@@ -216,6 +220,11 @@ export function createChatHud({ doc, win, getUiPrefs, onCommand } = {}) {
       const fk = floorKeyOf(msg);
       const rec = lastStatuses[fk] || null;
       const existing = mesEl.querySelector('.wb4-capsule');
+      const shouldShow = capsuleMode === 'all' || !!(rec && ISSUE_STATUSES.has(rec.status));
+      if (!shouldShow) {
+        if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+        continue;
+      }
       const html = renderFloorCapsuleHtml(fk, i, rec, { expanded: expandedKeys.has(fk), theme });
       if (existing) {
         if (existing.outerHTML !== html) existing.outerHTML = html;

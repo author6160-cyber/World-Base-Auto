@@ -32,7 +32,7 @@ export function render(viewCtx) {
           ${isOpen ? `<div style="margin-top:8px;border-top:1px solid var(--wb4-border);padding-top:6px;">${innerEvents.map((ev) => `<div class="wb4-sub" style="padding:3px 0;">· #${escapeHtml(ev.floorIndex)} <strong>${escapeHtml(ev.title)}</strong>：${escapeHtml(ev.detail)}</div>`).join('')}</div>` : ''}
         </div>`;
       }).join('')
-    : '<div class="wb4-empty-inline">尚无归档章节（未归档事件达阈值后可自动/手动折叠）。</div>';
+    : '';
 
   const eventHtml = unarchived.length
     ? unarchived.slice().reverse().map((ev) => `
@@ -82,14 +82,14 @@ export function render(viewCtx) {
       <div>
         <div class="wb4-card">
           <div class="wb4-card-head">
-            <div class="wb4-card-info"><h3 class="wb4-card-title">两级编年史时间线</h3><div class="wb4-sub">未归档 ${unarchived.length} 条 · 已归档 ${chapters.length} 章</div></div>
+            <div class="wb4-card-info"><h3 class="wb4-card-title">编年史时间线</h3><div class="wb4-sub">${chapters.length ? `未归档 ${unarchived.length} 条 · 已归档 ${chapters.length} 章` : `共 ${unarchived.length} 条记录`}</div></div>
             <div class="wb4-card-acts">
-              <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="chron:archive_now">一键归档早期</button>
+              ${unarchived.length >= 8 ? '<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="chron:archive_now">归档早期</button>' : ''}
               <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="chron:add_event">+ 手动记事</button>
             </div>
           </div>
           ${chapterHtml}
-          <div style="margin-top:10px;">${eventHtml}</div>
+          <div style="${chapterHtml ? 'margin-top:10px;' : ''}">${eventHtml}</div>
         </div>
       </div>
       <div class="wb4-card">

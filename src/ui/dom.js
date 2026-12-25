@@ -115,6 +115,7 @@ export function createDefaultUiPrefs() {
     theme: 'dark', // 'dark' | 'light' | 'auto'
     showHudBall: true,
     showFloorCapsules: true,
+    floorCapsuleMode: 'issues', // 'issues' | 'all' | 'off'
     hudBallPos: { right: 18, bottom: 88 },
     budgetPreset: 'balanced', // 'compact' | 'balanced' | 'deep' | 'custom'
     budgetCustomTokens: 4000,
@@ -126,6 +127,9 @@ export function normalizeUiPrefs(raw) {
   const def = createDefaultUiPrefs();
   if (!raw || typeof raw !== 'object') return def;
   const theme = ['dark', 'light', 'auto'].includes(raw.theme) ? raw.theme : def.theme;
+  const floorCapsuleMode = ['issues', 'all', 'off'].includes(raw.floorCapsuleMode)
+    ? raw.floorCapsuleMode
+    : (raw.showFloorCapsules === false ? 'off' : 'issues');
   const budgetPreset = ['compact', 'balanced', 'deep', 'custom'].includes(raw.budgetPreset)
     ? raw.budgetPreset
     : def.budgetPreset;
@@ -143,7 +147,8 @@ export function normalizeUiPrefs(raw) {
   return {
     theme,
     showHudBall: raw.showHudBall !== false,
-    showFloorCapsules: raw.showFloorCapsules !== false,
+    showFloorCapsules: floorCapsuleMode !== 'off',
+    floorCapsuleMode,
     hudBallPos: {
       right: Number.isFinite(Number(pos.right)) ? Math.max(8, Math.floor(Number(pos.right))) : def.hudBallPos.right,
       bottom: Number.isFinite(Number(pos.bottom)) ? Math.max(12, Math.floor(Number(pos.bottom))) : def.hudBallPos.bottom,

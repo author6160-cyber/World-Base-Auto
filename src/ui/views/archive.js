@@ -430,6 +430,7 @@ export function render(viewCtx) {
         <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger wb4-cat-del-btn" data-wb4-action="arch:del_cat" data-id="${escapeHtml(c.id)}" title="删除自定义分类">删</button>
       </div>`;
     }),
+    `<button type="button" class="wb4-btn wb4-btn-sm" style="width:100%;margin-top:6px;" data-wb4-action="arch:new_cat">+ 新建分类</button>`,
   ].join('');
 
   const listHtml = renderEntityListHtml(viewCtx);
@@ -440,10 +441,11 @@ export function render(viewCtx) {
     const catOpts = cats
       .map((c) => `<option value="${escapeHtml(c.id)}" ${selected.catId === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`)
       .join('');
-    const historyRows = ((opsLog && opsLog.audit) || [])
+    const historyList = ((opsLog && opsLog.audit) || [])
       .filter((a) => Array.isArray(a.summaries) && a.summaries.some((s) => s.includes(selected.name)))
       .slice(-6)
-      .reverse()
+      .reverse();
+    const historyRows = historyList
       .map((a) => `<div class="wb4-sub">· #${escapeHtml(a.floorIndex)} ${escapeHtml(a.summaries.join('；'))}</div>`)
       .join('');
 
@@ -470,14 +472,20 @@ export function render(viewCtx) {
       ...otherChars.map((c) => `<label class="wb4-check-item"><input type="checkbox" data-arch-know="${escapeHtml(c.id)}" ${knownSet.has(c.id) ? 'checked' : ''} /><span>${escapeHtml(c.name)}</span></label>`),
     ].join('');
 
-    const hasMeta = Boolean((selected.aliases && selected.aliases.length) || (selected.tags && selected.tags.length));
+    const statusBadges = [
+      selected.flags && selected.flags.enabled === false ? '<span class="wb4-badge wb4-badge-danger">已停用</span>' : '',
+      selected.flags && selected.flags.alwaysOn ? '<span class="wb4-badge wb4-badge-info">始终常驻</span>' : '',
+    ].filter(Boolean).join(' ');
 
     editorHtml = `
       <div class="wb4-card" data-arch-editor="${escapeHtml(selected.id)}">
         <div class="wb4-card-head">
           <div class="wb4-card-info">
-            <h3 class="wb4-card-title">${escapeHtml(selected.name)}</h3>
-            <div class="wb4-sub">一句话名片：${escapeHtml((selected.lod && selected.lod.l0) || '未填写')}</div>
+            <div class="wb4-row">
+              <h3 class="wb4-card-title">${escapeHtml(selected.name)}</h3>
+              ${statusBadges}
+            </div>
+            <div class="wb4-sub">一句话名片：${escapeHtml((selected.lod && selected.lod.l0) || '自动生成')}</div>
           </div>
           <div class="wb4-card-acts">
             <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="arch:save" data-id="${escapeHtml(selected.id)}">保存条目</button>
@@ -489,17 +497,10 @@ export function render(viewCtx) {
           <div class="wb4-field"><label>所属分类</label><select class="wb4-select" data-arch="catId">${catOpts}</select></div>
         </div>
         <div class="wb4-row" style="margin-bottom:10px;">
-          <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-arch="enabled" ${selected.flags.enabled ? 'checked' : ''} />启用</label>
-          <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-arch="locked" ${selected.flags.locked ? 'checked' : ''} />🔒锁定</label>
-          <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-arch="alwaysOn" ${selected.flags.alwaysOn ? 'checked' : ''} />始终带入</label>
+          <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-arch="locked" ${selected.flags.locked ? 'checked' : ''} />🔒 锁定（防自动改写）</label>
           <select class="wb4-select wb4-select-inline" data-arch="visibility" data-wb4-change="arch:vis_toggle">
             <option value="public" ${selected.visibility === 'public' ? 'selected' : ''}>公开</option>
             <option value="secret" ${selected.visibility === 'secret' ? 'selected' : ''}>🤫 秘密</option>
-          </select>
-          <select class="wb4-select wb4-select-inline" data-arch="pinMode">
-            <option value="none" ${selected.flags.pinMode === 'none' ? 'selected' : ''}>自动按需带入</option>
-            <option value="next" ${selected.flags.pinMode === 'next' ? 'selected' : ''}>下轮详细带入</option>
-            <option value="always" ${selected.flags.pinMode === 'always' ? 'selected' : ''}>始终详细带入</option>
           </select>
         </div>
         <div class="wb4-field" data-arch-known-wrap style="${selected.visibility === 'secret' ? '' : 'display:none;'}">
@@ -516,20 +517,20 @@ export function render(viewCtx) {
         ${renderRelationSection(state, selected, role)}
         ${renderStateSection(state, selected, role)}
         <hr style="border:0;border-top:1px solid var(--wb4-border);margin:12px 0;" />
-        <details class="wb4-details" ${hasMeta ? 'open' : ''}>
-          <summary>别名、标签与名片设置（留空自动生成）</summary>
+        <details class="wb4-details">
+          <summary>高级选项（别名、标签、常驻与停用）</summary>
           <div style="margin-top:8px;">
+            <div class="wb4-row" style="margin-bottom:8px;">
+              <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-arch="enabled" ${selected.flags.enabled ? 'checked' : ''} />启用此条目</label>
+              <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-arch="alwaysOn" ${selected.flags.alwaysOn ? 'checked' : ''} />每轮始终带入</label>
+            </div>
             <div class="wb4-grid-2">
               <div class="wb4-field"><label>别名（逗号分隔）</label><input class="wb4-input" data-arch="aliases" value="${escapeHtml((selected.aliases || []).join(', '))}" /></div>
               <div class="wb4-field"><label>标签（逗号分隔）</label><input class="wb4-input" data-arch="tags" value="${escapeHtml((selected.tags || []).join(', '))}" /></div>
             </div>
-            <div class="wb4-grid-2">
-              <div class="wb4-field"><label>一句话名片</label><input class="wb4-input" data-arch="l0" value="${escapeHtml((selected.lod && selected.lod.l0) || '')}" /></div>
-              <div class="wb4-field"><label>简短摘要</label><input class="wb4-input" data-arch="l1" value="${escapeHtml((selected.lod && selected.lod.l1) || '')}" /></div>
-            </div>
           </div>
         </details>
-        ${historyRows ? `<hr style="border:0;border-top:1px solid var(--wb4-border);margin:10px 0;" /><div class="wb4-card-title" style="font-size:12px;">最近变更记录</div>${historyRows}` : ''}
+        ${historyRows ? `<hr style="border:0;border-top:1px solid var(--wb4-border);margin:10px 0;" /><details class="wb4-details"><summary>最近变更记录 (${historyList.length})</summary><div style="margin-top:6px;">${historyRows}</div></details>` : ''}
         <div class="wb4-editor-foot">
           <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="arch:delete" data-id="${escapeHtml(selected.id)}">删除</button>
           <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="arch:save" data-id="${escapeHtml(selected.id)}">保存条目</button>
@@ -542,13 +543,11 @@ export function render(viewCtx) {
       <div class="wb4-row" style="justify-content:space-between;">
         <div class="wb4-row" style="flex:1 1 240px;">
           <input class="wb4-input wb4-search-input" data-wb4-input="arch:query" value="${escapeHtml(query)}" placeholder="搜索名称 / 别名 / 标签 / 正文…" />
-          ${[['all', '全部'], ['locked', '锁定'], ['secret', '秘密'], ['ai', 'AI新建'], ['alwaysOn', '常驻']]
+          ${[['all', '全部'], ['secret', '秘密'], ['locked', '锁定']]
             .map(([k, label]) => `<button type="button" class="wb4-btn wb4-btn-sm ${filter === k ? 'active' : ''}" data-wb4-action="arch:filter" data-val="${k}">${label}</button>`)
             .join('')}
         </div>
         <div class="wb4-row">
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:templates">📦 模板</button>
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="arch:new_cat">+ 分类</button>
           <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="arch:new_entity">+ 新建条目</button>
         </div>
       </div>

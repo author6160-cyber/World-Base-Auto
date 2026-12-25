@@ -74,13 +74,76 @@ function countAiMessages(chatMessages) {
   return n;
 }
 
-function findPrevUserMessage(chatMessages, aiFloorIndex) {
-  if (!Array.isArray(chatMessages)) return '';
+function findPrevUserIndex(chatMessages, aiFloorIndex) {
+  if (!Array.isArray(chatMessages)) return -1;
   for (let i = aiFloorIndex - 1; i >= 0; i--) {
     const m = chatMessages[i];
-    if (m && m.is_user && typeof m.mes === 'string') return m.mes;
+    if (m && m.is_user && typeof m.mes === 'string') return i;
   }
-  return '';
+  return -1;
+}
+
+function findPrevUserMessage(chatMessages, aiFloorIndex) {
+  const idx = findPrevUserIndex(chatMessages, aiFloorIndex);
+  return idx >= 0 ? chatMessages[idx].mes : '';
+}
+
+export function collectExtractionHistory(chatMessages, floorIndex, opts = {}) {
+  if (!Array.isArray(chatMessages) || !Number.isFinite(Number(floorIndex))) return [];
+  const targetIdx = Math.floor(Number(floorIndex));
+  if (targetIdx <= 0) return [];
+
+  const prevUserIdx = findPrevUserIndex(chatMessages, targetIdx);
+  const includeOpening = opts.extractIncludeOpening !== false;
+  const historyRounds = Number.isFinite(Number(opts.extractHistoryRounds))
+    ? Math.max(0, Math.min(6, Math.floor(Number(opts.extractHistoryRounds))))
+    : 2;
+
+  const firstMsg = chatMessages[0];
+  const hasOpening = !!(firstMsg && !firstMsg.is_user && typeof firstMsg.mes === 'string' && isOpeningGreetingTurn(chatMessages, 0));
+  const startFloor = hasOpening ? 1 : 0;
+
+  const recentRev = [];
+  if (historyRounds > 0) {
+    let aiCount = 0;
+    for (let i = targetIdx - 1; i >= startFloor; i--) {
+      if (i === prevUserIdx) continue;
+      const m = chatMessages[i];
+      if (!m || typeof m.mes !== 'string') continue;
+      if (!m.is_user) {
+        if (aiCount >= historyRounds) break;
+        recentRev.push({
+          floorIndex: i,
+          isUser: false,
+          isOpening: false,
+          name: m.name || '',
+          mes: m.mes,
+        });
+        aiCount += 1;
+      } else {
+        recentRev.push({
+          floorIndex: i,
+          isUser: true,
+          isOpening: false,
+          name: m.name || '',
+          mes: m.mes,
+        });
+        if (aiCount >= historyRounds) break;
+      }
+    }
+  }
+
+  const out = recentRev.reverse();
+  if (hasOpening && includeOpening) {
+    out.unshift({
+      floorIndex: 0,
+      isUser: false,
+      isOpening: true,
+      name: firstMsg.name || '',
+      mes: firstMsg.mes,
+    });
+  }
+  return out;
 }
 
 export function createExtractionManager(deps = {}) {
@@ -193,15 +256,23 @@ export function createExtractionManager(deps = {}) {
       const stateSnapshot = store.loadState();
       const userMessage = findPrevUserMessage(chatMessages, floorIndex);
       const aiMessage = typeof aiMsg.mes === 'string' ? aiMsg.mes : '';
+      const historyMessages = collectExtractionHistory(chatMessages, floorIndex, cfg);
       const ctx = host && typeof host.getContext === 'function' ? host.getContext() : null;
       const mvu = readMvuSnapshot(ctx, { enabled: cfg.mvuReadOnlyBridge });
 
-      const messages1 = buildExtractionMessages(stateSnapshot, {
+      const extractPromptOpts = {
         userMessage,
         aiMessage,
         floorIndex,
+        historyMessages,
+        maxHistoryChars: cfg.extractHistoryMaxChars,
+        maxWorldChars: cfg.extractWorldMaxChars,
         mvuXml: mvu.xmlBlock,
         customNote: cfg.customExtractionNote,
+      };
+
+      const messages1 = buildExtractionMessages(stateSnapshot, {
+        ...extractPromptOpts,
         hardenedNeutral: false,
       });
 
@@ -221,11 +292,7 @@ export function createExtractionManager(deps = {}) {
       if (resp.refusal && resp.refusal.refused) {
         usedWrapperRetry = true;
         const messages2 = buildExtractionMessages(stateSnapshot, {
-          userMessage,
-          aiMessage,
-          floorIndex,
-          mvuXml: mvu.xmlBlock,
-          customNote: cfg.customExtractionNote,
+          ...extractPromptOpts,
           hardenedNeutral: true,
         });
         resp = await client.sendSlotRequest(cfg, 'primary', messages2, {
@@ -269,11 +336,7 @@ export function createExtractionManager(deps = {}) {
       if (!extracted.ok && !usedWrapperRetry) {
         usedWrapperRetry = true;
         const messagesRetry = buildExtractionMessages(stateSnapshot, {
-          userMessage,
-          aiMessage,
-          floorIndex,
-          mvuXml: mvu.xmlBlock,
-          customNote: cfg.customExtractionNote,
+          ...extractPromptOpts,
           hardenedNeutral: true,
         });
         const resp2 = await client.sendSlotRequest(cfg, 'primary', messagesRetry, {

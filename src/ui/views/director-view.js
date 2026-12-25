@@ -34,11 +34,9 @@ export function render(viewCtx) {
   const ov = ds.sceneOverrides || {};
   const fpSet = new Set(ov.forcePresentIds || []);
   const faSet = new Set(ov.forceAbsentIds || []);
-  const pinSet = new Set(ov.pinNextIds || []);
-  const muteSet = new Set(ov.muteNextIds || []);
   const presentSet = new Set((state && state.scene && state.scene.presentEntityIds) || []);
 
-  const hasAnyOverride = (id) => fpSet.has(id) || faSet.has(id) || pinSet.has(id) || muteSet.has(id);
+  const hasAnyOverride = (id) => fpSet.has(id) || faSet.has(id);
   const scopedEntities = allEntities
     .filter((e) => getEntityRole(state, e) === scope)
     .sort((a, b) => {
@@ -58,27 +56,18 @@ export function render(viewCtx) {
       <div class="wb4-row" style="gap:4px;">
         <button type="button" class="wb4-btn wb4-btn-sm ${fpSet.has(e.id) ? 'active' : ''}" data-wb4-action="dir:toggle_ov" data-kind="forcePresentIds" data-id="${escapeHtml(e.id)}">必出场</button>
         <button type="button" class="wb4-btn wb4-btn-sm ${faSet.has(e.id) ? 'wb4-btn-danger' : ''}" data-wb4-action="dir:toggle_ov" data-kind="forceAbsentIds" data-id="${escapeHtml(e.id)}">暂离</button>
-        <button type="button" class="wb4-btn wb4-btn-sm ${pinSet.has(e.id) ? 'active' : ''}" data-wb4-action="dir:toggle_ov" data-kind="pinNextIds" data-id="${escapeHtml(e.id)}">详细提醒</button>
-        <button type="button" class="wb4-btn wb4-btn-sm ${muteSet.has(e.id) ? 'wb4-btn-danger' : ''}" data-wb4-action="dir:toggle_ov" data-kind="muteNextIds" data-id="${escapeHtml(e.id)}">本轮不带入</button>
       </div>
     </div>`).join('');
 
   return `
-    <div class="wb4-card">
-      <div class="wb4-row" style="justify-content:space-between;">
-        <div>
-          <h3 class="wb4-card-title">导演干预总开关</h3>
-          <div class="wb4-sub">关闭后不会向对话中添加任何导演指令或上帝模式提示，可随时重新开启。</div>
-        </div>
-        <button type="button" class="wb4-btn ${ds.enabled ? 'wb4-btn-primary' : ''}" data-wb4-action="dir:toggle_master">${ds.enabled ? '已启用' : '已关闭'}</button>
-      </div>
-    </div>
-
     <div class="wb4-card" data-dir-form>
       <div class="wb4-card-head">
         <div class="wb4-card-info">
           <h3 class="wb4-card-title">导演指令（仅本轮生效）</h3>
-          <div class="wb4-sub">状态：<span class="wb4-badge ${alive ? 'wb4-badge-accent' : ''}">${escapeHtml(statusText)}</span> · 回复完成后会保留以便重试，发送下一条消息后自动清除。</div>
+          <div class="wb4-sub">状态：<span class="wb4-badge ${alive ? 'wb4-badge-accent' : ''}">${escapeHtml(statusText)}</span> · 发下一条消息后自动清除。</div>
+        </div>
+        <div class="wb4-card-acts">
+          <button type="button" class="wb4-btn wb4-btn-sm ${ds.enabled ? 'wb4-btn-primary' : ''}" data-wb4-action="dir:toggle_master">${ds.enabled ? '已启用' : '已暂停'}</button>
         </div>
       </div>
       <textarea class="wb4-textarea" data-dir="note" placeholder="写下本轮希望发生的核心剧情（只安排方向，不会替你代写台词）…">${escapeHtml((ds.note && ds.note.text) || '')}</textarea>
@@ -108,7 +97,7 @@ export function render(viewCtx) {
     <div class="wb4-card">
       <div class="wb4-card-head">
         <div class="wb4-card-info">
-          <h3 class="wb4-card-title">本轮出场与提醒微调</h3>
+          <h3 class="wb4-card-title">本轮强制出场 / 暂离</h3>
           <div class="wb4-sub">只列出可参与剧情的角色、势力与器物（已自动排除地点、世界规则和历史）；发下一条消息后自动复位。</div>
         </div>
         <div class="wb4-card-acts"><button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="dir:clear_ov">全部复位</button></div>

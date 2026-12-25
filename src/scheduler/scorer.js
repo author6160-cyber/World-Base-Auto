@@ -9,7 +9,7 @@
  *   2. 大小写不敏感匹配 + ASCII 词边界保护 + 别名/标签多维召回；
  *   3. 轮次（round = AI 回复数）而非消息条数衰减，修复粘性过早过期。
  * ============================================================ */
-import { getActiveSceneOverrides } from '../director/director.js';
+import { getActiveSceneOverrides, isOneShotAlive } from '../director/director.js';
 import { resolveEntityRef } from '../core/schema.js';
 
 export const DEFAULT_SCORER_CONFIG = Object.freeze({
@@ -302,7 +302,9 @@ export function scoreEntities(state, chatMessages = [], opts = {}) {
       excluded.push({ entityId: ent.id, name: ent.name, reason: 'disabled' });
       continue;
     }
-    const isMuted = ent.flags.muteMode === 'always' || ent.flags.muteMode === 'next' || muteNextSet.has(ent.id);
+    const muteNextActive = ent.flags.muteMode === 'next'
+      && (ent.flags.muteNextAt == null || ent.flags.muteNextAt < 0 || isOneShotAlive(ent.flags.muteNextAt, chatMessages));
+    const isMuted = ent.flags.muteMode === 'always' || muteNextActive || muteNextSet.has(ent.id);
     if (isMuted) {
       excluded.push({ entityId: ent.id, name: ent.name, reason: 'muted' });
       continue;
@@ -312,7 +314,9 @@ export function scoreEntities(state, chatMessages = [], opts = {}) {
       continue;
     }
 
-    const isPinned = ent.flags.pinMode === 'always' || ent.flags.pinMode === 'next' || pinNextSet.has(ent.id);
+    const pinNextActive = ent.flags.pinMode === 'next'
+      && (ent.flags.pinNextAt == null || ent.flags.pinNextAt < 0 || isOneShotAlive(ent.flags.pinNextAt, chatMessages));
+    const isPinned = ent.flags.pinMode === 'always' || pinNextActive || pinNextSet.has(ent.id);
     const isForcePresent = forcePresentSet.has(ent.id);
     const isForceAbsent = forceAbsentSet.has(ent.id);
     const inScene = !isForceAbsent && (isForcePresent || ent.id === locationId || presentSet.has(ent.id));

@@ -721,8 +721,15 @@ export function classifyOpGovernance(state, op) {
             note: `关系「${op.from} ↔ ${op.to}」已锁定`,
           };
         }
-        const changedAB = op.labelAB && op.labelAB !== pairExisting.labelAB;
-        const changedBA = op.labelBA !== undefined && op.labelBA !== pairExisting.labelBA;
+        const isSameDir = pairExisting.fromId === fromRes.entity.id && pairExisting.toId === toRes.entity.id;
+        const curAB = isSameDir ? pairExisting.labelAB : pairExisting.labelBA;
+        const curBA = isSameDir ? pairExisting.labelBA : pairExisting.labelAB;
+        const isEquivalent = op.labelAB === curAB && (!op.labelBA || op.labelBA === curBA);
+        if (isEquivalent) {
+          return { decision: 'auto', targetId: pairExisting.id };
+        }
+        const changedAB = op.labelAB && op.labelAB !== curAB;
+        const changedBA = op.labelBA !== undefined && op.labelBA !== curBA;
         if (changedAB || changedBA) {
           return {
             decision: 'pending',
@@ -730,8 +737,8 @@ export function classifyOpGovernance(state, op) {
             targetId: pairExisting.id,
             targetName: `${op.from}↔${op.to}`,
             previewDiff: {
-              before: { labelAB: pairExisting.labelAB, labelBA: pairExisting.labelBA, group: pairExisting.group },
-              after: { labelAB: op.labelAB, labelBA: op.labelBA || pairExisting.labelBA, group: op.group || pairExisting.group },
+              before: { labelAB: curAB, labelBA: curBA, group: pairExisting.group },
+              after: { labelAB: op.labelAB, labelBA: op.labelBA || curBA, group: op.group || pairExisting.group },
             },
             note: `既有关系「${op.from} ↔ ${op.to}」称谓/性质发生实质变动`,
           };

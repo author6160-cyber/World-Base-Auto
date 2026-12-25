@@ -56,6 +56,10 @@ export function createDefaultSubApiConfig() {
     enablePreTurnSelector: false,
     selectorTimeoutMs: 3000,
     mvuReadOnlyBridge: false,
+    extractIncludeOpening: true,
+    extractHistoryRounds: 2,
+    extractHistoryMaxChars: 6000,
+    extractWorldMaxChars: 8000,
     primary: {
       backend: 'custom_openai', // 'custom_openai' | 'st_profile'
       stProfileId: '',
@@ -119,6 +123,16 @@ export function normalizeSubApiConfig(raw) {
   const selectorTimeoutMs = Number.isFinite(Number(raw.selectorTimeoutMs))
     ? Math.max(50, Math.min(15000, Math.floor(Number(raw.selectorTimeoutMs))))
     : def.selectorTimeoutMs;
+  const extractIncludeOpening = raw.extractIncludeOpening !== false;
+  const extractHistoryRounds = Number.isFinite(Number(raw.extractHistoryRounds))
+    ? Math.max(0, Math.min(6, Math.floor(Number(raw.extractHistoryRounds))))
+    : def.extractHistoryRounds;
+  const extractHistoryMaxChars = Number.isFinite(Number(raw.extractHistoryMaxChars))
+    ? Math.max(500, Math.min(24000, Math.floor(Number(raw.extractHistoryMaxChars))))
+    : def.extractHistoryMaxChars;
+  const extractWorldMaxChars = Number.isFinite(Number(raw.extractWorldMaxChars))
+    ? Math.max(1500, Math.min(32000, Math.floor(Number(raw.extractWorldMaxChars))))
+    : def.extractWorldMaxChars;
 
   const primary = normalizeSlot(raw.primary, def.primary);
   const selectorBase = normalizeSlot(raw.selector, def.selector);
@@ -134,6 +148,10 @@ export function normalizeSubApiConfig(raw) {
     enablePreTurnSelector: raw.enablePreTurnSelector === true,
     selectorTimeoutMs,
     mvuReadOnlyBridge: raw.mvuReadOnlyBridge === true,
+    extractIncludeOpening,
+    extractHistoryRounds,
+    extractHistoryMaxChars,
+    extractWorldMaxChars,
     primary,
     selector,
     wrapperPreset: normalizeWrapperPreset(raw.wrapperPreset),

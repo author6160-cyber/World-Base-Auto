@@ -79,6 +79,30 @@ export function render(viewCtx) {
     .map((p) => `<option value="${escapeHtml(p.id)}" ${(state.genrePreset || 'general') === p.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`)
     .join('');
 
+  const hasEntities = Object.keys((state && state.entities) || {}).length > 0;
+  const collapseOnb = hasEntities && !onbPreview && !String(uiState.onboardingRaw || '').trim();
+  const onbBodyHtml = `
+      <div class="wb4-sub" style="margin-bottom:8px;">粘贴角色卡设定或世界观大纲，自动拆分为角色、势力、器物、关系网与伏笔。</div>
+      <div class="wb4-field"><label>题材模板</label><select class="wb4-select" data-onb="genre">${genreOpts}</select></div>
+      <textarea class="wb4-textarea" data-onb="raw" placeholder="粘贴大段设定文本，或点击下方读取当前角色卡描述…">${escapeHtml(uiState.onboardingRaw || '')}</textarea>
+      <div class="wb4-row" style="margin-top:8px;justify-content:space-between;">
+        <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:onb_pull_card">读取当前角色卡</button>
+        <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="ws:onb_run" ${uiState.onboardingBusy ? 'disabled' : ''}>${uiState.onboardingBusy ? '拆解中…' : '自动拆解预览'}</button>
+      </div>
+      ${onbHtml}`;
+
+  const onbCardHtml = collapseOnb
+    ? `<div class="wb4-card" data-ws-onb>
+        <details class="wb4-details">
+          <summary>开局一键拆解（从角色卡或大纲批量建库）</summary>
+          <div style="margin-top:10px;">${onbBodyHtml}</div>
+        </details>
+      </div>`
+    : `<div class="wb4-card" data-ws-onb>
+        <h3 class="wb4-card-title" style="margin-bottom:6px;">开局一键拆解</h3>
+        ${onbBodyHtml}
+      </div>`;
+
   return `
     <div class="wb4-card" data-ws-panel>
       <div class="wb4-card-head">
@@ -91,27 +115,15 @@ export function render(viewCtx) {
       ${wsPreviewHtml}
     </div>
 
-    <div class="wb4-grid-2">
-      <div class="wb4-card">
-        <div class="wb4-card-head">
-          <div class="wb4-card-info"><h3 class="wb4-card-title">长期设定方向</h3><div class="wb4-sub">写下希望逐步推进的方向，后台模型会自动留意并跟进进度。</div></div>
-          <div class="wb4-card-acts"><button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="ws:goal_add">+ 新增方向</button></div>
-        </div>
-        ${goalsHtml}
+    <div class="wb4-card">
+      <div class="wb4-card-head">
+        <div class="wb4-card-info"><h3 class="wb4-card-title">长期设定方向</h3><div class="wb4-sub">写下希望逐步推进的方向，后台模型会自动留意并跟进进度。</div></div>
+        <div class="wb4-card-acts"><button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="ws:goal_add">+ 新增方向</button></div>
       </div>
+      ${goalsHtml}
+    </div>
 
-      <div class="wb4-card" data-ws-onb>
-        <h3 class="wb4-card-title" style="margin-bottom:6px;">开局一键拆解</h3>
-        <div class="wb4-sub" style="margin-bottom:8px;">粘贴角色卡设定或世界观大纲，自动拆分为角色、势力、器物、关系网与伏笔。</div>
-        <div class="wb4-field"><label>题材模板</label><select class="wb4-select" data-onb="genre">${genreOpts}</select></div>
-        <textarea class="wb4-textarea" data-onb="raw" placeholder="粘贴大段设定文本，或点击下方读取当前角色卡描述…">${escapeHtml(uiState.onboardingRaw || '')}</textarea>
-        <div class="wb4-row" style="margin-top:8px;justify-content:space-between;">
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:onb_pull_card">读取当前角色卡</button>
-          <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="ws:onb_run" ${uiState.onboardingBusy ? 'disabled' : ''}>${uiState.onboardingBusy ? '拆解中…' : '自动拆解预览'}</button>
-        </div>
-        ${onbHtml}
-      </div>
-    </div>`;
+    ${onbCardHtml}`;
 }
 
 export async function handleAction(action, el, viewCtx) {

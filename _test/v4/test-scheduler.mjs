@@ -13,7 +13,7 @@ import {
   resolveEntityRef,
 } from '../../src/core/schema.js';
 import { createFactory1998State } from './fixture-factory1998.mjs';
-import { setDirectorNote, setSceneOverride } from '../../src/director/director.js';
+import { pruneExpiredEntityOneShots, setDirectorNote, setSceneOverride } from '../../src/director/director.js';
 import {
   DEFAULT_SCORER_CONFIG,
   matchTermInText,
@@ -517,6 +517,74 @@ test('14. v4.3.5: stripNonStoryBlocks removes <draft>/CoT/style/prefill-orphan t
   s.entities.e_ghost = createEntity({ id: 'e_ghost', catId: 'cat_char', name: '影阁杀手' });
   const sc = scoreEntities(s, [{ is_user: false, mes: '<draft>考虑要不要让影阁杀手出场</draft>她只是安静地喝茶。' }]).scoresMap;
   assert.equal(sc.get('e_ghost').breakdown.mention, 0, '<draft> mention must not trigger entity scoring');
+});
+
+test('15. v4.4: entity pinMode/muteMode next auto-expires via isOneShotAlive and pruneExpiredEntityOneShots', () => {
+  // 设在 1 条 AI 消息（开场白）之后，玩家即将发送第 1 轮消息
+  const chatPre = [
+    { is_user: false, mes: '开场白' },
+    { is_user: true, mes: '你好' },
+  ];
+  const s = createEmptyState();
+  s.entities.e_pin = createEntity({
+    id: 'e_pin',
+    catId: 'cat_char',
+    name: '临时钉选角色',
+    flags: { pinMode: 'next', pinNextAt: 1 },
+  });
+  s.entities.e_mute = createEntity({
+    id: 'e_mute',
+    catId: 'cat_char',
+    name: '临时静音角色',
+    flags: { muteMode: 'next', muteNextAt: 1 },
+  });
+  s.entities.e_legacy = createEntity({
+    id: 'e_legacy',
+    catId: 'cat_char',
+    name: '旧存档钉选',
+    flags: { pinMode: 'next' }, // pinNextAt = -1
+  });
+
+  // 1) 待生成（depth=1）：均生效
+  const sc1 = scoreEntities(s, chatPre);
+  assert.equal(sc1.scoresMap.get('e_pin').pinned, true);
+  assert.ok(sc1.excluded.some((x) => x.entityId === 'e_mute' && x.reason === 'muted'));
+  assert.equal(sc1.scoresMap.get('e_legacy').pinned, true);
+
+  // 2) AI 回复落地（depth=2, lastMsgIsAI=true）：支持 swipe / 重生成期间继续保活
+  const chatAfterAi = [
+    ...chatPre,
+    { is_user: false, mes: 'AI 回复 1' },
+  ];
+  const sc2 = scoreEntities(s, chatAfterAi);
+  assert.equal(sc2.scoresMap.get('e_pin').pinned, true, 'pinMode=next must stay alive after AI reply for swipe/regen');
+  assert.ok(sc2.excluded.some((x) => x.entityId === 'e_mute' && x.reason === 'muted'));
+  assert.equal(pruneExpiredEntityOneShots(s, chatAfterAi), true, 'legacy pinNextAt=-1 should anchor to depth 2');
+  assert.equal(s.entities.e_legacy.flags.pinNextAt, 2);
+  assert.equal(s.entities.e_pin.flags.pinMode, 'next', 'anchored pinMode=next must remain alive during AI reply window');
+
+  // 3) 玩家发出下一条消息（depth=2, lastMsgIsAI=false）：pinNextAt=1 已过期，自动回退为 none！
+  const chatNextUser = [
+    ...chatAfterAi,
+    { is_user: true, mes: '下一轮发言' },
+  ];
+  const sc3 = scoreEntities(s, chatNextUser);
+  assert.equal(sc3.scoresMap.get('e_pin').pinned, false, 'expired pinMode=next must stop pinning in scorer');
+  assert.ok(!sc3.excluded.some((x) => x.entityId === 'e_mute'), 'expired muteMode=next must stop muting in scorer');
+  assert.equal(sc3.scoresMap.get('e_legacy').pinned, true, 'legacy anchored at depth=2 stays active for this turn');
+
+  assert.equal(pruneExpiredEntityOneShots(s, chatNextUser), true);
+  assert.equal(s.entities.e_pin.flags.pinMode, 'none');
+  assert.equal(s.entities.e_pin.flags.pinNextAt, -1);
+  assert.equal(s.entities.e_mute.flags.muteMode, 'none');
+  assert.equal(s.entities.e_mute.flags.muteNextAt, -1);
+  assert.equal(s.entities.e_legacy.flags.pinMode, 'next');
+
+  // 再过一轮 AI 回复 + 用户发言，legacy 同样回退
+  const chatTurn3 = [...chatNextUser, { is_user: false, mes: 'AI 回复 2' }, { is_user: true, mes: '第三轮' }];
+  assert.equal(pruneExpiredEntityOneShots(s, chatTurn3), true);
+  assert.equal(s.entities.e_legacy.flags.pinMode, 'none');
+  assert.equal(s.entities.e_legacy.flags.pinNextAt, -1);
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

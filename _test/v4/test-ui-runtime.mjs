@@ -18,8 +18,8 @@ import { setDirectorNote } from '../../src/director/director.js';
 import { runSchedulePipeline } from '../../src/scheduler/injector.js';
 import { collectSecretBoundaries, formatEntityL2 } from '../../src/scheduler/renderer.js';
 import { createDefaultSubApiConfig } from '../../src/subapi/client.js';
-import { createDefaultUiPrefs, diffLinesSimple, escapeHtml, formatRelationPerspective } from '../../src/ui/dom.js';
-import { renderFloorCapsuleHtml } from '../../src/ui/hud.js';
+import { createDefaultUiPrefs, diffLinesSimple, escapeHtml, formatRelationPerspective, normalizeUiPrefs } from '../../src/ui/dom.js';
+import { createChatHud, renderFloorCapsuleHtml } from '../../src/ui/hud.js';
 import { createModalController } from '../../src/ui/modal.js';
 import { createWorkbenchShell } from '../../src/ui/shell.js';
 import * as dashboardView from '../../src/ui/views/dashboard.js';
@@ -574,11 +574,15 @@ await test('7. shell.js implements Plan A dual navigation (grouped desktop sideb
   assert.ok(mobileBar, 'mobile 5-slot tabbar exists');
   assert.ok(moreDrawer, 'mobile More drawer exists');
 
-  // 桌面端左侧栏带分组标题（含模板库）
+  // 桌面端左侧栏精简为 2 组 8 项
   const groupTitles = navBefore.children
     .filter((c) => c.classList.contains('wb4-nav-group-title'))
     .map((c) => c.textContent);
-  assert.deepEqual(groupTitles, ['常用浏览', '模板与游玩', '进阶与系统']);
+  assert.deepEqual(groupTitles, ['世界浏览', '辅助工具']);
+  const navIds = navBefore.children
+    .filter((c) => c.classList.contains('wb4-nav-item'))
+    .map((c) => c.getAttribute('data-wb4-nav-id'));
+  assert.deepEqual(navIds, ['dashboard', 'archive', 'graph', 'chronicle', 'review', 'workshop', 'templates', 'settings']);
 
   // 移动端底栏固定 5 格（4 个高频 + 更多 ≡），零横向溢出
   assert.equal(mobileBar.children.length, 5, 'mobile tabbar MUST have exactly 5 slots');
@@ -2040,6 +2044,216 @@ await test('14. v4.3.6: pending AI_QUESTION UI renders 回答并入库 / 让 AI 
   assert.ok(mystery.relatedEntityIds.includes('ent_yaoxi'), 'mystery thread should link target entity');
 
   rt.teardown();
+});
+
+await test('15. v4.4: quiet HUD mode, simplified 8-tab nav, dashboard integrated director, settings 2-card + advanced preservation, archive simplification & copy audit', async () => {
+  // 15a. Quiet HUD mode ('issues' default hides idle/ok/floor-0 capsules, shows syncing/pending/refused/error, removes when ok)
+  assert.equal(normalizeUiPrefs({}).floorCapsuleMode, 'issues');
+  assert.equal(normalizeUiPrefs({ showFloorCapsules: false }).floorCapsuleMode, 'off');
+
+  const capsuleNodes = new Map();
+  const makeMesEl = (idx) => {
+    const mesEl = {
+      idx,
+      _cap: null,
+      querySelector(sel) { return sel === '.wb4-capsule' ? mesEl._cap : null; },
+      appendChild(node) { node.parentNode = mesEl; mesEl._cap = node; capsuleNodes.set(idx, node); },
+      removeChild(node) { if (mesEl._cap === node) { mesEl._cap = null; node.parentNode = null; capsuleNodes.delete(idx); } },
+    };
+    return mesEl;
+  };
+  const mesMap = new Map([[0, makeMesEl(0)], [2, makeMesEl(2)], [4, makeMesEl(4)]]);
+  const hudDoc = {
+    body: { appendChild() {}, removeChild() {} },
+    createElement() {
+      const el = {
+        style: {},
+        innerHTML: '',
+        setAttribute() {},
+        addEventListener() {},
+        removeEventListener() {},
+        get firstElementChild() {
+          const node = { outerHTML: el.innerHTML, parentNode: null };
+          return node;
+        },
+      };
+      return el;
+    },
+    querySelector(sel) {
+      const m = sel.match(/mesid="(\d+)"/);
+      return m ? mesMap.get(Number(m[1])) || null : null;
+    },
+    querySelectorAll() {
+      return Array.from(capsuleNodes.values());
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  let curPrefs = { ...createDefaultUiPrefs(), showHudBall: false, floorCapsuleMode: 'issues' };
+  const hud = createChatHud({ doc: hudDoc, win: null, getUiPrefs: () => curPrefs });
+  const chat = [
+    { is_user: false, mes: '开场白', swipe_id: 0 },
+    { is_user: true, mes: '第一句', swipe_id: 0 },
+    { is_user: false, mes: '正常回复', swipe_id: 0 },
+    { is_user: true, mes: '第二句', swipe_id: 0 },
+    { is_user: false, mes: '出错回复', swipe_id: 0 },
+  ];
+  const fk2 = 'k2';
+  const fk4 = 'k4';
+  // Use real floorKeyOf by syncing statuses keyed with actual floorKeyOf
+  const { floorKeyOf } = await import('../../src/core/schema.js');
+  const statuses = {
+    [floorKeyOf(chat[2])]: { status: 'ok', appliedCount: 1, pendingCount: 0 },
+    [floorKeyOf(chat[4])]: { status: 'error', error: '网络超时' },
+  };
+  hud.syncFloorCapsules(chat, statuses);
+  assert.equal(capsuleNodes.has(0), false, 'quiet mode must hide floor 0 idle capsule');
+  assert.equal(capsuleNodes.has(2), false, 'quiet mode must hide ok floor capsule');
+  assert.equal(capsuleNodes.has(4), true, 'quiet mode must show error floor capsule');
+  assert.ok(fk2 && fk4);
+
+  // Error recovers to ok -> capsule removed automatically
+  statuses[floorKeyOf(chat[4])] = { status: 'ok', appliedCount: 1, pendingCount: 0 };
+  hud.syncFloorCapsules(chat, statuses);
+  assert.equal(capsuleNodes.has(4), false, 'quiet mode must remove capsule once floor recovers to ok');
+
+  // 'all' mode shows every AI floor
+  curPrefs = { ...curPrefs, floorCapsuleMode: 'all', showFloorCapsules: true };
+  hud.syncFloorCapsules(chat, statuses);
+  assert.equal(capsuleNodes.size, 3, 'all mode must show all 3 AI floors');
+
+  // 'off' mode hides everything
+  curPrefs = { ...curPrefs, floorCapsuleMode: 'off', showFloorCapsules: false };
+  hud.syncFloorCapsules(chat, statuses);
+  assert.equal(capsuleNodes.size, 0, 'off mode must remove all capsules');
+  hud.teardown();
+
+  // 15b. Dashboard: hides empty pending & catchup, maps field keys to Chinese labels, simplified integrated director
+  const s = createEmptyState();
+  s.stateFieldsSchema = [{ key: 'mood', label: '情绪' }];
+  s.entities.ent_a = createEntity({
+    id: 'ent_a',
+    catId: 'cat_char',
+    name: '林晚',
+    state: { statusText: '警觉', fields: { mood: '紧张' } },
+  });
+  s.entities.ent_loc = createEntity({ id: 'ent_loc', catId: 'cat_geo', name: '隐秘仓库' });
+  s.scene.presentEntityIds = ['ent_a'];
+  const dashClean = dashboardView.render({
+    state: s,
+    opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] },
+    chatMessages: chat,
+    unsyncedCount: 0,
+    uiState: { dashDirectorExpanded: false, directorScope: 'character' },
+  });
+  assert.ok(!dashClean.includes('待确认提醒'), 'dashboard must hide empty pending card');
+  assert.ok(!dashClean.includes('补扫未整理楼层'), 'dashboard must hide catchup button when 0 unsynced');
+  assert.ok(!dashClean.includes('调度预览'), 'dashboard must remove xray shortcut');
+  assert.ok(dashClean.includes('情绪: 紧张') && !dashClean.includes('mood:'), 'dashboard must map field key to Chinese label');
+
+  const dashDirExp = dashboardView.render({
+    state: s,
+    opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] },
+    chatMessages: chat,
+    unsyncedCount: 0,
+    uiState: { dashDirectorExpanded: true, directorScope: 'character' },
+  });
+  assert.ok(dashDirExp.includes('必出场') && dashDirExp.includes('暂离'));
+  assert.ok(!dashDirExp.includes('详细提醒') && !dashDirExp.includes('本轮不带入'), 'simplified director must hide pinNext/muteNext buttons');
+  assert.ok(!dashDirExp.includes('隐秘仓库'), 'director must exclude locations');
+
+  // 15c. Settings: hides v4.4 context params, batchIntervalTurns when every_turn, selector when disabled, preserves collapsed settings
+  const cfg = createDefaultSubApiConfig();
+  cfg.cadence = 'every_turn';
+  cfg.enablePreTurnSelector = false;
+  cfg.mvuReadOnlyBridge = true;
+  cfg.extractHistoryRounds = 3;
+  cfg.extractWorldMaxChars = 9000;
+  const setMain = settingsView.render({
+    subApiConfig: cfg,
+    uiPrefs: createDefaultUiPrefs(),
+    stProfiles: [],
+    state: s,
+    uiState: { settingsAdvOpen: false },
+  });
+  assert.ok(!setMain.includes('extractHistoryRounds') && !setMain.includes('extractWorldMaxChars') && !setMain.includes('附带最近历史轮数'));
+  assert.ok(!setMain.includes('data-set="batchIntervalTurns"'), 'batchIntervalTurns hidden when every_turn');
+  assert.ok(!setMain.includes('data-slot="selector"'), 'selector slot hidden when enablePreTurnSelector is false');
+  assert.ok(setMain.includes('data-set-adv') && !setMain.includes('data-set-adv open'), 'advanced section starts collapsed');
+  assert.ok(setMain.includes('data-set="ui.floorCapsuleMode"'));
+
+  const setWithBatch = settingsView.render({
+    subApiConfig: { ...cfg, cadence: 'every_n_turns', enablePreTurnSelector: true },
+    uiPrefs: createDefaultUiPrefs(),
+    stProfiles: [],
+    state: s,
+    uiState: { settingsAdvOpen: true },
+  });
+  assert.ok(setWithBatch.includes('data-set="batchIntervalTurns"'));
+  assert.ok(setWithBatch.includes('data-slot="selector"'));
+  assert.ok(setWithBatch.includes('data-set-adv open'));
+
+  // 保存时即使部分控件处于折叠/未渲染状态，也必须保留已有值
+  let savedSub = null;
+  let savedUi = null;
+  const mockRoot = {
+    querySelector: (sel) => ({
+      '[data-set="enabled"]': { checked: true },
+      '[data-set="cadence"]': { value: 'every_turn' },
+      '[data-set="ui.floorCapsuleMode"]': { value: 'off' },
+      '[data-set="ui.showHudBall"]': { checked: true },
+    })[sel] || null,
+  };
+  await settingsView.handleAction('set:save', null, {
+    panelEl: { querySelector: (sel) => (sel === '[data-wb4-settings-root]' ? mockRoot : null) },
+    subApiConfig: cfg,
+    uiPrefs: createDefaultUiPrefs(),
+    uiState: {},
+    modal: { toast() {} },
+    actions: { saveSettings(ns, nu) { savedSub = ns; savedUi = nu; } },
+  });
+  assert.equal(savedSub.enabled, true);
+  assert.equal(savedSub.mvuReadOnlyBridge, true, 'hidden advanced boolean must be preserved');
+  assert.equal(savedSub.extractHistoryRounds, 3, 'internal v4.4 field must be preserved');
+  assert.equal(savedSub.extractWorldMaxChars, 9000, 'internal v4.4 field must be preserved');
+  assert.equal(savedUi.floorCapsuleMode, 'off');
+  assert.equal(savedUi.showFloorCapsules, false);
+
+  // 15d. Archive: hides pinMode/l0/l1, keeps locked & visibility at top, folds enabled/alwaysOn/aliases/tags
+  const archHtml = archiveView.render({
+    state: s,
+    opsLog: { audit: [{ floorIndex: 1, summaries: ['更新林晚'] }] },
+    uiState: { archiveSelectedId: 'ent_a' },
+  });
+  assert.ok(!archHtml.includes('data-arch="pinMode"'), 'archive must hide pinMode dropdown');
+  assert.ok(!archHtml.includes('data-arch="l0"') && !archHtml.includes('data-arch="l1"'), 'archive must hide manual l0/l1 inputs');
+  assert.ok(!archHtml.includes('data-wb4-action="nav:templates"'), 'archive must remove duplicate templates button');
+  assert.ok(archHtml.includes('高级选项（别名、标签、常驻与停用）'));
+  assert.ok(archHtml.includes('data-arch="enabled"') && archHtml.includes('data-arch="alwaysOn"'));
+  assert.ok(archHtml.includes('最近变更记录 (1)'));
+
+  // 15e. Chronicle / Workshop / Templates simplification
+  const chronHtml = chronicleView.render({ state: s, uiState: {} });
+  assert.ok(!chronHtml.includes('尚无归档章节'));
+  assert.ok(!chronHtml.includes('归档早期'), 'archive button hidden when < 8 events');
+  const wsHtml = workshopView.render({ state: s, uiState: {} });
+  assert.ok(wsHtml.includes('<summary>开局一键拆解'), 'onboarding card collapses when entities exist');
+  const tplHtml = templatesView.render({
+    state: s,
+    templateLib: { v: 4, defaultId: '', list: [{ id: 't1', name: '测试', state: s, persona: null, updatedAt: '' }] },
+    itemSnippetLib: { v: 4, list: [] },
+    hasGlobalStorage: true,
+    uiState: {},
+  });
+  assert.ok(tplHtml.includes('导入导出与自动挂载设置') && tplHtml.includes('<summary>更多操作</summary>'));
+
+  // 15f. xray return button & plain-language audit on simplified rendered views
+  const xrayHtml = xrayView.render({ scheduleResult: runSchedulePipeline(s, [], { budgetTokens: 2000 }), uiState: {}, state: s });
+  assert.ok(xrayHtml.includes('返回设置') && xrayHtml.includes('data-wb4-action="nav:settings"'));
+  const visibleCheck = [dashDirExp, setWithBatch, archHtml, chronHtml, wsHtml, tplHtml, xrayHtml].join('\n').replace(/<[^>]+>/g, ' ');
+  for (const bad of ['__USER__', '目标实体', '副 API', 'IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE']) {
+    assert.ok(!visibleCheck.includes(bad), `v4.4 UI must not leak forbidden copy: ${bad}`);
+  }
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

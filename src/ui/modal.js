@@ -1275,15 +1275,13 @@ export function createModalController(hostRoot, doc) {
   function buildSearchIndex(state) {
     const items = [];
     const navItems = [
-      { kind: '视图', id: 'dashboard', title: '总览', sub: '当前场景、在场状态与快捷导演指令' },
+      { kind: '视图', id: 'dashboard', title: '总览', sub: '当前场景、导演指令与在场状态' },
       { kind: '视图', id: 'archive', title: '世界档案', sub: '角色、势力、器物与设定管理' },
       { kind: '视图', id: 'graph', title: '关系图谱', sub: '角色关系、势力归属与器物归属' },
       { kind: '视图', id: 'chronicle', title: '编年史', sub: '剧情时间线与伏笔任务看板' },
-      { kind: '视图', id: 'templates', title: '模板库', sub: '提前搭建世界模板与人物自动挂载' },
       { kind: '视图', id: 'review', title: '待确认与回溯', sub: '变更确认、快照与历史回退' },
-      { kind: '视图', id: 'xray', title: '调度预览', sub: '上下文占用与带入模拟试跑' },
       { kind: '视图', id: 'workshop', title: 'AI 工坊', sub: '一键生成、设定方向与开局拆解' },
-      { kind: '视图', id: 'director', title: '导演干预', sub: '本轮指令、上帝模式与出场微调' },
+      { kind: '视图', id: 'templates', title: '模板库', sub: '提前搭建世界模板与人物自动挂载' },
       { kind: '视图', id: 'settings', title: '设置', sub: '后台模型、主题与备份' },
     ];
     for (const n of navItems) items.push({ ...n, haystack: `${n.title} ${n.sub}`.toLowerCase(), type: 'tab' });

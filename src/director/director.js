@@ -181,6 +181,43 @@ export function pruneExpiredOneShots(directorState, chatMessages) {
   return ds;
 }
 
+export function pruneExpiredEntityOneShots(state, chatMessages) {
+  if (!state || !state.entities || typeof state.entities !== 'object') return false;
+  const nowDepth = aiDepthOf(chatMessages);
+  let changed = false;
+  for (const ent of Object.values(state.entities)) {
+    if (!ent || !ent.flags || typeof ent.flags !== 'object') continue;
+    if (ent.flags.pinMode === 'next') {
+      if (ent.flags.pinNextAt == null || ent.flags.pinNextAt < 0) {
+        ent.flags.pinNextAt = nowDepth;
+        changed = true;
+      } else if (!isOneShotAlive(ent.flags.pinNextAt, chatMessages)) {
+        ent.flags.pinMode = 'none';
+        ent.flags.pinNextAt = -1;
+        changed = true;
+      }
+    } else if (ent.flags.pinNextAt != null && ent.flags.pinNextAt !== -1) {
+      ent.flags.pinNextAt = -1;
+      changed = true;
+    }
+
+    if (ent.flags.muteMode === 'next') {
+      if (ent.flags.muteNextAt == null || ent.flags.muteNextAt < 0) {
+        ent.flags.muteNextAt = nowDepth;
+        changed = true;
+      } else if (!isOneShotAlive(ent.flags.muteNextAt, chatMessages)) {
+        ent.flags.muteMode = 'none';
+        ent.flags.muteNextAt = -1;
+        changed = true;
+      }
+    } else if (ent.flags.muteNextAt != null && ent.flags.muteNextAt !== -1) {
+      ent.flags.muteNextAt = -1;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 export function renderDirectorBlock(directorState, chatMessages) {
   const ds = normalizeDirectorState(directorState);
   if (!ds.enabled) return '';

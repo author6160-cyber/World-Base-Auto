@@ -217,6 +217,12 @@ export function createEntity(input = {}) {
   const heatIn = raw.heat && typeof raw.heat === 'object' ? raw.heat : {};
   const pinMode = ['none', 'next', 'always'].includes(flagsIn.pinMode) ? flagsIn.pinMode : 'none';
   const muteMode = ['none', 'next', 'always'].includes(flagsIn.muteMode) ? flagsIn.muteMode : 'none';
+  const pinNextAt = pinMode === 'next' && Number.isFinite(Number(flagsIn.pinNextAt)) && Number(flagsIn.pinNextAt) >= 0
+    ? Math.floor(Number(flagsIn.pinNextAt))
+    : -1;
+  const muteNextAt = muteMode === 'next' && Number.isFinite(Number(flagsIn.muteNextAt)) && Number(flagsIn.muteNextAt) >= 0
+    ? Math.floor(Number(flagsIn.muteNextAt))
+    : -1;
   const visibility = raw.visibility === 'secret' ? 'secret' : 'public';
 
   return {
@@ -246,6 +252,8 @@ export function createEntity(input = {}) {
       alwaysOn: flagsIn.alwaysOn === true,
       pinMode,
       muteMode,
+      pinNextAt,
+      muteNextAt,
     },
     heat: {
       lastMentionFloor: Number.isFinite(Number(heatIn.lastMentionFloor)) ? Number(heatIn.lastMentionFloor) : -1,

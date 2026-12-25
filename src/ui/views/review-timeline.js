@@ -53,8 +53,8 @@ export function render(viewCtx) {
         <div class="wb4-row">
           ${sub === 'pending' && showAcceptAll ? `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:accept_all">全部采纳</button>` : ''}
           ${sub === 'pending' && pending.length >= 2 ? `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="review:reject_all">全部驳回</button>` : ''}
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:catchup">补扫未整理楼层</button>
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:snapshot">+ 创建快照</button>
+          ${(sub === 'timeline' || Number(viewCtx.unsyncedCount || 0) > 0) ? '<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:catchup">补扫未整理楼层</button>' : ''}
+          ${sub === 'timeline' ? '<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:snapshot">+ 创建快照</button>' : ''}
         </div>
       </div>
     </div>`;

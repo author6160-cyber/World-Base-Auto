@@ -393,5 +393,67 @@ await test('v4.1: fixed core categories, 人物->角色 upgrade, synonym map & p
   assert.ok(!getOpLabel('entity_create').includes('entity_create'));
 });
 
+await test('v4.4: reversed-direction equivalent relation_upsert is auto, genuine change triggers MAJOR_REL_CHANGE', () => {
+  const s = createEmptyState();
+  s.entities.ent_dad = createEntity({ id: 'ent_dad', catId: 'cat_char', name: '陈建国' });
+  s.entities.ent_son = createEntity({ id: 'ent_son', catId: 'cat_char', name: '陈小雨' });
+  s.relations.rel_fs = createRelation({
+    id: 'rel_fs',
+    fromId: 'ent_dad',
+    toId: 'ent_son',
+    labelAB: '父亲',
+    labelBA: '儿子',
+    group: '亲属',
+  });
+
+  // 反向端点但语义完全等价（from=陈小雨, to=陈建国, labelAB=儿子, labelBA=父亲）
+  const revSame = classifyOpGovernance(s, {
+    op: 'relation_upsert',
+    from: '陈小雨',
+    to: '陈建国',
+    labelAB: '儿子',
+    labelBA: '父亲',
+    group: '亲属',
+  });
+  assert.equal(revSame.decision, 'auto', 'reversed equivalent relation must NOT falsely trigger MAJOR_REL_CHANGE');
+  assert.equal(revSame.targetId, 'rel_fs');
+
+  // 仅给反向单侧称谓（labelAB=儿子，未传 labelBA）也等价
+  const revHalf = classifyOpGovernance(s, {
+    op: 'relation_upsert',
+    from: '陈小雨',
+    to: '陈建国',
+    labelAB: '儿子',
+    group: '亲属',
+  });
+  assert.equal(revHalf.decision, 'auto', 'reversed half-label matching curAB must be auto');
+
+  // 反向且称谓发生实质变动 -> 仍必须拦截为 MAJOR_REL_CHANGE，且 previewDiff.before 按当前请求方向对齐
+  const revChanged = classifyOpGovernance(s, {
+    op: 'relation_upsert',
+    from: '陈小雨',
+    to: '陈建国',
+    labelAB: '仇敌',
+    labelBA: '仇敌',
+    group: '社会',
+  });
+  assert.equal(revChanged.decision, 'pending');
+  assert.equal(revChanged.riskReason, HIGH_RISK_REASONS.MAJOR_REL_CHANGE);
+  assert.equal(revChanged.previewDiff.before.labelAB, '儿子', 'before.labelAB must align to reversed request direction');
+  assert.equal(revChanged.previewDiff.before.labelBA, '父亲', 'before.labelBA must align to reversed request direction');
+
+  // 已锁定的反向等价关系 -> 仍须触发 LOCKED 保护
+  s.relations.rel_fs.locked = true;
+  const revLocked = classifyOpGovernance(s, {
+    op: 'relation_upsert',
+    from: '陈小雨',
+    to: '陈建国',
+    labelAB: '儿子',
+    labelBA: '父亲',
+  });
+  assert.equal(revLocked.decision, 'pending');
+  assert.equal(revLocked.riskReason, HIGH_RISK_REASONS.LOCKED);
+});
+
 console.log(`ALL PASSED (${passed} tests)`);
 

@@ -9,7 +9,11 @@ import {
 } from '../../src/core/schema.js';
 import { createHostAdapter, createStore } from '../../src/core/store.js';
 import { extractJsonPayload } from '../../src/core/validator.js';
-import { buildExtractionMessages } from '../../src/subapi/prompts.js';
+import {
+  buildExtractionMessages,
+  buildExtractionWorldContext,
+  buildHistoryContextBlock,
+} from '../../src/subapi/prompts.js';
 import {
   applyWrapperToMessages,
   createDefaultWrapperPreset,
@@ -31,6 +35,7 @@ import {
 } from '../../src/subapi/client.js';
 import { runPreTurnSelector } from '../../src/subapi/selector.js';
 import {
+  collectExtractionHistory,
   countUnsyncedFloors,
   createExtractionManager,
   FLOOR_STATUS,
@@ -977,6 +982,179 @@ await test('11. v4.3.6: AI_QUESTION resolution instructions stay additive, local
   assert.equal(fbThread.ok, true);
   assert.equal(fbThread.previews[0].op.op, 'thread_upsert');
   assert.ok(fbThread.previews[0].op.title.includes('旧怀表'));
+});
+
+await test('12. v4.4: read-only history window, cleaning/clipping, 85-entity full catalog, tiered details + 1-hop neighbors & relations', async () => {
+  // 12a. collectExtractionHistory 边界验证
+  const chat = [
+    { is_user: false, mes: '<draft>开场草稿</draft>开场白_红星厂1998年秋，厂长陈建国正在办公室。', swipe_id: 0 },
+    { is_user: true, mes: '历史玩家1_我问起了老张。', swipe_id: 0 },
+    { is_user: false, mes: '<think>思维链噪声</think>历史AI1_老张去年去了南郊仓库。', swipe_id: 0 },
+    { is_user: true, mes: '历史玩家2_那钥匙呢？', swipe_id: 0 },
+    { is_user: false, mes: '历史AI2_钥匙放在值班室抽屉。', swipe_id: 0 },
+    { is_user: true, mes: '本轮玩家_我去抽屉找钥匙。', swipe_id: 0 },
+    { is_user: false, mes: '本轮AI_抽屉里空空的，只剩一张字条。', swipe_id: 0 },
+  ];
+  assert.deepEqual(collectExtractionHistory(chat, 0), [], 'floor 0 must return empty history');
+
+  const hDefault = collectExtractionHistory(chat, 6, { extractIncludeOpening: true, extractHistoryRounds: 2 });
+  assert.equal(hDefault.length, 5, 'should include opening #0 + 2 recent rounds (4 msgs)');
+  assert.equal(hDefault[0].isOpening, true);
+  assert.equal(hDefault[0].floorIndex, 0);
+  assert.deepEqual(hDefault.slice(1).map((x) => x.floorIndex), [1, 2, 3, 4]);
+  assert.ok(!hDefault.some((x) => x.floorIndex === 5), 'must NOT duplicate current user turn');
+
+  const hNoOpen = collectExtractionHistory(chat, 4, { extractIncludeOpening: false, extractHistoryRounds: 3 });
+  assert.ok(!hNoOpen.some((x) => x.floorIndex === 0), 'includeOpening=false must NOT leak floor 0 via recent window');
+  assert.deepEqual(hNoOpen.map((x) => x.floorIndex), [1, 2], 'retrying floor 4 must NEVER peek at future floors 5/6');
+
+  const hZeroRounds = collectExtractionHistory(chat, 6, { extractIncludeOpening: true, extractHistoryRounds: 0 });
+  assert.equal(hZeroRounds.length, 1);
+  assert.equal(hZeroRounds[0].isOpening, true);
+
+  const hNone = collectExtractionHistory(chat, 6, { extractIncludeOpening: false, extractHistoryRounds: 0 });
+  assert.deepEqual(hNone, []);
+
+  // 12b. 连续 AI 消息不重复上一条玩家消息
+  const consecChat = [
+    { is_user: true, mes: '问句', swipe_id: 0 },
+    { is_user: false, mes: 'AI回复A', swipe_id: 0 },
+    { is_user: false, mes: 'AI回复B', swipe_id: 0 },
+  ];
+  const hConsec = collectExtractionHistory(consecChat, 2, { extractIncludeOpening: false, extractHistoryRounds: 2 });
+  assert.deepEqual(hConsec.map((x) => x.floorIndex), [1], 'must skip prevUserIdx (0) on consecutive AI replies');
+
+  // 12c. buildHistoryContextBlock 清洗、预算裁剪与空块省略
+  assert.equal(buildHistoryContextBlock([], 6000).block, '');
+  const hBlock = buildHistoryContextBlock(hDefault, 6000);
+  assert.ok(hBlock.block.includes('[历史参考（仅用于理解背景与消解指代，严禁从此区提取 ops）]'));
+  assert.ok(hBlock.block.includes('[开场白 #0]'));
+  assert.ok(hBlock.block.includes('红星厂1998年秋'));
+  assert.ok(!hBlock.block.includes('开场草稿') && !hBlock.block.includes('思维链噪声'), 'history must strip <draft>/<think>');
+
+  const longHistory = [
+    { floorIndex: 0, isOpening: true, isUser: false, mes: `开场锚点。${'开场设定文字。'.repeat(500)}开场结尾。` },
+    { floorIndex: 1, isUser: true, isOpening: false, mes: '前轮问题简短。' },
+    { floorIndex: 2, isUser: false, isOpening: false, mes: `近轮首锚。${'长段历史剧情描写。'.repeat(800)}近轮尾锚。` },
+  ];
+  const clippedH = buildHistoryContextBlock(longHistory, 1200);
+  assert.ok(clippedH.block.includes('历史参考中段省略约'), 'oversized history must use history clip marker');
+  assert.ok(clippedH.plainText.length <= 1600, 'history clipping must obey char budget tightly');
+  assert.ok(clippedH.block.includes('开场锚点。') && clippedH.block.includes('近轮尾锚。'));
+
+  // 12d. 85 条实体世界库：全量名录无 60 条盲区 + Tier 1 详情/秘密/状态 + 1 跳邻居 + 既有关系双向称谓
+  const big = createEmptyState();
+  big.stateFieldsSchema = [{ key: 'mood', label: '情绪' }];
+  big.entities.ent_chen = createEntity({
+    id: 'ent_chen',
+    catId: 'cat_char',
+    name: '陈建国',
+    aliases: ['老陈'],
+    canon: {
+      summary: '红星厂老调度，左腿有旧伤，原则性强绝不收贿。',
+      secrets: [{ text: '抽屉暗格里藏着真实下岗名单', knownBy: ['__USER__', 'ent_chen'] }],
+    },
+    state: { locationText: '办公室', statusText: '咳嗽未愈', fields: { mood: '沉重' }, inventory: ['值班室钥匙'] },
+  });
+  big.entities.ent_dad = createEntity({
+    id: 'ent_dad',
+    catId: 'cat_char',
+    name: '陈大海',
+    canon: { summary: '陈建国的父亲，退休老铁匠，从未直接在本轮被呼其名。' },
+  });
+  big.entities.ent_rule = createEntity({
+    id: 'ent_rule',
+    catId: 'cat_rules',
+    name: '宵禁铁律',
+    canon: { summary: '夜里十点后不得擅自进入车间。' },
+  });
+  for (let i = 1; i <= 82; i++) {
+    const id = `ent_bg_${String(i).padStart(2, '0')}`;
+    big.entities[id] = createEntity({
+      id,
+      catId: 'cat_char',
+      name: `工友${i}号`,
+      canon: { summary: `普通车间工友${i}号的长篇个人背景。`.repeat(8) },
+    });
+  }
+  big.scene.presentEntityIds = ['ent_chen'];
+  big.scene.locationName = '办公室';
+  big.relations.rel_cf = {
+    id: 'rel_cf',
+    fromId: 'ent_dad',
+    toId: 'ent_chen',
+    labelAB: '父亲',
+    labelBA: '儿子',
+    group: '亲属',
+    note: '多年未深谈',
+    visibility: 'secret',
+    knownBy: ['__USER__', 'ent_chen'],
+    locked: true,
+    updatedAtFloor: -1,
+  };
+
+  const wCtx = buildExtractionWorldContext(big, {
+    userMessage: '我找老陈拿钥匙',
+    aiMessage: '他叹了口气，提到“我爸当年也这么说过”。',
+    historyText: '',
+    maxWorldChars: 8000,
+    floorIndex: 6,
+  });
+  assert.ok(wCtx.includes('ent_bg_01') && wCtx.includes('ent_bg_82'), 'all 85 entities must appear in full lightweight directory');
+  assert.ok(wCtx.includes('左腿有旧伤'), 'Tier 1 canon.summary must appear');
+  assert.ok(wCtx.includes('抽屉暗格里藏着真实下岗名单') && wCtx.includes('主角(__USER__)'), 'Tier 1 secrets and knownBy must appear');
+  assert.ok(wCtx.includes('mood(情绪)=沉重') && wCtx.includes('持物=值班室钥匙'), 'full state with schema labels must appear');
+  assert.ok(wCtx.includes('陈大海') && wCtx.includes('退休老铁匠'), '1-hop relation neighbor detail must be promoted');
+  assert.ok(wCtx.includes('宵禁铁律'), 'world rule must be prioritized');
+  assert.ok(wCtx.includes('陈大海(from) ↔ 陈建国(to)') && wCtx.includes('labelAB=父亲') && wCtx.includes('labelBA=儿子'), 'existing relations must preserve clear directionality');
+  assert.ok(wCtx.includes('多年未深谈') && wCtx.includes('[秘密·知情:主角(__USER__)、陈建国]') && wCtx.includes('[锁]'));
+
+  // 紧预算降级不崩、保留高优先实体与关系
+  const tightCtx = buildExtractionWorldContext(big, {
+    userMessage: '老陈怎么样',
+    aiMessage: '陈建国咳嗽了两声。',
+    maxWorldChars: 1800,
+    floorIndex: 6,
+  });
+  assert.ok(tightCtx.length <= 2100, `tight world context should respect cap roughly, got ${tightCtx.length}`);
+  assert.ok(tightCtx.includes('陈建国') && tightCtx.includes('labelAB=父亲'));
+
+  // 12e. extractor.extractFloor 端到端验证：首轮与重试均带入开场白、近期历史、全量名录与关系
+  const { store } = makeMemoryStore();
+  store.saveState(big, { immediate: true });
+  const cfg = createDefaultSubApiConfig();
+  cfg.enabled = true;
+  cfg.primary.baseUrl = 'https://mock.v44/v1';
+  cfg.primary.model = 'flash';
+  assert.equal(cfg.extractIncludeOpening, true);
+  assert.equal(cfg.extractHistoryRounds, 2);
+  assert.equal(cfg.extractHistoryMaxChars, 6000);
+  assert.equal(cfg.extractWorldMaxChars, 8000);
+
+  const captured = [];
+  let attempt = 0;
+  const mockClient = createSubApiClient({
+    fetchImpl: async (url, initOpt) => {
+      attempt += 1;
+      captured.push(JSON.parse(initOpt.body));
+      if (attempt === 1) {
+        return makeFakeResp(200, { choices: [{ finish_reason: 'stop', message: { content: '抱歉，我无法处理' } }] });
+      }
+      return makeFakeResp(200, { choices: [{ finish_reason: 'stop', message: { content: '{"scene":{"locationName":"办公室"},"ops":[]}' } }] });
+    },
+  });
+  const mgr = createExtractionManager({ client: mockClient, store });
+  const res = await mgr.extractFloor({ config: cfg, chatMessages: chat, floorIndex: 6 });
+  assert.equal(res.ok, true);
+  assert.equal(captured.length, 2);
+  for (let idx = 0; idx < 2; idx++) {
+    const sysText = captured[idx].messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n');
+    const usrText = captured[idx].messages.filter((m) => m.role === 'user').map((m) => m.content).join('\n');
+    assert.ok(sysText.includes('严禁**从 [历史参考] 中重复提取旧事件'), `attempt ${idx + 1} missing history boundary`);
+    assert.ok(usrText.includes('[开场白 #0]') && usrText.includes('历史AI2_钥匙放在值班室抽屉'), `attempt ${idx + 1} missing history block`);
+    assert.ok(usrText.includes('ent_bg_82') && usrText.includes('labelAB=父亲'), `attempt ${idx + 1} missing full catalog / relations`);
+    assert.ok(!usrText.includes('开场草稿') && !usrText.includes('思维链噪声'), `attempt ${idx + 1} leaked draft/think from history`);
+  }
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

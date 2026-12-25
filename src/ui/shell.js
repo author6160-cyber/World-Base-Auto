@@ -39,13 +39,13 @@ const VIEWS = {
   settings: { id: 'settings', icon: '⚙', label: '设置', shortLabel: '设置', desc: '后台模型、主题与备份', mod: settingsView },
 };
 
+const PRIMARY_NAV_IDS = ['dashboard', 'archive', 'graph', 'chronicle', 'review', 'workshop', 'templates', 'settings'];
 const PRIMARY_MOBILE_TABS = ['dashboard', 'archive', 'graph', 'chronicle'];
-const SECONDARY_MOBILE_TABS = ['templates', 'director', 'review', 'workshop', 'xray', 'settings'];
+const SECONDARY_MOBILE_TABS = ['review', 'workshop', 'templates', 'settings'];
 
 const NAV_GROUPS = [
-  { title: '常用浏览', ids: ['dashboard', 'archive', 'graph', 'chronicle'] },
-  { title: '模板与游玩', ids: ['templates', 'director', 'review'] },
-  { title: '进阶与系统', ids: ['workshop', 'xray', 'settings'] },
+  { title: '世界浏览', ids: ['dashboard', 'archive', 'graph', 'chronicle'] },
+  { title: '辅助工具', ids: ['review', 'workshop', 'templates', 'settings'] },
 ];
 
 export function createWorkbenchShell({ doc: customDoc = null, win: customWin = null, getContextData, actions } = {}) {
@@ -88,6 +88,8 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     graphPanY: 0,
     graphSelectedId: '',
     directorScope: 'character',
+    dashDirectorExpanded: false,
+    settingsAdvOpen: false,
     expandedChapters: {},
     reviewSubTab: 'pending',
     sandboxInput: '',
@@ -452,9 +454,7 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
         const viewCtx = makeViewCtx();
         const state = viewCtx.state;
         const pendingCount = (state && Array.isArray(state.pendingQueue)) ? state.pendingQueue.length : 0;
-        const dirEnabled = !(state && state.director && state.director.enabled === false);
-        const visibleIds = Object.keys(VIEWS).filter((id) => id !== 'director' || dirEnabled);
-        syncMoreDrawer(visibleIds, pendingCount);
+        syncMoreDrawer(PRIMARY_NAV_IDS, pendingCount);
         return;
       }
       if (action === 'shell:close_more') {
@@ -464,6 +464,13 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
       }
       if (action.startsWith('nav:')) {
         const nextTab = action.slice(4);
+        if (nextTab === 'director') {
+          uiState.tab = 'dashboard';
+          uiState.dashDirectorExpanded = true;
+          uiState.moreDrawerOpen = false;
+          rerender();
+          return;
+        }
         if (VIEWS[nextTab]) {
           uiState.tab = nextTab;
           uiState.moreDrawerOpen = false;
@@ -500,9 +507,13 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
       const activeView = VIEWS[uiState.tab] || VIEWS.dashboard;
       const viewCtx = makeViewCtx();
       try {
-        // 允许总览内快捷调用待确认动作
+        // 允许总览内快捷调用待确认与导演动作
         if (action.startsWith('review:')) {
           await reviewView.handleAction(action, btn, viewCtx);
+          return;
+        }
+        if (action.startsWith('dir:') && uiState.tab !== 'director') {
+          await directorView.handleAction(action, btn, viewCtx);
           return;
         }
         if (action.startsWith('dash:') && uiState.tab !== 'dashboard') {
@@ -525,6 +536,10 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
       if (!chAct) return;
       const activeView = VIEWS[uiState.tab] || VIEWS.dashboard;
       try {
+        if (chAct.startsWith('dir:') && uiState.tab !== 'director') {
+          await directorView.handleAction(chAct, target, makeViewCtx());
+          return;
+        }
         if (activeView.mod && typeof activeView.mod.handleAction === 'function') {
           await activeView.mod.handleAction(chAct, target, makeViewCtx());
         }
@@ -757,8 +772,7 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     }
 
     const pendingCount = (state && Array.isArray(state.pendingQueue)) ? state.pendingQueue.length : 0;
-    const dirEnabled = !(state && state.director && state.director.enabled === false);
-    const visibleIds = Object.keys(VIEWS).filter((id) => id !== 'director' || dirEnabled);
+    const visibleIds = PRIMARY_NAV_IDS;
 
     let bannerHtml = '';
     if (editingTemplate && editingTemplate.name) {

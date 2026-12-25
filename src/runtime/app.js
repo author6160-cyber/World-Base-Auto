@@ -59,7 +59,9 @@ import {
   upsertTemplate,
 } from '../core/templates.js';
 import {
+  aiDepthOf,
   clearDirectorNote,
+  pruneExpiredEntityOneShots,
   pruneExpiredOneShots,
   setDirectorNote,
   setGodMode,
@@ -435,7 +437,26 @@ export function createWorldBaseV4Runtime(opts = {}) {
         if (patch.state.fields !== undefined) nextState.fields = patch.state.fields;
         ent.state = nextState;
       }
-      if (patch.flags) ent.flags = { ...ent.flags, ...patch.flags };
+      if (patch.flags) {
+        const prevPinMode = ent.flags && ent.flags.pinMode;
+        const prevMuteMode = ent.flags && ent.flags.muteMode;
+        ent.flags = { ...ent.flags, ...patch.flags };
+        const nowDepth = editingTemplateId ? -1 : aiDepthOf(chatArray());
+        if (ent.flags.pinMode === 'next') {
+          if (ent.flags.pinNextAt == null || ent.flags.pinNextAt < 0 || prevPinMode !== 'next') {
+            ent.flags.pinNextAt = nowDepth;
+          }
+        } else {
+          ent.flags.pinNextAt = -1;
+        }
+        if (ent.flags.muteMode === 'next') {
+          if (ent.flags.muteNextAt == null || ent.flags.muteNextAt < 0 || prevMuteMode !== 'next') {
+            ent.flags.muteNextAt = nowDepth;
+          }
+        } else {
+          ent.flags.muteNextAt = -1;
+        }
+      }
       commitActiveState(s, `编辑条目「${ent.name}」`);
     },
     deleteEntityManual(id) {
@@ -1509,6 +1530,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
     const chat = chatArray();
     const res = rebuildFromChat(store.loadOps(), chat, store.loadState());
     res.state.director = pruneExpiredOneShots(res.state.director, chat);
+    pruneExpiredEntityOneShots(res.state, chat);
     store.saveState(res.state, { immediate: true });
     store.saveOps(res.opsLog, { immediate: true });
     reinjectCurrent({ chat, state: res.state });
@@ -1583,7 +1605,9 @@ export function createWorldBaseV4Runtime(opts = {}) {
 
     onHostEvent('MESSAGE_SENT', () => {
       const s = store.loadState();
-      s.director = pruneExpiredOneShots(s.director, chatArray());
+      const chat = chatArray();
+      s.director = pruneExpiredOneShots(s.director, chat);
+      pruneExpiredEntityOneShots(s, chat);
       store.saveState(s);
       reinjectCurrent({ state: s });
     });

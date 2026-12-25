@@ -90,6 +90,7 @@ export function render(viewCtx) {
         </div>
         <div class="wb4-card-acts">
           <span class="wb4-badge wb4-badge-accent">占用 ${escapeHtml(budget.totalUsed)} / ${escapeHtml(budget.totalBudget)}</span>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:settings">← 返回设置</button>
         </div>
       </div>
       <div class="wb4-stacked-bar">

@@ -152,18 +152,21 @@ export function render(viewCtx) {
           <h3 class="wb4-card-title">模板库与人物自动挂载</h3>
           <div class="wb4-sub">当前使用人物：<strong>${curPersonaLabel}</strong> · 当前聊天来源：${tplUsed && tplUsed.name ? `<strong>《${escapeHtml(tplUsed.name)}》</strong>` : '尚未套用模板'}</div>
         </div>
-        <div class="wb4-card-acts">
-          <button type="button" class="wb4-btn wb4-btn-sm ${chatNoAutoTpl ? 'wb4-btn-danger' : ''}" data-wb4-action="tpl:toggle_noauto">${chatNoAutoTpl ? '本聊天自动挂载：关' : '本聊天自动挂载：开'}</button>
-        </div>
       </div>
       <div class="wb4-sub" style="margin-bottom:10px;">提前搭建好世界模板后，可在下方直接挂载到酒馆「用户设定管理」里的任意人物。新建或打开空聊天时自动带入副本（对话里的改动不会回写模板）。</div>
-      <div class="wb4-row">
+      <div class="wb4-row" style="margin-bottom:8px;">
         <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="tpl:new_blank">+ 新建空白模板</button>
         <button type="button" class="wb4-btn" data-wb4-action="tpl:save_current">将当前世界存为模板 (${curEntitiesCount})</button>
         <button type="button" class="wb4-btn" data-wb4-action="tpl:open_picker">勾选条目保存</button>
-        <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="tpl:export_all">导出模板库</button>
-        <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="tpl:import_all">导入模板库</button>
       </div>
+      <details class="wb4-details">
+        <summary>导入导出与自动挂载设置</summary>
+        <div class="wb4-row" style="margin-top:8px;">
+          <button type="button" class="wb4-btn wb4-btn-sm ${chatNoAutoTpl ? 'wb4-btn-danger' : ''}" data-wb4-action="tpl:toggle_noauto">${chatNoAutoTpl ? '本聊天自动挂载：关' : '本聊天自动挂载：开'}</button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="tpl:export_all">导出模板库</button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="tpl:import_all">导入模板库</button>
+        </div>
+      </details>
     </div>`;
 
   const pickerHtml = renderPickerCard(state, uiState);
@@ -218,12 +221,15 @@ export function render(viewCtx) {
               : (t.persona ? `<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="tpl:unbind" data-id="${escapeHtml(t.id)}">解绑</button>` : '')}
           </div>
 
-          <div class="wb4-row" style="margin-top:8px;">
-            <button type="button" class="wb4-btn wb4-btn-sm ${isDefault ? 'active' : ''}" data-wb4-action="tpl:toggle_default" data-id="${escapeHtml(t.id)}">${isDefault ? '取消默认' : '设为默认'}</button>
-            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="tpl:update_from_current" data-id="${escapeHtml(t.id)}">用当前世界更新</button>
-            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="tpl:rename" data-id="${escapeHtml(t.id)}">改名</button>
-            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="tpl:delete" data-id="${escapeHtml(t.id)}">删除</button>
-          </div>
+          <details class="wb4-details" style="margin-top:8px;">
+            <summary>更多操作</summary>
+            <div class="wb4-row" style="margin-top:8px;">
+              <button type="button" class="wb4-btn wb4-btn-sm ${isDefault ? 'active' : ''}" data-wb4-action="tpl:toggle_default" data-id="${escapeHtml(t.id)}">${isDefault ? '取消默认' : '设为默认'}</button>
+              <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="tpl:update_from_current" data-id="${escapeHtml(t.id)}">用当前世界更新</button>
+              <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="tpl:rename" data-id="${escapeHtml(t.id)}">改名</button>
+              <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="tpl:delete" data-id="${escapeHtml(t.id)}">删除</button>
+            </div>
+          </details>
         </div>`;
     }).join('')
     : '<div class="wb4-card"><div class="wb4-empty">还没有世界模板。点击上方「+ 新建空白模板」即可提前搭建世界设定，或把已有的聊天世界存为模板。</div></div>';

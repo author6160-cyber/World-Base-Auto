@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
-世界基底（自动）v4.3.6 · 真实无头 Chromium（Playwright）端到端回归测试套件
+世界基底（自动）v4.4.0 · 真实无头 Chromium（Playwright）端到端回归测试套件
 --------------------------------------------------------------------
 覆盖桌面端（1280×800）与移动端（390×844）：
   1. 零 console.error / pageerror / HTTP>=400
-  2. 移动端零横向溢出、底栏与「更多」抽屉全 10 视图切换、零开发黑话泄露
-  3. 档案真实交互：新建角色+内联关系视角、滚动位置保留、未保存基础设定跨弹窗保留、秘密默认勾选本人、秘密与关系编辑
+  2. 移动端零横向溢出、底栏与「更多」抽屉 4 格入口及全 8 主视图切换、零开发黑话泄露
+  3. 档案极简交互：新建角色+内联关系视角、滚动位置保留、未保存基础设定跨弹窗保留、秘密默认勾选本人、隐藏 pinMode/l0/l1、高级选项可编辑
   4. AI 设定工坊真实 DOM：截图同款 4 项问题提案自动清洗/过滤、零裸 ID/JSON、采纳后不覆盖原有人设
   5. SillyTavern 提示词注入链路：主角发言人保活、alwaysOn 角色完整人设+状态+关系+秘密边界进 IN_CHAT d1、v3.2 铁律与预览去黑话
-  6. 图谱分视角 SVG 渲染、导演干预分类过滤、模板编辑模式隔离、历史回溯人话显示、暗/浅色主题切换
+  6. v4.4 副 API 上下文：真实浏览器拦截验证开场白 #0、近期历史、全量名录、基础设定全文与关系网送达，且 <draft>/<style> 被剥离
+  7. 总览集成导演、设置 2 卡 + 高级折叠区（防拒答/酒馆主预设/辅助挑选/调度预览）、楼层提示默认静默模式、暗/浅色主题切换
 """
 import functools
 import http.server
@@ -458,16 +459,53 @@ def run_desktop_flows(browser, url):
     assert '生父' in scene_d1['val']
     print('  ✓ SillyTavern prompt injection verified (v3.2 rules + protagonist + alwaysOn char + secrets)')
 
-    # 5. 遍历 10 个视图，检验预览去黑话、图谱分视角、导演过滤、模板隔离、主题切换
-    all_tabs = ['dashboard', 'archive', 'graph', 'chronicle', 'templates', 'review', 'xray', 'workshop', 'director', 'settings']
+    # 5. v4.4: 精简为 2 组 8 主视图导航，遍历校验去黑话、设置高级折叠区打开调度预览并返回、总览集成导演与分类过滤
+    all_tabs = ['dashboard', 'archive', 'graph', 'chronicle', 'review', 'workshop', 'templates', 'settings']
+    nav_groups = page.locator('.wb4-nav-group-title').all_inner_texts()
+    assert nav_groups == ['世界浏览', '辅助工具'], f'Expected 2 simplified nav groups, got: {nav_groups}'
+    nav_count = page.locator('.wb4-nav-item').count()
+    assert nav_count == 8, f'Expected 8 primary nav items, got: {nav_count}'
     for tab in all_tabs:
         open_tab(page, tab)
         assert_no_jargon(page, f'desktop:{tab}')
 
-    open_tab(page, 'xray')
+    # 档案极简校验：无 pinMode / l0 / l1；高级选项默认折叠，展开可编辑别名与常驻
+    open_tab(page, 'archive')
+    assert page.locator('[data-arch="pinMode"]').count() == 0, 'Archive must hide pinMode dropdown'
+    assert page.locator('[data-arch="l0"]').count() == 0 and page.locator('[data-arch="l1"]').count() == 0
+    page.locator(f'[data-wb4-action="arch:select"][data-id="{lin_id}"]').first.click()
+    page.wait_for_timeout(80)
+    arch_adv = page.locator('[data-arch-editor] details.wb4-details').first
+    assert arch_adv.get_attribute('open') is None, 'Archive advanced details should start collapsed'
+    arch_adv.locator('summary').click()
+    page.wait_for_timeout(80)
+    page.locator('[data-arch="aliases"]').fill('小洋')
+    page.locator('[data-wb4-action="arch:save"]').first.click()
+    page.wait_for_timeout(120)
+    saved_aliases = page.evaluate("""(id) => {
+      const s = window.__stContext.chatMetadata.wb4_state;
+      return (s.entities[id] && s.entities[id].aliases) || [];
+    }""", lin_id)
+    assert '小洋' in saved_aliases, f'Alias edit inside collapsed details failed: {saved_aliases}'
+
+    # 设置 -> 高级与诊断 -> 打开上下文调度预览 -> ← 返回设置
+    open_tab(page, 'settings')
+    set_init_txt = page.locator('#wb4-panel').inner_text()
+    assert '附带最近历史轮数' not in set_init_txt and '历史参考字数上限' not in set_init_txt
+    assert page.locator('[data-slot="selector"]').count() == 0, 'Selector slot must stay hidden when disabled'
+    assert page.locator('[data-set="batchIntervalTurns"]').count() == 0, 'batchIntervalTurns must hide when every_turn'
+    page.locator('[data-set-adv] > summary').click()
+    page.wait_for_timeout(80)
+    assert_no_jargon(page, 'desktop:settings_adv_open')
+    page.locator('[data-wb4-action="nav:xray"]').click()
+    page.wait_for_timeout(120)
     xray_txt = page.locator('#wb4-panel').inner_text()
     assert '当前聊天主角' in xray_txt or '篇幅充裕' in xray_txt
     assert '【最高铁律】' in xray_txt
+    assert_no_jargon(page, 'desktop:xray')
+    page.get_by_role('button', name='← 返回设置').click()
+    page.wait_for_timeout(100)
+    assert page.locator('[data-wb4-settings-root]').count() == 1
 
     open_tab(page, 'graph')
     for mode_btn in page.locator('[data-wb4-action="graph:mode"]').all():
@@ -477,15 +515,39 @@ def run_desktop_flows(browser, url):
         if svg.count() > 0:
             box = svg.first.bounding_box()
             assert box and box['width'] > 100 and box['height'] > 100, f'Graph SVG collapsed: {box}'
-    print('  ✓ graph split perspectives SVG rendered cleanly')
+    print('  ✓ 8-tab nav, archive/settings simplification, xray round-trip & graph SVG verified')
 
-    open_tab(page, 'director')
+    # 总览集成导演：默认紧凑；展开更多后仅保留 必出场/暂离，排除地点
     page.evaluate("""() => {
       const s = window.__stContext.chatMetadata.wb4_state;
       s.entities.ent_loc_e2e = { id: 'ent_loc_e2e', catId: 'cat_geo', name: '隐秘地点XYZ', aliases: [], tags: [], canon: { summary: '', secrets: [] }, state: { locationId: null, locationText: '', statusText: '', fields: {}, inventory: [], updatedAtFloor: -1 }, lod: { l0: '', l1: '' }, visibility: 'public', knownBy: [], flags: { enabled: true, locked: false, alwaysOn: false, pinMode: 'none', muteMode: 'none' }, heat: { lastMentionFloor: -1, lastSceneFloor: -1 }, meta: {} };
     }""")
-    open_tab(page, 'director')
-    assert '隐秘地点XYZ' not in page.locator('#wb4-panel').inner_text()
+    open_tab(page, 'dashboard')
+    dash_compact = page.locator('#wb4-panel').inner_text()
+    assert '待确认提醒' not in dash_compact, 'Empty pending card should be hidden on dashboard'
+    assert '补扫未整理楼层' not in dash_compact, 'Catchup button should be hidden when 0 unsynced'
+    assert '调度预览' not in dash_compact, 'Dashboard should remove xray shortcut'
+    page.locator('[data-wb4-action="dash:toggle_dir_more"]').click()
+    page.wait_for_timeout(100)
+    page.locator('[data-dash-dir] details.wb4-details > summary').click()
+    page.wait_for_timeout(100)
+    dir_txt = page.locator('[data-dash-dir]').inner_text()
+    assert '必出场' in dir_txt and '暂离' in dir_txt
+    assert '详细提醒' not in dir_txt and '本轮不带入' not in dir_txt
+    assert '隐秘地点XYZ' not in dir_txt
+    page.locator('[data-dash="dir_note"]').fill('让沈砚主动问起旧日记')
+    page.locator('[data-wb4-action="dash:save_dir"]').click()
+    page.wait_for_timeout(100)
+    saved_dir = page.evaluate("() => window.__stContext.chatMetadata.wb4_state.director.note.text")
+    assert '旧日记' in saved_dir
+    page.locator('[data-wb4-action="dash:toggle_god"]').click()
+    page.wait_for_timeout(80)
+    god_on = page.evaluate("() => window.__stContext.chatMetadata.wb4_state.director.godMode.on")
+    assert god_on is True
+    page.locator('[data-wb4-action="dash:toggle_god"]').click()
+    page.wait_for_timeout(80)
+    assert_no_jargon(page, 'desktop:dashboard_dir')
+    print('  ✓ integrated dashboard director (compact/expand/role-filter/save/godMode) verified')
 
     open_tab(page, 'review')
     assert_no_jargon(page, 'desktop:review')
@@ -493,14 +555,20 @@ def run_desktop_flows(browser, url):
     open_tab(page, 'templates')
     assert_no_jargon(page, 'desktop:templates')
 
-    # 6. v4.3.4: 总览「补扫未整理楼层」+ 空首轮自动重试 + 直接跟随酒馆主预设（零粘贴 JSON）
+    # 6. v4.3.4 + v4.4: 总览「补扫未整理楼层」+ 空首轮自动重试 + 副 API 携带历史/全量名录/设定/关系 + 直接跟随酒馆主预设
     page.evaluate("""() => {
       window.__stContext.chat.push(
         { is_user: false, mes: '我点头收下了书签。', name: '沈砚', swipe_id: 0 }
       );
       window.__retryCalls = 0;
+      window.__capturedV44Sys = '';
+      window.__capturedV44Usr = '';
       window.__mockFetchHandler = async (u, init) => {
         window.__retryCalls += 1;
+        const body = JSON.parse(init.body || '{}');
+        const list = body.messages || [];
+        window.__capturedV44Sys = list.filter(m => m.role === 'system').map(m => m.content).join('\\n');
+        window.__capturedV44Usr = list.filter(m => m.role === 'user').map(m => m.content).join('\\n');
         if (window.__retryCalls === 1) {
           return new Response(JSON.stringify({
             choices: [{ finish_reason: 'stop', message: { content: '' } }],
@@ -518,11 +586,40 @@ def run_desktop_flows(browser, url):
     page.wait_for_function('() => window.__retryCalls >= 2', timeout=5000)
     page.wait_for_timeout(200)
     assert '1 层未整理' not in page.locator('#wb4-panel').inner_text(), 'Unsynced badge should clear after catchup'
-    print('  ✓ dashboard catch-up button & empty-output auto-retry verified')
+    cap_sys = page.evaluate('() => window.__capturedV44Sys')
+    cap_usr = page.evaluate('() => window.__capturedV44Usr')
+    assert '严禁**从 [历史参考] 中重复提取旧事件' in cap_sys
+    assert 'ent_pad_20' in cap_usr, 'Full catalog should include ent_pad_20'
+    assert '原有人设必须完整保留' in cap_usr, 'Related entity canon.summary should be sent to Sub-API'
+    assert '既有关系网' in cap_usr and '生父' in cap_usr, 'Existing relations should be sent to Sub-API'
+    print('  ✓ dashboard catch-up, empty-output auto-retry & v4.4 rich world context verified')
+
+    # 验证静默楼层提示：正常同步楼层在默认 issues 模式下 0 个 .wb4-capsule
+    page.evaluate("""() => {
+      const chatEl = document.getElementById('chat');
+      chatEl.innerHTML = '';
+      for (let i = 0; i < window.__stContext.chat.length; i++) {
+        const d = document.createElement('div');
+        d.className = 'mes';
+        d.setAttribute('mesid', String(i));
+        d.textContent = window.__stContext.chat[i].mes;
+        chatEl.appendChild(d);
+      }
+      window.__stContext.eventSource.emit('CHARACTER_MESSAGE_RENDERED');
+    }""")
+    page.wait_for_timeout(120)
+    quiet_count = page.locator('#chat .wb4-capsule').count()
+    assert quiet_count == 0, f'Expected 0 floor capsules in default quiet mode, got {quiet_count}'
+    print('  ✓ quiet HUD capsule mode hides idle/ok floors by default')
 
     open_tab(page, 'settings')
+    adv_details = page.locator('[data-set-adv]')
+    if adv_details.get_attribute('open') is None:
+        adv_details.locator('> summary').click()
+        page.wait_for_timeout(80)
     page.locator('[data-set="wp.sourceMode"]').select_option('st_main_live')
     page.wait_for_timeout(150)
+    assert page.locator('[data-set-adv]').get_attribute('open') is not None, 'Advanced details must stay open after set:sync_form!'
     set_txt = page.locator('#wb4-panel').inner_text()
     assert '测试主预设' in set_txt and '自动跟随' in set_txt
     page.locator('[data-set="wp.prefill"]').fill('```json\n{"scene":')
@@ -536,9 +633,9 @@ def run_desktop_flows(browser, url):
     page.wait_for_timeout(150)
     assert 'Main JB' in page.locator('#wb4-panel').inner_text()
     assert_no_jargon(page, 'desktop:settings_live_preset')
-    print('  ✓ settings live ST main preset, 1-click pull & multiline prefill verified')
+    print('  ✓ settings live ST main preset, 1-click pull, adv open persistence & multiline prefill verified')
 
-    # 7. v4.3.5: <draft>/<style> 剥离 + 长正文不截断 + 待确认 ID 翻译与按钮显隐 + 重新整理清旧误报
+    # 7. v4.3.5 + v4.4: <draft>/<style> 剥离 + 历史参考区 [开场白 #0] 与近期楼层 + 长正文不截断 + 待确认 ID 翻译与按钮显隐 + 重新整理清旧误报
     setup_v435 = page.evaluate("""() => {
       const stRaw = window.__stContext.chatMetadata.wb4_state;
       const st = typeof stRaw === 'string' ? JSON.parse(stRaw) : stRaw;
@@ -546,6 +643,9 @@ def run_desktop_flows(browser, url):
       const draft = '<draft>草稿计划：尚未发生的备选路线。' + '推演细节'.repeat(600) + '</draft>';
       const style = '<style>.wb-card{display:flex;color:#fff;}' + '.x{padding:1px;}'.repeat(120) + '</style>';
       const prose = '午后阳光照进书店，众人照常交谈。'.repeat(180) + '\\n她推开地下二层的门，导演终局暗号_地下车库见。';
+      // 确保有明确的用户消息和历史楼层
+      window.__stContext.chat.unshift({ is_user: false, mes: '<draft>开场垃圾</draft>开场白锚点_旧书店雨夜初遇。', name: '沈砚', swipe_id: 0 });
+      window.__stContext.chat.push({ is_user: true, mes: '我跟着走向地下通道。', name: '林洋', swipe_id: 0 });
       const fi = window.__stContext.chat.length;
       window.__stContext.chat.push(
         { is_user: false, mes: draft + '\\n' + prose + '\\n' + style, name: '沈砚', swipe_id: 0 }
@@ -557,7 +657,7 @@ def run_desktop_flows(browser, url):
         const body = JSON.parse(init.body || '{}');
         const list = body.messages || [];
         window.__lastExtractMsgs = JSON.stringify(list);
-        window.__lastExtractUser = (list.find((m) => m && m.role === 'user') || {}).content || '';
+        window.__lastExtractUser = list.filter((m) => m && m.role === 'user').map((m) => m.content).join('\\n');
         if (window.__v435Phase === 'seed') {
           return new Response(JSON.stringify({
             choices: [{
@@ -583,9 +683,11 @@ def run_desktop_flows(browser, url):
     page.wait_for_function('() => window.__lastExtractUser.includes("导演终局暗号_地下车库见")', timeout=5000)
     page.wait_for_timeout(200)
     user_first = page.evaluate('() => window.__lastExtractUser')
-    assert '<draft>' not in user_first and '推演细节' not in user_first, 'Draft block leaked to Sub-API!'
+    assert '<draft>' not in user_first and '推演细节' not in user_first and '开场垃圾' not in user_first, 'Draft block leaked to Sub-API!'
     assert '<style>' not in user_first and '.wb-card' not in user_first, 'Style block leaked to Sub-API!'
     assert '导演终局暗号_地下车库见' in user_first, 'Long prose tail was truncated!'
+    assert '[开场白 #0]' in user_first and '开场白锚点_旧书店雨夜初遇' in user_first, 'Opening greeting missing from read-only history!'
+    assert '我点头收下了书签。' in user_first, 'Recent AI turn missing from read-only history!'
 
     # 额外注入一条遗留裸 ent_xxx ID 误报，验证界面翻译与「全部采纳」隐藏
     page.evaluate("""({ entId, fi }) => {
@@ -625,7 +727,7 @@ def run_desktop_flows(browser, url):
     rev_after = page.locator('#wb4-panel').inner_text()
     assert '旧的误报问题_待清理' not in rev_after and '历史遗留误报_待清理' not in rev_after, 'Stale AI_QUESTION items were not cleared on retry!'
     assert_no_jargon(page, 'desktop:review_v435')
-    print('  ✓ v4.3.5 draft/style stripping, long prose integrity, ID translation & clean retry verified')
+    print('  ✓ v4.3.5 + v4.4 draft/style stripping, opening/history block, long prose, ID translation & clean retry verified')
 
     # 8. v4.3.6: AI 提问待确认闭环（回答并入库 / 让 AI 帮我定 / 记为待解伏笔 / 先不管）
     seed_v436 = page.evaluate("""() => {
@@ -734,7 +836,7 @@ def run_mobile_flows(browser, url):
     page.wait_for_function('() => window.__e2eReady === true', timeout=10000)
     wait_open(page)
 
-    all_tabs = ['dashboard', 'archive', 'graph', 'chronicle', 'templates', 'review', 'xray', 'workshop', 'director', 'settings']
+    all_tabs = ['dashboard', 'archive', 'graph', 'chronicle', 'review', 'workshop', 'templates', 'settings']
     for tab in all_tabs:
         open_tab(page, tab)
         assert_no_jargon(page, f'mobile:{tab}')
@@ -743,6 +845,23 @@ def run_mobile_flows(browser, url):
           return { sw: p.scrollWidth, cw: p.clientWidth };
         }""")
         assert overflow['sw'] <= overflow['cw'] + 2, f'Mobile horizontal overflow on {tab}: {overflow}'
+
+    # 移动端展开总览导演与设置高级区（零横向溢出）
+    open_tab(page, 'dashboard')
+    page.locator('[data-wb4-action="dash:toggle_dir_more"]').click()
+    page.wait_for_timeout(100)
+    overflow_dir = page.evaluate("() => { const p = document.getElementById('wb4-panel'); return { sw: p.scrollWidth, cw: p.clientWidth }; }")
+    assert overflow_dir['sw'] <= overflow_dir['cw'] + 2, f'Mobile dashboard expanded director overflow: {overflow_dir}'
+
+    open_tab(page, 'settings')
+    page.locator('[data-set-adv] > summary').click()
+    page.wait_for_timeout(100)
+    overflow_set = page.evaluate("() => { const p = document.getElementById('wb4-panel'); return { sw: p.scrollWidth, cw: p.clientWidth }; }")
+    assert overflow_set['sw'] <= overflow_set['cw'] + 2, f'Mobile settings advanced overflow: {overflow_set}'
+    page.locator('[data-wb4-action="nav:xray"]').click()
+    page.wait_for_timeout(100)
+    overflow_xray = page.evaluate("() => { const p = document.getElementById('wb4-panel'); return { sw: p.scrollWidth, cw: p.clientWidth }; }")
+    assert overflow_xray['sw'] <= overflow_xray['cw'] + 2, f'Mobile xray overflow: {overflow_xray}'
 
     # 移动端档案新建角色与点击条目交互（零横向溢出）
     open_tab(page, 'archive')
@@ -762,14 +881,17 @@ def run_mobile_flows(browser, url):
     page.locator(f'[data-wb4-action="arch:select"][data-id="{mob_lin_id}"]').first.click()
     page.wait_for_timeout(120)
     assert page.locator('[data-arch="summary"]').input_value() == '移动端测试原有人设。'
+    assert page.locator('[data-arch="pinMode"]').count() == 0
     overflow_arch = page.evaluate("() => { const p = document.getElementById('wb4-panel'); return { sw: p.scrollWidth, cw: p.clientWidth }; }")
     assert overflow_arch['sw'] <= overflow_arch['cw'] + 2, f'Mobile archive overflow on detail: {overflow_arch}'
 
-    # 测试底部导航与「更多」抽屉可点击，并检验移动端工坊预览（无裸 ID / JSON、零横向溢出）
+    # 测试底部导航与「更多」抽屉（严格 4 格入口），并检验移动端工坊预览（无裸 ID / JSON、零横向溢出）
     more_btn = page.locator('[data-wb4-action="shell:toggle_more"]')
     assert more_btn.count() > 0, 'Mobile More drawer button missing'
     more_btn.first.click()
     page.wait_for_timeout(120)
+    more_tiles = page.locator('.wb4-more-tile')
+    assert more_tiles.count() == 4, f'Expected 4 tiles in mobile More drawer, got {more_tiles.count()}'
     ws_item = page.locator('.wb4-more-tile[data-wb4-action="nav:workshop"]')
     assert ws_item.count() > 0, 'Mobile More drawer workshop tile missing'
     ws_item.first.click()
@@ -823,7 +945,7 @@ def run_mobile_flows(browser, url):
     assert not page_errors, f'Mobile page errors: {page_errors}'
     assert not bad_http, f'Mobile HTTP>=400: {bad_http}'
     ctx.close()
-    print('  ✓ Mobile E2E passed (0 overflow, 0 jargon, archive & workshop interactive, 0 errors across all 10 tabs)')
+    print('  ✓ Mobile E2E passed (0 overflow, 0 jargon, 4-tile drawer, archive/dir/settings/xray/workshop interactive, 0 errors)')
 
 
 def main():
