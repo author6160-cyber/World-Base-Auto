@@ -17,7 +17,7 @@
 
 ---
 
-## 二、四种典型架构形态
+## 二、五种典型架构形态
 
 根据「状态从哪来、给谁看」两个问题选型。
 
@@ -43,6 +43,11 @@
 - 三件套：世界书（设定）+ 脚本（编辑面板 + 注入）。**正则可删**。
 - **双轨共存**：若脚本遵守「有区块才更新、没区块就保留」，则天然兼容「形态 3（AI 记账）+ 形态 4（人工编辑纠错）」。
 
+### 形态 5：ST 原生扩展 + 独立副 API 异步维护 + 四槽分流注入（v4.x，已实测）
+- 适用：希望**主模型零输出协议负担**、专注正文叙事，同时维护结构化实体/状态/关系/秘密/编年史。
+- 组成：ST 原生扩展（`manifest.json` + `index.js` + `style.css`）+ 发前本地多维打分（可选极速精筛）→ 4 槽 `setExtensionPrompt` 按权重分层注入 + 回合后副 API 异步提取 JSON 补丁 → 串行写入 + 治理分级。
+- **代价与收益**：免除主模型吞格式、漏写记录和正则隐藏压力；代价是需要处理副 API 预填/拒答/非正文块剥离、开场白保护与异步并发写一致性（详见 [ST状态管理与协议设计.md](./ST状态管理与协议设计.md) §2.3 / §5.4）。
+
 ---
 
 ## 三、架构决策树
@@ -54,7 +59,8 @@
    ├─ 状态能由代码确定性推导吗？（用户输入/时间/事件）
    │  ├─ 能 → 形态 2（世界书 + 脚本）
    │  └─ 不能，需模型语义判断
-   │     ├─ 信任模型自动记账 → 形态 3（+ 正则藏区块）
+   │     ├─ 允许独立后台副模型维护，解放主模型 → 形态 5（ST 原生扩展 + 副 API + 四槽注入）
+   │     ├─ 信任主模型自动记账 → 形态 3（+ 正则藏区块）
    │     └─ 想人工维护 / 加纠错与编辑入口 → 形态 3 + 形态 4 叠加
 ```
 
@@ -196,6 +202,12 @@
    - **显示层**：监听 `CHARACTER_MESSAGE_RENDERED` / `MESSAGE_UPDATED` / `MESSAGE_EDITED` / `MESSAGE_SWIPED` / `CHAT_CHANGED` / `MORE_MESSAGES_LOADED` / `STREAM_TOKEN_RECEIVED`（流式传参 `streamedText` 优先，并隐藏未闭合尾部正则 `/(^[ \t]*|\n[ \t]*|<\/tableEdit>[ \t]*)<world_edit>[\s\S]*$/i`），调用 `ctx().messageFormatting(cleanMes, ...)` 重绘 `.mes_text`，辅以 CSS `world_edit, custom-world_edit { display: none !important; }` 防首帧闪烁。
 4. **生命周期清理**：在 `manifest.json` 声明 `hooks`（`activate` / `enable` / `disable` / `delete`）并兼容无 hook 自动启动（幂等守卫）；热停用时清掉所有注入槽、魔棒菜单、设置抽屉、定时器与 `window`/`document` 事件监听。
 5. **私有仓库安装**：ST 扩展安装本质是后台 `git clone`；私有仓库可通过仅限该仓 `Contents: Read-only` 的 Fine-grained PAT URL 自用安装，或手动 `git clone` 至 `data/<user>/extensions/third-party/<name>`。
+6. **复用 ST 连接配置与主预设的官方接口（已验证（静态），核对 ST `st-context.js` / `preset-manager.js`）**：
+   - 连接复用：`ConnectionManagerRequestService.sendRequest(profileId, messages, maxTokens, { includePreset: false })` — 后台结构化 JSON 提取必须传 **`includePreset: false`**，防止文风/思维链预设污染输出；可支持用户可选覆盖模型名。
+   - 主预设直读（零复制粘贴 JSON）：调用 `ctx.getPresetManager('openai')` 的 `getSelectedPresetName()`、`getPresetList('openai')`（注意 **`preset_names` 可能是数组或 `{ name: index }` 对象**）、`getCompletionPresetByName(name)`，并兜底内存 `ctx.chatCompletionSettings`（`oai_settings`）。默认自动过滤 `marker: true` 与文风/CoT 段，仅提取声明/破限段，并提供「保留全部非占位段落」开关。
+7. **固定核心语义分类 + 同义词归一 + 禁副 API 自由建类（已实测）**：
+   - 放任 AI 自由建类必然分裂出「人物/角色」「物品/器物」等重复分类；通用主体统一用「角色」（涵括人物、宠物、伙伴），内置同义词表自动归并，自动提取禁止自造新分类。
+   - 关系图谱与导演出场微调严格按固定语义角色过滤，排除地点、世界规则和历史。
 
 ---
 

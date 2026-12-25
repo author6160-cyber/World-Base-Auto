@@ -9,13 +9,13 @@
 
 | 文档 | 什么时候看 | 一句话内容 |
 |---|---|---|
-| [ST三方分工与架构选型.md](./ST三方分工与架构选型.md) | 动手前定三件套职责、打包工具卡或处理多插件共存 | 三方边界 + 四种架构形态 + 不碰 MVU + 正则完整矩阵（含用户输入层与双勾隐身） + 角色卡作用域 + 八面隔离 + 世界书分片构建 |
-| [ST状态管理与协议设计.md](./ST状态管理与协议设计.md) | 设计持久化、回滚、轮次计数、模板、离线工具或 AI 写入协议 | `getContext()` 不缓存 + 群聊落盘 + `basis+patches` 事件溯源回滚 + `oneShotAlive` + 稀疏保存/模板/合并 + `<world_edit>` 行协议 + 离线文件覆盖保存 |
-| [AI提示词与世界书设计.md](./AI提示词与世界书设计.md) | 写世界书常驻规则、行为约束、剧情锚点或排查叠加冲突 | 正向义务三件套 + 堵「换说法」+ 保密分层 + 剧情锚点语义 + 位置即权重 + 常驻条目六陷阱 + 中性划界 + 注入污染审计四问 |
-| [酒馆助手可视化方案库.md](./酒馆助手可视化方案库.md) | 给脚本做展示/编辑 UI 或排查移动端交互与软键盘 | 官方三类能力边界 + 自建面板 + 跨 document 与 `input[type=file]` + 移动端软键盘三代演进（正解：跟随 `#sheld`）+ 无新建聊天 API 查证 |
-| [ST脚本零依赖测试方法论.md](./ST脚本零依赖测试方法论.md) | 写完脚本要本地回归、防漂移或做移动端几何验证 | 可移植 `jsdom` 加载 + 双 document 沙箱 + 反证 + 字符串屏蔽花括号配对防漂移 + 行为 XSS 审计 + 持久化/防抖/软键盘验证 |
-| [工程维护与重构手册.md](./工程维护与重构手册.md) | 删功能、跨端同步重构、用脚本批量改 JS 或评估功能裁撤 | 删功能四步法 + 跨端必清六面 + 契约型死代码 + Python 写 JS 转义与行尾避坑 + 架构收敛裁撤判据 |
-| [废案.md](./废案.md) | 想提新功能或重做旧功能前先查一眼 | 8 条已论证否决或被替代的方案与否决理由（含心气、四项重型改写移交、导演双模式代发、55vh 打字视图） |
+| [ST三方分工与架构选型.md](./ST三方分工与架构选型.md) | 动手前定三件套职责、打包工具卡或处理多插件共存 | 三方边界 + 五种架构形态（含副 API 四槽注入）+ 不碰 MVU + 正则矩阵 + 角色卡作用域 + 八面隔离 + ST 主预设/连接复用 + 固定分类治理 |
+| [ST状态管理与协议设计.md](./ST状态管理与协议设计.md) | 设计持久化、回滚、轮次计数、模板、副 API 提取或 AI 写入协议 | `getContext()` 不缓存 + 群聊落盘 + `basis+patches` + 异步提取并发/开场白/重提 + 模板 Persona 绑定 + `<world_edit>` + JSON/Prefill/提问闭环 |
+| [AI提示词与世界书设计.md](./AI提示词与世界书设计.md) | 写世界书常驻规则、行为约束、LOD 调度或排查叠加冲突 | 正向义务 + 堵「换说法」+ 保密分层 + 剧情锚点 + 位置即权重 + LOD 防削弱 + 常驻六陷阱 + 工坊/提取防跑偏 + 注入审计四问 |
+| [酒馆助手可视化方案库.md](./酒馆助手可视化方案库.md) | 给脚本做展示/编辑 UI 或排查移动端交互与软键盘 | 官方能力边界 + 自建面板 + 跨 document + 移动端软键盘（跟随 `#sheld`）+ 多视图防反人类清单（滚动/草稿保活、去黑话、分视角图谱） |
+| [ST脚本零依赖测试方法论.md](./ST脚本零依赖测试方法论.md) | 写完脚本要本地回归、防漂移或做双视口真浏览器验证 | 可移植 `jsdom` + 双 document 沙箱 + 反证 + 防漂移 + XSS 审计 + 持久化/防抖 + Playwright 双视口全链路 E2E |
+| [工程维护与重构手册.md](./工程维护与重构手册.md) | 删功能、跨端同步重构、批量改 JS 或大版本重构 | 删功能四步法 + 跨端六面 + 契约型死代码 + Python 写 JS 避坑 + 架构收敛判据 + 大版本重构防退化四守则 |
+| [废案.md](./废案.md) | 想提新功能或重做旧功能前先查一眼 | 11 条已论证否决或被替代的方案与否决理由（含心气、cross-script 移交、55vh 打字视图、旧版迁移弹窗、自由建类、纯粘贴预设 JSON） |
 | [待定.md](./待定.md) | 规划下一阶段优化时看 | 当前条件未成熟、暂缓但成立的想法（及已失效待定项的经验归档） |
 
 **新扩展推荐阅读顺序**：
@@ -35,24 +35,29 @@
 - **可视化选型**：轻量提示用宿主 `toastr`；展示/编辑用「魔棒菜单/脚本按钮 + 自建遮罩面板」；**别用常驻浮层**。
 - **给 AI 写约束**：只写禁令 → AI 选「不做最安全」；必配**正向义务 + 可恢复性 + 自检判据**，并堵住「换个说法的 X」。
 
-### 必记字段枚举（已核 ST 官方源码，别凭记忆）
+### 必记字段枚举与关键官方接口（已核 ST 官方源码，别凭记忆）
 
-| 枚举 | 实测值 |
+| 枚举 / 接口 | 实测值 / 要点 |
 |---|---|
 | `regex_placement`（`engine.js:281`） | `USER_INPUT = 1`、`AI_OUTPUT = 2`（非旧版 4）、`WORLD_INFO = 5`、`REASONING = 6`（`MD_DISPLAY = 0` 已废弃） |
 | `world_info_position` | `before_char = 0`、`after_char = 1`、`ANTop = 2`、`atDepth = 4` |
 | `extension_prompt_types` | `NONE = -1`、`IN_PROMPT = 0`、`IN_CHAT = 1`（非 0）、`BEFORE_PROMPT = 2` |
-| 常用 `event_types` | `MESSAGE_RECEIVED: 'message_received'`、`CHAT_CHANGED: 'chat_id_changed'`、`MESSAGE_SWIPED`、`MESSAGE_DELETED`、`MESSAGE_EDITED`、`GENERATION_AFTER_COMMANDS`、`GENERATION_ENDED` |
+| 常用 `event_types` | `MESSAGE_RECEIVED: 'message_received'`、`CHAT_CHANGED: 'chat_id_changed'`、`MESSAGE_SWIPED`、`MESSAGE_DELETED`、`MESSAGE_EDITED`、`PERSONA_CHANGED`、`GENERATION_AFTER_COMMANDS`、`GENERATION_ENDED` |
+| `getPresetManager('openai')` | 暴露 `getSelectedPresetName()`、`getPresetList('openai')`（`preset_names` 兼容数组或对象）、`getCompletionPresetByName(name)`，兜底内存 `chatCompletionSettings`（**已验证（静态）**） |
+| `ConnectionManagerRequestService` | 后台结构化提取调用 `sendRequest(...)` 须传 `{ includePreset: false }`，防文风/CoT 污染 JSON（**已验证（静态）**） |
 
 > 注：`getContext()` 未暴露 `extension_prompt_types`，脚本内需硬编码兜底 `IN_CHAT = 1`；世界书忽略预算运行时读的是 **`extensions.ignore_budget`**，只写顶层 `ignoreBudget` 不生效。
 
-### 五大致命坑
+### 八大致命坑
 
 1. **跨 document 静默失败**：脚本跑在 iframe，UI 节点、`style`、`input[type=file]` 必须用 `hostDoc()` 创建并挂载；`toastr` / `clipboard` / `FileReader` 必须走 `hostWin()`。
-2. **事件委托裸 `closest`**：遮罩是按钮祖先时，`t.closest('[data-close]')` 会把全部点击判成关闭；必须校验命中元素不含遮罩类。
+2. **事件委托裸 `closest`**：遮罩是按钮祖先时，`t.closest('[data-close]')` 会把全部点击判成关闭；必须校验命中元素不含遮罩类，且把 `nodeType === 3` 文本节点归一到父元素。
 3. **空区块误清账本**：抽取函数必须三态返回（`null` 没找到 / `''` 空区块 / `{clear:true}` 显式哨兵），空字符串只能保留原状态。
 4. **缓存 `getContext()`**：ST 的 `chat_metadata` 是 `export let`，`updateChatMetadata()` 会整体换引用；必须每次 `const ctx = () => getCtx() || {}` 现场读取，只可缓存常量表。
 5. **移动端 `fixed` 面板软键盘遮挡与闪退**：别用 `visualViewport` 测键盘高（WebView 常恒 0），也别用聚焦骤缩 `55vh` 顶置打字视图（真机双动画突变闪退）；正解是 `fixed` 铺满但高度跟随 `#sheld.getBoundingClientRect().bottom`。
+6. **`<draft>`/CoT 未剥离 + 过小截断上限腰斩正文**：后台提取直接 `.slice(0, 3200)` 会让 `<draft>`/`<style>` 吃光额度、腰斩正文，导致副模型误判截断并狂报假疑问；必须先剥离非正文块（含孤立 `</draft>`）并将上限放大至 16000 字级、超长首尾保留。
+7. **Prefill 拼空回复 + 单行 `<input>` 吞换行**：`on_refusal` 首轮不附带 prefill，空原始响应严禁拼 prefill（否则掩盖 `empty_output` 并引发 `JSON.parse` 崩溃）；预填编辑框须用多行 `<textarea>`，独立 JSON 判据禁走 `findBalancedJsonObject`。
+8. **重构 LOD 调度削弱核心人设/关系注入**：引入动态打分分层预算后若阈值过严，核心角色会掉到 L0 导致人设无感；必须保底主角与 `alwaysOn` 进 `IN_CHAT d1` L2、AI 提及达 L2、富余预算自动升档。
 
 ### 可信度标注约定
 
@@ -62,13 +67,14 @@
 | **已验证（静态）** | 本机脚本测试 / 源码核对通过，尚未上真机 |
 | **待验证** | 推断合理但未经实测，绝不伪装成结论 |
 
-### 交付前 6 项总检
-1. `node --check` 与构建一致性（`build-scripts.mjs --check`）通过；
+### 交付前 7 项总检
+1. `node --check`、版本联动校验（`manifest.json` / 运行时常量 / `style.css?v=`）与构建一致性通过；
 2. 双 document DOM 回归 + 逻辑回归 + 持久化换引用回归全绿，关键断言带反证；
-3. 注入类功能过一遍「注入污染审计·四问」（见 [AI提示词与世界书设计.md](./AI提示词与世界书设计.md)）；
-4. 存在两份实现或产物时跑防漂移测试（函数 + 常量 + 行尾一致性）；
-5. 测试/构建脚本不写死用户名、盘符或父级中文目录名；
-6. 交付说明明确区分「已静态验证 / 需真机验证」。
+3. 桌面 `1280×800` + 移动 `390×844` Playwright E2E 全绿（零报错、移动端零横向溢出、零开发黑话/裸 `ent_xxx` 泄露）；
+4. 注入类功能过一遍「注入污染审计·四问」（见 [AI提示词与世界书设计.md](./AI提示词与世界书设计.md)）；
+5. 存在两份实现或产物时跑防漂移测试（函数 + 常量 + 行尾一致性）；
+6. 测试/构建脚本不写死用户名、盘符或父级中文目录名；
+7. 交付说明明确区分「已实测 / 已静态验证 / 需真机验证」。
 
 ---
 
@@ -86,4 +92,5 @@
 - **2026-10-09 ~ 10-13**：沉淀自「剧情指令」与「世界基底」v1.6–v1.7（轮次幂等、预览同源、编号回报、正向义务、多扩展划界、角色卡作用域、离线单文件 `showSaveFilePicker` 实测纠偏、模板六语义、稀疏保存、世界书常驻陷阱）。
 - **2026-11-17 ~ 11-19**：沉淀自「世界基底」v2.x（多插件共存三坑、删功能四步法+跨端六面、截断配额反模式、注入型文本分流、堵「换个说法的 X」、长期/短期欲望拆分、保密分层与露钩子）。
 - **2026-12-02 ~ 12-23**：沉淀自「世界基底（自动）」v3.0–v3.2 与「特殊系统」v2.0–v2.3（八面隔离、双勾隐身正则、`<world_edit>` 行协议与 `+` 撞同名降级、`basis+patches` 事件溯源回滚、`goalContextText` 全文注入、`oneShotAlive` 防重生成丢指令、`IN_CHAT d0` 剧情锚点语义、移动端 `#sheld` 高度跟随纠偏、跨脚本零耦合收敛）。
-- **2026-12-24**：重构为当前 9 文件模块化结构，清除本机路径与失效相对链接，去重并完成实测口径纠偏。
+- **2026-12-24（重构）**：重构为当前 9 文件模块化结构，清除本机路径与失效相对链接，去重并完成实测口径纠偏。
+- **2026-12-24（v4.0–v4.3.6）**：沉淀 ST 原生扩展 + 独立副 API + 四槽分流注入实战（固定分类与同义词归一、Persona 模板绑定与开场白保护、有向关系视角与默认本人知情、LOD 防削弱、工坊增量防覆盖正则、`<draft>`/CoT 剥离与 16000 字首尾保留、Prefill 四联避坑、`PresetManager` 主预设直连、`AI 提问待确认` 四出路闭环、移动端滚动/草稿保活及双视口 Playwright E2E）。

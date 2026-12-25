@@ -165,29 +165,49 @@ parentWin.navigator.clipboard = { writeText: () => Promise.resolve() };
 
 ---
 
+## 六之二、真实无头浏览器（Playwright）全链路回归（v4.3.3–v4.3.6，已验证（静态））
+
+`jsdom` 能快速覆盖状态、回滚与协议逻辑，但仍有盲区：**真实 CSS 横向溢出、单行 `<input>` 静默吞换行、隐藏桌面侧栏与移动抽屉选择器碰撞、「存了但界面没画」的字段、异步提取完整闭环**。原则上**绝不把日常回归测试转嫁给用户**——每修完一次真机问题都固化进 E2E：
+
+1. **零侵入挂载 Harness**：用 Python `http.server` 直挂仓库，提供轻量内存 Harness 页（mock `SillyTavern.getContext()`、`getPresetManager('openai')`、`chatCompletionSettings` 与 `fetch`），直接加载生产 `index.js` + `style.css`（参考 `_test/v4/e2e-browser.py`）。
+2. **双视口硬断言**：同时跑桌面端（`1280×800`）与移动端（`390×844`，`is_mobile=True, has_touch=True`），遍历全部视图并硬断言：
+   - 零 `console.error` / `pageerror` / `HTTP >= 400`；
+   - 移动端全视图及关键交互展开态 `scrollWidth <= clientWidth + 2`；
+   - 全视图可见文本通过 `FORBIDDEN_VISIBLE` 黑名单巡检（零开发黑话、零裸 `ent_xxx` / JSON 泄露）。
+3. **关键用户路径与请求体核验**：
+   - 验证真实滚动位置保活（`scrollLeft` / `scrollTop` 前后对比）、跨弹窗未保存草稿保活、编辑保存后**页面可见回显**（而非只查存储对象）；
+   - 在 mock `fetch` 拦截端核验发给副 API 的实际 `user` 消息正文（确认 `<draft>/<style>` 已剥离、长正文尾部未被截断、首轮不带 prefill、空回复自动重试、主预设读取与多行 prefill 保留 `\n`）。
+4. **运行卫生**：执行 Python E2E 加 `PYTHONDONTWRITEBYTECODE=1`（同时 `.gitignore` 忽略 `__pycache__/`），避免污染工作树。
+
+---
+
 ## 七、标准回归跑法（仓库根目录）
 
 ```bash
+# v4.x ST 原生扩展
+find src _test -name '*.js' -o -name '*.mjs' | xargs -n1 node --check
+for f in _test/v4/test-*.mjs; do node "$f" || exit 1; done
+node -e "const m=JSON.parse(require('fs').readFileSync('manifest.json','utf8')); import('./src/core/constants.js').then(c=>{ if(m.version!==c.WB4_VERSION) process.exit(1); console.log('MANIFEST OK', m.version); })"
+PYTHONDONTWRITEBYTECODE=1 python3 _test/v4/e2e-browser.py
+
+# 历史脚本仓参考（若含构建器/工具卡/审计脚本）
 node script/build-scripts.mjs --check   # ① 产物 = 源
-for f in _test/test-*.mjs; do node "$f" || exit 1; done  # ② 全部逻辑/DOM/漂移/持久化/防抖回归
-node _card/test-card.mjs                # ③ 工具卡结构 + 防漂移 + PNG 像素 + 坏卡反证
-node _test/audit-injection.mjs          # ④ 注入污染审计
-node _test/render-panel.mjs             # ⑤ （可选）重新抽取真 CSS 预览页
-node _test/smoke-editor.mjs             # ⑥ （需 Playwright）真浏览器冒烟 + 零外网请求断言
+node _test/audit-injection.mjs          # ② 注入污染审计
 ```
 
-> 参考规模：《世界基底（自动）》v3.2.0 含 25 支 `_test/test-*.mjs` + `_card/test-card.mjs` + `smoke-editor.mjs`。
+> 参考规模：《世界基底（自动）》v4.3.6 含 8 套 `_test/v4/test-*.mjs`（64 项单测）+ 双视口 Playwright E2E `_test/v4/e2e-browser.py`。
 
 ---
 
 ## 八、交付前自检清单
 
-- [ ] `node --check` 与 `build-scripts.mjs --check` 通过
+- [ ] `node --check`、版本联动校验（`manifest.json` / 运行时常量 / `style.css?v=`）通过
 - [ ] 全部逻辑回归与双 document DOM 回归全绿，无意外 `SKIP`
+- [ ] 双视口 Playwright E2E 全绿（零报错、移动端零横向溢出、零黑话/裸 ID 泄露）
 - [ ] 关键新 bug 补有反向断言与坏变体反证
 - [ ] 依赖缺失降级路径测过
 - [ ] 注入类功能跑过污染审计（外壳开销恒定、空设定长度 0）
 - [ ] 双份实现跑过防漂移测试（函数 + 常量 + 自动发现守卫 + 行尾一致性）
 - [ ] 跨轮状态跑过换引用持久化测试与群聊无 `saveChat` 测试
 - [ ] 测试脚本无硬编码用户名、盘符或父级中文目录名
-- [ ] 交付说明区分「已静态验证 / 需真机验证」
+- [ ] 交付说明明确区分「已实测 / 已静态验证 / 需真机验证」
