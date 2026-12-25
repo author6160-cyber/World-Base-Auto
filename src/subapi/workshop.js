@@ -537,8 +537,123 @@ async function callPrimaryForJson(client, config, messages, { signal = null, app
   };
 }
 
+async function callMainApiForJson(mainApi, config, messages, { applyPrefill = false, minMaxTokens = 0 } = {}) {
+  const cfg = normalizeSubApiConfig(config);
+  if (!mainApi || typeof mainApi.sendRawRequest !== 'function') {
+    return {
+      ok: false,
+      resp: null,
+      extracted: null,
+      truncated: false,
+      retriedForMaxTokens: false,
+      usedMaxTokens: 0,
+      error: '当前环境未挂载主 API 调用器，请刷新或切换至独立副 API 模式。',
+    };
+  }
+  let curMax = Math.max(8192, Number(minMaxTokens) || 0);
+  let escStep = 0;
+  let retriedForMaxTokens = false;
+
+  let resp = await mainApi.sendRawRequest(cfg, messages, {
+    isRetry: false,
+    maxTokens: curMax,
+    applyPrefill,
+  });
+  if (resp && Number(resp.usedMaxTokens) > 0) curMax = Number(resp.usedMaxTokens);
+
+  while (needsTruncationEscalation(resp) && escStep < 1) {
+    const nextMax = computeEscalatedMaxTokens(curMax, escStep + 1);
+    if (nextMax <= curMax) break;
+    resp = await mainApi.sendRawRequest(cfg, messages, {
+      isRetry: false,
+      maxTokens: nextMax,
+      applyPrefill: false,
+    });
+    curMax = Number(resp && resp.usedMaxTokens) > 0 ? Number(resp.usedMaxTokens) : nextMax;
+    escStep += 1;
+    retriedForMaxTokens = true;
+  }
+
+  if (resp && resp.refusal && resp.refusal.refused && !resp.aborted) {
+    resp = await mainApi.sendRawRequest(cfg, messages, {
+      isRetry: true,
+      maxTokens: curMax,
+      applyPrefill,
+    });
+  }
+
+  let extracted = resp && resp.ok ? extractJsonPayload(resp.content) : null;
+  if (resp && resp.ok && extracted && !extracted.ok && !needsTruncationEscalation(resp)) {
+    const rFmt = await mainApi.sendRawRequest(cfg, messages, {
+      isRetry: true,
+      maxTokens: curMax,
+      applyPrefill: false,
+    });
+    if (rFmt && rFmt.ok) {
+      resp = rFmt;
+      extracted = extractJsonPayload(rFmt.content);
+    } else if (rFmt && rFmt.refusal && rFmt.refusal.refused) {
+      resp = rFmt;
+      extracted = null;
+    }
+  }
+
+  const isTruncated = Boolean(
+    resp && !resp.aborted
+    && (
+      (resp.truncated && !resp.ok)
+      || (resp.ok && extracted && !extracted.ok && looksLikeTruncatedJson(resp.content))
+    )
+  );
+
+  if (resp && resp.ok && extracted && extracted.ok) {
+    return {
+      ok: true,
+      resp,
+      extracted,
+      truncated: false,
+      retriedForMaxTokens,
+      usedMaxTokens: curMax,
+      error: null,
+    };
+  }
+
+  let error = '';
+  if (isTruncated) {
+    error = `主 API 输出达到长度上限（${curMax}）被截断，请精简本次指令分批生成。`;
+  } else if (resp && resp.refusal && resp.refusal.refused) {
+    error = `主 API 拒绝生成：${resp.refusal.reason}`;
+  } else if (!resp || !resp.ok) {
+    error = (resp && resp.error) || '主 API 请求失败';
+  } else {
+    error = `主 API 未返回有效设定格式（${(extracted && extracted.error) || '解析失败'}），请重试或切换为独立副 API 模式。`;
+  }
+
+  return {
+    ok: false,
+    resp,
+    extracted,
+    truncated: isTruncated,
+    retriedForMaxTokens,
+    usedMaxTokens: curMax,
+    error,
+  };
+}
+
+async function callWorkshopForJson({ client, mainApi = null, config, messages, signal = null, applyPrefill = false, minMaxTokens = 0 } = {}) {
+  const cfg = normalizeSubApiConfig(config);
+  const usedMode = cfg.workshopMode === 'sub_api' ? 'sub_api' : 'main_api';
+  if (usedMode === 'main_api' && mainApi) {
+    const res = await callMainApiForJson(mainApi, cfg, messages, { applyPrefill, minMaxTokens });
+    return { ...res, usedMode };
+  }
+  const res = await callPrimaryForJson(client, cfg, messages, { signal, applyPrefill, minMaxTokens });
+  return { ...res, usedMode: 'sub_api' };
+}
+
 export async function runWorkshopInstruction({
   client,
+  mainApi = null,
   config,
   state,
   instruction,
@@ -546,9 +661,9 @@ export async function runWorkshopInstruction({
   signal = null,
 } = {}) {
   const text = String(instruction || '').trim();
-  if (!text) return { ok: false, ops: [], rejectedOps: [], previews: [], refusal: null, error: '指令不能为空', truncated: false, retriedForMaxTokens: false, usedMaxTokens: 0 };
+  if (!text) return { ok: false, ops: [], rejectedOps: [], previews: [], refusal: null, error: '指令不能为空', truncated: false, retriedForMaxTokens: false, usedMaxTokens: 0, usedMode: (config && config.workshopMode) || 'main_api' };
   const messages = buildWorkshopMessages(state, text, scopeEntityIds);
-  const call = await callPrimaryForJson(client, config, messages, { signal, applyPrefill: false });
+  const call = await callWorkshopForJson({ client, mainApi, config, messages, signal, applyPrefill: false });
   if (!call.ok) {
     return {
       ok: false,
@@ -560,6 +675,7 @@ export async function runWorkshopInstruction({
       truncated: call.truncated,
       retriedForMaxTokens: call.retriedForMaxTokens,
       usedMaxTokens: call.usedMaxTokens,
+      usedMode: call.usedMode,
     };
   }
   const val = validateSubApiExtraction(call.extracted.data);
@@ -582,15 +698,16 @@ export async function runWorkshopInstruction({
     truncated: false,
     retriedForMaxTokens: call.retriedForMaxTokens,
     usedMaxTokens: call.usedMaxTokens,
+    usedMode: call.usedMode,
   };
 }
 
-export function commitWorkshopPreview(state, opsLog, approvedOps = [], reason = 'AI 设定工坊采纳') {
+export function commitWorkshopPreview(state, opsLog, approvedOps = [], reason = 'AI 设定工坊采纳', opts = {}) {
   let nextState = normalizeState(state);
   for (const op of Array.isArray(approvedOps) ? approvedOps : []) {
     nextState = applyOpToState(nextState, op, { floorKey: '', floorIndex: -1, aiCreated: false });
   }
-  return markManualBasis(nextState, opsLog, reason);
+  return markManualBasis(nextState, opsLog, reason, opts);
 }
 
 export function shouldAutoArchiveChronicle(state, threshold = LIMITS.CHRONICLE_ARCHIVE_THRESHOLD) {
@@ -603,6 +720,7 @@ export function shouldAutoArchiveChronicle(state, threshold = LIMITS.CHRONICLE_A
 
 export async function archiveChronicleEvents({
   client,
+  mainApi = null,
   config,
   state,
   eventIds = null,
@@ -624,7 +742,7 @@ export async function archiveChronicleEvents({
   }
 
   const messages = buildArchiveChapterMessages(nextState, targets);
-  const call = await callPrimaryForJson(client, config, messages, { signal, applyPrefill: false });
+  const call = await callWorkshopForJson({ client, mainApi, config, messages, signal, applyPrefill: false });
   if (!call.ok) {
     return {
       ok: false,
@@ -636,6 +754,7 @@ export async function archiveChronicleEvents({
       truncated: call.truncated,
       retriedForMaxTokens: call.retriedForMaxTokens,
       usedMaxTokens: call.usedMaxTokens,
+      usedMode: call.usedMode,
     };
   }
   const exData = call.extracted.data;
@@ -673,20 +792,22 @@ export async function archiveChronicleEvents({
     truncated: false,
     retriedForMaxTokens: call.retriedForMaxTokens,
     usedMaxTokens: call.usedMaxTokens,
+    usedMode: call.usedMode,
   };
 }
 
 export async function runOnboardingDecompose({
   client,
+  mainApi = null,
   config,
   rawSourceText,
   genrePreset = 'general',
   signal = null,
 } = {}) {
   const src = String(rawSourceText || '').trim();
-  if (!src) return { ok: false, scene: null, ops: [], rejectedOps: [], refusal: null, error: '设定文本不能为空', truncated: false, retriedForMaxTokens: false, usedMaxTokens: 0 };
+  if (!src) return { ok: false, scene: null, ops: [], rejectedOps: [], refusal: null, error: '设定文本不能为空', truncated: false, retriedForMaxTokens: false, usedMaxTokens: 0, usedMode: (config && config.workshopMode) || 'main_api' };
   const messages = buildInitWorldMessages(src, genrePreset);
-  const call = await callPrimaryForJson(client, config, messages, { signal, applyPrefill: false, minMaxTokens: 4096 });
+  const call = await callWorkshopForJson({ client, mainApi, config, messages, signal, applyPrefill: false, minMaxTokens: 4096 });
   if (!call.ok) {
     return {
       ok: false,
@@ -698,6 +819,7 @@ export async function runOnboardingDecompose({
       truncated: call.truncated,
       retriedForMaxTokens: call.retriedForMaxTokens,
       usedMaxTokens: call.usedMaxTokens,
+      usedMode: call.usedMode,
     };
   }
   const val = validateSubApiExtraction(call.extracted.data);
@@ -711,6 +833,7 @@ export async function runOnboardingDecompose({
     truncated: false,
     retriedForMaxTokens: call.retriedForMaxTokens,
     usedMaxTokens: call.usedMaxTokens,
+    usedMode: call.usedMode,
   };
 }
 

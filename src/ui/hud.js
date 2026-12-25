@@ -1,75 +1,17 @@
 /* ============================================================
- * 世界基底（自动）v4.0 · 主聊天区非侵入 HUD（楼层微胶囊 + 悬浮状态球）
+ * 世界基底（自动）v5.0.0 · 精简悬浮状态球 HUD
  * ------------------------------------------------------------
- * 严守安全红线：
- *   - 微胶囊仅作为 .mes_text 同级兄弟节点挂载，绝不改动 chat[i].mes 或 .mes_text；
- *   - 悬浮球可拖拽并夹取到视口内，关闭/卸载时 100% 移除监听与 DOM 节点。
+ * 移除每楼层异步同步微胶囊，阅读区零干扰；仅保留可拖拽悬浮球，
+ * 在有待确认项或上一轮 <world_edit> 疑似截断时显示轻巧角标。
  * ============================================================ */
 import { DOM } from '../core/constants.js';
-import { floorKeyOf } from '../core/schema.js';
 import { escapeHtml, resolveEffectiveTheme } from './dom.js';
 
-const STATUS_META = {
-  idle: { icon: '○', label: '未同步' },
-  queued: { icon: '⋯', label: '排队中' },
-  syncing: { icon: '⏳', label: '同步中' },
-  ok: { icon: '✓', label: '已同步' },
-  pending_review: { icon: '⚠', label: '待确认' },
-  refused: { icon: '🛡', label: '后台模型拒答' },
-  error: { icon: '✕', label: '同步失败' },
-  skipped: { icon: '⤳', label: '已跳过' },
-};
-
-export function renderFloorCapsuleHtml(floorKey, floorIndex, statusRec = null, opts = {}) {
-  const rec = statusRec || { status: 'idle', appliedCount: 0, pendingCount: 0, summaries: [], refusalReason: '', error: '' };
-  const st = STATUS_META[rec.status] ? rec.status : 'idle';
-  const meta = STATUS_META[st];
-  const expanded = !!opts.expanded;
-  const theme = opts.theme === 'light' ? 'light' : 'dark';
-
-  const parts = [`${meta.icon} ${meta.label}`];
-  if (rec.appliedCount > 0) parts.push(`+${rec.appliedCount}变更`);
-  if (rec.pendingCount > 0) parts.push(`${rec.pendingCount}待确认`);
-  if (rec.usedWrapperRetry) parts.push('已重试');
-  if (st === 'refused' && rec.refusalReason) parts.push(rec.refusalReason.slice(0, 26));
-  if (st === 'error' && rec.error) parts.push(rec.error.slice(0, 26));
-
-  let detailHtml = '';
-  if (expanded) {
-    const emptyHint = (st === 'idle' && Number(floorIndex) === 0)
-      ? '一楼开场白默认不自动分析；准备好模板或设定后可点「分析本楼」手动提取，或直接开始对话。'
-      : '本楼层暂无记录明细。';
-    const sumHtml = Array.isArray(rec.summaries) && rec.summaries.length
-      ? `<ul style="margin:0 0 8px 16px;padding:0;">${rec.summaries.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ul>`
-      : `<div style="margin-bottom:8px;opacity:.8;">${escapeHtml(rec.refusalReason || rec.error || emptyHint)}</div>`;
-    const acts = [];
-    acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="retry" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">${st === 'idle' ? '分析本楼' : '重新整理'}</button>`);
-    if (st === 'refused' || st === 'error' || st === 'idle') {
-      acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="quick_note" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">快速补记</button>`);
-      acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="skip" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">跳过</button>`);
-    }
-    if (rec.pendingCount > 0) {
-      acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="open_review" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">去确认</button>`);
-    }
-    if (rec.appliedCount > 0) {
-      acts.push(`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-hud-act="undo_floor" data-fk="${escapeHtml(floorKey)}" data-fi="${escapeHtml(floorIndex)}">撤销本层</button>`);
-    }
-    detailHtml = `<div class="wb4-capsule-detail">${sumHtml}<div class="wb4-row">${acts.join('')}</div></div>`;
-  }
-
-  return `<div class="wb4-capsule wb4-capsule-${escapeHtml(st)}" data-wb4-theme="${theme}" data-wb4-fk="${escapeHtml(floorKey)}" data-wb4-fi="${escapeHtml(floorIndex)}">
-    <button type="button" class="wb4-capsule-bar" data-wb4-hud-toggle="${escapeHtml(floorKey)}">${escapeHtml(parts.join(' · '))}</button>
-    ${detailHtml}
-  </div>`;
-}
-
 export function createChatHud({ doc, win, getUiPrefs, onCommand } = {}) {
-  const expandedKeys = new Set();
   let ballEl = null;
-  let lastChat = [];
-  let lastStatuses = {};
   let lastPendingCount = 0;
   let lastSyncing = false;
+  let lastTruncatedAlert = false;
   let cleanups = [];
   let dragging = false;
   let dragMoved = false;
@@ -83,7 +25,7 @@ export function createChatHud({ doc, win, getUiPrefs, onCommand } = {}) {
     return resolveEffectiveTheme(prefs && prefs.theme, win);
   }
 
-  function removeCapsules() {
+  function removeLegacyCapsules() {
     if (!doc || typeof doc.querySelectorAll !== 'function') return;
     for (const el of doc.querySelectorAll('.wb4-capsule')) {
       if (el.parentNode) el.parentNode.removeChild(el);
@@ -113,7 +55,16 @@ export function createChatHud({ doc, win, getUiPrefs, onCommand } = {}) {
     ballEl.setAttribute('data-wb4-theme', themeNow());
     ballEl.style.right = `${pos.right}px`;
     ballEl.style.bottom = `${pos.bottom}px`;
-    ballEl.innerHTML = `<span>${lastSyncing ? '⏳' : '🌐'}</span>${lastPendingCount > 0 ? `<span class="wb4-hud-badge">${escapeHtml(lastPendingCount > 99 ? '99+' : lastPendingCount)}</span>` : ''}`;
+
+    const badgeText = lastPendingCount > 0
+      ? (lastPendingCount > 99 ? '99+' : String(lastPendingCount))
+      : (lastTruncatedAlert ? '!' : '');
+    const icon = lastSyncing ? '⏳' : (lastTruncatedAlert ? '⚠' : '🌐');
+    const title = lastTruncatedAlert
+      ? '打开世界基底（上一轮设定更新块疑似被截断）'
+      : (lastPendingCount > 0 ? `打开世界基底（${lastPendingCount} 项待确认）` : '打开世界基底');
+    ballEl.setAttribute('title', title);
+    ballEl.innerHTML = `<span>${icon}</span>${badgeText ? `<span class="wb4-hud-badge">${escapeHtml(badgeText)}</span>` : ''}`;
   }
 
   function bindBallDrag(el) {
@@ -167,91 +118,27 @@ export function createChatHud({ doc, win, getUiPrefs, onCommand } = {}) {
     });
   }
 
-  function bindCapsuleDelegation() {
-    if (!doc || typeof doc.addEventListener !== 'function') return;
-    const onClick = (ev) => {
-      const target = ev.target;
-      if (!target || typeof target.closest !== 'function') return;
-      const toggle = target.closest('[data-wb4-hud-toggle]');
-      if (toggle) {
-        const fk = toggle.getAttribute('data-wb4-hud-toggle');
-        if (expandedKeys.has(fk)) expandedKeys.delete(fk);
-        else expandedKeys.add(fk);
-        syncFloorCapsules(lastChat, lastStatuses, { pendingCount: lastPendingCount, syncing: lastSyncing });
-        return;
-      }
-      const actBtn = target.closest('[data-wb4-hud-act]');
-      if (actBtn && typeof onCommand === 'function') {
-        onCommand(actBtn.getAttribute('data-wb4-hud-act'), {
-          floorKey: actBtn.getAttribute('data-fk') || '',
-          floorIndex: Number(actBtn.getAttribute('data-fi')),
-        });
-      }
-    };
-    doc.addEventListener('click', onClick);
-    cleanups.push(() => doc.removeEventListener('click', onClick));
-  }
-
-  function syncFloorCapsules(chatMessages = [], statusesMap = {}, meta = {}) {
-    lastChat = Array.isArray(chatMessages) ? chatMessages : [];
-    lastStatuses = statusesMap && typeof statusesMap === 'object' ? statusesMap : {};
-    lastPendingCount = Number(meta.pendingCount) || 0;
-    lastSyncing = !!meta.syncing;
-
+  function syncFloorCapsules(_chatMessages = [], _statusesMap = {}, meta = {}) {
+    lastPendingCount = Number(meta && meta.pendingCount) || 0;
+    lastSyncing = Boolean(meta && meta.syncing);
+    lastTruncatedAlert = Boolean(meta && meta.truncatedAlert);
+    removeLegacyCapsules();
     mountBallIfNeeded();
-
-    const prefs = typeof getUiPrefs === 'function' ? getUiPrefs() : { showFloorCapsules: true, floorCapsuleMode: 'issues' };
-    const capsuleMode = ['issues', 'all', 'off'].includes(prefs && prefs.floorCapsuleMode)
-      ? prefs.floorCapsuleMode
-      : (prefs && prefs.showFloorCapsules === false ? 'off' : 'issues');
-    if (capsuleMode === 'off') {
-      removeCapsules();
-      return;
-    }
-    if (!doc || typeof doc.querySelector !== 'function') return;
-
-    const ISSUE_STATUSES = new Set(['syncing', 'queued', 'pending_review', 'refused', 'error']);
-    const theme = themeNow();
-    for (let i = 0; i < lastChat.length; i++) {
-      const msg = lastChat[i];
-      if (!msg || msg.is_user) continue;
-      const mesEl = doc.querySelector(`#chat .mes[mesid="${i}"]`);
-      if (!mesEl) continue;
-      const fk = floorKeyOf(msg);
-      const rec = lastStatuses[fk] || null;
-      const existing = mesEl.querySelector('.wb4-capsule');
-      const shouldShow = capsuleMode === 'all' || !!(rec && ISSUE_STATUSES.has(rec.status));
-      if (!shouldShow) {
-        if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
-        continue;
-      }
-      const html = renderFloorCapsuleHtml(fk, i, rec, { expanded: expandedKeys.has(fk), theme });
-      if (existing) {
-        if (existing.outerHTML !== html) existing.outerHTML = html;
-      } else {
-        const wrapper = doc.createElement('div');
-        wrapper.innerHTML = html;
-        const node = wrapper.firstElementChild;
-        if (node) mesEl.appendChild(node);
-      }
-    }
   }
-
-  bindCapsuleDelegation();
 
   function teardown() {
     for (const fn of cleanups) {
-      try { fn(); } catch (e) {}
+      try {
+        fn();
+      } catch (e) {}
     }
     cleanups = [];
-    removeCapsules();
+    removeLegacyCapsules();
     removeBall();
-    expandedKeys.clear();
   }
 
   return {
     syncFloorCapsules,
-    refreshBall: mountBallIfNeeded,
     teardown,
   };
 }

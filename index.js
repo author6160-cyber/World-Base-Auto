@@ -1,19 +1,20 @@
 /* ============================================================
- * 世界基底（自动）v4.0.0 · SillyTavern 原生扩展入口
+ * 世界基底（自动）v5.0.0 · SillyTavern 原生扩展入口
  * ------------------------------------------------------------
- * 模块化纯前端架构，零酒馆助手（Tavern Helper）依赖：
- *   - Core: Schema / Validator / Store / EventSourcing / MigrateV3
+ * 主 API <world_edit> 主导 + v4 现代化底座，零酒馆助手依赖：
+ *   - Core: Schema / Validator / Store / EventSourcing / WorldEdit
  *   - Director: 单轮导演指令（oneShotAlive）/ 上帝模式 / 场景覆写
- *   - Scheduler: 多维本地评分 + 图谱扩展 + 三档 LOD 硬预算 + 4 槽注入
- *   - Sub-API: 严格双槽（primary + 可选 selector）+ 四层防拒答体系
- *   - UI: 9 视图双端暗/浅色工作台 + 聊天楼层微胶囊 + 可折叠悬浮球
+ *   - Scheduler: 本地多维评分 + 图谱扩展 + 三档 LOD 硬预算 + 4 槽注入
+ *   - Workshop: 设定工坊主 API / 独立副 API 双模式（含自动扩容与防拒答包装）
+ *   - DisplayHide: 零全局正则双层 <world_edit> 隐藏（含流式截尾）
+ *   - UI: 双端暗/浅色工作台 + 精简悬浮状态球
  * ============================================================ */
 import { WB4_VERSION } from './src/core/constants.js';
-import { createWorldBaseV4Runtime, stripLegacyWorldEdit } from './src/runtime/app.js';
+import { createWorldBaseV4Runtime, stripLegacyWorldEdit, stripWorldEdit } from './src/runtime/app.js';
 
-export { WB4_VERSION, stripLegacyWorldEdit };
+export { WB4_VERSION, stripLegacyWorldEdit, stripWorldEdit };
 
-const EXT_TAG = '[世界基底（自动）v4]';
+const EXT_TAG = '[世界基底（自动）v5]';
 const warn = (...a) => {
   try {
     console.warn(EXT_TAG, ...a);
@@ -55,7 +56,8 @@ export function activate(opts = {}) {
     closeWorkbench: () => runtime && runtime.closeWorkbench(),
     getLatestSchedule: () => (runtime ? runtime.getLatestSchedule() : null),
     getState: () => (runtime ? runtime.getState() : null),
-    getFloorStatuses: () => (runtime ? runtime.getFloorStatuses() : {}),
+    getLastTurnReport: () => (runtime && typeof runtime.getLastTurnReport === 'function' ? runtime.getLastTurnReport() : null),
+    getFloorStatuses: () => ({}),
     teardown: teardownExtension,
   };
 

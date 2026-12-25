@@ -178,9 +178,9 @@ globalThis.__WB4_EXT_NO_AUTOBOOT = true;
 const entry = await import('../../index.js');
 
 try {
-  await test('manifest.json matches v4.4.6 contract and exported hooks', () => {
+  await test('manifest.json matches v5.0.0 contract and exported hooks', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.4.6');
+    assert.equal(manifest.version, '5.0.0');
     assert.equal(manifest.version, WB4_VERSION);
     assert.equal(manifest.js, 'index.js');
     assert.equal(manifest.css, 'style.css');
@@ -190,13 +190,14 @@ try {
       assert.equal(typeof entry[fnName], 'function', `hook ${hook} -> ${fnName} must be exported function`);
     }
     assert.equal(typeof entry.worldBaseV4Interceptor, 'function');
+    assert.equal(typeof entry.stripWorldEdit, 'function');
     assert.equal(globalThis.worldBaseV4Interceptor, entry.worldBaseV4Interceptor);
   });
 
-  await test('style.css imports src/ui/theme.css?v=4.4.6 and hides legacy <world_edit>', () => {
+  await test('style.css imports src/ui/theme.css?v=5.0.0 and hides <world_edit>', () => {
     const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
-    assert.ok(css.includes("@import url('./src/ui/theme.css?v=4.4.6');"), 'style.css must import theme.css?v=4.4.6');
-    assert.ok(css.includes('.mes_text world_edit'), 'style.css must hide legacy <world_edit>');
+    assert.ok(css.includes("@import url('./src/ui/theme.css?v=5.0.0');"), 'style.css must import theme.css?v=5.0.0');
+    assert.ok(css.includes('.mes_text world_edit'), 'style.css must hide <world_edit>');
     assert.ok(css.includes('display: none !important;'));
   });
 
@@ -206,7 +207,8 @@ try {
 
     const rt = entry.activate({ win: env.win, doc: env.doc });
     assert.ok(rt, 'activate should return runtime instance');
-    assert.equal(globalThis.__worldBaseV4Ext.version, '4.4.6');
+    assert.equal(globalThis.__worldBaseV4Ext.version, '5.0.0');
+    assert.equal(typeof globalThis.__worldBaseV4Ext.getLastTurnReport, 'function');
     assert.ok(env.doc.getElementById('wb4-ext-settings'), 'settings drawer should be mounted');
     assert.ok(env.doc.getElementById('wb4-ext-menu-wrap'), 'wand menu item should be mounted');
     assert.ok(env.doc.getElementById('wb4-hud-ball'), 'floating HUD ball should be mounted');
@@ -218,7 +220,7 @@ try {
     // Original message object must remain untouched; interceptor shallow-clones stripped message
     assert.ok(originalAiMsg.mes.includes('<world_edit>'), 'original message must not be mutated');
     assert.notEqual(clonedChat[1], originalAiMsg, 'stripped message should be shallow-cloned');
-    assert.ok(!clonedChat[1].mes.includes('<world_edit>'), 'cloned message must strip legacy <world_edit>');
+    assert.ok(!clonedChat[1].mes.includes('<world_edit>'), 'cloned message must strip <world_edit>');
     assert.ok(env.prompts.has(SLOTS.RULES_TOP), 'RULES_TOP slot should be injected');
 
     // Disable tears down DOM, clears slots, and removes global debug handle
@@ -234,9 +236,7 @@ try {
     // Re-enable and delete cleanly
     const rt2 = entry.onEnable();
     assert.ok(rt2);
-    assert.equal(globalThis.__worldBaseV4Ext.version, '4.4.6');
-    // Note: onEnable() uses default globalThis.document when called without args;
-    // verify teardown via onDelete() leaves global state clean either way.
+    assert.equal(globalThis.__worldBaseV4Ext.version, '5.0.0');
     entry.onDelete();
     assert.equal(globalThis.__worldBaseV4Ext, undefined);
   });

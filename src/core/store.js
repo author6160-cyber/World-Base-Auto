@@ -226,9 +226,11 @@ export function createStore(host, opts = {}) {
     return {
       v: Number(raw.v) || 4,
       basis: raw.basis ? deepClone(raw.basis) : null,
+      basisFloorIndex: Number.isFinite(Number(raw.basisFloorIndex)) ? Math.floor(Number(raw.basisFloorIndex)) : -1,
       patches: raw.patches && typeof raw.patches === 'object' ? deepClone(raw.patches) : {},
       patchOrder: Array.isArray(raw.patchOrder) ? raw.patchOrder.map(String) : [],
       audit: Array.isArray(raw.audit) ? deepClone(raw.audit) : [],
+      lastTurnReport: raw.lastTurnReport && typeof raw.lastTurnReport === 'object' ? deepClone(raw.lastTurnReport) : null,
     };
   }
 
@@ -237,9 +239,11 @@ export function createStore(host, opts = {}) {
     const payload = {
       v: Number(ops && ops.v) || 4,
       basis: ops && ops.basis ? deepClone(ops.basis) : null,
+      basisFloorIndex: Number.isFinite(Number(ops && ops.basisFloorIndex)) ? Math.floor(Number(ops.basisFloorIndex)) : -1,
       patches: ops && ops.patches ? deepClone(ops.patches) : {},
       patchOrder: ops && Array.isArray(ops.patchOrder) ? ops.patchOrder.map(String) : [],
       audit: ops && Array.isArray(ops.audit) ? deepClone(ops.audit).slice(-LIMITS.MAX_AUDIT_LOG) : [],
+      lastTurnReport: ops && ops.lastTurnReport && typeof ops.lastTurnReport === 'object' ? deepClone(ops.lastTurnReport) : null,
     };
     const ok = host.writeChatKey(KEYS.CHAT_OPS, payload);
     if (!ok) return false;

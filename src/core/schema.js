@@ -449,6 +449,7 @@ export function createPendingChange(input = {}) {
     previewDiff: raw.previewDiff ? deepClone(raw.previewDiff) : null,
     candidates: uniqueStringList(raw.candidates, 16, 80),
     note: clampText(raw.note, 500),
+    rawLine: clampText(raw.rawLine, 1200),
     createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : Date.now(),
   };
 }
@@ -462,9 +463,11 @@ export function createEmptyOpsLog() {
   return {
     v: SCHEMA_VERSION,
     basis: null,
+    basisFloorIndex: -1,
     patches: {},
     patchOrder: [],
     audit: [],
+    lastTurnReport: null,
   };
 }
 

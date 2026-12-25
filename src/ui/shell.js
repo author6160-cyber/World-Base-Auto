@@ -1,10 +1,10 @@
 /* ============================================================
- * 世界基底（自动）v4.1 · 双端自适应工作台主壳（方案 A）
+ * 世界基底（自动）v5.0 · 双端自适应工作台主壳
  * ------------------------------------------------------------
- * 移动端优先导航架构（方案 A）：
- *   - 移动端（<=960px）：底部固定 5 格高频入口（总览 / 档案 / 图谱 / 编年史 / 更多 ≡）
- *     零横向滚动条；低频与控制功能收纳于「更多」弹出抽屉，并保留待确认角标。
- *   - 桌面端（>960px）：常驻分组左侧边栏（常用浏览 / 游玩控制 / 进阶与系统）。
+ * 移动端优先导航架构：
+ *   - 移动端（<=960px）：底部固定 5 格高频入口（总览 / 档案 / 图谱 / 工坊 / 更多 ≡）
+ *     零横向滚动条；低频与辅助功能收纳于「更多」弹出抽屉，并保留待确认角标。
+ *   - 桌面端（>960px）：常驻分组左侧边栏（世界浏览 / 辅助工具）。
  *
  * 交互与稳定性保证：
  *   - 外壳 DOM 仅挂载一次，切页不重建导航栏、不冲掉弹窗/Toast；
@@ -27,25 +27,25 @@ import * as settingsView from './views/settings.js';
 import * as templatesView from './views/templates.js';
 
 const VIEWS = {
-  dashboard: { id: 'dashboard', icon: '📊', label: '总览', shortLabel: '总览', desc: '当前场景、状态与快捷指令', mod: dashboardView },
+  dashboard: { id: 'dashboard', icon: '📊', label: '总览', shortLabel: '总览', desc: '世界概览、维护状态与快捷指令', mod: dashboardView },
   archive: { id: 'archive', icon: '🗂', label: '世界档案', shortLabel: '档案', desc: '角色、势力、器物与设定管理', mod: archiveView },
   graph: { id: 'graph', icon: '🕸', label: '关系图谱', shortLabel: '图谱', desc: '角色关系 / 势力与器物归属', mod: graphView },
   chronicle: { id: 'chronicle', icon: '📜', label: '编年史', shortLabel: '编年史', desc: '剧情时间线与伏笔任务看板', mod: chronicleView },
   templates: { id: 'templates', icon: '📦', label: '模板库', shortLabel: '模板', desc: '提前搭建世界模板与人物自动挂载', mod: templatesView },
   director: { id: 'director', icon: '🎬', label: '导演干预', shortLabel: '导演', desc: '本轮指令、上帝模式与出场微调', mod: directorView },
   review: { id: 'review', icon: '⚖', label: '待确认与回溯', shortLabel: '待确认', desc: '变更确认、快照与历史回退', mod: reviewView },
-  workshop: { id: 'workshop', icon: '🛠', label: 'AI 工坊', shortLabel: '工坊', desc: '一键生成、设定方向与开局拆解', mod: workshopView },
+  workshop: { id: 'workshop', icon: '🛠', label: 'AI 工坊', shortLabel: '工坊', desc: '双模式生成、设定方向与开局拆解', mod: workshopView },
   xray: { id: 'xray', icon: '🔬', label: '调度预览', shortLabel: '预览', desc: '上下文占用与带入模拟试跑', mod: xrayView },
-  settings: { id: 'settings', icon: '⚙', label: '设置', shortLabel: '设置', desc: '后台模型、主题与备份', mod: settingsView },
+  settings: { id: 'settings', icon: '⚙', label: '设置', shortLabel: '设置', desc: '主 API 开关、工坊模式、主题与备份', mod: settingsView },
 };
 
-const PRIMARY_NAV_IDS = ['dashboard', 'archive', 'graph', 'chronicle', 'review', 'workshop', 'templates', 'settings'];
-const PRIMARY_MOBILE_TABS = ['dashboard', 'archive', 'graph', 'chronicle'];
-const SECONDARY_MOBILE_TABS = ['review', 'workshop', 'templates', 'settings'];
+const PRIMARY_NAV_IDS = ['dashboard', 'archive', 'graph', 'chronicle', 'workshop', 'review', 'templates', 'settings'];
+const PRIMARY_MOBILE_TABS = ['dashboard', 'archive', 'graph', 'workshop'];
+const SECONDARY_MOBILE_TABS = ['review', 'chronicle', 'templates', 'settings'];
 
 const NAV_GROUPS = [
   { title: '世界浏览', ids: ['dashboard', 'archive', 'graph', 'chronicle'] },
-  { title: '辅助工具', ids: ['review', 'workshop', 'templates', 'settings'] },
+  { title: '辅助工具', ids: ['workshop', 'review', 'templates', 'settings'] },
 ];
 
 export function createWorkbenchShell({ doc: customDoc = null, win: customWin = null, getContextData, actions } = {}) {
@@ -91,7 +91,6 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     graphSelectedId: '',
     directorScope: 'character',
     dashDirectorExpanded: false,
-    dashCatchupError: '',
     settingsAdvOpen: false,
     testingSlot: '',
     slotTestResult: null,
@@ -101,8 +100,6 @@ export function createWorkbenchShell({ doc: customDoc = null, win: customWin = n
     reviewSubTab: 'pending',
     pendingResolveError: null,
     reviewActionError: '',
-    reviewCatchupBusy: false,
-    reviewBusyFloor: null,
     sandboxInput: '',
     sandboxResult: null,
     workshopInstruction: '',

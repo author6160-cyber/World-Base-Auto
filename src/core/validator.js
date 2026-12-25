@@ -7,7 +7,7 @@
  *   3. validateSubApiExtraction() 逐条局部容错（坏一条不炸整批）；
  *   4. classifyOpGovernance() 严格落实设计方案 6.1 动静分权拦截矩阵。
  * ============================================================ */
-import { HIGH_RISK_REASONS, LIMITS, OP_TYPES } from './constants.js';
+import { HIGH_RISK_REASONS, LIMITS, OP_TYPES, USER_TOKEN } from './constants.js';
 import { deepClone, isRuleCategory, resolveCategoryByIdOrName, resolveEntityRef } from './schema.js';
 
 const ALL_OPS = new Set(Object.values(OP_TYPES));
@@ -324,9 +324,14 @@ const OP_SCHEMAS = {
   [OP_TYPES.ENTITY_PATCH_CANON]: v.object({
     op: v.enumOf([OP_TYPES.ENTITY_PATCH_CANON]),
     target: v.string({ min: 1, max: LIMITS.MAX_ENTITY_NAME }),
+    catId: v.optional(v.string({ min: 1, max: 64 })),
     cat: v.optional(v.string({ min: 1, max: 40 })),
     canonSummary: v.optional(v.string({ min: 1, max: LIMITS.MAX_CANON_SUMMARY, clamp: true })),
     canonAppend: v.optional(v.string({ min: 1, max: 1200, clamp: true })),
+    renameTo: v.optional(v.string({ min: 1, max: LIMITS.MAX_ENTITY_NAME, clamp: true })),
+    aliases: strList(LIMITS.MAX_ALIASES, 48),
+    enabled: v.optional(v.boolean()),
+    stickyHint: v.optional(v.number({ min: 0, max: 9 })),
     l0: v.optional(v.string({ min: 1, max: LIMITS.MAX_L0, clamp: true })),
     l1: v.optional(v.string({ min: 1, max: LIMITS.MAX_L1, clamp: true })),
     visibility: visibilitySchema,
@@ -443,7 +448,18 @@ export function validateOp(rawOp, idx = 0) {
   if (opName === OP_TYPES.ENTITY_CREATE && val.summary === undefined) {
     val.summary = val.l1 || '';
   }
-  if (opName === OP_TYPES.ENTITY_PATCH_CANON && !val.canonSummary && !val.canonAppend && !val.l0 && !val.l1 && !val.visibility) {
+  if (
+    opName === OP_TYPES.ENTITY_PATCH_CANON
+    && !val.canonSummary
+    && !val.canonAppend
+    && !val.renameTo
+    && !(Array.isArray(val.aliases) && val.aliases.length)
+    && val.enabled === undefined
+    && val.stickyHint === undefined
+    && !val.l0
+    && !val.l1
+    && !val.visibility
+  ) {
     return fail(`ops[${idx}] (${opName}) 缺少可更新的核心字段`);
   }
   if (opName === OP_TYPES.RELATION_DELETE && !val.relId && !(val.from && val.to)) {
@@ -575,7 +591,9 @@ function findMatchingRelation(state, op) {
 /**
  * 判定单条原子变更应该自动落地还是拦截进待裁决队列。
  */
-export function classifyOpGovernance(state, op) {
+export function classifyOpGovernance(state, op, opts = {}) {
+  const mode = (opts && opts.mode) || 'workshop';
+  const isMainApi = mode === 'main_api';
   const catHint = op.catId || op.cat ? resolveCategoryByIdOrName(state, op.catId || op.cat) : null;
   const preferredCatId = catHint ? catHint.id : null;
 
@@ -688,7 +706,7 @@ export function classifyOpGovernance(state, op) {
         previewDiff: op.op === OP_TYPES.ENTITY_PATCH_CANON
           ? { before: ent.canon.summary, after: op.canonSummary || `${ent.canon.summary}\n${op.canonAppend || ''}`.trim() }
           : { before: deepClone(ent.state), after: op.patch ? deepClone(op.patch) : deepClone(op.aliases) },
-        note: `实体「${ent.name}」已锁定，副 API 修改已拦截`,
+        note: `实体「${ent.name}」已锁定，自动修改已拦截`,
       };
     }
     if (isRuleCategory(state, ent.catId)) {
@@ -704,6 +722,9 @@ export function classifyOpGovernance(state, op) {
       };
     }
     if (op.op === OP_TYPES.ENTITY_PATCH_CANON) {
+      if (isMainApi) {
+        return { decision: 'auto', targetId: ent.id };
+      }
       const nextSummary = op.canonSummary
         ? op.canonSummary
         : (op.canonAppend ? `${ent.canon.summary}${ent.canon.summary ? '\n' : ''}${op.canonAppend}` : ent.canon.summary);
@@ -725,8 +746,15 @@ export function classifyOpGovernance(state, op) {
   }
 
   if (op.op === OP_TYPES.RELATION_UPSERT) {
-    const fromRes = resolveEntityRef(state, op.from);
-    const toRes = resolveEntityRef(state, op.to);
+    const resolveRelEndpoint = (raw) => {
+      const ref = String(raw || '').trim();
+      if (ref === USER_TOKEN) {
+        return { status: 'exact', entity: { id: USER_TOKEN, name: '主角' }, candidates: [USER_TOKEN] };
+      }
+      return resolveEntityRef(state, raw);
+    };
+    const fromRes = resolveRelEndpoint(op.from);
+    const toRes = resolveRelEndpoint(op.to);
     if (fromRes.status === 'ambiguous' || toRes.status === 'ambiguous') {
       return {
         decision: 'pending',
@@ -782,6 +810,9 @@ export function classifyOpGovernance(state, op) {
         const changedAB = op.labelAB && op.labelAB !== curAB;
         const changedBA = op.labelBA !== undefined && op.labelBA !== curBA;
         if (changedAB || changedBA) {
+          if (isMainApi) {
+            return { decision: 'auto', targetId: pairExisting.id };
+          }
           return {
             decision: 'pending',
             riskReason: HIGH_RISK_REASONS.MAJOR_REL_CHANGE,

@@ -182,6 +182,15 @@ function oneShotAlive(x) {
 9. **单条回收站连带关系恢复与重命名同步（v4.4.5，已验证（静态））**：
    - 删除条目时须把关联关系一并打包进回收站 `{ entity, relations }`（恢复时兼容旧纯实体载荷、自动过滤已失效孤立边并处理 ID 冲突），同时清理已失效的 `scene.locationId`；重命名当前场景地点条目时同步更新 `scene.locationName`。
 
+### 5.5 v5.0.0 回归主 API `<world_edit>` + 事件溯源融合架构（已验证（静态））
+1. **`compileWorldEditToBatch` 必须透传 `floorKey` / `floorIndex`（致命坑实录）**：编译函数若漏返这两个字段，`applyFloorBatch` 会收到空锚点而静默跳过写入 `ops.patches`，导致 `lastTurnReport.floorIndex === -1` 且删楼/重生成/swipe 全部无法回滚。
+2. **`store.js` 字段白名单严禁静默裁剪（致命坑实录）**：`loadOps()` / `saveOps()` 新增持久化字段（如 `basisFloorIndex`、`lastTurnReport`）时若未同步加入白名单拷贝，每次落盘都会静默丢弃字段，导致截断告警与总览上一轮摘要在真机失效；须为 `store.saveOps -> loadOps` 写往返单元测试断言。
+3. **`MESSAGE_SWIPED` 与 `MESSAGE_EDITED` 即时重解析与重放**：
+   - `MESSAGE_SWIPED` 切分支时先按当前 `chat` 剔除失配补丁，再立即重解析新 swipe 文本里的 `<world_edit>`，实现 A↔B 秒级切换；
+   - `MESSAGE_EDITED` 修改某楼层（例如补全被截断的 `</world_edit>`）时，先回溯至该楼层之前状态，清理该楼旧待确认项并重解析新文本，再按 surviving `floorKey` 顺序重放后续楼层补丁（不丢后续楼层进度）。
+4. **主 API 工坊 `generateRaw()` 并发防重入锁**：当工坊在默认「主 API 模式」调用 `SillyTavern.getContext().generateRaw()` 期间，必须同步检测 `isGenerating()` 并维护 `workshopMainApiBusy` 锁；锁开启期间屏蔽 `interceptor` / `GENERATION_AFTER_COMMANDS` / `MESSAGE_RECEIVED` / `GENERATION_ENDED` 回调，防止工坊调用期间误触主聊天回滚或过期清理。
+5. **`generate_interceptor` 必须先做回滚校验再剥离 `<world_edit>`（E2E 实测致命坑）**：`floorKeyOf(msg)` 对 `msg.mes` 做哈希锚定；若在 `interceptor` 中先浅克隆执行 `stripWorldEdit()` 再调用 `prepareGenerationContext()`，剥离后的消息指纹会与落盘补丁失配，导致下一轮发送前误判删楼并清空 `wb4_ops.patches` 与 `pendingQueue`。
+
 ---
 
 ## 六、单文件离线工具（U 盘可用）三条硬约束

@@ -1,0 +1,300 @@
+import assert from 'node:assert/strict';
+import { HIGH_RISK_REASONS, OP_TYPES, USER_TOKEN } from '../../src/core/constants.js';
+import {
+  createEmptyOpsLog,
+  createEmptyState,
+  createEntity,
+  createSettingGoal,
+  floorKeyOf,
+} from '../../src/core/schema.js';
+import { applyFloorBatch } from '../../src/core/event-sourcing.js';
+import {
+  WE_OPEN_RE,
+  buildSettingGoalBlock,
+  buildWorldEditRuleBlock,
+  buildWorldEditStaticProtocol,
+  compileWorldEditToBatch,
+  countCategoryEntities,
+  extractWorldEditBlock,
+  getGoalProgress,
+  isGoalAlive,
+  parseWorldEditLines,
+  stripWorldEdit,
+} from '../../src/core/world-edit.js';
+import { createWorldEditDisplayHider } from '../../src/runtime/display-hide.js';
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed += 1;
+  console.log(`  ✓ ${name}`);
+}
+
+console.log('=== [v5] test-world-edit.mjs ===');
+
+test('stripWorldEdit: aliases, fullwidth tags, </tableEdit>, and streaming tail', () => {
+  const cases = [
+    '正文前。\n<world_edit>\n+ 人物｜老周｜掌柜\n</world_edit>\n正文后。',
+    '正文。\n<world-edit>\n+ 人物｜老周｜掌柜\n</world-edit>',
+    '正文。\n<世界编辑>\n+ 人物｜老周｜掌柜\n</世界编辑>',
+    '正文。\n<设定编辑>\n+ 人物｜老周｜掌柜\n</设定编辑>',
+    '正文。\n＜world_edit＞\n+ 人物｜老周｜掌柜\n＜/world_edit＞',
+    '正文。</tableEdit><world_edit>\n+ 人物｜老周｜掌柜\n</world_edit>',
+  ];
+  for (const raw of cases) {
+    const clean = stripWorldEdit(raw);
+    assert.ok(!WE_OPEN_RE.test(clean), `tag leaked in: ${clean}`);
+    assert.ok(clean.includes('正文'));
+  }
+  assert.ok(stripWorldEdit(cases[5]).includes('</tableEdit>'));
+
+  const streaming = '雨夜中他推开门。\n<world_edit>\n+ 角色｜阿青｜还没写完';
+  assert.equal(stripWorldEdit(streaming, { streaming: false }), streaming);
+  assert.equal(stripWorldEdit(streaming, { streaming: true }), '雨夜中他推开门。');
+});
+
+test('extractWorldEditBlock: single, multiple, unclosed, and closed+trailing unclosed', () => {
+  const none = extractWorldEditBlock('普通正文没有区块');
+  assert.deepEqual(none, { found: false, content: '', truncated: false });
+
+  const one = extractWorldEditBlock('正文\n<world_edit>\n+ 角色｜林晚｜记者\n</world_edit>');
+  assert.equal(one.found, true);
+  assert.equal(one.truncated, false);
+  assert.equal(one.content, '+ 角色｜林晚｜记者');
+
+  const multi = extractWorldEditBlock('<world_edit>+ 角色｜甲｜一</world_edit>\n中\n<世界编辑>+ 角色｜乙｜二</世界编辑>');
+  assert.equal(multi.found, true);
+  assert.equal(multi.truncated, false);
+  assert.equal(multi.content, '+ 角色｜甲｜一\n+ 角色｜乙｜二');
+
+  const unclosed = extractWorldEditBlock('正文\n<world_edit>\n+ 角色｜丙｜截断了');
+  assert.deepEqual(unclosed, { found: false, content: '', truncated: true });
+
+  const tailTrunc = extractWorldEditBlock('<world_edit>+ 角色｜甲｜完</world_edit>\n<world_edit>+ 角色｜乙｜断');
+  assert.equal(tailTrunc.found, true);
+  assert.equal(tailTrunc.truncated, true);
+  assert.equal(tailTrunc.content, '+ 角色｜甲｜完');
+});
+
+test('parseWorldEditLines: fullwidth symbols, pipe family, bracket cat, 2-part split, ~ semicolon, # hint', () => {
+  const block = [
+    '＋ [人物] 林晚 | 调查记者｜别名:小林',
+    '～ 角色丨老周∣状态:受伤；位置:码头',
+    '－ 器物¦锈钥匙',
+    '＝ 老周│主角‖甲称:老友｜乙称:恩人',
+    '？ 铁盒｜里面装的究竟是什么？',
+    '！ 设定方向｜补齐医院医生｜达成',
+    '+ 器物｜怀表：银壳旧表，刻着年份。',
+    '# 注释或旧格式',
+  ].join('\n');
+  const parsed = parseWorldEditLines(block);
+  assert.equal(parsed.ops.length, 7);
+  assert.equal(parsed.ops[0].sym, '+');
+  assert.equal(parsed.ops[0].parts[0], '人物');
+  assert.equal(parsed.ops[0].parts[1], '林晚');
+  assert.equal(parsed.ops[1].sym, '~');
+  assert.equal(parsed.ops[2].sym, '-');
+  assert.equal(parsed.ops[3].sym, '=');
+  assert.equal(parsed.ops[4].sym, '?');
+  assert.equal(parsed.ops[5].sym, '!');
+  assert.equal(parsed.ops[6].parts[1], '怀表');
+  assert.equal(parsed.ops[6].parts[2], '银壳旧表，刻着年份。');
+  assert.equal(parsed.invalidLines.length, 1);
+  assert.ok(parsed.invalidLines[0].why.includes('固定为 7 个核心分类'));
+});
+
+test('compileWorldEditToBatch + applyFloorBatch: quota, upsert, inline/USER_TOKEN rels, governance, questions, goals', () => {
+  let state = createEmptyState();
+  state.entities.ent_zhou = createEntity({ id: 'ent_zhou', catId: 'cat_char', name: '老周', summary: '港务局调度' });
+  state.entities.ent_locked = createEntity({
+    id: 'ent_locked',
+    catId: 'cat_char',
+    name: '陈院长',
+    summary: '不可擅改',
+    flags: { locked: true },
+  });
+  state.entities.ent_rule = createEntity({ id: 'ent_rule', catId: 'cat_rules', name: '午夜禁行', summary: '零点封港' });
+
+  const chat = [{ is_user: true, mes: '开场' }, { is_user: false, mes: '回复' }];
+  const fk = floorKeyOf(chat[1]);
+
+  // 1) 无设定方向：默认新增上限 1 条，同名同分类 + 自动转更新不占额度，行内关系与主角关系生效
+  const block1 = [
+    '+ 人物｜老周｜港务局资深调度｜别名:老周头',
+    '+ 人物｜林晚｜调查记者｜关系:老周（旧识）,主角（线人）',
+    '+ 人物｜王科长｜超出默认额度',
+    '~ 角色｜老周｜追加:左腿微跛；状态:警觉；位置:码头；名称:周伯；粘性:5；停用:否',
+    '~ 角色｜陈院长｜追加:暗中收贿',
+    '~ 世界规则｜午夜禁行｜追加:暴雨加严',
+    '- 角色｜林晚',
+    '~ 角色｜不存在的人｜状态:离线',
+  ].join('\n');
+
+  const b1 = compileWorldEditToBatch(state, block1, { floorKey: fk, floorIndex: 1 });
+  assert.ok(b1.blockedItems.some((x) => x.riskReason === HIGH_RISK_REASONS.QUOTA_EXCEEDED && x.op && x.op.name === '王科长'));
+  assert.ok(b1.blockedItems.some((x) => x.riskReason === HIGH_RISK_REASONS.BLOCKED_LINE && x.rawLine.includes('不存在的人')));
+
+  const r1 = applyFloorBatch(state, createEmptyOpsLog(), b1);
+  state = r1.state;
+  // 王科长未自动写入，但在 pendingQueue 中带 op，可人工直接采纳
+  assert.equal(Object.values(state.entities).some((e) => e.name === '王科长'), false);
+  assert.ok(state.pendingQueue.some((p) => p.riskReason === HIGH_RISK_REASONS.QUOTA_EXCEEDED && p.op && p.op.name === '王科长'));
+  // 老周已更新并改名为周伯，保留别名/粘性/启用
+  assert.equal(state.entities.ent_zhou.name, '周伯');
+  assert.ok(state.entities.ent_zhou.canon.summary.includes('左腿微跛'));
+  assert.ok(state.entities.ent_zhou.aliases.includes('老周头'));
+  assert.equal(state.entities.ent_zhou.state.statusText, '警觉');
+  assert.equal(state.entities.ent_zhou.state.locationText, '码头');
+  assert.equal(state.entities.ent_zhou.meta.stickyHint, 5);
+  assert.equal(state.entities.ent_zhou.flags.enabled, true);
+  // 林晚已创建，并建立了与周伯及 USER_TOKEN 的双向关系
+  const lin = Object.values(state.entities).find((e) => e.name === '林晚');
+  assert.ok(lin, '林晚 should be created');
+  const rels = Object.values(state.relations);
+  assert.ok(rels.some((r) => (r.fromId === lin.id && r.toId === 'ent_zhou') || (r.toId === lin.id && r.fromId === 'ent_zhou')));
+  assert.ok(rels.some((r) => (r.fromId === lin.id && r.toId === USER_TOKEN) || (r.toId === lin.id && r.fromId === USER_TOKEN)));
+  // 锁定/规则/删除一律进待确认
+  assert.ok(state.pendingQueue.some((p) => p.riskReason === HIGH_RISK_REASONS.LOCKED && p.targetId === 'ent_locked'));
+  assert.ok(state.pendingQueue.some((p) => p.riskReason === HIGH_RISK_REASONS.WORLD_RULE && p.targetId === 'ent_rule'));
+  assert.ok(state.pendingQueue.some((p) => p.riskReason === HIGH_RISK_REASONS.DELETE && p.targetId === lin.id));
+
+  // 1b) ? 提问行每轮最多保留 3 条
+  const block1q = [
+    '？ 铁匣｜究竟是谁留下的？',
+    '？ 暗号｜来源为何？',
+    '？ 钥匙｜能否打开三号柜？',
+    '？ 第四问｜应被截断忽略？',
+  ].join('\n');
+  const b1q = compileWorldEditToBatch(state, block1q, { floorKey: 'fk1q', floorIndex: 2 });
+  assert.equal(b1q.questions.length, 3, 'questions must be capped at 3 per turn');
+
+  // 2) 有活跃设定方向：单轮新增放宽至 3 条，build 自动达标，modify 自动达成，! 模糊匹配 auto 达成
+  const baseChar = countCategoryEntities(state, '角色');
+  const gBuild = createSettingGoal({ id: 'g_b', kind: 'build', cat: '角色', need: 3, base: baseChar, text: '补充 3 名新角色' });
+  const gMod = createSettingGoal({ id: 'g_m', kind: 'modify', target: '周伯', text: '补写周伯的年轻往事' });
+  const gAuto = createSettingGoal({ id: 'g_a', kind: 'auto', text: '完善码头夜班暗线' });
+  state.goals[gBuild.id] = gBuild;
+  state.goals[gMod.id] = gMod;
+  state.goals[gAuto.id] = gAuto;
+
+  const block2 = [
+    '+ 角色｜甲医生｜急诊主刀',
+    '+ 角色｜乙护士｜夜班护士长',
+    '+ 角色｜丙保安｜门卫队长',
+    '+ 角色｜丁路人｜超额第四条',
+    '~ 角色｜周伯｜追加:年轻时曾在远洋货轮掌舵。',
+    '! 设定方向｜完善码头夜班暗线｜达成',
+  ].join('\n');
+  const b2 = compileWorldEditToBatch(state, block2, { floorKey: 'fk2', floorIndex: 3 });
+  assert.equal(b2.blockedItems.filter((x) => x.riskReason === HIGH_RISK_REASONS.QUOTA_EXCEEDED).length, 1);
+  const r2 = applyFloorBatch(state, r1.opsLog, b2);
+  assert.equal(r2.state.goals.g_b.done, true, 'build goal auto-completes when added >= need');
+  assert.equal(r2.state.goals.g_m.done, true, 'modify goal auto-completes when target edited');
+  assert.equal(r2.state.goals.g_a.done, true, 'auto goal completes via ! line');
+  assert.equal(isGoalAlive(r2.state, r2.state.goals.g_b), false);
+  assert.deepEqual(getGoalProgress(r2.state, r2.state.goals.g_b).added, 3);
+});
+
+test('prompt builders: static protocol, rule block quota 1 vs 3, setting_goal 3 kinds + 6000 cap', () => {
+  const s = createEmptyState();
+  const proto = buildWorldEditStaticProtocol();
+  assert.ok(proto.includes('<world_edit>') && proto.includes('! 设定方向'));
+
+  const rNoGoal = buildWorldEditRuleBlock(s);
+  assert.ok(rNoGoal.includes('最多 1 条新增'));
+
+  s.entities.e_long = createEntity({
+    id: 'e_long',
+    catId: 'cat_char',
+    name: '长文档角色',
+    summary: '甲'.repeat(3500),
+  });
+  s.entities.e_long2 = createEntity({
+    id: 'e_long2',
+    catId: 'cat_char',
+    name: '第二长文档角色',
+    summary: '乙'.repeat(3500),
+  });
+  s.entities.e_long3 = createEntity({
+    id: 'e_long3',
+    catId: 'cat_char',
+    name: '第三长文档角色',
+    summary: '丙'.repeat(3500),
+  });
+  s.goals.gb = createSettingGoal({ id: 'gb', kind: 'build', cat: '角色', need: 2, base: 3, text: '新增角色' });
+  s.goals.gm = createSettingGoal({ id: 'gm', kind: 'modify', target: '长文档角色', text: '润色简介' });
+  s.goals.ga = createSettingGoal({ id: 'ga', kind: 'auto', text: '确立新势力' });
+
+  const rWithGoal = buildWorldEditRuleBlock(s);
+  assert.ok(rWithGoal.includes('最多 3 条新增'));
+
+  const goalBlock = buildSettingGoalBlock(s);
+  assert.ok(goalBlock.includes('<setting_goal>'));
+  assert.ok(goalBlock.includes('要新增 2 条'));
+  assert.ok(goalBlock.includes('改「角色」「长文档角色」'));
+  assert.ok(goalBlock.includes('自动判断'));
+  assert.ok(goalBlock.includes('未列出'), 'should truncate context text beyond 6000 chars');
+});
+
+test('createWorldEditDisplayHider: DOM hide, streaming tail, fp dedup, restore without mutating chat.mes', () => {
+  const rawMes = '雨声淅沥。\n<world_edit>\n+ 角色｜阿岚｜茶客\n</world_edit>';
+  const chat = [{ is_user: false, name: 'AI', is_system: false, mes: rawMes }];
+  let formatCalls = 0;
+  const ctx = {
+    chat,
+    messageFormatting(text) {
+      formatCalls += 1;
+      return `<p>${text}</p>`;
+    },
+  };
+  const mesTextEl = {
+    dataset: {},
+    innerHTML: `<p>${rawMes}</p>`,
+    textContent: rawMes,
+    querySelectorAll() { return []; },
+  };
+  const node = {
+    getAttribute(k) { return k === 'mesid' ? '0' : null; },
+    querySelector(sel) { return sel === '.mes_text' ? mesTextEl : null; },
+  };
+  const doc = {
+    getElementById() { return null; },
+    querySelector(sel) {
+      return sel === '#chat .mes[mesid="0"] .mes_text' ? mesTextEl : null;
+    },
+    querySelectorAll(sel) {
+      return sel === '#chat .mes[mesid]' ? [node] : [];
+    },
+  };
+
+  const hider = createWorldEditDisplayHider({
+    host: { getContext: () => ctx },
+    doc,
+    isEnabled: () => true,
+  });
+
+  assert.equal(hider.hideOneMessage(0, { streaming: false }), true);
+  assert.equal(chat[0].mes, rawMes, 'chat[0].mes must NEVER be mutated');
+  assert.ok(!mesTextEl.innerHTML.includes('<world_edit>'));
+  assert.ok(mesTextEl.innerHTML.includes('雨声淅沥。'));
+  assert.equal(formatCalls, 1);
+
+  // Sync textContent to verify wb4HideFp dedup prevents redundant redraw
+  mesTextEl.textContent = '雨声淅沥。';
+  assert.equal(hider.hideOneMessage(0, { streaming: false }), false);
+  assert.equal(formatCalls, 1);
+
+  // Streaming unclosed tail hide
+  const streamText = '门开了。\n<world_edit>\n+ 角色｜影';
+  chat[0].mes = streamText;
+  assert.equal(hider.hideOneMessage(0, { streaming: true, overrideMes: streamText }), true);
+  assert.equal(mesTextEl.innerHTML, '<p>门开了。</p>');
+
+  // Teardown restores raw message
+  chat[0].mes = rawMes;
+  hider.teardown();
+  assert.equal(mesTextEl.dataset.wb4HideFp, undefined);
+  assert.equal(mesTextEl.innerHTML, `<p>${rawMes}</p>`);
+});
+
+console.log(`ALL PASSED (${passed} tests)`);

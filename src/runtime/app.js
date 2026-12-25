@@ -10,6 +10,8 @@
  * ============================================================ */
 import { DOM, KEYS, USER_TOKEN, WB4_VERSION, getGenrePreset } from '../core/constants.js';
 import {
+  applyFloorBatch,
+  compactOpsLog,
   markManualBasis,
   rebuildFromChat,
   resolvePendingItem,
@@ -33,6 +35,12 @@ import {
   resolveEntityRef,
   resolvePendingTargetDisplay,
 } from '../core/schema.js';
+import {
+  compileWorldEditToBatch,
+  countCategoryEntities,
+  extractWorldEditBlock,
+  stripWorldEdit,
+} from '../core/world-edit.js';
 import { createHostAdapter, createStore } from '../core/store.js';
 import {
   bindTemplateToPersona,
@@ -75,16 +83,14 @@ import {
   clearAllInjectionSlots,
   runSchedulePipeline,
 } from '../scheduler/injector.js';
-import { expandGraphScores } from '../scheduler/graph-expand.js';
-import { scoreEntities, stripNonStoryBlocks } from '../scheduler/scorer.js';
+import { stripNonStoryBlocks } from '../scheduler/scorer.js';
 import {
   createDefaultSubApiConfig,
   createSubApiClient,
   listStConnectionProfiles,
   normalizeSubApiConfig,
 } from '../subapi/client.js';
-import { countUnsyncedFloors, createExtractionManager } from '../subapi/extractor.js';
-import { runPreTurnSelector } from '../subapi/selector.js';
+import { createMainApiCaller } from '../subapi/main-api.js';
 import {
   archiveChronicleEvents,
   buildBatchQuestionResolutionInstruction,
@@ -93,7 +99,6 @@ import {
   commitWorkshopPreview,
   runOnboardingDecompose,
   runWorkshopInstruction,
-  shouldAutoArchiveChronicle,
 } from '../subapi/workshop.js';
 import {
   extractJailbreakFromStPreset,
@@ -104,15 +109,23 @@ import {
 import { createDefaultUiPrefs, escapeHtml, hostDoc, hostWin, normalizeUiPrefs } from '../ui/dom.js';
 import { createChatHud } from '../ui/hud.js';
 import { createWorkbenchShell } from '../ui/shell.js';
+import { createWorldEditDisplayHider } from './display-hide.js';
 
-const LEGACY_WE_OPEN_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
-const LEGACY_WE_BLOCK_RE = /(^[ \t]*|<\/tableEdit>[ \t]*)[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*$/gim;
+export { stripWorldEdit };
 
 export function stripLegacyWorldEdit(text) {
-  const raw = String(text == null ? '' : text);
-  if (!raw || !LEGACY_WE_OPEN_RE.test(raw)) return raw;
-  const out = raw.replace(LEGACY_WE_BLOCK_RE, '$1');
-  return out === raw ? raw : out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t\r\n]+$/, '');
+  return stripWorldEdit(text, { streaming: false });
+}
+
+function isOpeningGreetingTurn(chatMessages, floorIndex = null, eventType = '') {
+  if (String(eventType || '').toLowerCase() === 'first_message') return true;
+  if (!Array.isArray(chatMessages) || chatMessages.length === 0) return true;
+  const idx = Number.isInteger(Number(floorIndex)) ? Number(floorIndex) : chatMessages.length - 1;
+  if (idx <= 0) return true;
+  for (let i = 0; i < idx && i < chatMessages.length; i++) {
+    if (chatMessages[i] && chatMessages[i].is_user) return false;
+  }
+  return true;
 }
 
 export function createWorldBaseV4Runtime(opts = {}) {
@@ -125,6 +138,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
   const client = createSubApiClient({ host, fetchImpl: opts.fetchImpl });
 
   let active = false;
+  let workshopMainApiBusy = false;
   let latestSchedule = null;
   let eventBindings = [];
   let wandCleanup = null;
@@ -221,31 +235,37 @@ export function createWorldBaseV4Runtime(opts = {}) {
     return c && Array.isArray(c.chat) ? c.chat : [];
   }
 
-  const extractor = createExtractionManager({
-    client,
-    store,
+  const mainApi = createMainApiCaller({
     host,
-    onStatusChange() {
-      refreshHud();
-      if (shell.isOpen()) shell.rerender();
+    onBusyChange(busy) {
+      workshopMainApiBusy = Boolean(busy);
     },
+  });
+
+  const displayHider = createWorldEditDisplayHider({
+    host,
+    doc: D,
+    isEnabled: () => loadUiPrefs().hideWorldEdit !== false,
   });
 
   function refreshHud() {
     const state = store.loadState();
-    hud.syncFloorCapsules(chatArray(), extractor.getAllStatuses(), {
+    const ops = store.loadOps();
+    const report = ops && ops.lastTurnReport;
+    hud.syncFloorCapsules(chatArray(), {}, {
       pendingCount: (state.pendingQueue || []).length,
-      syncing: extractor.isBusy(),
+      syncing: workshopMainApiBusy,
+      truncatedAlert: Boolean(report && report.truncated),
     });
   }
 
   function reinjectCurrent(extraOpts = {}) {
     const chat = extraOpts.chat || chatArray();
     const state = extraOpts.state || store.loadState();
+    const prefs = loadUiPrefs();
     const res = applyInjectionToHost(host, state, chat, {
-      budget: budgetOptsFromPrefs(),
-      selectorResult: extraOpts.selectorResult || null,
-      selectorFallback: !!extraOpts.selectorFallback,
+      budget: budgetOptsFromPrefs(prefs),
+      mainApiAutoEdit: prefs.mainApiAutoEdit !== false,
     });
     latestSchedule = res;
     return res;
@@ -257,7 +277,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       return null;
     }
     const ops = store.loadOps();
-    const marked = markManualBasis(nextState, ops, reason);
+    const marked = markManualBasis(nextState, ops, reason, { chatMessages: chatArray() });
     const saved = store.saveState(marked.state, { immediate: true });
     if (!saved) {
       toast('保存失败：未能写入当前聊天存档', 'error');
@@ -321,7 +341,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
     const reason = match.reason === 'persona'
       ? `按人物「${who.name || who.avatar}」自动挂载模板《${match.template.name}》`
       : `按默认模板《${match.template.name}》初始化`;
-    const marked = markManualBasis(cloned, store.loadOps(), reason);
+    const marked = markManualBasis(cloned, store.loadOps(), reason, { chatMessages: chatArray() });
     store.saveState(marked.state, { immediate: true });
     store.saveOps(marked.opsLog, { immediate: true });
     writeTplUsed({
@@ -670,6 +690,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
     async archiveChronicleNow() {
       const res = await archiveChronicleEvents({
         client,
+        mainApi,
         config: loadSubApiConfig(),
         state: store.loadState(),
         keepRecent: 5,
@@ -685,6 +706,19 @@ export function createWorldBaseV4Runtime(opts = {}) {
     resolvePending(pendingId, action, editedOp = null) {
       const s = store.loadState();
       const ops = store.loadOps();
+      const targetItem = (Array.isArray(s.pendingQueue) ? s.pendingQueue : []).find((p) => p && p.id === pendingId);
+      if (targetItem && (action === 'accept' || action === 'accept_edited')) {
+        const effOp = action === 'accept_edited' && editedOp ? editedOp : targetItem.op;
+        if (effOp && effOp.op === 'entity_delete') {
+          const ref = resolveEntityRef(s, effOp.target || targetItem.targetId || targetItem.targetName);
+          if (ref && ref.entity) {
+            const deletedRelations = Object.values(s.relations || {}).filter(
+              (r) => r && (r.fromId === ref.entity.id || r.toId === ref.entity.id)
+            );
+            store.pushTrashItem('entity', { entity: ref.entity, relations: deletedRelations }, { immediate: true });
+          }
+        }
+      }
       const res = resolvePendingItem(s, ops, pendingId, action, editedOp);
       if (!res.ok) return;
       store.saveState(res.state, { immediate: true });
@@ -692,6 +726,50 @@ export function createWorldBaseV4Runtime(opts = {}) {
       reinjectCurrent({ state: res.state });
       refreshHud();
       if (shell.isOpen()) shell.rerender();
+    },
+    retryBlockedLine(pendingId, editedRawLine) {
+      const s = store.loadState();
+      const ops = store.loadOps();
+      const queue = Array.isArray(s.pendingQueue) ? s.pendingQueue : [];
+      const idx = queue.findIndex((p) => p && p.id === pendingId);
+      if (idx < 0) return { ok: false, error: '未找到该拦截项' };
+      const item = queue[idx];
+      const rawLine = String(editedRawLine == null ? item.rawLine || '' : editedRawLine).trim();
+      if (!rawLine) {
+        toast('写入行不能为空', 'warn');
+        return { ok: false, error: '写入行不能为空' };
+      }
+      const batch = compileWorldEditToBatch(s, rawLine, {
+        floorKey: item.floorKey || '',
+        floorIndex: item.floorIndex,
+        manual: true,
+        foundBlock: true,
+      });
+      if (!batch.ops.length && !batch.questions.length) {
+        const firstBlk = batch.blockedItems && batch.blockedItems[0];
+        const msg = (firstBlk && firstBlk.note) || '重试未通过校验，请检查格式与目标名称';
+        toast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+      const cleanedState = {
+        ...s,
+        pendingQueue: queue.filter((p) => p && p.id !== pendingId),
+      };
+      const applied = applyFloorBatch(cleanedState, ops, {
+        ...batch,
+        governanceMode: 'main_api',
+      });
+      store.saveState(applied.state, { immediate: true });
+      store.saveOps(applied.opsLog, { immediate: true });
+      reinjectCurrent({ state: applied.state });
+      refreshHud();
+      if (shell.isOpen()) shell.rerender();
+      if (applied.appliedOps.length > 0) {
+        toast(`重试成功：已应用 ${applied.appliedOps.length} 项变更`, 'info');
+        return { ok: true, appliedCount: applied.appliedOps.length };
+      }
+      toast('已重新提交至待确认队列', 'info');
+      return { ok: true, appliedCount: 0, pendingCount: applied.pendingAdded.length };
     },
     resolveAllPending(action) {
       const mode = action === 'reject' ? 'reject' : 'accept';
@@ -701,6 +779,18 @@ export function createWorldBaseV4Runtime(opts = {}) {
       const ids = (mode === 'accept' ? queue.filter((p) => p && p.op) : queue).map((p) => p.id);
       let count = 0;
       for (const id of ids) {
+        if (mode === 'accept') {
+          const item = (Array.isArray(s.pendingQueue) ? s.pendingQueue : []).find((p) => p && p.id === id);
+          if (item && item.op && item.op.op === 'entity_delete') {
+            const ref = resolveEntityRef(s, item.op.target || item.targetId || item.targetName);
+            if (ref && ref.entity) {
+              const deletedRelations = Object.values(s.relations || {}).filter(
+                (r) => r && (r.fromId === ref.entity.id || r.toId === ref.entity.id)
+              );
+              store.pushTrashItem('entity', { entity: ref.entity, relations: deletedRelations }, { immediate: true });
+            }
+          }
+        }
         const res = resolvePendingItem(s, ops, id, mode, null);
         if (res.ok) {
           s = res.state;
@@ -731,9 +821,11 @@ export function createWorldBaseV4Runtime(opts = {}) {
         }
       }
       const cfg = loadSubApiConfig();
+      const isSub = cfg.workshopMode === 'sub_api';
       const slot = (cfg && cfg.primary) || {};
-      const hasPrimary = (slot.backend === 'st_profile' && !!slot.stProfileId) || !!String(slot.baseUrl || '').trim();
-      if (mode === 'answer' && !hasPrimary) {
+      const hasSubPrimary = (slot.backend === 'st_profile' && !!slot.stProfileId) || !!String(slot.baseUrl || '').trim();
+      const canCallAi = isSub ? hasSubPrimary : mainApi.isAvailable();
+      if (mode === 'answer' && !canCallAi) {
         return buildLocalAnswerFallbackPreview(s, item, cleanAnswer);
       }
       const instruction = buildQuestionResolutionInstruction(s, item, {
@@ -743,6 +835,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       });
       const res = await runWorkshopInstruction({
         client,
+        mainApi,
         config: cfg,
         state: s,
         instruction,
@@ -751,7 +844,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       if (!res.ok) {
         toast(res.error || '生成补全方案失败', 'error');
       } else if (!Array.isArray(res.previews) || !res.previews.length) {
-        toast('后台模型未生成有效补充项，可重试或改用「记为待解伏笔」', 'warn');
+        toast('未生成有效补充项，可重试或改用「记为待解伏笔」', 'warn');
       }
       return res;
     },
@@ -760,7 +853,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       const requested = Array.isArray(pendingIds) ? pendingIds : [];
       const reqSet = new Set(requested.map((x) => String(x || '').trim()).filter(Boolean));
       const queue = Array.isArray(s.pendingQueue) ? s.pendingQueue : [];
-      const items = queue.filter((p) => p && !p.op && reqSet.has(p.id));
+      const items = queue.filter((p) => p && !p.op && p.riskReason !== 'BLOCKED_LINE' && reqSet.has(p.id));
       if (!items.length) {
         return { ok: false, ops: [], rejectedOps: [], previews: [], pendingIds: [], error: '未找到可合并处理的待确认提问' };
       }
@@ -784,6 +877,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       const instruction = buildBatchQuestionResolutionInstruction(s, items, { excerptsByFloor });
       const res = await runWorkshopInstruction({
         client,
+        mainApi,
         config: loadSubApiConfig(),
         state: s,
         instruction,
@@ -792,7 +886,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       if (!res.ok) {
         toast(res.error || '合并生成补全方案失败', 'error');
       } else if (!Array.isArray(res.previews) || !res.previews.length) {
-        toast('后台模型未生成有效补充项，可重试或改用「记为待解伏笔」', 'warn');
+        toast('未生成有效补充项，可重试或改用「记为待解伏笔」', 'warn');
       }
       return { ...res, pendingIds: items.map((x) => x.id) };
     },
@@ -819,7 +913,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
         pendingQueue: nextQueue,
       };
       const reason = closedCount > 1 ? '批量采纳提问补全方案' : '采纳提问补全方案';
-      const res = commitWorkshopPreview(cleanedState, curOps, approvedOps, reason);
+      const res = commitWorkshopPreview(cleanedState, curOps, approvedOps, reason, { chatMessages: chatArray() });
       store.saveState(res.state, { immediate: true });
       store.saveOps(res.opsLog, { immediate: true });
       reinjectCurrent({ state: res.state });
@@ -885,51 +979,6 @@ export function createWorldBaseV4Runtime(opts = {}) {
       if (shell.isOpen()) shell.rerender();
       toast(`已回溯至楼层 #${floorIndex}`, 'info');
     },
-    async retryFloor(floorIndex) {
-      const res = await extractor.extractFloor({
-        config: loadSubApiConfig(),
-        chatMessages: chatArray(),
-        floorIndex,
-        force: true,
-      });
-      if (res.ok) {
-        reinjectCurrent();
-        toast(`楼层 #${floorIndex} 同步完成`, 'info');
-      } else if (!res.aborted) {
-        toast(res.error || (res.refusal && res.refusal.reason) || '同步失败', 'error');
-      }
-      refreshHud();
-      if (shell.isOpen()) shell.rerender();
-      return res;
-    },
-    async catchUpUnsynced() {
-      const res = await extractor.catchUpUnsyncedFloors({
-        config: loadSubApiConfig(),
-        chatMessages: chatArray(),
-      });
-      reinjectCurrent();
-      refreshHud();
-      if (shell.isOpen()) shell.rerender();
-      if (!res.results.length) {
-        toast('当前没有未整理的正式对话楼层', 'info');
-        return { ...res, okCount: 0, failCount: 0, firstError: '' };
-      }
-      const okCount = res.results.filter((r) => r && r.ok).length;
-      const failedList = res.results.filter((r) => !r || !r.ok);
-      const failCount = failedList.length;
-      const firstFailed = failedList[0] || null;
-      const firstError = firstFailed ? (firstFailed.error || (firstFailed.refusal && firstFailed.refusal.reason) || '') : '';
-      if (failCount > 0) {
-        toast(
-          `补扫完成：成功 ${okCount} 层，失败 ${failCount} 层${firstError ? `（${firstError}）` : '（可在对应楼层点击重新整理）'}`,
-          'error',
-          6500
-        );
-      } else {
-        toast(`补扫完成（已整理 ${okCount} 层）`, 'info');
-      }
-      return { ...res, okCount, failCount, firstError };
-    },
     createSnapshot(reason) {
       store.pushSnapshot(reason, store.loadState(), { immediate: true });
       toast('安全快照已保存', 'info');
@@ -942,31 +991,16 @@ export function createWorldBaseV4Runtime(opts = {}) {
       commitManualState(res.state, '还原安全快照');
       toast('快照已还原（原状态已自动备份）', 'info');
     },
-    async runSandbox(simulatedUserInput, useSelector) {
+    async runSandbox(simulatedUserInput) {
       const state = getActiveState();
       const chat = chatArray();
-      let selectorResult = null;
-      let selectorFallback = false;
-      if (useSelector) {
-        const base = expandGraphScores(state, scoreEntities(state, chat, { simulatedUserInput }).scoresMap);
-        const sel = await runPreTurnSelector({
-          client,
-          config: { ...loadSubApiConfig(), enablePreTurnSelector: true },
-          state,
-          chatMessages: simulatedUserInput ? [...chat, { is_user: true, mes: simulatedUserInput }] : chat,
-          scoresMap: base.scoresMap,
-        });
-        selectorResult = sel.selectorResult;
-        selectorFallback = sel.fallback;
-      }
       const c = host.getContext() || {};
       const activeSpeakerNames = [c.name1, c.name2].filter(Boolean);
       return runSchedulePipeline(state, chat, {
         simulatedUserInput,
         budget: budgetOptsFromPrefs(),
-        selectorResult,
-        selectorFallback,
         activeSpeakerNames,
+        mainApiAutoEdit: loadUiPrefs().mainApiAutoEdit !== false,
       });
     },
     toggleEntityPin(id) {
@@ -985,9 +1019,17 @@ export function createWorldBaseV4Runtime(opts = {}) {
       if (ent.flags.muteMode !== 'none') ent.flags.pinMode = 'none';
       commitActiveState(s, '切换屏蔽带入');
     },
+    setWorkshopMode(mode) {
+      const nextMode = mode === 'sub_api' ? 'sub_api' : 'main_api';
+      const cur = loadSubApiConfig();
+      saveSubApiConfig({ ...cur, workshopMode: nextMode });
+      toast(nextMode === 'main_api' ? '工坊已切换为主 API 模式（复用酒馆主连接）' : '工坊已切换为独立副 API 模式', 'info');
+      if (shell.isOpen()) shell.rerender();
+    },
     async runWorkshop(instruction) {
       const res = await runWorkshopInstruction({
         client,
+        mainApi,
         config: loadSubApiConfig(),
         state: getActiveState(),
         instruction,
@@ -1007,7 +1049,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
         toast('当前尚未打开聊天；如需提前搭建设定，请前往「模板库」进入模板编辑模式', 'warn', 4200);
         return false;
       }
-      const res = commitWorkshopPreview(store.loadState(), store.loadOps(), approvedOps);
+      const res = commitWorkshopPreview(store.loadState(), store.loadOps(), approvedOps, 'AI 设定工坊采纳', { chatMessages: chatArray() });
       store.saveState(res.state, { immediate: true });
       store.saveOps(res.opsLog, { immediate: true });
       reinjectCurrent({ state: res.state });
@@ -1015,9 +1057,10 @@ export function createWorldBaseV4Runtime(opts = {}) {
       refreshHud();
       return true;
     },
-    addGoal({ kind, text }) {
+    addGoal({ kind = 'auto', text, cat = '', need = 0, target = '' }) {
       const s = getActiveState();
-      const g = createSettingGoal({ kind, text });
+      const base = kind === 'build' ? countCategoryEntities(s, cat) : 0;
+      const g = createSettingGoal({ kind, text, cat, need: Number(need) || 0, target, base });
       s.goals[g.id] = g;
       commitActiveState(s, '新增设定方向');
     },
@@ -1047,6 +1090,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
     async runOnboarding(rawSourceText, genrePreset) {
       const res = await runOnboardingDecompose({
         client,
+        mainApi,
         config: loadSubApiConfig(),
         rawSourceText,
         genrePreset,
@@ -1067,7 +1111,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       }
       const cur = store.loadState();
       store.pushSnapshot('开局 AI 建库前备份', cur, { immediate: true });
-      const res = commitWorkshopPreview(cur, store.loadOps(), preview.ops || [], '开局 AI 建库');
+      const res = commitWorkshopPreview(cur, store.loadOps(), preview.ops || [], '开局 AI 建库', { chatMessages: chatArray() });
       if (preview.scene) {
         res.state = applyScenePatch(res.state, preview.scene, { floorIndex: -1 });
       }
@@ -1112,15 +1156,26 @@ export function createWorldBaseV4Runtime(opts = {}) {
       commitDirectorState(s);
     },
     saveSettings(nextSubApi, nextUiPrefs) {
+      const prevHide = loadUiPrefs().hideWorldEdit !== false;
       saveSubApiConfig(nextSubApi);
       if (typeof client.resetAdaptiveCache === 'function') client.resetAdaptiveCache();
       saveUiPrefs(nextUiPrefs);
+      const nextHide = loadUiPrefs().hideWorldEdit !== false;
+      if (prevHide !== nextHide) {
+        if (nextHide) {
+          displayHider.startObserver();
+          displayHider.hideAllRendered();
+        } else {
+          displayHider.stopObserver();
+          displayHider.restoreAllRendered();
+        }
+      }
       reinjectCurrent();
       refreshHud();
       if (shell.isOpen()) shell.rerender();
     },
     async testSubApiSlot(slotName) {
-      const label = slotName === 'selector' ? '辅助挑选模型' : '主力整理模型';
+      const label = '工坊独立副 API';
       const res = await client.testSlotConnection(loadSubApiConfig(), slotName);
       if (res.ok) toast(`${label}连通成功（${res.elapsedMs}ms）`, 'info');
       else toast(`${label}失败：${res.error || (res.refusal && res.refusal.reason)}`, 'error');
@@ -1509,12 +1564,6 @@ export function createWorldBaseV4Runtime(opts = {}) {
       };
       const chatList = chatArray();
       const opsNow = store.loadOps();
-      const allStatuses = extractor.getAllStatuses();
-      const unsyncedCount = countUnsyncedFloors(chatList, opsNow, allStatuses);
-      const failedFloors = Object.values(allStatuses)
-        .filter((rec) => rec && (rec.status === 'error' || rec.status === 'refused') && Number(rec.floorIndex) >= 0)
-        .sort((a, b) => (Number(b.floorIndex) || 0) - (Number(a.floorIndex) || 0))
-        .slice(0, 3);
       return {
         state: activeState,
         opsLog: opsNow,
@@ -1523,8 +1572,8 @@ export function createWorldBaseV4Runtime(opts = {}) {
         uiPrefs: loadUiPrefs(),
         stProfiles: listStConnectionProfiles(hostCtx),
         stMainPresetInfo,
-        unsyncedCount,
-        failedFloors,
+        workshopMainApiAvailable: mainApi.isAvailable(),
+        lastTurnReport: opsNow.lastTurnReport || null,
         editingTemplate,
         templateLib,
         itemSnippetLib,
@@ -1538,7 +1587,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
         chatMessages: chatList,
         scheduleResult: latestSchedule,
         directorActive: !!(chatState.director && chatState.director.enabled && ((chatState.director.note && chatState.director.note.text) || (chatState.director.godMode && chatState.director.godMode.on))),
-        syncing: extractor.isBusy(),
+        syncing: workshopMainApiBusy,
       };
     },
     actions,
@@ -1553,32 +1602,9 @@ export function createWorldBaseV4Runtime(opts = {}) {
         shell.open();
       } else if (cmd === 'hud_ball_move') {
         saveUiPrefs({ ...loadUiPrefs(), hudBallPos: { right: payload.right, bottom: payload.bottom } });
-      } else if (cmd === 'retry') {
-        await actions.retryFloor(payload.floorIndex);
-      } else if (cmd === 'skip') {
-        extractor.skipFloor(payload.floorKey);
-        refreshHud();
-      } else if (cmd === 'quick_note') {
-        shell.open();
-        const m = shell.getModal();
-        if (m) {
-          m.openQuickNoteModal({
-            state: store.loadState(),
-            floorKey: payload.floorKey,
-            floorIndex: payload.floorIndex,
-            onSubmit: (data) => {
-              extractor.applyQuickNote(data);
-              reinjectCurrent();
-              refreshHud();
-              if (shell.isOpen()) shell.rerender();
-            },
-          });
-        }
       } else if (cmd === 'open_review') {
         shell.getUiState().reviewSubTab = 'pending';
         shell.open('review');
-      } else if (cmd === 'undo_floor') {
-        actions.rollbackFloor(Math.max(0, payload.floorIndex - 1));
       }
     },
   });
@@ -1640,10 +1666,10 @@ export function createWorldBaseV4Runtime(opts = {}) {
     el.innerHTML = `<div class="inline-drawer">
       <div class="inline-drawer-toggle inline-drawer-header"><b>世界基底（自动）v${escapeHtml(WB4_VERSION)}</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
       <div class="inline-drawer-content">
-        <div class="wb4-exts-meta">后台自动整理设定 · 按需带入上下文 · 拒答自动重试</div>
+        <div class="wb4-exts-meta">主 API 随对话自动维护 · 按需带入设定 · 工坊主/副双模式</div>
         <div class="wb4-exts-actions">
           <button type="button" class="menu_button" data-wb4-drawer-open="dashboard">打开工作台</button>
-          <button type="button" class="menu_button" data-wb4-drawer-open="settings">模型与设置</button>
+          <button type="button" class="menu_button" data-wb4-drawer-open="workshop">设定工坊</button>
         </div>
         ${legacyWarnHtml}
       </div>
@@ -1705,6 +1731,93 @@ export function createWorldBaseV4Runtime(opts = {}) {
     };
   }
 
+  function consumeFloorWorldEdit(chatMessages, floorIndex, opts = {}) {
+    const prefs = loadUiPrefs();
+    if (prefs.mainApiAutoEdit === false) return { skipped: true, reason: 'disabled' };
+    const msgs = Array.isArray(chatMessages) ? chatMessages : chatArray();
+    const idx = Number.isInteger(Number(floorIndex)) ? Number(floorIndex) : msgs.length - 1;
+    if (idx < 0 || idx >= msgs.length) return { skipped: true, reason: 'oob' };
+    const msg = msgs[idx];
+    if (!msg || msg.is_user || typeof msg.mes !== 'string') return { skipped: true, reason: 'not_ai' };
+    if (isOpeningGreetingTurn(msgs, idx, opts.eventType)) return { skipped: true, reason: 'opening' };
+
+    const floorKey = floorKeyOf(msg);
+    const curOps = opts.opsLog || store.loadOps();
+    const curState = opts.state || store.loadState();
+    if (Number.isFinite(Number(curOps.basisFloorIndex)) && idx <= Number(curOps.basisFloorIndex) && !opts.allowUnderBasis) {
+      return { skipped: true, reason: 'under_basis' };
+    }
+    if (!opts.force && curOps.patches && curOps.patches[floorKey]) {
+      return { skipped: true, reason: 'already_applied', state: curState, opsLog: curOps };
+    }
+
+    const extracted = extractWorldEditBlock(msg.mes);
+    if (!extracted.found && !extracted.truncated) {
+      const nextOps = {
+        ...curOps,
+        lastTurnReport: {
+          floorKey,
+          floorIndex: idx,
+          at: Date.now(),
+          foundBlock: false,
+          truncated: false,
+          appliedCount: 0,
+          pendingCount: 0,
+          blockedCount: 0,
+          summaries: [],
+        },
+      };
+      if (opts.persist !== false) {
+        store.saveOps(nextOps, { immediate: true });
+      }
+      return { skipped: false, foundBlock: false, truncated: false, state: curState, opsLog: nextOps };
+    }
+
+    if (extracted.truncated && !extracted.content) {
+      const nextOps = {
+        ...curOps,
+        lastTurnReport: {
+          floorKey,
+          floorIndex: idx,
+          at: Date.now(),
+          foundBlock: false,
+          truncated: true,
+          appliedCount: 0,
+          pendingCount: 0,
+          blockedCount: 0,
+          summaries: [],
+        },
+      };
+      if (opts.persist !== false) {
+        store.saveOps(nextOps, { immediate: true });
+      }
+      return { skipped: false, foundBlock: false, truncated: true, state: curState, opsLog: nextOps };
+    }
+
+    const batch = compileWorldEditToBatch(curState, extracted.content, {
+      floorKey,
+      floorIndex: idx,
+      truncated: extracted.truncated,
+      foundBlock: true,
+    });
+    const applied = applyFloorBatch(curState, curOps, batch);
+    const compacted = compactOpsLog(applied.opsLog, msgs);
+
+    if (opts.persist !== false) {
+      store.saveState(applied.state, { immediate: true });
+      store.saveOps(compacted.opsLog, { immediate: true });
+    }
+    return {
+      skipped: false,
+      foundBlock: true,
+      truncated: extracted.truncated,
+      state: applied.state,
+      opsLog: compacted.opsLog,
+      appliedOps: applied.appliedOps,
+      pendingAdded: applied.pendingAdded,
+    };
+  }
+
   function pruneOneShotsAndSave(state, chat, opts = {}) {
     const s = state || store.loadState();
     const msgs = Array.isArray(chat) ? chat : chatArray();
@@ -1731,10 +1844,6 @@ export function createWorldBaseV4Runtime(opts = {}) {
     ) {
       effectiveMsgs = effectiveMsgs.slice(0, -1);
     }
-    const survivingKeys = new Set(
-      effectiveMsgs.filter((m) => m && !m.is_user).map((m) => floorKeyOf(m))
-    );
-    extractor.cancelStaleFloors(survivingKeys);
     const shouldPersist = evType !== 'swipe';
     const rb = syncRollbackIfStale(effectiveMsgs, { persist: shouldPersist });
     let state = shouldPersist ? rb.state : deepClone(rb.state);
@@ -1756,14 +1865,101 @@ export function createWorldBaseV4Runtime(opts = {}) {
   }
 
   function handleRollbackEvent() {
-    extractor.cancelAll();
     const chat = chatArray();
     const res = rebuildFromChat(store.loadOps(), chat, store.loadState());
     res.state.director = pruneExpiredOneShots(res.state.director, chat);
     pruneExpiredEntityOneShots(res.state, chat);
     store.saveState(res.state, { immediate: true });
     store.saveOps(res.opsLog, { immediate: true });
+    displayHider.hideAllRendered();
     reinjectCurrent({ chat, state: res.state });
+    refreshHud();
+    if (shell.isOpen()) shell.rerender();
+  }
+
+  function handleMessageSwiped(mesId) {
+    if (workshopMainApiBusy) return;
+    const chat = chatArray();
+    const idx = Number.isInteger(Number(mesId)) ? Number(mesId) : chat.length - 1;
+    const rb = rebuildFromChat(store.loadOps(), chat, store.loadState());
+    let state = rb.state;
+    let opsLog = rb.opsLog;
+
+    if (idx >= 0 && idx < chat.length && chat[idx] && !chat[idx].is_user) {
+      const consumed = consumeFloorWorldEdit(chat, idx, { state, opsLog, persist: false });
+      if (!consumed.skipped) {
+        state = consumed.state;
+        opsLog = consumed.opsLog;
+      }
+    }
+    state.director = pruneExpiredOneShots(state.director, chat);
+    pruneExpiredEntityOneShots(state, chat);
+    store.saveState(state, { immediate: true });
+    store.saveOps(opsLog, { immediate: true });
+    displayHider.hideOneMessage(idx, { streaming: false });
+    reinjectCurrent({ chat, state });
+    refreshHud();
+    if (shell.isOpen()) shell.rerender();
+  }
+
+  function handleMessageEdited(mesId) {
+    if (workshopMainApiBusy) return;
+    const chat = chatArray();
+    const idx = Number.isInteger(Number(mesId)) ? Number(mesId) : chat.length - 1;
+    const prevOps = store.loadOps();
+    const prevState = store.loadState();
+    const basisIdx = Number.isFinite(Number(prevOps.basisFloorIndex)) ? Number(prevOps.basisFloorIndex) : -1;
+
+    if (idx < 0 || idx >= chat.length || idx <= basisIdx || !chat[idx] || chat[idx].is_user) {
+      handleRollbackEvent();
+      return;
+    }
+
+    // 保存 > idx 的幸存后续补丁，先回到 idx 之前的精确状态，再按新文本重解析 idx 并重放后续楼层
+    const laterEntries = [];
+    const earlierOps = { ...prevOps, patches: {}, patchOrder: [] };
+    for (const k of Array.isArray(prevOps.patchOrder) ? prevOps.patchOrder : Object.keys(prevOps.patches || {})) {
+      const p = prevOps.patches && prevOps.patches[k];
+      if (!p) continue;
+      if (Number(p.floorIndex) < idx) {
+        earlierOps.patches[k] = p;
+        earlierOps.patchOrder.push(k);
+      } else if (Number(p.floorIndex) > idx) {
+        laterEntries.push(p);
+      }
+    }
+    const rbBefore = rebuildFromChat(earlierOps, chat.slice(0, idx), prevState);
+    let curState = rbBefore.state;
+    let curOps = rbBefore.opsLog;
+    curState.pendingQueue = (prevState.pendingQueue || []).filter((p) => {
+      if (!p || !p.floorKey) return true;
+      return Number(p.floorIndex) !== idx;
+    });
+
+    const consumed = consumeFloorWorldEdit(chat, idx, { state: curState, opsLog: curOps, persist: false, force: true });
+    if (!consumed.skipped) {
+      curState = consumed.state;
+      curOps = consumed.opsLog;
+    }
+
+    // 按当前聊天 surviving floorKey 重放后续楼层
+    const survivingMap = new Map();
+    chat.forEach((m, i) => {
+      if (m && !m.is_user) survivingMap.set(floorKeyOf(m), i);
+    });
+    laterEntries.sort((a, b) => (survivingMap.get(a.floorKey) ?? a.floorIndex) - (survivingMap.get(b.floorKey) ?? b.floorIndex));
+    for (const lp of laterEntries) {
+      if (!survivingMap.has(lp.floorKey)) continue;
+      curOps.patches[lp.floorKey] = { ...lp, floorIndex: survivingMap.get(lp.floorKey) };
+      if (!curOps.patchOrder.includes(lp.floorKey)) curOps.patchOrder.push(lp.floorKey);
+    }
+    const finalRb = rebuildFromChat(curOps, chat, curState);
+    finalRb.state.director = pruneExpiredOneShots(finalRb.state.director, chat);
+    pruneExpiredEntityOneShots(finalRb.state, chat);
+    store.saveState(finalRb.state, { immediate: true });
+    store.saveOps(finalRb.opsLog, { immediate: true });
+    displayHider.hideOneMessage(idx, { streaming: false });
+    reinjectCurrent({ chat, state: finalRb.state });
     refreshHud();
     if (shell.isOpen()) shell.rerender();
   }
@@ -1771,9 +1967,9 @@ export function createWorldBaseV4Runtime(opts = {}) {
   function handleChatChanged() {
     editingTemplateId = null;
     dismissedPersonaNoticeKey = '';
-    extractor.cancelAll();
     store.flushPersist();
     if (!maybeAutoMountTemplate()) reinjectCurrent();
+    displayHider.hideAllRendered();
     refreshHud();
     if (shell.isOpen()) shell.rerender();
   }
@@ -1791,45 +1987,25 @@ export function createWorldBaseV4Runtime(opts = {}) {
   }
 
   async function interceptor(chat, contextSize, abort, type) {
-    if (!active) return;
-    // 1. 浅克隆移除历史中的旧版 <world_edit>（绝不原地改动原始 ctx.chat[i].mes）
-    if (Array.isArray(chat)) {
+    if (!active || workshopMainApiBusy) return;
+    // 1. 先基于未剥离 <world_edit> 的原始消息快照做回滚/重生成校验，避免 stripWorldEdit 改变 floorKeyOf 误判删楼
+    const prep = prepareGenerationContext(chat, type);
+
+    // 2. 浅克隆移除历史中的 <world_edit>（绝不原地改动原始 ctx.chat[i].mes）
+    if (loadUiPrefs().hideWorldEdit !== false && Array.isArray(chat)) {
       for (let i = 0; i < chat.length; i++) {
         const m = chat[i];
         if (!m || m.is_user || typeof m.mes !== 'string') continue;
-        if (!LEGACY_WE_OPEN_RE.test(m.mes)) continue;
-        const cleaned = stripLegacyWorldEdit(m.mes);
+        const cleaned = stripWorldEdit(m.mes, { streaming: false });
         if (cleaned !== m.mes) {
           chat[i] = { ...m, mes: cleaned };
         }
       }
     }
 
-    const prep = prepareGenerationContext(chat, type);
     if (prep.skip) return;
 
-    const msgs = prep.effectiveMsgs;
-    const state = prep.state;
-    const cfg = loadSubApiConfig();
-    let selectorResult = null;
-    let selectorFallback = false;
-
-    if (cfg.enablePreTurnSelector) {
-      const c = host.getContext();
-      const activeSpeakerNames = c ? [c.name1, c.name2].filter(Boolean) : [];
-      const base = expandGraphScores(state, scoreEntities(state, msgs, { activeSpeakerNames }).scoresMap);
-      const sel = await runPreTurnSelector({
-        client,
-        config: cfg,
-        state,
-        chatMessages: msgs,
-        scoresMap: base.scoresMap,
-      });
-      selectorResult = sel.selectorResult;
-      selectorFallback = sel.fallback;
-    }
-
-    reinjectCurrent({ chat: msgs, state, selectorResult, selectorFallback });
+    reinjectCurrent({ chat: prep.effectiveMsgs, state: prep.state });
     if (prep.rolledBack) {
       refreshHud();
       if (shell.isOpen()) shell.rerender();
@@ -1843,7 +2019,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
     unbindHostEvents();
 
     onHostEvent('GENERATION_AFTER_COMMANDS', (type, params, dryRun) => {
-      if (dryRun === true) return;
+      if (dryRun === true || workshopMainApiBusy) return;
       const prep = prepareGenerationContext(chatArray(), type);
       if (prep.skip) return;
       reinjectCurrent({ state: prep.state, chat: prep.effectiveMsgs });
@@ -1853,58 +2029,65 @@ export function createWorldBaseV4Runtime(opts = {}) {
       }
     });
     onHostEvent('MESSAGE_SENT', () => {
+      if (workshopMainApiBusy) return;
       const chat = chatArray();
       const s = pruneOneShotsAndSave(store.loadState(), chat);
       reinjectCurrent({ state: s, chat });
     });
-    onHostEvent('MESSAGE_RECEIVED', async (mesId, eventType) => {
+    onHostEvent('MESSAGE_RECEIVED', (mesId, eventType) => {
+      if (workshopMainApiBusy) return;
       const chat = chatArray();
       const idx = Number.isInteger(Number(mesId)) ? Number(mesId) : chat.length - 1;
-      const survivingKeys = new Set(
-        chat.filter((m) => m && !m.is_user).map((m) => floorKeyOf(m))
-      );
-      extractor.cancelStaleFloors(survivingKeys);
-      syncRollbackIfStale(chat, { persist: true });
-      const sNow = pruneOneShotsAndSave(store.loadState(), chat);
+      const rb = syncRollbackIfStale(chat, { persist: true });
+      const consumed = consumeFloorWorldEdit(chat, idx, { state: rb.state, opsLog: rb.opsLog, eventType });
+      const stateAfter = consumed.state || rb.state;
+      const sNow = pruneOneShotsAndSave(stateAfter, chat);
+      displayHider.hideOneMessage(idx, { streaming: false });
       reinjectCurrent({ state: sNow, chat });
       refreshHud();
       if (shell.isOpen()) shell.rerender();
-
-      const cfg = loadSubApiConfig();
-      if (extractor.shouldAutoExtractOnTurn(cfg, chat, { floorIndex: idx, eventType })) {
-        await extractor.extractFloor({ config: cfg, chatMessages: chat, floorIndex: idx });
-        reinjectCurrent();
-        if (shouldAutoArchiveChronicle(store.loadState())) {
-          await actions.archiveChronicleNow();
-        }
-        refreshHud();
-        if (shell.isOpen()) shell.rerender();
-      }
     });
-    onHostEvent('MESSAGE_SWIPED', handleRollbackEvent);
-    onHostEvent('MESSAGE_EDITED', handleRollbackEvent);
+    onHostEvent('MESSAGE_SWIPED', handleMessageSwiped);
+    onHostEvent('MESSAGE_EDITED', handleMessageEdited);
     onHostEvent('MESSAGE_DELETED', handleRollbackEvent);
     onHostEvent('CHAT_CHANGED', handleChatChanged);
     onHostEvent('CHAT_LOADED', handleChatChanged);
     onHostEvent('CHAT_CREATED', handleChatChanged);
     onHostEvent('PERSONA_CHANGED', handlePersonaChanged);
-    onHostEvent('CHARACTER_MESSAGE_RENDERED', () => refreshHud());
-    onHostEvent('GENERATION_ENDED', () => {
+    onHostEvent('STREAM_TOKEN_RECEIVED', (streamedText) => {
       const chat = chatArray();
-      const survivingKeys = new Set(
-        chat.filter((m) => m && !m.is_user).map((m) => floorKeyOf(m))
-      );
-      extractor.cancelStaleFloors(survivingKeys);
+      if (!chat.length) return;
+      displayHider.hideOneMessage(chat.length - 1, {
+        streaming: true,
+        overrideMes: (typeof streamedText === 'string' && streamedText) ? streamedText : null,
+      });
+    });
+    onHostEvent('CHARACTER_MESSAGE_RENDERED', (mesId) => {
+      if (mesId != null) displayHider.hideOneMessage(mesId, { streaming: false });
+      else displayHider.hideAllRendered();
+      refreshHud();
+    });
+    onHostEvent('MESSAGE_UPDATED', (mesId) => {
+      if (mesId != null) displayHider.hideOneMessage(mesId, { streaming: false });
+      else displayHider.hideAllRendered();
+    });
+    onHostEvent('MORE_MESSAGES_LOADED', () => displayHider.hideAllRendered());
+    onHostEvent('GENERATION_ENDED', () => {
+      if (workshopMainApiBusy) return;
+      const chat = chatArray();
       const rb = syncRollbackIfStale(chat, { persist: true });
       const s = pruneOneShotsAndSave(rb.state, chat);
+      displayHider.hideAllRendered();
       reinjectCurrent({ state: s, chat });
       refreshHud();
       if (shell.isOpen()) shell.rerender();
     });
 
+    displayHider.startObserver();
     mountWandMenu();
     mountSettingsDrawer();
     if (!maybeAutoMountTemplate()) reinjectCurrent();
+    displayHider.hideAllRendered();
     refreshHud();
   }
 
@@ -1912,7 +2095,6 @@ export function createWorldBaseV4Runtime(opts = {}) {
     if (!active) return;
     active = false;
     editingTemplateId = null;
-    extractor.cancelAll();
     store.teardown();
     if (lifecycleCleanup) {
       lifecycleCleanup();
@@ -1929,6 +2111,7 @@ export function createWorldBaseV4Runtime(opts = {}) {
       settingsDrawerEl.parentNode.removeChild(settingsDrawerEl);
       settingsDrawerEl = null;
     }
+    displayHider.teardown();
     hud.teardown();
     shell.teardown();
     clearAllInjectionSlots(host);
@@ -1945,7 +2128,8 @@ export function createWorldBaseV4Runtime(opts = {}) {
     getActiveState,
     getEditingTemplate,
     getTemplateLib: loadTemplateLib,
-    getFloorStatuses: () => extractor.getAllStatuses(),
+    getLastTurnReport: () => (store.loadOps().lastTurnReport || null),
+    getFloorStatuses: () => ({}),
     actions,
     teardown,
   };

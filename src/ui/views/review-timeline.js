@@ -43,8 +43,6 @@ export function render(viewCtx) {
   const patches = (opsLog && opsLog.patches) || {};
   const snapshots = (trash && Array.isArray(trash.snapshots)) ? trash.snapshots : [];
 
-  const catchupBusy = !!(uiState && uiState.reviewCatchupBusy);
-  const busyFloor = (uiState && uiState.reviewBusyFloor !== undefined) ? uiState.reviewBusyFloor : null;
   const reviewErrHtml = uiState && uiState.reviewActionError
     ? `<div class="wb4-inline-alert wb4-inline-alert-error" data-review-error role="alert">
         <div class="wb4-inline-alert-text"><strong>操作失败：</strong>${escapeHtml(uiState.reviewActionError)}</div>
@@ -64,7 +62,6 @@ export function render(viewCtx) {
         <div class="wb4-row">
           ${sub === 'pending' && showAcceptAll ? `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:accept_all">全部采纳</button>` : ''}
           ${sub === 'pending' && pending.length >= 2 ? `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="review:reject_all">全部驳回</button>` : ''}
-          ${(sub === 'timeline' || Number(viewCtx.unsyncedCount || 0) > 0) ? `<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:catchup" ${catchupBusy ? 'disabled' : ''}>${catchupBusy ? '补扫中…' : '补扫未整理楼层'}</button>` : ''}
           ${sub === 'timeline' ? '<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:snapshot">+ 创建快照</button>' : ''}
         </div>
       </div>
@@ -75,7 +72,7 @@ export function render(viewCtx) {
     const draft = uiState && uiState.pendingResolveDraft ? uiState.pendingResolveDraft : null;
     const busyId = uiState && uiState.pendingResolveBusyId ? uiState.pendingResolveBusyId : '';
     const prErr = uiState && uiState.pendingResolveError ? uiState.pendingResolveError : null;
-    const questionPending = pending.filter((p) => p && !p.op);
+    const questionPending = pending.filter((p) => p && !p.op && p.riskReason !== 'BLOCKED_LINE');
     const questionById = new Map(questionPending.map((p) => [p.id, p]));
     const selectedQIds = (uiState && Array.isArray(uiState.selectedQuestionIds) ? uiState.selectedQuestionIds : [])
       .filter((id) => questionById.has(id));
@@ -165,23 +162,32 @@ export function render(viewCtx) {
 
     const body = pending.length
       ? pending.map((p) => {
+        const isBlockedLine = !p.op && p.riskReason === 'BLOCKED_LINE';
+        const isQuestion = !p.op && !isBlockedLine;
         const isBusy = busyId === p.id;
         const disableQActs = isBusy || isBatchBusy;
         const actsHtml = p.op
-          ? `${`<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:accept" data-id="${escapeHtml(p.id)}">采纳</button>`}
-              ${`<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:accept_edit" data-id="${escapeHtml(p.id)}">修改后采纳</button>`}
+          ? `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:accept" data-id="${escapeHtml(p.id)}">采纳</button>
+              <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:accept_edit" data-id="${escapeHtml(p.id)}">修改后采纳</button>
               <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="review:reject" data-id="${escapeHtml(p.id)}">驳回</button>
               ${p.targetId ? `<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:reject_lock" data-id="${escapeHtml(p.id)}">驳回并锁定</button>` : ''}`
-          : `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:answer_question" data-id="${escapeHtml(p.id)}" ${disableQActs ? 'disabled' : ''}>回答并入库</button>
-              <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:ai_decide_question" data-id="${escapeHtml(p.id)}" ${disableQActs ? 'disabled' : ''}>${isBusy ? '构思中…' : '让 AI 帮我定'}</button>
-              <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:question_to_thread" data-id="${escapeHtml(p.id)}" ${disableQActs ? 'disabled' : ''}>记为待解伏笔</button>
-              <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:reject" data-id="${escapeHtml(p.id)}" ${disableQActs ? 'disabled' : ''}>先不管</button>`;
+          : (isBlockedLine
+            ? `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:retry_blocked" data-id="${escapeHtml(p.id)}">修改行并重试</button>
+               <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:reject" data-id="${escapeHtml(p.id)}">忽略</button>`
+            : `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:answer_question" data-id="${escapeHtml(p.id)}" ${disableQActs ? 'disabled' : ''}>回答并入库</button>
+               <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:ai_decide_question" data-id="${escapeHtml(p.id)}" ${disableQActs ? 'disabled' : ''}>${isBusy ? '构思中…' : '让 AI 帮我定'}</button>
+               <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:question_to_thread" data-id="${escapeHtml(p.id)}" ${disableQActs ? 'disabled' : ''}>记为待解伏笔</button>
+               <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:reject" data-id="${escapeHtml(p.id)}" ${disableQActs ? 'disabled' : ''}>先不管</button>`);
 
-        const qCheckHtml = (!p.op && showQuestionBatch)
+        const qCheckHtml = (isQuestion && showQuestionBatch)
           ? `<input type="checkbox" class="wb4-q-pick" data-wb4-change="review:toggle_q_select" data-id="${escapeHtml(p.id)}" ${selectedQSet.has(p.id) ? 'checked' : ''} aria-label="勾选加入合并定案" style="flex:0 0 auto;margin:0;" />`
           : '';
 
-        const prErrHtml = (!p.op && prErr && prErr.pendingId === p.id && prErr.message)
+        const rawLineHtml = (isBlockedLine && p.rawLine)
+          ? `<pre class="wb4-pre" style="margin:8px 0 0;white-space:pre-wrap;word-break:break-word;">${escapeHtml(p.rawLine)}</pre>`
+          : '';
+
+        const prErrHtml = (isQuestion && prErr && prErr.pendingId === p.id && prErr.message)
           ? `<div class="wb4-inline-alert wb4-inline-alert-error" data-pr-error="${escapeHtml(p.id)}" role="alert">
               <div class="wb4-inline-alert-text"><strong>生成失败：</strong>${escapeHtml(prErr.message)}</div>
               <div class="wb4-inline-alert-acts">
@@ -190,7 +196,7 @@ export function render(viewCtx) {
             </div>`
           : '';
 
-        const hasDraft = !p.op && draft && !draft.isBatch && draft.pendingId === p.id && draft.preview && Array.isArray(draft.preview.previews);
+        const hasDraft = isQuestion && draft && !draft.isBatch && draft.pendingId === p.id && draft.preview && Array.isArray(draft.preview.previews);
         const draftHtml = hasDraft
           ? `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--wb4-border);" data-pr-box="${escapeHtml(p.id)}">
               <div class="wb4-row" style="justify-content:space-between;margin-bottom:6px;gap:6px;">
@@ -221,12 +227,12 @@ export function render(viewCtx) {
           : '';
 
         return `
-        <div class="wb4-card">
+        <div class="wb4-card" ${isBlockedLine ? 'data-blocked-line-card' : ''}>
           <div class="wb4-card-head">
             <div class="wb4-card-info">
               <div class="wb4-row">
                 ${qCheckHtml}
-                <span class="wb4-badge wb4-badge-danger">${escapeHtml(getRiskLabel(p.riskReason))}</span>
+                <span class="wb4-badge ${isBlockedLine ? 'wb4-badge-warn' : 'wb4-badge-danger'}">${escapeHtml(getRiskLabel(p.riskReason))}</span>
                 <strong>${escapeHtml(resolvePendingTargetDisplay(state, p))}</strong>
                 ${p.floorIndex >= 0 ? `<span class="wb4-badge">楼层 #${escapeHtml(p.floorIndex)}</span>` : ''}
               </div>
@@ -234,12 +240,13 @@ export function render(viewCtx) {
             </div>
             <div class="wb4-card-acts">${actsHtml}</div>
           </div>
+          ${rawLineHtml}
           ${diffPreviewForPending(p)}
           ${prErrHtml}
           ${draftHtml}
         </div>`;
       }).join('')
-      : '<div class="wb4-card"><div class="wb4-empty">当前没有待确认变更。涉及删除、锁定条目、世界规则或改写基础设定的改动会自动停在这里等你确认。</div></div>';
+      : '<div class="wb4-card"><div class="wb4-empty">当前没有待确认变更。涉及删除、锁定条目、世界规则、超出新增上限或格式被拦截的改动会停在这里等你确认。</div></div>';
     return switcher + batchBarHtml + body;
   }
 
@@ -249,7 +256,6 @@ export function render(viewCtx) {
         const patch = patches[fk];
         if (!patch) return '';
         const ops = Array.isArray(patch.ops) ? patch.ops : [];
-        const isFloorBusy = busyFloor === Number(patch.floorIndex);
         const opRows = ops.map((op, idx) => {
           const disp = formatWorkshopOpPreview(state, op, null);
           return `
@@ -263,12 +269,12 @@ export function render(viewCtx) {
             <div class="wb4-card-info">
               <div class="wb4-row">
                 <span class="wb4-badge wb4-badge-info">楼层 #${escapeHtml(patch.floorIndex)}</span>
+                ${patch.truncated ? '<span class="wb4-badge wb4-badge-warn">⚠ 疑似截断</span>' : ''}
                 <span class="wb4-sub">${escapeHtml(formatTimeShort(patch.at))} · ${ops.length} 项变更记录</span>
               </div>
-              <div class="wb4-sub">${escapeHtml((patch.summaries || []).join('；') || '仅场景更新')}</div>
+              <div class="wb4-sub">${escapeHtml((patch.summaries || []).join('；') || '无明细变更')}</div>
             </div>
             <div class="wb4-card-acts">
-              <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:retry_floor" data-fi="${escapeHtml(patch.floorIndex)}" ${isFloorBusy ? 'disabled' : ''}>${isFloorBusy ? '整理中…' : '重新整理本层'}</button>
               <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="review:rollback_floor" data-fi="${escapeHtml(patch.floorIndex)}">回退至此</button>
             </div>
           </div>
@@ -377,7 +383,7 @@ export async function handleAction(action, el, viewCtx) {
   }
   if (action === 'review:toggle_q_select_all') {
     const qIds = (state && Array.isArray(state.pendingQueue) ? state.pendingQueue : [])
-      .filter((p) => p && !p.op)
+      .filter((p) => p && !p.op && p.riskReason !== 'BLOCKED_LINE')
       .map((p) => p.id);
     const curSet = new Set(Array.isArray(uiState.selectedQuestionIds) ? uiState.selectedQuestionIds : []);
     const allSelected = qIds.length > 0 && qIds.every((qid) => curSet.has(qid));
@@ -389,7 +395,7 @@ export async function handleAction(action, el, viewCtx) {
     if (typeof actions.proposeQuestionResolutionBatch !== 'function') return true;
     if (uiState.pendingResolveBusyId) return true;
     const qIds = (state && Array.isArray(state.pendingQueue) ? state.pendingQueue : [])
-      .filter((p) => p && !p.op)
+      .filter((p) => p && !p.op && p.riskReason !== 'BLOCKED_LINE')
       .map((p) => p.id);
     const qSet = new Set(qIds);
     const rerun = Boolean(el && el.getAttribute && el.getAttribute('data-rerun-batch') === '1');
@@ -417,7 +423,7 @@ export async function handleAction(action, el, viewCtx) {
         }
         uiState.pendingResolveError = {
           pendingId: '__batch__',
-          message: (res && res.error) || '后台模型未生成有效补充项，可重试或改用「记为待解伏笔」。',
+          message: (res && res.error) || '模型未生成有效补充项，可重试或改用「记为待解伏笔」。',
         };
       }
     } catch (err) {
@@ -437,7 +443,7 @@ export async function handleAction(action, el, viewCtx) {
     const draft = uiState && uiState.pendingResolveDraft;
     if (!draft || !draft.isBatch || !draft.preview || !Array.isArray(draft.preview.previews)) return true;
     const qSet = new Set((state && Array.isArray(state.pendingQueue) ? state.pendingQueue : [])
-      .filter((p) => p && !p.op)
+      .filter((p) => p && !p.op && p.riskReason !== 'BLOCKED_LINE')
       .map((p) => p.id));
     const liveBatchIds = (Array.isArray(draft.pendingIds) ? draft.pendingIds : []).filter((qid) => qSet.has(qid));
     if (!liveBatchIds.length) {
@@ -518,7 +524,7 @@ export async function handleAction(action, el, viewCtx) {
         }
         uiState.pendingResolveError = {
           pendingId: id,
-          message: (res && res.error) || '后台模型未生成有效补充项，可重试或改用「记为待解伏笔」。',
+          message: (res && res.error) || '模型未生成有效补充项，可重试或改用「记为待解伏笔」。',
         };
       }
     } catch (err) {
@@ -552,7 +558,7 @@ export async function handleAction(action, el, viewCtx) {
         }
         uiState.pendingResolveError = {
           pendingId: id,
-          message: (res && res.error) || '后台模型未生成有效补充项，可重试或改用「记为待解伏笔」。',
+          message: (res && res.error) || '模型未生成有效补充项，可重试或改用「记为待解伏笔」。',
         };
       }
     } catch (err) {
@@ -631,6 +637,34 @@ export async function handleAction(action, el, viewCtx) {
     }
     return true;
   }
+  if (action === 'review:retry_blocked') {
+    const id = el.getAttribute('data-id');
+    const item = (state && Array.isArray(state.pendingQueue) ? state.pendingQueue : []).find((p) => p && p.id === id);
+    if (!item || typeof actions.retryBlockedLine !== 'function') return true;
+    const raw = await modal.promptInput({
+      title: '修改写入行并重试',
+      label: item.note || '请修正格式或目标名称后重试',
+      value: item.rawLine || '',
+      placeholder: '+ 角色｜林晚｜性格冷静…',
+      multiline: true,
+      confirmText: '重新校验并写入',
+    });
+    if (raw === null) return true;
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) {
+      if (modal && typeof modal.toast === 'function') modal.toast('写入行不能为空', 'warn');
+      return true;
+    }
+    const res = actions.retryBlockedLine(id, trimmed);
+    if (res && !res.ok && res.error) {
+      uiState.reviewActionError = res.error;
+      viewCtx.rerender();
+    } else if (res && res.ok) {
+      uiState.reviewActionError = '';
+      viewCtx.rerender();
+    }
+    return true;
+  }
   if (action === 'review:reject') {
     const id = el.getAttribute('data-id');
     pruneQuestionUi(id);
@@ -654,47 +688,6 @@ export async function handleAction(action, el, viewCtx) {
       danger: true,
     });
     if (ok) actions.rollbackFloor(fi);
-    return true;
-  }
-  if (action === 'review:retry_floor') {
-    const fi = Number(el.getAttribute('data-fi'));
-    if (uiState.reviewBusyFloor === fi) return true;
-    uiState.reviewBusyFloor = fi;
-    uiState.reviewActionError = '';
-    viewCtx.rerender();
-    try {
-      const res = await actions.retryFloor(fi);
-      if (res && !res.ok && !res.aborted) {
-        uiState.reviewActionError = `楼层 #${fi} 整理失败：${res.error || (res.refusal && res.refusal.reason) || '未知错误'}`;
-      }
-    } catch (err) {
-      uiState.reviewActionError = `楼层 #${fi} 整理异常：${(err && err.message) || err}`;
-      if (modal && typeof modal.toast === 'function') modal.toast(uiState.reviewActionError, 'error');
-    } finally {
-      uiState.reviewBusyFloor = null;
-      viewCtx.rerender();
-    }
-    return true;
-  }
-  if (action === 'review:catchup') {
-    if (uiState.reviewCatchupBusy) return true;
-    uiState.reviewCatchupBusy = true;
-    uiState.reviewActionError = '';
-    viewCtx.rerender();
-    try {
-      const res = await actions.catchUpUnsynced();
-      if (res && Number(res.failCount || 0) > 0) {
-        uiState.reviewActionError = res.firstError
-          ? `补扫有 ${res.failCount} 层失败：${res.firstError}`
-          : `补扫有 ${res.failCount} 层失败，可在下方单层重试。`;
-      }
-    } catch (err) {
-      uiState.reviewActionError = `补扫异常：${(err && err.message) || err}`;
-      if (modal && typeof modal.toast === 'function') modal.toast(uiState.reviewActionError, 'error');
-    } finally {
-      uiState.reviewCatchupBusy = false;
-      viewCtx.rerender();
-    }
     return true;
   }
   if (action === 'review:snapshot') {

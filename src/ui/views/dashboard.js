@@ -1,11 +1,12 @@
 /* ============================================================
- * 世界基底（自动）v4.1 · 视图①：总览与快捷控制中心
+ * 世界基底（自动）v5.0 · 视图①：总览与快捷控制中心
  * ------------------------------------------------------------
- * 移动端首页高频聚合：当前场景、快捷导演指令/上帝模式、在场角色状态、
- * 待确认提醒、活跃伏笔与设定方向。
+ * 聚焦主 API 自动维护状态、世界规模、快捷导演指令/上帝模式、
+ * 待确认提醒、活跃伏笔与设定方向进度。
  * ============================================================ */
 import { getRiskLabel } from '../../core/constants.js';
 import { getEntityRole, resolvePendingTargetDisplay } from '../../core/schema.js';
+import { getGoalProgress, isGoalAlive } from '../../core/world-edit.js';
 import { getGodModeCooldownRemaining, isDirectorUsed, isOneShotAlive } from '../../director/director.js';
 import { escapeHtml, truncate } from '../dom.js';
 import * as archiveView from './archive.js';
@@ -50,22 +51,18 @@ function renderIntegratedDirector(state, chatMessages, uiState) {
     const ov = ds.sceneOverrides || {};
     const fpSet = new Set(ov.forcePresentIds || []);
     const faSet = new Set(ov.forceAbsentIds || []);
-    const presentSet = new Set((state && state.scene && state.scene.presentEntityIds) || []);
     const scopedEntities = allEntities
       .filter((e) => getEntityRole(state, e) === scope)
       .sort((a, b) => {
         const ao = (fpSet.has(a.id) || faSet.has(a.id)) ? 1 : 0;
         const bo = (fpSet.has(b.id) || faSet.has(b.id)) ? 1 : 0;
         if (ao !== bo) return bo - ao;
-        const ap = presentSet.has(a.id) ? 1 : 0;
-        const bp = presentSet.has(b.id) ? 1 : 0;
-        if (ap !== bp) return bp - ap;
         return a.name.localeCompare(b.name, 'zh-CN');
       });
     const scopeLabel = DIR_SCOPE_META.find(([k]) => k === scope)?.[1] || '角色';
     const ovRows = scopedEntities.map((e) => `
       <div class="wb4-row" style="justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--wb4-border);">
-        <span>${escapeHtml(e.name)}${presentSet.has(e.id) ? ' <span class="wb4-badge wb4-badge-accent">在场</span>' : ''}</span>
+        <span>${escapeHtml(e.name)}</span>
         <div class="wb4-row" style="gap:4px;">
           <button type="button" class="wb4-btn wb4-btn-sm ${fpSet.has(e.id) ? 'active' : ''}" data-wb4-action="dir:toggle_ov" data-kind="forcePresentIds" data-id="${escapeHtml(e.id)}">必出场</button>
           <button type="button" class="wb4-btn wb4-btn-sm ${faSet.has(e.id) ? 'wb4-btn-danger' : ''}" data-wb4-action="dir:toggle_ov" data-kind="forceAbsentIds" data-id="${escapeHtml(e.id)}">暂离</button>
@@ -119,106 +116,75 @@ function renderIntegratedDirector(state, chatMessages, uiState) {
   </div>`;
 }
 
+function formatLastTurnStatus(report, mainApiAutoEdit) {
+  if (mainApiAutoEdit === false) {
+    return { text: '主 API 自动维护已暂停', tone: 'muted' };
+  }
+  if (!report) {
+    return { text: '等待主 API 回复后自动记录变更（零额外调用）', tone: 'muted' };
+  }
+  if (report.truncated) {
+    return { text: '⚠ 上一轮 <world_edit> 疑似被截断，建议重新生成或编辑该楼层补全', tone: 'warn' };
+  }
+  const applied = Number(report.appliedCount || 0);
+  const pend = Number(report.pendingCount || 0);
+  const blk = Number(report.blockedCount || 0);
+  if (applied > 0) {
+    const sums = Array.isArray(report.summaries) && report.summaries.length
+      ? report.summaries.slice(0, 4).join('；')
+      : `${applied} 项更新`;
+    const extra = [
+      pend > 0 ? `${pend} 项待确认` : '',
+      blk > 0 ? `${blk} 行被拦截` : '',
+    ].filter(Boolean).join(' · ');
+    return { text: `上一轮已自动写入：${sums}${extra ? `（${extra}）` : ''}`, tone: 'ok' };
+  }
+  if (pend > 0 || blk > 0) {
+    const parts = [];
+    if (pend > 0) parts.push(`${pend} 项待确认`);
+    if (blk > 0) parts.push(`${blk} 行被拦截`);
+    return { text: `上一轮无自动写入（${parts.join(' · ')}）`, tone: 'warn' };
+  }
+  return { text: '上一轮无变更', tone: 'muted' };
+}
+
 export function render(viewCtx) {
-  const { state, opsLog, chatMessages, uiState } = viewCtx;
-  const sc = (state && state.scene) || {};
+  const { state, opsLog, chatMessages, uiState, uiPrefs } = viewCtx;
   const entities = (state && state.entities) || {};
-  const presentIds = Array.isArray(sc.presentEntityIds) ? sc.presentEntityIds : [];
-  const presentEntities = presentIds.map((id) => entities[id]).filter(Boolean);
   const activeThreads = Object.values((state && state.threads) || {}).filter((t) => t && t.status === 'active').slice(0, 6);
-  const activeGoals = Object.values((state && state.goals) || {}).filter((g) => g && g.on && !g.done).slice(0, 5);
+  const activeGoals = Object.values((state && state.goals) || {}).filter((g) => isGoalAlive(state, g));
   const allPending = (state && Array.isArray(state.pendingQueue) ? state.pendingQueue : []);
   const pending = allPending.slice(0, 4);
   const totalEntities = Object.keys(entities).length;
   const totalRels = Object.keys((state && state.relations) || {}).length;
-  const totalEvents = (state && state.chronicle && state.chronicle.events ? state.chronicle.events.length : 0);
-  const totalChapters = (state && state.chronicle && state.chronicle.chapters ? state.chronicle.chapters.length : 0);
-  const patchCount = opsLog && opsLog.patchOrder ? opsLog.patchOrder.length : 0;
-  const unsyncedCount = Number((viewCtx && viewCtx.unsyncedCount) || 0);
-  const catchupBusy = !!(uiState && uiState.dashCatchupBusy);
-  const unsyncedBadge = unsyncedCount > 0
-    ? ` <span class="wb4-badge wb4-badge-warn" style="margin-left:6px;">${unsyncedCount} 层未整理</span>`
-    : '';
-  const statusSuffix = (allPending.length === 0 && unsyncedCount === 0) ? ' · 运行正常' : '';
+  const report = (viewCtx && viewCtx.lastTurnReport) || (opsLog && opsLog.lastTurnReport) || null;
+  const mainApiAutoEdit = !(uiPrefs && uiPrefs.mainApiAutoEdit === false);
+  const statusInfo = formatLastTurnStatus(report, mainApiAutoEdit);
 
-  const fieldLabelMap = {};
-  for (const fd of (state && Array.isArray(state.stateFieldsSchema) ? state.stateFieldsSchema : [])) {
-    if (fd && fd.key) fieldLabelMap[fd.key] = fd.label || fd.key;
-  }
+  const statusColor = statusInfo.tone === 'warn'
+    ? 'var(--wb4-warn)'
+    : (statusInfo.tone === 'ok' ? 'var(--wb4-accent)' : 'var(--wb4-muted)');
 
-  const failedFloors = Array.isArray(viewCtx && viewCtx.failedFloors) ? viewCtx.failedFloors : [];
-  const dashErrHtml = (uiState && uiState.dashCatchupError)
-    ? `<div class="wb4-inline-alert wb4-inline-alert-error" data-dash-error role="alert">
-        <div class="wb4-inline-alert-text"><strong>整理失败：</strong>${escapeHtml(uiState.dashCatchupError)}</div>
-        <div class="wb4-inline-alert-acts">
-          ${unsyncedCount > 0 ? `<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="dash:catchup" ${catchupBusy ? 'disabled' : ''}>重试</button>` : ''}
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="dash:clear_error">关闭</button>
-        </div>
-      </div>`
-    : '';
-  const failedFloorsHtml = failedFloors.length
-    ? `<div class="wb4-inline-alert wb4-inline-alert-error" data-dash-floor-errors role="alert">
-        <div class="wb4-inline-alert-text">
-          <strong>最近有楼层整理失败：</strong>
-          ${failedFloors.map((f) => `<div class="wb4-sub" style="margin-top:2px;">楼层 #${escapeHtml(f.floorIndex)}：${escapeHtml(truncate(f.error || f.refusalReason || '整理失败', 120))} <button type="button" class="wb4-btn wb4-btn-sm" style="margin-left:4px;padding:1px 6px;" data-wb4-action="review:retry_floor" data-fi="${escapeHtml(f.floorIndex)}">重试</button></div>`).join('')}
-        </div>
-      </div>`
-    : '';
-
-  const sceneHtml = `
-    <div class="wb4-card">
+  const overviewHtml = `
+    <div class="wb4-card" data-dash-overview>
       <div class="wb4-card-head">
         <div class="wb4-card-info">
-          <h3 class="wb4-card-title">当前场景</h3>
-          <div class="wb4-sub">已记录 ${patchCount} 轮剧情变更${statusSuffix}${unsyncedBadge}</div>
+          <h3 class="wb4-card-title">世界概览与主 API 维护状态</h3>
+          <div class="wb4-sub" data-dash-last-report style="color:${statusColor};margin-top:2px;">${escapeHtml(statusInfo.text)}</div>
         </div>
         <div class="wb4-card-acts">
-          ${unsyncedCount > 0 ? `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="dash:catchup" ${catchupBusy ? 'disabled' : ''}>${catchupBusy ? '补扫中…' : '补扫未整理楼层'}</button>` : ''}
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="dash:edit_scene">编辑场景</button>
+          <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="dash:new_entity">+ 新建条目</button>
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:workshop">打开工坊</button>
         </div>
       </div>
       <div class="wb4-grid-3">
-        <div><div class="wb4-sub">故事时间</div><strong>${escapeHtml(sc.inWorldTime || '未设定')}</strong></div>
-        <div><div class="wb4-sub">所在地点</div><strong>${escapeHtml(sc.locationName || '未设定')}</strong></div>
-        <div><div class="wb4-sub">世界规模</div><strong>${totalEntities} 条目 · ${totalRels} 关系 · ${totalChapters} 章/${totalEvents} 事</strong></div>
+        <div><div class="wb4-sub">总条目</div><strong>${totalEntities}</strong></div>
+        <div><div class="wb4-sub">总关系</div><strong>${totalRels}</strong></div>
+        <div><div class="wb4-sub">进行中设定方向</div><strong>${activeGoals.length}</strong></div>
       </div>
-      ${sc.atmosphere ? `<div class="wb4-sub" style="margin-top:8px;">当前局面：${escapeHtml(sc.atmosphere)}</div>` : ''}
-      ${dashErrHtml}
-      ${failedFloorsHtml}
     </div>`;
 
   const quickDirHtml = renderIntegratedDirector(state, chatMessages, uiState);
-
-  const presentCards = presentEntities.length
-    ? `<div class="wb4-grid-2">${presentEntities.map((ent) => {
-        const fields = Object.entries((ent.state && ent.state.fields) || {})
-          .filter(([, v]) => v)
-          .slice(0, 4)
-          .map(([k, v]) => `<span class="wb4-badge">${escapeHtml(fieldLabelMap[k] || k)}: ${escapeHtml(truncate(v, 18))}</span>`)
-          .join(' ');
-        const inv = ent.state && Array.isArray(ent.state.inventory) && ent.state.inventory.length
-          ? `<div class="wb4-sub">携带：${escapeHtml(ent.state.inventory.slice(0, 6).join('、'))}</div>`
-          : '';
-        return `<div class="wb4-card" style="margin-bottom:0;background:var(--wb4-bg);">
-          <div class="wb4-card-head">
-            <div class="wb4-card-info">
-              <div class="wb4-row">
-                <strong>${escapeHtml(ent.name)}</strong>
-                ${ent.flags && ent.flags.locked ? '<span class="wb4-badge wb4-badge-warn">🔒 锁定</span>' : ''}
-                ${ent.visibility === 'secret' ? '<span class="wb4-badge wb4-badge-purple">🤫 秘密</span>' : ''}
-              </div>
-              <div class="wb4-sub">${escapeHtml((ent.state && ent.state.statusText) || '暂无实时状态')}</div>
-            </div>
-            <div class="wb4-card-acts">
-              <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="dash:quick_status" data-id="${escapeHtml(ent.id)}">改状态</button>
-              <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="dash:open_entity" data-id="${escapeHtml(ent.id)}">档案</button>
-            </div>
-          </div>
-          ${fields ? `<div class="wb4-row">${fields}</div>` : ''}
-          ${inv}
-        </div>`;
-      }).join('')}</div>`
-    : '<div class="wb4-empty">当前尚无登记在场角色。可点击右上角「编辑场景」或等待后台自动记录。</div>';
 
   const pendingCardHtml = allPending.length
     ? `<div class="wb4-card">
@@ -241,7 +207,7 @@ export function render(viewCtx) {
                   ? `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="review:accept" data-id="${escapeHtml(p.id)}">采纳</button>
                      <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="review:reject" data-id="${escapeHtml(p.id)}">驳回</button>`
                   : `<button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="nav:review">去处理</button>
-                     <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:reject" data-id="${escapeHtml(p.id)}">先不管</button>`}
+                     <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="review:reject" data-id="${escapeHtml(p.id)}">${p.riskReason === 'BLOCKED_LINE' ? '忽略' : '先不管'}</button>`}
               </div>
             </div>
           </div>`).join('')}
@@ -253,13 +219,18 @@ export function render(viewCtx) {
         <span>${t.visibility === 'secret' ? '🤫 ' : ''}${escapeHtml(t.title)}</span>
         <span class="wb4-badge wb4-badge-info">${escapeHtml(t.kind === 'foreshadow' ? '伏笔' : (t.kind === 'clue' ? '线索' : (t.kind === 'quest' ? '任务' : '谜团')))}</span>
       </div>`).join('')
-    : '<div class="wb4-empty-inline">暂无活跃伏笔/任务</div>';
+    : '<div class="wb4-empty-inline">暂无活跃伏笔/线索</div>';
 
   const goalHtml = activeGoals.length
-    ? `<div style="margin-top:8px;">${activeGoals.map((g) => `<div class="wb4-row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--wb4-border);">
-        <span>${escapeHtml(truncate(g.text, 44))}</span>
-        <span class="wb4-badge">方向</span>
-      </div>`).join('')}</div>`
+    ? `<div style="margin-top:8px;">${activeGoals.slice(0, 5).map((g) => {
+        const pr = getGoalProgress(state, g);
+        const kindLabel = g.kind === 'build' ? '建设' : (g.kind === 'modify' ? '修改' : '方向');
+        const badgeText = pr ? `已新增 ${pr.added}/${pr.need} 条` : kindLabel;
+        return `<div class="wb4-row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--wb4-border);gap:6px;">
+          <span>${escapeHtml(truncate(g.text, 44))}</span>
+          <span class="wb4-badge ${pr ? 'wb4-badge-info' : ''}">${escapeHtml(badgeText)}</span>
+        </div>`;
+      }).join('')}</div>`
     : '';
 
   const onboardingHtml = (totalEntities === 0 && !(viewCtx && viewCtx.editingTemplate))
@@ -267,7 +238,7 @@ export function render(viewCtx) {
         <div class="wb4-card-head" style="margin-bottom:0;">
           <div class="wb4-card-info">
             <h3 class="wb4-card-title">还没准备好开局设定？</h3>
-            <div class="wb4-sub">可以先去「模板库」提前搭建世界并挂载到人物（新建空聊天自动带入），或用「AI 工坊」一键拆解角色卡。</div>
+            <div class="wb4-sub">直接开始对话也会由主 API 在回复末尾通过 &lt;world_edit&gt; 自动建库；你也可以去「模板库」提前挂载模板，或用「AI 工坊」一键拆解角色卡。</div>
           </div>
           <div class="wb4-card-acts">
             <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="dash:new_entity">+ 新建条目</button>
@@ -280,31 +251,25 @@ export function render(viewCtx) {
 
   const threadsCard = `<div class="wb4-card">
       <div class="wb4-card-head">
-        <div class="wb4-card-info"><h3 class="wb4-card-title">${activeGoals.length ? '活跃伏笔与设定方向' : '活跃伏笔与线索'}</h3></div>
-        <div class="wb4-card-acts"><button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:chronicle">查看全部</button></div>
+        <div class="wb4-card-info"><h3 class="wb4-card-title">${activeGoals.length ? '设定方向与活跃伏笔' : '活跃伏笔与线索'}</h3></div>
+        <div class="wb4-card-acts">
+          ${activeGoals.length ? '<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:workshop">管理方向</button>' : ''}
+          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:chronicle">编年史</button>
+        </div>
       </div>
-      ${threadHtml}
       ${goalHtml}
+      ${threadHtml}
     </div>`;
 
   return `
-    ${sceneHtml}
+    ${overviewHtml}
     ${onboardingHtml}
     ${quickDirHtml}
-    <div class="wb4-card">
-      <div class="wb4-card-head">
-        <div class="wb4-card-info"><h3 class="wb4-card-title">在场角色状态 (${presentEntities.length})</h3></div>
-        <div class="wb4-card-acts">
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:graph">关系图谱</button>
-        </div>
-      </div>
-      ${presentCards}
-    </div>
     ${pendingCardHtml ? `<div class="wb4-grid-2">${pendingCardHtml}${threadsCard}</div>` : threadsCard}`;
 }
 
 export async function handleAction(action, el, viewCtx) {
-  const { state, actions, modal, uiState, panelEl } = viewCtx;
+  const { actions, modal, uiState, panelEl } = viewCtx;
   if (action === 'dash:toggle_dir_more') {
     uiState.dashDirectorExpanded = !uiState.dashDirectorExpanded;
     viewCtx.rerender();
@@ -320,34 +285,6 @@ export async function handleAction(action, el, viewCtx) {
       if (modal && typeof modal.toast === 'function') {
         modal.toast('已填入草稿，点击「下轮生效」生效', 'info');
       }
-    }
-    return true;
-  }
-  if (action === 'dash:clear_error') {
-    uiState.dashCatchupError = '';
-    viewCtx.rerender();
-    return true;
-  }
-  if (action === 'dash:catchup') {
-    if (uiState.dashCatchupBusy) return true;
-    uiState.dashCatchupBusy = true;
-    uiState.dashCatchupError = '';
-    viewCtx.rerender();
-    try {
-      if (actions && typeof actions.catchUpUnsynced === 'function') {
-        const res = await actions.catchUpUnsynced();
-        if (res && Number(res.failCount || 0) > 0) {
-          uiState.dashCatchupError = res.firstError
-            ? `有 ${res.failCount} 层整理失败：${res.firstError}`
-            : `有 ${res.failCount} 层整理失败，可在下方重试。`;
-        }
-      }
-    } catch (err) {
-      uiState.dashCatchupError = `补扫异常：${(err && err.message) || err}`;
-      if (modal && typeof modal.toast === 'function') modal.toast(uiState.dashCatchupError, 'error');
-    } finally {
-      uiState.dashCatchupBusy = false;
-      viewCtx.rerender();
     }
     return true;
   }
@@ -381,33 +318,6 @@ export async function handleAction(action, el, viewCtx) {
   }
   if (action === 'dash:toggle_god') {
     actions.toggleGodMode();
-    return true;
-  }
-  if (action === 'dash:quick_status') {
-    const id = el.getAttribute('data-id');
-    const ent = state.entities[id];
-    if (!ent) return true;
-    const next = await modal.promptInput({
-      title: `更新「${ent.name}」当前状态`,
-      value: (ent.state && ent.state.statusText) || '',
-      placeholder: '如：右臂擦伤、神情紧绷',
-    });
-    if (next !== null) actions.updateEntityStatus(id, next);
-    return true;
-  }
-  if (action === 'dash:edit_scene') {
-    if (typeof modal.promptSceneEditor === 'function') {
-      const res = await modal.promptSceneEditor({ scene: state.scene || {}, state });
-      if (res) actions.updateScene(res);
-    } else {
-      const loc = await modal.promptInput({
-        title: '修改当前场景地点',
-        value: (state.scene && state.scene.locationName) || '',
-        placeholder: '如：城南旧码头仓库',
-      });
-      if (loc === null) return true;
-      actions.updateScene({ locationName: loc });
-    }
     return true;
   }
   return false;

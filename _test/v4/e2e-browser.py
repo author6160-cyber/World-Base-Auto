@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-世界基底（自动）v4.4.0 · 真实无头 Chromium（Playwright）端到端回归测试套件
+世界基底（自动）v5.0.0 · 真实无头 Chromium（Playwright）端到端回归测试套件
 --------------------------------------------------------------------
 覆盖桌面端（1280×800）与移动端（390×844）：
   1. 零 console.error / pageerror / HTTP>=400
@@ -60,6 +60,10 @@ HARNESS_HTML = r"""<!DOCTYPE html>
         CHAT_CREATED: 'CHAT_CREATED',
         PERSONA_CHANGED: 'PERSONA_CHANGED',
         CHARACTER_MESSAGE_RENDERED: 'CHARACTER_MESSAGE_RENDERED',
+        GENERATION_AFTER_COMMANDS: 'GENERATION_AFTER_COMMANDS',
+        STREAM_TOKEN_RECEIVED: 'STREAM_TOKEN_RECEIVED',
+        MESSAGE_UPDATED: 'MESSAGE_UPDATED',
+        MORE_MESSAGES_LOADED: 'MORE_MESSAGES_LOADED',
         GENERATION_ENDED: 'GENERATION_ENDED',
       };
       const promptTypes = { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 };
@@ -97,10 +101,9 @@ HARNESS_HTML = r"""<!DOCTYPE html>
         chatMetadata: {},
         extensionSettings: {
           wb4_subapi: JSON.stringify({
-            primary: { backend: 'custom_openai', baseUrl: 'https://mock.e2e/v1', apiKey: 'test-key', model: 'mock-flash' },
-            selector: { sharePrimary: true },
-            enableAutoExtract: false,
-            enablePreTurnSelector: false,
+            configVersion: 4,
+            workshopMode: 'main_api',
+            primary: { backend: 'custom_openai', baseUrl: 'https://mock.e2e/v1', apiKey: 'test-key', model: 'mock-flash', maxTokens: 0, timeoutMs: 60000 },
           }),
           power_user: {
             persona_description: '普通高中生',
@@ -119,6 +122,20 @@ HARNESS_HTML = r"""<!DOCTYPE html>
         saveSettings() {},
         getCurrentChatId() { return stContext.chatId; },
         getConnectionProfiles() { return []; },
+        isGenerating() { return false; },
+        async generateRaw(opts) {
+          if (typeof window.__mockGenerateRaw === 'function') {
+            return window.__mockGenerateRaw(opts);
+          }
+          return '{"ops":[]}';
+        },
+        messageFormatting(text) {
+          return String(text || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/\n/g, '<br>');
+        },
         chatCompletionSettings: {
           name: '测试主预设',
           prompts: [
@@ -212,7 +229,7 @@ class ThreadedServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 FORBIDDEN_VISIBLE = [
     'IN_CHAT d0', 'IN_CHAT d1', 'IN_PROMPT', 'BEFORE_PROMPT',
     '钉选L2', 'Mode B', 'CORE_CANON_REWRITE', 'idle_budget_upgrade',
-    '__USER__', '目标实体', '副 API', '一键迁移旧版数据', '检测到旧版',
+    '__USER__', '目标实体', 'subapi', 'floorKey', 'basisFloor', '一键迁移旧版数据', '检测到旧版',
 ]
 
 
@@ -382,20 +399,24 @@ def run_desktop_flows(browser, url):
     assert '嘴硬心软' in saved_note, f'Relation note not saved! got={saved_note!r}'
     print('  ✓ secret & relation editing verified')
 
-    # 3. AI 设定工坊：复现截图同款 4 项问题提案
+    # 3. AI 设定工坊（默认主 API 模式）：复现截图同款 4 项问题提案，验证零 fetch 调用 + 清洗 + 保留原有人设
     page.evaluate("""(linId) => {
+      window.__wsFetchCalls = 0;
+      window.__wsRawCalls = 0;
       window.__mockFetchHandler = async () => {
-        const payload = {
+        window.__wsFetchCalls += 1;
+        throw new Error('Default main_api workshop must NOT call fetch!');
+      };
+      window.__mockGenerateRaw = async () => {
+        window.__wsRawCalls += 1;
+        return JSON.stringify({
           ops: [
             { op: 'entity_create', cat: '世界规则', name: '无限制催眠', summary: '不受限制的催眠法则' },
             { op: 'entity_patch_canon', target: linId, canonSummary: '林洋拥有无限制催眠能力', canonAppend: '新增特殊能力：无限制催眠。', reason: '给林洋增加无限制催眠能力' },
             { op: 'entity_patch_state', target: linId, patch: { statusText: '状态如常', fields: { mood: '平静' } } },
             { op: 'relation_upsert', from: '无限制催眠', to: linId, labelAB: '归属', labelBA: '拥有', group: '归属' },
           ]
-        };
-        return new Response(JSON.stringify({
-          choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(payload) } }],
-        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        });
       };
     }""", lin_id)
 
@@ -421,7 +442,21 @@ def run_desktop_flows(browser, url):
     final_sum = page.locator('[data-arch="summary"]').input_value()
     assert '原有人设必须完整保留' in final_sum, f'Original persona wiped! got: {final_sum}'
     assert '无限制催眠' in final_sum, f'Appended ability missing! got: {final_sum}'
-    print('  ✓ workshop sanitizes messy AI response, hides IDs/JSON, preserves persona')
+    assert page.evaluate('() => window.__wsRawCalls === 1 && window.__wsFetchCalls === 0'), 'Workshop default mode must use generateRaw with 0 fetch calls'
+    # 新增设定方向（build 建设类，角色，需新增 2 条）
+    open_tab(page, 'workshop')
+    page.locator('[data-wb4-action="ws:goal_add"]').click()
+    page.locator('[data-wb4-sg-form]').wait_for(state='visible')
+    page.locator('[data-wb4-sg="kind"]').select_option('build')
+    page.locator('[data-wb4-sg="cat"]').select_option('角色')
+    page.locator('[data-wb4-sg="need"]').fill('2')
+    page.locator('[data-wb4-sg="text"]').fill('补充码头线人')
+    page.locator('[data-wb4-sg-form] [data-wb4-modal="ok"]').click()
+    page.wait_for_timeout(150)
+    assert '已新增 0/2 条' in page.locator('#wb4-panel').inner_text(), 'Workshop goal progress badge missing'
+    open_tab(page, 'dashboard')
+    assert '已新增 0/2 条' in page.locator('#wb4-panel').inner_text(), 'Dashboard goal progress badge missing'
+    print('  ✓ workshop main_api default mode, sanitization & 3-kind goal modal verified')
 
     # 4. 提示词注入 E2E：给沈砚设 alwaysOn + 秘密，加不在场带秘密角色 + 编年史 + 活跃线索，玩家只说「我推门走进房间。」
     page.evaluate("""() => {
@@ -474,6 +509,8 @@ def run_desktop_flows(browser, url):
     assert '基底即事实' in rules_top['val']
     assert '是本来如此，不是刚刚变动' in rules_top['val']
     assert '静默底色' in rules_top['val']
+    assert '严禁性格矫枉过正' in rules_top['val']
+    assert '<world_edit>' in rules_top['val']
     assert '沈砚' not in rules_top['val'], 'alwaysOn character must NOT be placed in rules_top!'
 
     assert canon_mid['pos'] == 2 and canon_mid['depth'] == 0 and canon_mid['scan'] is False
@@ -483,6 +520,9 @@ def run_desktop_flows(browser, url):
 
     assert scene_d1['pos'] == 1 and scene_d1['depth'] == 1 and scene_d1['scan'] is False
     assert '【最高铁律】' in scene_d1['val'] and '静默底色，非必提清单' in scene_d1['val']
+    assert '严禁演成标签木头人' in scene_d1['val']
+    assert '<world_edit_rule>' in scene_d1['val']
+    assert '<scene_now>' not in scene_d1['val']
     assert '外冷内热的古书修复师' in scene_d1['val']
     assert '微皱眉头' in scene_d1['val']
     assert '<secret_boundaries>' in scene_d1['val'] and '假印章' in scene_d1['val']
@@ -528,8 +568,19 @@ def run_desktop_flows(browser, url):
     open_tab(page, 'settings')
     set_init_txt = page.locator('#wb4-panel').inner_text()
     assert '附带最近历史轮数' not in set_init_txt and '历史参考字数上限' not in set_init_txt
-    assert page.locator('[data-slot="selector"]').count() == 0, 'Selector slot must stay hidden when disabled'
-    assert page.locator('[data-set="batchIntervalTurns"]').count() == 0, 'batchIntervalTurns must hide when every_turn'
+    assert page.locator('[data-slot="selector"]').count() == 0, 'Selector slot must be removed in v5'
+    assert page.locator('[data-set="batchIntervalTurns"]').count() == 0, 'batchIntervalTurns must be removed in v5'
+    assert page.locator('[data-set="ui.mainApiAutoEdit"]').count() == 1
+    assert page.locator('[data-set="ui.hideWorldEdit"]').count() == 1
+    assert page.locator('[data-set="workshopMode"]').count() == 1
+    page.locator('[data-set="ui.hideWorldEdit"]').uncheck()
+    page.locator('[data-wb4-action="set:save"]').first.click()
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => { const v = window.__stContext.extensionSettings.world_base_v4; return (typeof v === 'string' ? JSON.parse(v) : v).hideWorldEdit; }") is False
+    page.locator('[data-set="ui.hideWorldEdit"]').check()
+    page.locator('[data-wb4-action="set:save"]').first.click()
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => { const v = window.__stContext.extensionSettings.world_base_v4; return (typeof v === 'string' ? JSON.parse(v) : v).hideWorldEdit; }") is True
     page.locator('[data-set-adv] > summary').click()
     page.wait_for_timeout(80)
     assert_no_jargon(page, 'desktop:settings_adv_open')
@@ -591,63 +642,119 @@ def run_desktop_flows(browser, url):
     open_tab(page, 'templates')
     assert_no_jargon(page, 'desktop:templates')
 
-    # 6. v4.3.4 + v4.4: 总览「补扫未整理楼层」+ 空首轮自动重试 + 副 API 携带历史/全量名录/设定/关系 + 直接跟随酒馆主预设
-    page.evaluate("""() => {
-      window.__stContext.chat.push(
-        { is_user: false, mes: '我点头收下了书签。', name: '沈砚', swipe_id: 0 }
-      );
-      window.__retryCalls = 0;
-      window.__capturedV44Sys = '';
-      window.__capturedV44Usr = '';
-      window.__mockFetchHandler = async (u, init) => {
-        window.__retryCalls += 1;
-        const body = JSON.parse(init.body || '{}');
-        const list = body.messages || [];
-        window.__capturedV44Sys = list.filter(m => m.role === 'system').map(m => m.content).join('\\n');
-        window.__capturedV44Usr = list.filter(m => m.role === 'user').map(m => m.content).join('\\n');
-        if (window.__retryCalls === 1) {
-          return new Response(JSON.stringify({
-            choices: [{ finish_reason: 'stop', message: { content: '' } }],
-          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-        }
-        return new Response(JSON.stringify({
-          choices: [{ finish_reason: 'stop', message: { content: '{"scene":{"locationName":"旧书店"},"ops":[]}' } }],
-        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-      };
-    }""")
-    open_tab(page, 'dashboard')
-    dash_txt = page.locator('#wb4-panel').inner_text()
-    assert '补扫未整理楼层' in dash_txt and '1 层未整理' in dash_txt, f'Dashboard missing catchup/badge: {dash_txt[:300]}'
-    page.locator('[data-wb4-action="dash:catchup"]').click()
-    page.wait_for_function('() => window.__retryCalls >= 2', timeout=5000)
-    page.wait_for_timeout(200)
-    assert '1 层未整理' not in page.locator('#wb4-panel').inner_text(), 'Unsynced badge should clear after catchup'
-    cap_sys = page.evaluate('() => window.__capturedV44Sys')
-    cap_usr = page.evaluate('() => window.__capturedV44Usr')
-    assert '严禁**从 [历史参考] 中重复提取旧事件' in cap_sys
-    assert 'ent_pad_20' in cap_usr, 'Full catalog should include ent_pad_20'
-    assert '原有人设必须完整保留' in cap_usr, 'Related entity canon.summary should be sent to Sub-API'
-    assert '既有关系网' in cap_usr and '生父' in cap_usr, 'Existing relations should be sent to Sub-API'
-    print('  ✓ dashboard catch-up, empty-output auto-retry & v4.4 rich world context verified')
-
-    # 验证静默楼层提示：正常同步楼层在默认 issues 模式下 0 个 .wb4-capsule
-    page.evaluate("""() => {
+    # 6. v5.0.0: 主 API <world_edit> 消费、DOM 隐藏（不改 chat.mes）、interceptor 浅克隆去块、BLOCKED_LINE 重试、AI 删除进回收站恢复、截断告警 + EDIT 修复 + SWIPE A↔B
+    page.evaluate(r"""() => {
       const chatEl = document.getElementById('chat');
       chatEl.innerHTML = '';
-      for (let i = 0; i < window.__stContext.chat.length; i++) {
+      const addDomMes = (idx, text) => {
         const d = document.createElement('div');
         d.className = 'mes';
-        d.setAttribute('mesid', String(i));
-        d.textContent = window.__stContext.chat[i].mes;
+        d.setAttribute('mesid', String(idx));
+        const mt = document.createElement('div');
+        mt.className = 'mes_text';
+        mt.textContent = text;
+        d.appendChild(mt);
         chatEl.appendChild(d);
-      }
-      window.__stContext.eventSource.emit('CHARACTER_MESSAGE_RENDERED');
+      };
+      addDomMes(0, window.__stContext.chat[0].mes);
+      const aiMes = '码头上吹起一阵凉风。\n<world_edit>\n+ 角色｜阿福｜码头茶摊伙计\n~ 角色｜沈砚｜状态:警惕\n- 角色｜配角1\n~ 角色｜不存在的人｜状态:异常\n</world_edit>';
+      window.__stContext.chat.push({ is_user: false, mes: aiMes, name: '沈砚', swipe_id: 0 });
+      addDomMes(1, aiMes);
+      window.__stContext.eventSource.emit('MESSAGE_RECEIVED', 1, 'normal');
+      window.__stContext.eventSource.emit('CHARACTER_MESSAGE_RENDERED', 1);
     }""")
-    page.wait_for_timeout(120)
-    quiet_count = page.locator('#chat .wb4-capsule').count()
-    assert quiet_count == 0, f'Expected 0 floor capsules in default quiet mode, got {quiet_count}'
-    print('  ✓ quiet HUD capsule mode hides idle/ok floors by default')
+    page.wait_for_timeout(150)
+    we_state = page.evaluate("""() => {
+      const s = window.__stContext.chatMetadata.wb4_state;
+      const obj = typeof s === 'string' ? JSON.parse(s) : s;
+      const names = Object.values(obj.entities || {}).map(e => e.name);
+      const domMes = document.querySelector('#chat .mes[mesid="1"] .mes_text').textContent || '';
+      return {
+        hasAfu: names.includes('阿福'),
+        shenStatus: obj.entities.ent_shen && obj.entities.ent_shen.state.statusText,
+        domHidden: !domMes.includes('<world_edit>') && !domMes.includes('阿福'),
+        rawKept: window.__stContext.chat[1].mes.includes('<world_edit>'),
+        pendingReasons: (obj.pendingQueue || []).map(p => p.riskReason),
+      };
+    }""")
+    assert we_state['hasAfu'], '阿福 should be auto-created'
+    assert we_state['shenStatus'] == '警惕', f'Expected 沈砚 status 警惕, got {we_state}'
+    assert we_state['domHidden'], 'DOM .mes_text must hide <world_edit>'
+    assert we_state['rawKept'], 'ctx.chat[1].mes must keep original <world_edit>'
+    assert 'DELETE' in we_state['pendingReasons'] and 'BLOCKED_LINE' in we_state['pendingReasons'], f'Unexpected pendingQueue: {we_state}'
 
+    # Shallow-clone interceptor stripping
+    clone_ok = page.evaluate("""async () => {
+      const cloned = window.__stContext.chat.map(m => ({ ...m }));
+      await window.worldBaseV4Interceptor(cloned);
+      return !cloned[1].mes.includes('<world_edit>') && window.__stContext.chat[1].mes.includes('<world_edit>');
+    }""")
+    assert clone_ok, 'interceptor must strip <world_edit> on shallow copy only'
+    assert page.locator('#chat .wb4-capsule').count() == 0, 'v5 must keep chat area free of floor capsules'
+
+    # Review: BLOCKED_LINE isolated from batch bar, retryBlockedLine fixes it, accept AI delete -> trash restore
+    open_tab(page, 'review')
+    assert page.locator('[data-blocked-line-card]').count() == 1
+    assert page.locator('[data-q-batch-bar]').count() == 0, 'BLOCKED_LINE must NOT trigger AI_QUESTION batch bar'
+    page.locator('[data-wb4-action="review:retry_blocked"]').first.click()
+    page.locator('[data-wb4-modal-input]').wait_for(state='visible')
+    page.locator('[data-wb4-modal-input]').fill('~ 角色｜阿福｜状态:忙碌')
+    page.locator('[data-wb4-modal="ok"]').click()
+    page.wait_for_timeout(150)
+    assert page.locator('[data-blocked-line-card]').count() == 0
+    afu_status = page.evaluate("""() => {
+      const s = window.__stContext.chatMetadata.wb4_state;
+      const obj = typeof s === 'string' ? JSON.parse(s) : s;
+      const afu = Object.values(obj.entities || {}).find(e => e.name === '阿福');
+      return afu ? afu.state.statusText : '';
+    }""")
+    assert afu_status == '忙碌', f'Expected 阿福 status 忙碌 after retry, got {afu_status}'
+
+    # Accept DELETE for 配角1 -> restore from Trash in Timeline
+    page.locator('[data-wb4-action="review:accept"]').first.click()
+    page.wait_for_timeout(150)
+    assert page.evaluate("() => Object.values((typeof window.__stContext.chatMetadata.wb4_state === 'string' ? JSON.parse(window.__stContext.chatMetadata.wb4_state) : window.__stContext.chatMetadata.wb4_state).entities).some(e => e.name === '配角1')") is False
+    page.locator('[data-wb4-action="review:sub"][data-val="timeline"]').click()
+    page.locator('[data-wb4-trash-box]').wait_for(state='visible', timeout=5000)
+    page.locator('[data-wb4-trash-box] > summary').click()
+    page.wait_for_timeout(100)
+    assert '配角1' in page.locator('[data-wb4-trash-box]').inner_text()
+    page.locator('[data-wb4-action="review:restore_trash"]').first.click()
+    page.wait_for_timeout(150)
+    assert page.evaluate("() => Object.values((typeof window.__stContext.chatMetadata.wb4_state === 'string' ? JSON.parse(window.__stContext.chatMetadata.wb4_state) : window.__stContext.chatMetadata.wb4_state).entities).some(e => e.name === '配角1')") is True
+
+    # Truncation alert (HUD + Dashboard) -> MESSAGE_EDITED repair -> MESSAGE_SWIPED A↔B
+    page.evaluate(r"""() => {
+      window.__stContext.chat.push({ is_user: true, mes: '继续。', name: '林洋', swipe_id: 0 });
+      window.__stContext.chat.push({ is_user: false, mes: '半截回复。\n<world_edit>\n+ 角色｜截断角色｜测试', name: '沈砚', swipe_id: 0 });
+      const idx = window.__stContext.chat.length - 1;
+      window.__stContext.eventSource.emit('MESSAGE_RECEIVED', idx, 'normal');
+    }""")
+    page.wait_for_timeout(150)
+    assert '⚠' in page.locator('#wb4-hud-ball').inner_text(), 'HUD ball must show ⚠ on truncated <world_edit>'
+    open_tab(page, 'dashboard')
+    assert '疑似被截断' in page.locator('[data-dash-last-report]').inner_text()
+
+    page.evaluate(r"""() => {
+      const idx = window.__stContext.chat.length - 1;
+      window.__stContext.chat[idx].mes = '补全回复。\n<world_edit>\n+ 角色｜截断角色｜已补全角色\n</world_edit>';
+      window.__stContext.eventSource.emit('MESSAGE_EDITED', idx);
+    }""")
+    page.wait_for_timeout(150)
+    assert '⚠' not in page.locator('#wb4-hud-ball').inner_text(), 'HUD ⚠ must clear after edit repair'
+    assert page.evaluate("() => Object.values((typeof window.__stContext.chatMetadata.wb4_state === 'string' ? JSON.parse(window.__stContext.chatMetadata.wb4_state) : window.__stContext.chatMetadata.wb4_state).entities).some(e => e.name === '截断角色')") is True
+
+    page.evaluate(r"""() => {
+      const idx = window.__stContext.chat.length - 1;
+      window.__stContext.chat[idx] = { is_user: false, mes: '第二分支。\n<world_edit>\n+ 角色｜分支角色B｜第二分支\n</world_edit>', name: '沈砚', swipe_id: 1 };
+      window.__stContext.eventSource.emit('MESSAGE_SWIPED', idx);
+    }""")
+    page.wait_for_timeout(150)
+    sw_names = page.evaluate("() => Object.values((typeof window.__stContext.chatMetadata.wb4_state === 'string' ? JSON.parse(window.__stContext.chatMetadata.wb4_state) : window.__stContext.chatMetadata.wb4_state).entities).map(e => e.name)")
+    assert '分支角色B' in sw_names and '截断角色' not in sw_names, f'Swipe A↔B failed: {sw_names}'
+    print('  ✓ v5.0 Main-API <world_edit>, DOM hide, shallow-clone strip, BLOCKED_LINE retry, AI delete trash, truncation repair & swipe A↔B verified')
+
+    # 7. 设置：实时跟随酒馆主预设 + 一键读取 + 高级区展开状态保持 + 多行预填换行保留
     open_tab(page, 'settings')
     adv_details = page.locator('[data-set-adv]')
     if adv_details.get_attribute('open') is None:
@@ -664,106 +771,11 @@ def run_desktop_flows(browser, url):
     saved_wp = page.evaluate("() => { const v = window.__stContext.extensionSettings.wb4_subapi; return (typeof v === 'string' ? JSON.parse(v) : v).wrapperPreset; }")
     assert saved_wp['sourceMode'] == 'st_main_live'
     assert '\n' in saved_wp['prefill'], f'Prefill newline stripped! got={saved_wp["prefill"]!r}'
-    # 一键读取当前主预设无需粘贴 JSON
     page.locator('[data-wb4-action="set:pull_st_preset"]').click()
     page.wait_for_timeout(150)
     assert 'Main JB' in page.locator('#wb4-panel').inner_text()
     assert_no_jargon(page, 'desktop:settings_live_preset')
     print('  ✓ settings live ST main preset, 1-click pull, adv open persistence & multiline prefill verified')
-
-    # 7. v4.3.5 + v4.4: <draft>/<style> 剥离 + 历史参考区 [开场白 #0] 与近期楼层 + 长正文不截断 + 待确认 ID 翻译与按钮显隐 + 重新整理清旧误报
-    setup_v435 = page.evaluate("""() => {
-      const stRaw = window.__stContext.chatMetadata.wb4_state;
-      const st = typeof stRaw === 'string' ? JSON.parse(stRaw) : stRaw;
-      const firstEnt = Object.values(st.entities || {})[0];
-      const draft = '<draft>草稿计划：尚未发生的备选路线。' + '推演细节'.repeat(600) + '</draft>';
-      const style = '<style>.wb-card{display:flex;color:#fff;}' + '.x{padding:1px;}'.repeat(120) + '</style>';
-      const prose = '午后阳光照进书店，众人照常交谈。'.repeat(180) + '\\n她推开地下二层的门，导演终局暗号_地下车库见。';
-      // 确保有明确的用户消息和历史楼层
-      window.__stContext.chat.unshift({ is_user: false, mes: '<draft>开场垃圾</draft>开场白锚点_旧书店雨夜初遇。', name: '沈砚', swipe_id: 0 });
-      window.__stContext.chat.push({ is_user: true, mes: '我跟着走向地下通道。', name: '林洋', swipe_id: 0 });
-      const fi = window.__stContext.chat.length;
-      window.__stContext.chat.push(
-        { is_user: false, mes: draft + '\\n' + prose + '\\n' + style, name: '沈砚', swipe_id: 0 }
-      );
-      window.__lastExtractMsgs = '';
-      window.__lastExtractUser = '';
-      window.__v435Phase = 'seed';
-      window.__mockFetchHandler = async (u, init) => {
-        const body = JSON.parse(init.body || '{}');
-        const list = body.messages || [];
-        window.__lastExtractMsgs = JSON.stringify(list);
-        window.__lastExtractUser = list.filter((m) => m && m.role === 'user').map((m) => m.content).join('\\n');
-        if (window.__v435Phase === 'seed') {
-          return new Response(JSON.stringify({
-            choices: [{
-              finish_reason: 'stop',
-              message: {
-                content: JSON.stringify({
-                  scene: { locationName: '地下车库' },
-                  ops: [],
-                  questions: [{ target: firstEnt.id, question: '旧的误报问题_待清理' }],
-                }),
-              },
-            }],
-          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-        }
-        return new Response(JSON.stringify({
-          choices: [{ finish_reason: 'stop', message: { content: '{"scene":{"locationName":"地下车库"},"ops":[]}' } }],
-        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-      };
-      return { fi, entId: firstEnt.id, entName: firstEnt.name };
-    }""")
-    open_tab(page, 'dashboard')
-    page.locator('[data-wb4-action="dash:catchup"]').click()
-    page.wait_for_function('() => window.__lastExtractUser.includes("导演终局暗号_地下车库见")', timeout=5000)
-    page.wait_for_timeout(200)
-    user_first = page.evaluate('() => window.__lastExtractUser')
-    assert '<draft>' not in user_first and '推演细节' not in user_first and '开场垃圾' not in user_first, 'Draft block leaked to Sub-API!'
-    assert '<style>' not in user_first and '.wb-card' not in user_first, 'Style block leaked to Sub-API!'
-    assert '导演终局暗号_地下车库见' in user_first, 'Long prose tail was truncated!'
-    assert '[开场白 #0]' in user_first and '开场白锚点_旧书店雨夜初遇' in user_first, 'Opening greeting missing from read-only history!'
-    assert '我点头收下了书签。' in user_first, 'Recent AI turn missing from read-only history!'
-
-    # 额外注入一条遗留裸 ent_xxx ID 误报，验证界面翻译与「全部采纳」隐藏
-    page.evaluate("""({ entId, fi }) => {
-      const stRaw = window.__stContext.chatMetadata.wb4_state;
-      const isStr = typeof stRaw === 'string';
-      const st = isStr ? JSON.parse(stRaw) : stRaw;
-      const fk = st.pendingQueue[0] ? st.pendingQueue[0].floorKey : '';
-      st.pendingQueue.push({
-        id: 'pend_legacy_raw_id',
-        floorKey: fk,
-        floorIndex: fi,
-        riskReason: 'AI_QUESTION',
-        op: null,
-        targetId: null,
-        targetName: entId,
-        note: '历史遗留误报_待清理',
-        createdAt: Date.now(),
-      });
-      window.__stContext.chatMetadata.wb4_state = isStr ? JSON.stringify(st) : st;
-    }""", {'entId': setup_v435['entId'], 'fi': setup_v435['fi']})
-    open_tab(page, 'review')
-    rev_txt = page.locator('#wb4-panel').inner_text()
-    assert setup_v435['entName'] in rev_txt, f'Expected readable name {setup_v435["entName"]} in review UI'
-    assert setup_v435['entId'] not in rev_txt, f'Raw ID {setup_v435["entId"]} leaked in review UI!'
-    assert '全部采纳' not in rev_txt, '全部采纳 must be hidden when only AI_QUESTION items exist!'
-    assert '全部驳回' in rev_txt, '全部驳回 should still show for 2 pending items'
-
-    # 切到历史回溯 → 点击「重新整理本层」→ 旧误报必须被清空且长正文完整送达
-    page.evaluate("() => { window.__v435Phase = 'retry'; window.__lastExtractMsgs = ''; }")
-    page.locator('[data-wb4-action="review:sub"][data-val="timeline"]').click()
-    page.wait_for_timeout(120)
-    page.locator(f'[data-wb4-action="review:retry_floor"][data-fi="{setup_v435["fi"]}"]').click()
-    page.wait_for_function('() => window.__lastExtractMsgs.includes("导演终局暗号_地下车库见")', timeout=5000)
-    page.wait_for_timeout(200)
-    page.locator('[data-wb4-action="review:sub"][data-val="pending"]').click()
-    page.wait_for_timeout(120)
-    rev_after = page.locator('#wb4-panel').inner_text()
-    assert '旧的误报问题_待清理' not in rev_after and '历史遗留误报_待清理' not in rev_after, 'Stale AI_QUESTION items were not cleared on retry!'
-    assert_no_jargon(page, 'desktop:review_v435')
-    print('  ✓ v4.3.5 + v4.4 draft/style stripping, opening/history block, long prose, ID translation & clean retry verified')
 
     # 8. v4.3.6: AI 提问待确认闭环（回答并入库 / 让 AI 帮我定 / 记为待解伏笔 / 先不管）
     seed_v436 = page.evaluate("""() => {
@@ -796,21 +808,19 @@ def run_desktop_flows(browser, url):
         },
       ];
       window.__stContext.chatMetadata.wb4_state = isStr ? JSON.stringify(st) : st;
-      window.__mockFetchHandler = async () => new Response(JSON.stringify({
-        choices: [{
-          finish_reason: 'stop',
-          message: {
-            content: JSON.stringify({
-              ops: [
-                { op: 'entity_create', cat: '角色', name: '王姨', summary: '平时照料饮食的住家保姆。' },
-              ],
-            }),
-          },
-        }],
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      window.__mockGenerateRaw = async () => JSON.stringify({
+        ops: [
+          { op: 'entity_create', cat: '角色', name: '王姨', summary: '平时照料饮食的住家保姆。' },
+        ],
+      });
+      window.__mockFetchHandler = async () => {
+        throw new Error('Flow 8 default main_api mode must NOT call fetch!');
+      };
       return { entName: firstEnt.name, entId: firstEnt.id };
     }""")
     open_tab(page, 'review')
+    page.locator('[data-wb4-action="review:sub"][data-val="pending"]').click()
+    page.wait_for_timeout(120)
     q_txt = page.locator('#wb4-panel').inner_text()
     for lbl in ['回答并入库', '让 AI 帮我定', '记为待解伏笔', '先不管']:
         assert lbl in q_txt, f'Missing button {lbl} on AI_QUESTION card'
@@ -841,6 +851,11 @@ def run_desktop_flows(browser, url):
     assert_no_jargon(page, 'desktop:review_v436')
     print('  ✓ v4.3.6 AI_QUESTION resolution flows (AI decide + commit + save as mystery) verified')
 
+    # 8b. 切换工坊至「独立副 API 模式」并验证批量合并让 AI 定案 + 自动 16384 / 扩容闭环
+    open_tab(page, 'workshop')
+    page.locator('[data-wb4-action="ws:set_mode"][data-mode="sub_api"]').click()
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => { const v = window.__stContext.extensionSettings.wb4_subapi; return (typeof v === 'string' ? JSON.parse(v) : v).workshopMode; }") == 'sub_api'
     # 8b. v4.4.3: 批量合并让 AI 定案（3 条中勾选 2 条 -> 仅发 1 次请求 -> 提交后关闭 2 条保留 1 条）
     page.evaluate("""() => {
       const stRaw = window.__stContext.chatMetadata.wb4_state;
@@ -1151,18 +1166,24 @@ def run_mobile_flows(browser, url):
     overflow_arch = page.evaluate("() => { const p = document.getElementById('wb4-panel'); return { sw: p.scrollWidth, cw: p.clientWidth }; }")
     assert overflow_arch['sw'] <= overflow_arch['cw'] + 2, f'Mobile archive overflow on detail: {overflow_arch}'
 
-    # 测试底部导航与「更多」抽屉（严格 4 格入口），并检验移动端工坊预览（无裸 ID / JSON、零横向溢出）
+    # 测试底部导航（总览/档案/图谱/工坊/更多）与「更多」抽屉（待确认/编年史/模板/设置），并检验移动端工坊双模式预览
+    tab_ids = page.locator('.wb4-mobile-tab').evaluate_all("els => els.map(el => el.getAttribute('data-wb4-tab-id'))")
+    assert tab_ids == ['dashboard', 'archive', 'graph', 'workshop', 'more'], f'Unexpected mobile tab IDs: {tab_ids}'
     more_btn = page.locator('[data-wb4-action="shell:toggle_more"]')
     assert more_btn.count() > 0, 'Mobile More drawer button missing'
     more_btn.first.click()
     page.wait_for_timeout(120)
     more_tiles = page.locator('.wb4-more-tile')
     assert more_tiles.count() == 4, f'Expected 4 tiles in mobile More drawer, got {more_tiles.count()}'
-    ws_item = page.locator('.wb4-more-tile[data-wb4-action="nav:workshop"]')
-    assert ws_item.count() > 0, 'Mobile More drawer workshop tile missing'
-    ws_item.first.click()
+    more_actions = more_tiles.evaluate_all("els => els.map(el => el.getAttribute('data-wb4-action'))")
+    assert more_actions == ['nav:review', 'nav:chronicle', 'nav:templates', 'nav:settings'], f'Unexpected More drawer actions: {more_actions}'
+    more_tiles.nth(1).click()
+    page.wait_for_timeout(100)
+    page.locator('[data-wb4-tab-id="workshop"]').click()
     page.wait_for_timeout(120)
     assert 'AI 设定工坊' in page.locator('#wb4-panel').inner_text()
+    page.locator('[data-wb4-action="ws:set_mode"][data-mode="sub_api"]').click()
+    page.wait_for_timeout(100)
 
     page.evaluate("""(linId) => {
       window.__mockFetchHandler = async () => new Response(JSON.stringify({

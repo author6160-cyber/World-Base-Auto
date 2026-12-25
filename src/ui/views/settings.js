@@ -1,5 +1,5 @@
 /* ============================================================
- * 世界基底（自动）v4.0 · 视图⑨：副 API 双槽、破限包装层、预算题材、迁移与设置
+ * 世界基底（自动）v5.0 · 视图⑨：主 API 开关、工坊双模式连接、预算题材与备份
  * ============================================================ */
 import { BUDGET_PRESETS, GENRE_PRESETS } from '../../core/constants.js';
 import { escapeHtml } from '../dom.js';
@@ -62,60 +62,15 @@ function slotTestResultHtml(slotName, uiState) {
   </div>`;
 }
 
-function slotFormHtml(prefix, title, slot, profiles, opts = {}) {
-  const { extraHeaderHtml = '', sharePrimary = false, uiState = null } = opts;
-  const testing = !!(uiState && uiState.testingSlot === prefix);
-  const resultHtml = slotTestResultHtml(prefix, uiState);
-  if (sharePrimary) {
-    return `
-      <div class="wb4-card" style="background:var(--wb4-bg);" data-slot="${escapeHtml(prefix)}">
-        <div class="wb4-card-head">
-          <div class="wb4-card-info">
-            <h4 class="wb4-card-title" style="font-size:13px;">${escapeHtml(title)}</h4>
-            <div class="wb4-sub">当前共用主力模型的连接与模型，下方仅调整辅助挑选时的长度与超时限制。</div>
-          </div>
-          <div class="wb4-card-acts">
-            ${extraHeaderHtml}
-            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:test_slot" data-slot="${escapeHtml(prefix)}" ${testing ? 'disabled' : ''}>${testing ? '测试中…' : '测试连通'}</button>
-          </div>
-        </div>
-        <div class="wb4-grid-3">
-          <div class="wb4-field"><label>最大输出长度（留空自动）</label><input class="wb4-input" type="number" min="0" data-set="${prefix}.maxTokens" value="${escapeHtml(slot.maxTokens > 0 ? slot.maxTokens : '')}" placeholder="${prefix === 'selector' ? '自动（常规 1024 / 推理 2048）' : '自动（常规 8192 / 推理 16384）'}" /></div>
-          <div class="wb4-field"><label>随机度（Temperature）</label><input class="wb4-input" type="number" step="0.1" data-set="${prefix}.temperature" value="${escapeHtml(slot.temperature == null ? '' : slot.temperature)}" /></div>
-          <div class="wb4-field"><label>超时时间（毫秒）</label><input class="wb4-input" type="number" data-set="${prefix}.timeoutMs" value="${escapeHtml(slot.timeoutMs)}" /></div>
-        </div>
-        ${resultHtml}
-      </div>`;
-  }
-
-  return `
-    <div class="wb4-card" style="background:var(--wb4-bg);" data-slot="${escapeHtml(prefix)}">
-      <div class="wb4-card-head">
-        <div class="wb4-card-info"><h4 class="wb4-card-title" style="font-size:13px;">${escapeHtml(title)}</h4></div>
-        <div class="wb4-card-acts">
-          ${extraHeaderHtml}
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:test_slot" data-slot="${escapeHtml(prefix)}" ${testing ? 'disabled' : ''}>${testing ? '测试中…' : '测试连通'}</button>
-        </div>
-      </div>
-      ${slotConnectionHtml(prefix, slot, profiles)}
-      <div class="wb4-grid-3">
-        <div class="wb4-field"><label>最大输出长度（留空自动）</label><input class="wb4-input" type="number" min="0" data-set="${prefix}.maxTokens" value="${escapeHtml(slot.maxTokens > 0 ? slot.maxTokens : '')}" placeholder="${prefix === 'selector' ? '自动（常规 1024 / 推理 2048）' : '自动（常规 8192 / 推理 16384）'}" /></div>
-        <div class="wb4-field"><label>随机度（Temperature）</label><input class="wb4-input" type="number" step="0.1" data-set="${prefix}.temperature" value="${escapeHtml(slot.temperature == null ? '' : slot.temperature)}" /></div>
-        <div class="wb4-field"><label>超时时间（毫秒）</label><input class="wb4-input" type="number" data-set="${prefix}.timeoutMs" value="${escapeHtml(slot.timeoutMs)}" /></div>
-      </div>
-      ${resultHtml}
-    </div>`;
-}
-
 export function render(viewCtx) {
   const { subApiConfig, uiPrefs, stProfiles, state, uiState } = viewCtx;
   const cfg = subApiConfig;
   const wp = cfg.wrapperPreset || {};
   const presetExtract = (uiState && uiState.presetExtract) || null;
   const advOpen = Boolean(presetExtract || (uiState && uiState.settingsAdvOpen));
-  const floorCapsuleMode = ['issues', 'all', 'off'].includes(uiPrefs && uiPrefs.floorCapsuleMode)
-    ? uiPrefs.floorCapsuleMode
-    : (uiPrefs && uiPrefs.showFloorCapsules === false ? 'off' : 'issues');
+  const wsMode = cfg.workshopMode === 'sub_api' ? 'sub_api' : 'main_api';
+  const mainApiAutoEdit = !(uiPrefs && uiPrefs.mainApiAutoEdit === false);
+  const hideWorldEdit = !(uiPrefs && uiPrefs.hideWorldEdit === false);
 
   const extractHtml = presetExtract
     ? `<div style="margin-top:8px;border-top:1px solid var(--wb4-border);padding-top:8px;">
@@ -160,59 +115,25 @@ export function render(viewCtx) {
        <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="set:pull_st_preset">直接读取当前主预设</button>`
     : '';
 
-  const showBatchInterval = cfg.cadence === 'every_n_turns';
   const primaryTesting = !!(uiState && uiState.testingSlot === 'primary');
-  const selectorSectionHtml = cfg.enablePreTurnSelector
-    ? `
-      <div class="wb4-field" style="max-width:260px;margin-top:8px;">
-        <label>发送前挑选等待上限（毫秒）</label>
-        <input class="wb4-input" type="number" min="500" max="15000" data-set="selectorTimeoutMs" value="${escapeHtml(cfg.selectorTimeoutMs)}" />
-      </div>
-      ${slotFormHtml(
-        'selector',
-        '发送前辅助挑选模型',
-        cfg.selector,
-        stProfiles || [],
-        {
-          sharePrimary: !!cfg.selector.sharePrimary,
-          uiState,
-          extraHeaderHtml: `<label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-set="selector.sharePrimary" data-wb4-change="set:sync_form" ${cfg.selector.sharePrimary ? 'checked' : ''} />共用主力模型</label>`,
-        }
-      )}`
-    : '';
 
   return `
     <div data-wb4-settings-root>
-      <div class="wb4-card" data-slot="primary">
+      <div class="wb4-card">
         <div class="wb4-card-head">
           <div class="wb4-card-info">
-            <h3 class="wb4-card-title">后台自动整理</h3>
-            <div class="wb4-sub">在每轮对话后自动记录设定与状态变化，不拖慢正文生成。</div>
+            <h3 class="wb4-card-title">主 API 与日常设置</h3>
+            <div class="wb4-sub">日常游玩直接由主 API 在回复末尾输出 &lt;world_edit&gt; 同步设定，零额外调用开销。</div>
           </div>
           <div class="wb4-card-acts">
-            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:test_slot" data-slot="primary" ${primaryTesting ? 'disabled' : ''}>${primaryTesting ? '测试中…' : '测试连通'}</button>
             <button type="button" class="wb4-btn wb4-btn-primary" data-wb4-action="set:save">保存全部设置</button>
           </div>
         </div>
-        <div class="wb4-row" style="margin-bottom:10px;justify-content:space-between;">
-          <label class="wb4-row" style="gap:6px;font-size:13px;font-weight:600;"><input type="checkbox" data-set="enabled" ${cfg.enabled ? 'checked' : ''} />启用后台自动整理</label>
+        <div class="wb4-row" style="gap:16px;margin-bottom:12px;">
+          <label class="wb4-row" style="gap:6px;font-size:13px;font-weight:600;"><input type="checkbox" data-set="ui.mainApiAutoEdit" data-wb4-change="set:sync_form" ${mainApiAutoEdit ? 'checked' : ''} />启用主 API 自动维护（&lt;world_edit&gt;）</label>
+          <label class="wb4-row" style="gap:6px;font-size:13px;"><input type="checkbox" data-set="ui.hideWorldEdit" data-wb4-change="set:sync_form" ${hideWorldEdit ? 'checked' : ''} />自动隐藏聊天中的 &lt;world_edit&gt; 区块</label>
+          <label class="wb4-row" style="gap:6px;font-size:13px;"><input type="checkbox" data-set="ui.showHudBall" data-wb4-change="set:sync_form" ${uiPrefs.showHudBall ? 'checked' : ''} />显示悬浮球</label>
         </div>
-        <div class="${showBatchInterval ? 'wb4-grid-2' : 'wb4-field'}">
-          <div class="wb4-field"><label>整理频率</label>
-            <select class="wb4-select" data-set="cadence" data-wb4-change="set:sync_form">
-              <option value="every_turn" ${cfg.cadence === 'every_turn' ? 'selected' : ''}>每轮自动整理（推荐）</option>
-              <option value="every_n_turns" ${cfg.cadence === 'every_n_turns' ? 'selected' : ''}>每隔几轮批量整理</option>
-              <option value="manual" ${cfg.cadence === 'manual' ? 'selected' : ''}>仅手动触发</option>
-            </select>
-          </div>
-          ${showBatchInterval ? `<div class="wb4-field"><label>批量间隔轮数</label><input class="wb4-input" type="number" min="2" max="20" data-set="batchIntervalTurns" value="${escapeHtml(cfg.batchIntervalTurns)}" /></div>` : ''}
-        </div>
-        ${slotConnectionHtml('primary', cfg.primary, stProfiles || [])}
-        ${slotTestResultHtml('primary', uiState)}
-      </div>
-
-      <div class="wb4-card">
-        <h3 class="wb4-card-title" style="margin-bottom:10px;">记忆与外观</h3>
         <div class="wb4-field">
           <label>记忆带入篇幅</label>
           <div class="wb4-row">
@@ -229,18 +150,6 @@ export function render(viewCtx) {
             </select>
           </div>
         </div>
-        <div class="wb4-grid-2">
-          <div class="wb4-field"><label>聊天楼层提示</label>
-            <select class="wb4-select" data-set="ui.floorCapsuleMode" data-wb4-change="set:sync_form">
-              <option value="issues" ${floorCapsuleMode === 'issues' ? 'selected' : ''}>仅异常或待确认时提示（推荐）</option>
-              <option value="all" ${floorCapsuleMode === 'all' ? 'selected' : ''}>每层显示状态条</option>
-              <option value="off" ${floorCapsuleMode === 'off' ? 'selected' : ''}>隐藏楼层状态条</option>
-            </select>
-          </div>
-          <div class="wb4-field" style="display:flex;align-items:flex-end;padding-bottom:6px;">
-            <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-set="ui.showHudBall" ${uiPrefs.showHudBall ? 'checked' : ''} />显示悬浮球</label>
-          </div>
-        </div>
         <div class="wb4-row" style="margin-top:4px;">
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:export_json">导出备份 JSON</button>
           <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:import_json_merge">合并导入 JSON</button>
@@ -248,13 +157,35 @@ export function render(viewCtx) {
         </div>
       </div>
 
+      <div class="wb4-card" data-slot="primary">
+        <div class="wb4-card-head">
+          <div class="wb4-card-info">
+            <h3 class="wb4-card-title">设定工坊模型（主 / 副模式）</h3>
+            <div class="wb4-sub">仅用于「AI 工坊」立即生成、开局一键拆解、待确认提问 AI 代定与编年史归档；日常聊天不调用副 API。</div>
+          </div>
+          <div class="wb4-card-acts">
+            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:test_slot" data-slot="primary" ${primaryTesting ? 'disabled' : ''}>${primaryTesting ? '测试中…' : '测试连通'}</button>
+          </div>
+        </div>
+        <div class="wb4-field" style="max-width:340px;">
+          <label>工坊默认运行模式</label>
+          <select class="wb4-select" data-set="workshopMode" data-wb4-change="set:sync_form">
+            <option value="main_api" ${wsMode === 'main_api' ? 'selected' : ''}>主 API 模式（默认 · 复用酒馆主连接，零配置）</option>
+            <option value="sub_api" ${wsMode === 'sub_api' ? 'selected' : ''}>独立副 API 模式（使用下方单独连接）</option>
+          </select>
+        </div>
+        <div class="wb4-sub" style="margin-bottom:8px;">下方连接仅在切换为「独立副 API 模式」时生效（选填）：</div>
+        ${slotConnectionHtml('primary', cfg.primary, stProfiles || [])}
+        ${slotTestResultHtml('primary', uiState)}
+      </div>
+
       <div class="wb4-card">
         <details class="wb4-details" data-set-adv ${advOpen ? 'open' : ''}>
-          <summary>高级与诊断（防拒答包装、底层参数、辅助挑选与预览）</summary>
+          <summary>高级与诊断（工坊重试包装、高级参数、比例与调度预览）</summary>
           <div style="margin-top:12px;">
             <div style="margin-bottom:14px;">
               <div class="wb4-card-head" style="margin-bottom:6px;">
-                <div class="wb4-card-info"><h4 class="wb4-card-title" style="font-size:13px;">防拒答重试与预设包装</h4><div class="wb4-sub">默认只在后台模型拒答或未返回有效内容时自动挂载重试一次，平时零额外开销。</div></div>
+                <div class="wb4-card-info"><h4 class="wb4-card-title" style="font-size:13px;">工坊防拒答重试与预设包装</h4><div class="wb4-sub">默认仅在工坊请求拒答或未返回有效内容时自动挂载重试一次，平时零额外开销。</div></div>
                 <div class="wb4-card-acts">
                   ${presetPullControls}
                   <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="set:import_st_preset">粘贴 JSON 提取</button>
@@ -287,25 +218,12 @@ export function render(viewCtx) {
 
             <hr style="border:0;border-top:1px solid var(--wb4-border);margin:12px 0;" />
             <div style="margin-bottom:14px;">
-              <h4 class="wb4-card-title" style="font-size:13px;margin-bottom:6px;">主力模型高级参数</h4>
+              <h4 class="wb4-card-title" style="font-size:13px;margin-bottom:6px;">工坊独立副 API 高级参数</h4>
               <div class="wb4-grid-3">
                 <div class="wb4-field"><label>最大输出长度（留空自动）</label><input class="wb4-input" type="number" min="0" data-set="primary.maxTokens" value="${escapeHtml(cfg.primary.maxTokens > 0 ? cfg.primary.maxTokens : '')}" placeholder="自动（常规 8192 / 推理 16384）" /></div>
                 <div class="wb4-field"><label>随机度（Temperature）</label><input class="wb4-input" type="number" step="0.1" data-set="primary.temperature" value="${escapeHtml(cfg.primary.temperature == null ? '' : cfg.primary.temperature)}" /></div>
                 <div class="wb4-field"><label>超时时间（毫秒）</label><input class="wb4-input" type="number" data-set="primary.timeoutMs" value="${escapeHtml(cfg.primary.timeoutMs)}" /></div>
               </div>
-            </div>
-
-            <hr style="border:0;border-top:1px solid var(--wb4-border);margin:12px 0;" />
-            <div style="margin-bottom:14px;">
-              <h4 class="wb4-card-title" style="font-size:13px;margin-bottom:6px;">发送前 AI 辅助挑选（进阶）</h4>
-              <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-set="enablePreTurnSelector" data-wb4-change="set:sync_form" ${cfg.enablePreTurnSelector ? 'checked' : ''} />启用发送前 AI 辅助挑选设定</label>
-              ${selectorSectionHtml}
-            </div>
-
-            <hr style="border:0;border-top:1px solid var(--wb4-border);margin:12px 0;" />
-            <div style="margin-bottom:14px;">
-              <h4 class="wb4-card-title" style="font-size:13px;margin-bottom:6px;">外部变量兼容</h4>
-              <label class="wb4-row" style="gap:6px;font-size:12px;"><input type="checkbox" data-set="mvuReadOnlyBridge" ${cfg.mvuReadOnlyBridge ? 'checked' : ''} />只读参考其他变量状态</label>
             </div>
 
             <hr style="border:0;border-top:1px solid var(--wb4-border);margin:12px 0;" />
@@ -324,7 +242,7 @@ export function render(viewCtx) {
             <div class="wb4-row" style="justify-content:space-between;">
               <div>
                 <h4 class="wb4-card-title" style="font-size:13px;">调度诊断工具</h4>
-                <div class="wb4-sub">查看本轮实际带入了哪些设定、各分区占用与模拟试跑结果。</div>
+                <div class="wb4-sub">查看本轮实际带入了哪些设定、各分区占用与本地模拟试跑结果。</div>
               </div>
               <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="nav:xray">打开上下文调度预览</button>
             </div>
@@ -374,14 +292,10 @@ function collectSettings(panelEl, currentSubApi, currentUiPrefs) {
     return Number.isFinite(n) ? n : fallback;
   };
 
+  const wsModeRaw = valOrKeep('workshopMode', currentSubApi.workshopMode || 'main_api');
   const nextSub = {
     ...currentSubApi,
-    enabled: chkOrKeep('enabled', currentSubApi.enabled),
-    enablePreTurnSelector: chkOrKeep('enablePreTurnSelector', currentSubApi.enablePreTurnSelector),
-    mvuReadOnlyBridge: chkOrKeep('mvuReadOnlyBridge', currentSubApi.mvuReadOnlyBridge),
-    cadence: valOrKeep('cadence', currentSubApi.cadence || 'every_turn'),
-    batchIntervalTurns: numOrKeep('batchIntervalTurns', currentSubApi.batchIntervalTurns || 3),
-    selectorTimeoutMs: numOrKeep('selectorTimeoutMs', currentSubApi.selectorTimeoutMs || 3000),
+    workshopMode: wsModeRaw === 'sub_api' ? 'sub_api' : 'main_api',
     primary: {
       ...currentSubApi.primary,
       backend: valOrKeep('primary.backend', currentSubApi.primary.backend || 'custom_openai'),
@@ -393,19 +307,6 @@ function collectSettings(panelEl, currentSubApi, currentUiPrefs) {
       temperature: tempOrKeep('primary.temperature', currentSubApi.primary.temperature),
       timeoutMs: numOrKeep('primary.timeoutMs', currentSubApi.primary.timeoutMs || 90000),
       geminiSafetyBlockNone: chkOrKeep('wp.geminiSafetyBlockNone', currentSubApi.primary.geminiSafetyBlockNone !== false),
-    },
-    selector: {
-      ...currentSubApi.selector,
-      sharePrimary: chkOrKeep('selector.sharePrimary', currentSubApi.selector.sharePrimary),
-      backend: valOrKeep('selector.backend', currentSubApi.selector.backend || 'custom_openai'),
-      stProfileId: valOrKeep('selector.stProfileId', currentSubApi.selector.stProfileId || ''),
-      baseUrl: valOrKeep('selector.baseUrl', currentSubApi.selector.baseUrl || ''),
-      apiKey: valOrKeep('selector.apiKey', currentSubApi.selector.apiKey || ''),
-      model: valOrKeep('selector.model', currentSubApi.selector.model || ''),
-      maxTokens: maxTokensOrKeep('selector.maxTokens', currentSubApi.selector.maxTokens != null ? currentSubApi.selector.maxTokens : 0),
-      temperature: tempOrKeep('selector.temperature', currentSubApi.selector.temperature),
-      timeoutMs: numOrKeep('selector.timeoutMs', currentSubApi.selector.timeoutMs || 3000),
-      geminiSafetyBlockNone: chkOrKeep('wp.geminiSafetyBlockNone', currentSubApi.selector.geminiSafetyBlockNone !== false),
     },
     wrapperPreset: {
       ...currentSubApi.wrapperPreset,
@@ -422,17 +323,12 @@ function collectSettings(panelEl, currentSubApi, currentUiPrefs) {
     },
   };
   const prevRatios = currentUiPrefs.budgetRatios || { archive: 0.55, chronicle: 0.2, threads: 0.15, index: 0.1 };
-  const prevMode = ['issues', 'all', 'off'].includes(currentUiPrefs.floorCapsuleMode)
-    ? currentUiPrefs.floorCapsuleMode
-    : (currentUiPrefs.showFloorCapsules === false ? 'off' : 'issues');
-  const nextMode = valOrKeep('ui.floorCapsuleMode', prevMode);
-  const floorCapsuleMode = ['issues', 'all', 'off'].includes(nextMode) ? nextMode : 'issues';
   const nextUi = {
     ...currentUiPrefs,
+    mainApiAutoEdit: chkOrKeep('ui.mainApiAutoEdit', currentUiPrefs.mainApiAutoEdit !== false),
+    hideWorldEdit: chkOrKeep('ui.hideWorldEdit', currentUiPrefs.hideWorldEdit !== false),
     theme: valOrKeep('ui.theme', currentUiPrefs.theme || 'dark'),
     showHudBall: chkOrKeep('ui.showHudBall', currentUiPrefs.showHudBall),
-    floorCapsuleMode,
-    showFloorCapsules: floorCapsuleMode !== 'off',
     budgetCustomTokens: numOrKeep('ui.budgetCustomTokens', currentUiPrefs.budgetCustomTokens || 4000),
     budgetRatios: {
       archive: numOrKeep('ratio.archive', prevRatios.archive),
@@ -463,7 +359,6 @@ export async function handleAction(action, el, viewCtx) {
   if (action === 'set:test_slot') {
     const slot = el.getAttribute('data-slot') || 'primary';
     if (uiState && uiState.testingSlot === slot) return true;
-    if (slot === 'selector' && uiState) uiState.settingsAdvOpen = true;
     const next = collectSettings(panelEl, subApiConfig, uiPrefs);
     actions.saveSettings(next.subApi, next.uiPrefs);
     if (uiState) {

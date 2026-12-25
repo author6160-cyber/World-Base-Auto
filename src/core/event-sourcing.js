@@ -242,11 +242,35 @@ function applyOpMut(state, op, meta = {}) {
       const ref = resolveEntityRef(state, op.target, preferredCatId);
       const ent = ref.entity;
       if (!ent) return { applied: false, targetId: null, summary: `未找到实体「${op.target}」` };
+      const oldName = ent.name;
+      if (op.renameTo) {
+        const nextName = String(op.renameTo).trim().slice(0, LIMITS.MAX_ENTITY_NAME);
+        if (nextName && nextName !== ent.name) {
+          const dup = Object.values(state.entities).find(
+            (e) => e && e.id !== ent.id && e.catId === ent.catId && e.name.toLowerCase() === nextName.toLowerCase()
+          );
+          if (!dup) {
+            ent.name = nextName;
+            if (state.scene && state.scene.locationId === ent.id) {
+              state.scene.locationName = nextName;
+            }
+          }
+        }
+      }
       if (op.canonSummary) {
         ent.canon.summary = String(op.canonSummary).trim().slice(0, LIMITS.MAX_CANON_SUMMARY);
       } else if (op.canonAppend) {
         const add = String(op.canonAppend).trim();
         ent.canon.summary = `${ent.canon.summary}${ent.canon.summary ? '\n' : ''}${add}`.slice(0, LIMITS.MAX_CANON_SUMMARY);
+      }
+      if (Array.isArray(op.aliases) && op.aliases.length) {
+        ent.aliases = appendUnique(ent.aliases, op.aliases, LIMITS.MAX_ALIASES);
+      }
+      if (op.enabled !== undefined) {
+        ent.flags.enabled = op.enabled !== false;
+      }
+      if (op.stickyHint !== undefined && Number.isFinite(Number(op.stickyHint))) {
+        ent.meta.stickyHint = Math.max(0, Math.min(9, Math.floor(Number(op.stickyHint))));
       }
       const cat = state.categories.find((c) => c.id === ent.catId);
       ent.lod.l0 = op.l0 || autoMakeL0(ent.name, cat ? cat.name : '', ent.canon.summary);
@@ -256,7 +280,8 @@ function applyOpMut(state, op, meta = {}) {
         ent.knownBy = op.visibility === 'secret' ? appendUnique([], op.knownBy || ent.knownBy, 48) : [];
       }
       touchMention(ent, floorIndex);
-      return { applied: true, targetId: ent.id, summary: `核心设定更新「${ent.name}」` };
+      const renameTag = ent.name !== oldName ? `（改名自「${oldName}」）` : '';
+      return { applied: true, targetId: ent.id, summary: `更新设定「${ent.name}」${renameTag}` };
     }
 
     case OP_TYPES.ENTITY_DELETE: {
@@ -271,8 +296,15 @@ function applyOpMut(state, op, meta = {}) {
     }
 
     case OP_TYPES.RELATION_UPSERT: {
-      const fromRef = resolveEntityRef(state, op.from);
-      const toRef = resolveEntityRef(state, op.to);
+      const resolveRelEndpoint = (raw) => {
+        const ref = String(raw || '').trim();
+        if (ref === USER_TOKEN) {
+          return { status: 'exact', entity: { id: USER_TOKEN, name: '主角' }, candidates: [USER_TOKEN] };
+        }
+        return resolveEntityRef(state, raw);
+      };
+      const fromRef = resolveRelEndpoint(op.from);
+      const toRef = resolveRelEndpoint(op.to);
       if (!fromRef.entity || !toRef.entity || fromRef.entity.id === toRef.entity.id) {
         return { applied: false, targetId: null, summary: `关系端点不存在或相同：${op.from} ↔ ${op.to}` };
       }
@@ -318,10 +350,17 @@ function applyOpMut(state, op, meta = {}) {
     }
 
     case OP_TYPES.RELATION_DELETE: {
+      const resolveRelEndpoint = (raw) => {
+        const ref = String(raw || '').trim();
+        if (ref === USER_TOKEN) {
+          return { status: 'exact', entity: { id: USER_TOKEN, name: '主角' }, candidates: [USER_TOKEN] };
+        }
+        return resolveEntityRef(state, raw);
+      };
       let targetId = op.relId && state.relations[op.relId] ? op.relId : null;
       if (!targetId && op.from && op.to) {
-        const fromRef = resolveEntityRef(state, op.from);
-        const toRef = resolveEntityRef(state, op.to);
+        const fromRef = resolveRelEndpoint(op.from);
+        const toRef = resolveRelEndpoint(op.to);
         if (fromRef.entity && toRef.entity) {
           const found = Object.values(state.relations).find(
             (r) =>
@@ -448,9 +487,11 @@ function normalizeOpsLog(opsLog) {
   return {
     v: Number(opsLog.v) || 4,
     basis: opsLog.basis ? normalizeState(opsLog.basis) : null,
+    basisFloorIndex: Number.isFinite(Number(opsLog.basisFloorIndex)) ? Math.floor(Number(opsLog.basisFloorIndex)) : -1,
     patches: opsLog.patches && typeof opsLog.patches === 'object' ? deepClone(opsLog.patches) : {},
     patchOrder: Array.isArray(opsLog.patchOrder) ? opsLog.patchOrder.map(String) : [],
     audit: Array.isArray(opsLog.audit) ? deepClone(opsLog.audit) : [],
+    lastTurnReport: opsLog.lastTurnReport && typeof opsLog.lastTurnReport === 'object' ? deepClone(opsLog.lastTurnReport) : null,
   };
 }
 
@@ -466,7 +507,7 @@ function pushAudit(opsLog, entry) {
 }
 
 /**
- * 将单轮副 API 提取结果经动静分权治理后写入状态与事件日志。
+ * 将单轮变更批次（主 API <world_edit> 或外部提案）经治理闸门后写入状态与事件日志。
  */
 export function applyFloorBatch(state, opsLog, batch = {}) {
   const nextState = normalizeState(state);
@@ -478,14 +519,16 @@ export function applyFloorBatch(state, opsLog, batch = {}) {
   const floorKey = String(batch.floorKey || '');
   const floorIndex = Number.isFinite(Number(batch.floorIndex)) ? Number(batch.floorIndex) : -1;
   const autoGovernance = batch.autoGovernance !== false;
+  const governanceMode = batch.governanceMode || (batch.source === 'workshop' ? 'workshop' : 'main_api');
   const appliedOps = [];
   const pendingAdded = [];
   const summaries = [];
+  let blockedCount = 0;
   const meta = { floorKey, floorIndex, aiCreated: batch.aiCreated !== false };
 
   // 先处理实体创建/更新等操作，最后应用 scenePatch 以便新实体能解析到在场 ID
   for (const rawOp of Array.isArray(batch.ops) ? batch.ops : []) {
-    const gov = autoGovernance ? classifyOpGovernance(nextState, rawOp) : { decision: 'auto' };
+    const gov = autoGovernance ? classifyOpGovernance(nextState, rawOp, { mode: governanceMode }) : { decision: 'auto' };
     if (gov.decision === 'pending') {
       const pend = createPendingChange({
         seed: `${floorKey}|${gov.riskReason}|${JSON.stringify(rawOp)}`,
@@ -498,6 +541,7 @@ export function applyFloorBatch(state, opsLog, batch = {}) {
         previewDiff: gov.previewDiff || null,
         candidates: gov.candidates || [],
         note: gov.note || '',
+        rawLine: rawOp && rawOp.rawLine ? String(rawOp.rawLine) : '',
       });
       if (!nextState.pendingQueue.some((p) => p.id === pend.id)) {
         nextState.pendingQueue.push(pend);
@@ -509,6 +553,30 @@ export function applyFloorBatch(state, opsLog, batch = {}) {
     if (res.applied) {
       appliedOps.push(deepClone(rawOp));
       summaries.push(res.summary);
+    }
+  }
+
+  // 处理被编译阶段拦截的原始行（超新增上限 / 找不到目标 / 歧义 / 语法错误）
+  for (const blk of Array.isArray(batch.blockedItems) ? batch.blockedItems : []) {
+    if (!blk || typeof blk !== 'object') continue;
+    const reason = blk.riskReason || HIGH_RISK_REASONS.BLOCKED_LINE;
+    const pend = createPendingChange({
+      seed: `${floorKey}|BLK|${reason}|${blk.rawLine || ''}|${blk.note || ''}`,
+      floorKey,
+      floorIndex,
+      riskReason: reason,
+      op: blk.op ? deepClone(blk.op) : null,
+      targetId: blk.targetId || null,
+      targetName: blk.targetName || '',
+      previewDiff: blk.previewDiff || null,
+      candidates: Array.isArray(blk.candidates) ? blk.candidates : [],
+      note: blk.note || '写入行未生效，请检查后重试',
+      rawLine: blk.rawLine || '',
+    });
+    if (!nextState.pendingQueue.some((p) => p.id === pend.id)) {
+      nextState.pendingQueue.push(pend);
+      pendingAdded.push(pend);
+      blockedCount += 1;
     }
   }
 
@@ -560,6 +628,7 @@ export function applyFloorBatch(state, opsLog, batch = {}) {
       targetId: null,
       targetName: resolvePendingTargetName(q.target),
       note: q.question,
+      rawLine: q.rawLine || '',
     });
     if (!nextState.pendingQueue.some((p) => p.id === pend.id)) {
       nextState.pendingQueue.push(pend);
@@ -582,6 +651,9 @@ export function applyFloorBatch(state, opsLog, batch = {}) {
       floorKey,
       floorIndex,
       at: Date.now(),
+      source: batch.source || 'main_api',
+      rawLineCount: Number(batch.rawLineCount) || (prevPatch && prevPatch.rawLineCount) || 0,
+      truncated: Boolean(batch.truncated),
       ops: mergedOps,
       scenePatch: mergedScenePatch,
       summaries: prevPatch ? [...(prevPatch.summaries || []), ...summaries] : summaries,
@@ -591,12 +663,26 @@ export function applyFloorBatch(state, opsLog, batch = {}) {
     }
   }
 
+  const foundBlock = batch.foundBlock !== undefined ? Boolean(batch.foundBlock) : (appliedOps.length > 0 || pendingAdded.length > 0);
+  nextOps.lastTurnReport = {
+    floorKey,
+    floorIndex,
+    at: Date.now(),
+    foundBlock,
+    truncated: Boolean(batch.truncated),
+    appliedCount: appliedOps.length,
+    pendingCount: pendingAdded.length,
+    blockedCount,
+    summaries: summaries.slice(0, 8),
+  };
+
   const auditEntry = {
     floorKey,
     floorIndex,
     kind: 'floor_batch',
     appliedCount: appliedOps.length,
     pendingCount: pendingAdded.length,
+    blockedCount,
     summaries,
   };
   pushAudit(nextOps, auditEntry);
@@ -675,6 +761,24 @@ export function rebuildFromChat(opsLog, chatMessages, currentState = null) {
     replayedCount += 1;
   }
 
+  if (nextOps.lastTurnReport && nextOps.lastTurnReport.floorKey && !surviving.has(nextOps.lastTurnReport.floorKey)) {
+    const lastKey = orderedSurviving.length ? orderedSurviving[orderedSurviving.length - 1] : '';
+    const lastPatch = lastKey ? nextOps.patches[lastKey] : null;
+    nextOps.lastTurnReport = lastPatch
+      ? {
+          floorKey: lastKey,
+          floorIndex: lastPatch.floorIndex,
+          at: lastPatch.at || Date.now(),
+          foundBlock: true,
+          truncated: Boolean(lastPatch.truncated),
+          appliedCount: Array.isArray(lastPatch.ops) ? lastPatch.ops.length : 0,
+          pendingCount: 0,
+          blockedCount: 0,
+          summaries: Array.isArray(lastPatch.summaries) ? lastPatch.summaries.slice(0, 8) : [],
+        }
+      : null;
+  }
+
   return {
     state: base,
     opsLog: nextOps,
@@ -726,10 +830,18 @@ export function rollbackToFloor(opsLog, chatMessages, targetFloorIndex) {
   return { ok: true, droppedKeys: dropped, state: rebuilt.state, opsLog: rebuilt.opsLog };
 }
 
-export function markManualBasis(state, opsLog, reason = '手动编辑推进基线') {
+export function markManualBasis(state, opsLog, reason = '手动编辑推进基线', opts = {}) {
   const nextState = normalizeState(state);
   const nextOps = normalizeOpsLog(opsLog);
   nextOps.basis = deepClone(nextState);
+  if (opts && Array.isArray(opts.chatMessages)) {
+    let maxAiIdx = -1;
+    for (let i = 0; i < opts.chatMessages.length; i++) {
+      const m = opts.chatMessages[i];
+      if (m && !m.is_user) maxAiIdx = i;
+    }
+    nextOps.basisFloorIndex = maxAiIdx;
+  }
   nextOps.patches = {};
   nextOps.patchOrder = [];
   pushAudit(nextOps, {
@@ -766,10 +878,12 @@ export function compactOpsLog(opsLog, chatMessages, maxWindow = LIMITS.MAX_OPS_W
   const toFold = ordered.slice(0, foldCount);
   const keep = ordered.slice(foldCount);
   const base = nextOps.basis ? normalizeState(nextOps.basis) : createEmptyState();
+  let maxFoldedIdx = nextOps.basisFloorIndex;
 
   for (const key of toFold) {
     const patch = nextOps.patches[key];
     const floorIndex = surviving.has(key) ? surviving.get(key) : (patch.floorIndex ?? -1);
+    if (floorIndex > maxFoldedIdx) maxFoldedIdx = floorIndex;
     for (const op of Array.isArray(patch.ops) ? patch.ops : []) {
       applyOpMut(base, op, { floorKey: key, floorIndex, aiCreated: true });
     }
@@ -780,6 +894,7 @@ export function compactOpsLog(opsLog, chatMessages, maxWindow = LIMITS.MAX_OPS_W
   }
 
   nextOps.basis = base;
+  nextOps.basisFloorIndex = maxFoldedIdx;
   nextOps.patchOrder = keep;
   pushAudit(nextOps, {
     floorKey: '',

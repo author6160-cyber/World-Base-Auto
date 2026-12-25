@@ -6,7 +6,7 @@
  * MVU stat_data 彻底隔离。
  * ============================================================ */
 
-export const WB4_VERSION = '4.4.6';
+export const WB4_VERSION = '5.0.0';
 export const SCHEMA_VERSION = 4;
 export const USER_TOKEN = '__USER__';
 
@@ -248,6 +248,10 @@ export const LIMITS = Object.freeze({
   MAX_ALIASES: 24,
   MAX_TAGS: 24,
   MAX_QUESTIONS_PER_FLOOR: 1,
+  WE_MAX_OPS: 8,
+  WE_MAX_NEW_DEFAULT: 1,
+  WE_MAX_NEW_WITH_GOAL: 3,
+  WE_GOAL_CONTEXT_MAX_CHARS: 6000,
 });
 
 export const OP_TYPES = Object.freeze({
@@ -272,6 +276,8 @@ export const HIGH_RISK_REASONS = Object.freeze({
   CONFLICT: 'CONFLICT',
   AMBIGUOUS_TARGET: 'AMBIGUOUS_TARGET',
   AI_QUESTION: 'AI_QUESTION',
+  QUOTA_EXCEEDED: 'QUOTA_EXCEEDED',
+  BLOCKED_LINE: 'BLOCKED_LINE',
 });
 
 export const HIGH_RISK_LABELS = Object.freeze({
@@ -283,6 +289,8 @@ export const HIGH_RISK_LABELS = Object.freeze({
   CONFLICT: '与已有设定冲突',
   AMBIGUOUS_TARGET: '同名目标待确认',
   AI_QUESTION: 'AI 提问待确认',
+  QUOTA_EXCEEDED: '超出本轮新增上限',
+  BLOCKED_LINE: '写入行被拦截',
 });
 
 export const OP_LABELS = Object.freeze({

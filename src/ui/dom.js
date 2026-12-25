@@ -113,9 +113,11 @@ export function renderDiffHtml(beforeText, afterText) {
 export function createDefaultUiPrefs() {
   return {
     theme: 'dark', // 'dark' | 'light' | 'auto'
+    mainApiAutoEdit: true,
+    hideWorldEdit: true,
     showHudBall: true,
-    showFloorCapsules: true,
-    floorCapsuleMode: 'issues', // 'issues' | 'all' | 'off'
+    showFloorCapsules: false,
+    floorCapsuleMode: 'off',
     hudBallPos: { right: 18, bottom: 88 },
     budgetPreset: 'balanced', // 'compact' | 'balanced' | 'deep' | 'custom'
     budgetCustomTokens: 4000,
@@ -127,9 +129,11 @@ export function normalizeUiPrefs(raw) {
   const def = createDefaultUiPrefs();
   if (!raw || typeof raw !== 'object') return def;
   const theme = ['dark', 'light', 'auto'].includes(raw.theme) ? raw.theme : def.theme;
+  const mainApiAutoEdit = raw.mainApiAutoEdit !== false;
+  const hideWorldEdit = raw.hideWorldEdit !== false;
   const floorCapsuleMode = ['issues', 'all', 'off'].includes(raw.floorCapsuleMode)
     ? raw.floorCapsuleMode
-    : (raw.showFloorCapsules === false ? 'off' : 'issues');
+    : (raw.showFloorCapsules === true ? 'issues' : 'off');
   const budgetPreset = ['compact', 'balanced', 'deep', 'custom'].includes(raw.budgetPreset)
     ? raw.budgetPreset
     : def.budgetPreset;
@@ -146,6 +150,8 @@ export function normalizeUiPrefs(raw) {
   };
   return {
     theme,
+    mainApiAutoEdit,
+    hideWorldEdit,
     showHudBall: raw.showHudBall !== false,
     showFloorCapsules: floorCapsuleMode !== 'off',
     floorCapsuleMode,

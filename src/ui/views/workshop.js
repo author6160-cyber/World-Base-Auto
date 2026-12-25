@@ -1,15 +1,57 @@
 /* ============================================================
- * 世界基底（自动）v4.0 · 视图⑦：AI 设定工坊、渐进设定方向与开局拆解
+ * 世界基底（自动）v5.0 · 视图⑦：AI 设定工坊（主/副双模式）、设定方向与开局拆解
  * ============================================================ */
 import { GENRE_PRESETS, getOpLabel, getRiskLabel } from '../../core/constants.js';
+import { getGoalProgress } from '../../core/world-edit.js';
 import { formatWorkshopOpPreview } from '../../subapi/workshop.js';
 import { escapeHtml, truncate } from '../dom.js';
 
+function isSubApiConfigured(subApiConfig) {
+  const p = (subApiConfig && subApiConfig.primary) || {};
+  if (p.backend === 'st_profile') return !!String(p.stProfileId || '').trim();
+  return !!(String(p.baseUrl || '').trim() && String(p.model || '').trim());
+}
+
 export function render(viewCtx) {
-  const { state, uiState } = viewCtx;
+  const { state, uiState, subApiConfig } = viewCtx;
+  const wsMode = subApiConfig && subApiConfig.workshopMode === 'sub_api' ? 'sub_api' : 'main_api';
+  const mainAvail = viewCtx.workshopMainApiAvailable !== false;
+  const subReady = isSubApiConfigured(subApiConfig);
+  const modeActor = wsMode === 'sub_api' ? '独立副 API' : '主 API';
   const wsPreview = uiState.workshopPreview || null;
   const onbPreview = uiState.onboardingPreview || null;
   const goals = Object.values((state && state.goals) || {});
+
+  const modeWarnHtml = wsMode === 'sub_api' && !subReady
+    ? `<div class="wb4-inline-alert wb4-inline-alert-warn" data-ws-mode-warn style="margin-top:8px;">
+        <div class="wb4-inline-alert-text">当前处于「独立副 API 模式」，但尚未填写接口地址或选择酒馆连接配置。</div>
+        <div class="wb4-inline-alert-acts">
+          <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="nav:settings">前往配置</button>
+        </div>
+      </div>`
+    : (wsMode === 'main_api' && !mainAvail
+      ? `<div class="wb4-inline-alert wb4-inline-alert-warn" data-ws-mode-warn style="margin-top:8px;">
+          <div class="wb4-inline-alert-text">当前环境暂不支持主 API 直接调用，可切换为「独立副 API 模式」并在设置中配置连接。</div>
+          <div class="wb4-inline-alert-acts">
+            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:set_mode" data-mode="sub_api">切换独立副 API</button>
+          </div>
+        </div>`
+      : '');
+
+  const modeBarHtml = `
+    <div class="wb4-card" data-ws-mode-card style="padding:10px 14px;">
+      <div class="wb4-row" style="justify-content:space-between;gap:8px;">
+        <div>
+          <strong style="font-size:13px;">工坊模型模式</strong>
+          <div class="wb4-sub">${wsMode === 'main_api' ? '默认复用酒馆当前主 API，无需额外填写密钥或接口。' : '使用你在设置中单独配置的副 API，不占用主模型上下文。'}</div>
+        </div>
+        <div class="wb4-row" style="gap:6px;" data-ws-mode="${wsMode}">
+          <button type="button" class="wb4-btn wb4-btn-sm ${wsMode === 'main_api' ? 'active' : ''}" data-wb4-action="ws:set_mode" data-mode="main_api">主 API 模式（默认 · 零配置）</button>
+          <button type="button" class="wb4-btn wb4-btn-sm ${wsMode === 'sub_api' ? 'active' : ''}" data-wb4-action="ws:set_mode" data-mode="sub_api">独立副 API 模式</button>
+        </div>
+      </div>
+      ${modeWarnHtml}
+    </div>`;
 
   const rejectedOps = wsPreview && Array.isArray(wsPreview.rejectedOps) ? wsPreview.rejectedOps : [];
   const rejectedCount = rejectedOps.length;
@@ -91,22 +133,32 @@ export function render(viewCtx) {
     : '';
 
   const goalsHtml = goals.length
-    ? goals.map((g) => `<div class="wb4-list-item" style="cursor:default;">
-        <div class="wb4-card-head" style="margin-bottom:0;">
-          <div class="wb4-card-info">
-            <div class="wb4-row">
-              <span class="wb4-badge ${g.done ? 'wb4-badge-accent' : 'wb4-badge-info'}">${g.done ? '已达成' : '进行中'}</span>
-              ${g.cat ? `<span class="wb4-badge">${escapeHtml(g.cat)}</span>` : ''}
-              <strong>${escapeHtml(g.text)}</strong>
+    ? goals.map((g) => {
+        const pr = getGoalProgress(state, g);
+        const isDone = Boolean(g.done || (pr && pr.met));
+        const kindLabel = g.kind === 'build' ? '建设' : (g.kind === 'modify' ? '修改' : '自动判断');
+        const statusLabel = isDone ? '已达成' : (g.on === false ? '已暂停' : '进行中');
+        const statusCls = isDone ? 'wb4-badge-accent' : (g.on === false ? '' : 'wb4-badge-info');
+        return `<div class="wb4-list-item" style="cursor:default;" data-goal-id="${escapeHtml(g.id)}">
+          <div class="wb4-card-head" style="margin-bottom:0;">
+            <div class="wb4-card-info">
+              <div class="wb4-row" style="gap:6px;">
+                <span class="wb4-badge ${statusCls}">${escapeHtml(statusLabel)}</span>
+                <span class="wb4-badge">${escapeHtml(kindLabel)}</span>
+                ${g.cat ? `<span class="wb4-badge">${escapeHtml(g.cat)}</span>` : ''}
+                ${g.target ? `<span class="wb4-badge">目标：${escapeHtml(g.target)}</span>` : ''}
+                ${pr ? `<span class="wb4-badge wb4-badge-info">已新增 ${pr.added}/${pr.need} 条</span>` : ''}
+                <strong>${escapeHtml(g.text)}</strong>
+              </div>
+            </div>
+            <div class="wb4-card-acts">
+              <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:goal_toggle" data-id="${escapeHtml(g.id)}">${g.on ? '暂停' : '启用'}</button>
+              <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:goal_done" data-id="${escapeHtml(g.id)}">${g.done ? '重开' : '标完成'}</button>
+              <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="ws:goal_del" data-id="${escapeHtml(g.id)}">删</button>
             </div>
           </div>
-          <div class="wb4-card-acts">
-            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:goal_toggle" data-id="${escapeHtml(g.id)}">${g.on ? '暂停' : '启用'}</button>
-            <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="ws:goal_done" data-id="${escapeHtml(g.id)}">${g.done ? '重开' : '标完成'}</button>
-            <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-danger" data-wb4-action="ws:goal_del" data-id="${escapeHtml(g.id)}">删</button>
-          </div>
-        </div>
-      </div>`).join('')
+        </div>`;
+      }).join('')
     : '<div class="wb4-empty-inline">暂无长期设定方向。</div>';
 
   const genreOpts = GENRE_PRESETS
@@ -116,7 +168,7 @@ export function render(viewCtx) {
   const hasEntities = Object.keys((state && state.entities) || {}).length > 0;
   const collapseOnb = hasEntities && !onbPreview && !uiState.onboardingError && !String(uiState.onboardingRaw || '').trim();
   const onbBodyHtml = `
-      <div class="wb4-sub" style="margin-bottom:8px;">粘贴角色卡设定或世界观大纲，自动拆分为角色、势力、器物、关系网与伏笔。</div>
+      <div class="wb4-sub" style="margin-bottom:8px;">粘贴角色卡设定或世界观大纲，由${escapeHtml(modeActor)}自动拆分为角色、势力、器物、关系网与伏笔。</div>
       <div class="wb4-field"><label>题材模板</label><select class="wb4-select" data-onb="genre">${genreOpts}</select></div>
       <textarea class="wb4-textarea" data-onb="raw" placeholder="粘贴大段设定文本，或点击下方读取当前角色卡描述…">${escapeHtml(uiState.onboardingRaw || '')}</textarea>
       <div class="wb4-row" style="margin-top:8px;justify-content:space-between;">
@@ -140,9 +192,11 @@ export function render(viewCtx) {
       </div>`;
 
   return `
+    ${modeBarHtml}
+
     <div class="wb4-card" data-ws-panel>
       <div class="wb4-card-head">
-        <div class="wb4-card-info"><h3 class="wb4-card-title">AI 设定工坊（立即生成）</h3><div class="wb4-sub">直接让后台模型帮忙新增或修改设定，先预览确认再写入，不打断当前对话。</div></div>
+        <div class="wb4-card-info"><h3 class="wb4-card-title">AI 设定工坊（立即生成）</h3><div class="wb4-sub">直接让${escapeHtml(modeActor)}帮忙新增或修改设定，先预览确认再写入，不打断当前对话。</div></div>
       </div>
       <textarea class="wb4-textarea" data-ws="instruction" placeholder="例：给城南医院补 2 名风格鲜明的外科医生，接入现有势力关系并生成简介…">${escapeHtml(uiState.workshopInstruction || '')}</textarea>
       <div class="wb4-row" style="margin-top:8px;justify-content:flex-end;">
@@ -155,7 +209,7 @@ export function render(viewCtx) {
 
     <div class="wb4-card">
       <div class="wb4-card-head">
-        <div class="wb4-card-info"><h3 class="wb4-card-title">长期设定方向</h3><div class="wb4-sub">写下希望逐步推进的方向，后台模型会自动留意并跟进进度。</div></div>
+        <div class="wb4-card-info"><h3 class="wb4-card-title">长期设定方向</h3><div class="wb4-sub">支持建设新条目、修改指定条目或自动判断，主 API 会按进度逐步落实并在完成后自动停注。</div></div>
         <div class="wb4-card-acts"><button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="ws:goal_add">+ 新增方向</button></div>
       </div>
       ${goalsHtml}
@@ -165,7 +219,14 @@ export function render(viewCtx) {
 }
 
 export async function handleAction(action, el, viewCtx) {
-  const { actions, modal, uiState, panelEl } = viewCtx;
+  const { state, actions, modal, uiState, panelEl } = viewCtx;
+  if (action === 'ws:set_mode') {
+    const mode = el.getAttribute('data-mode') === 'sub_api' ? 'sub_api' : 'main_api';
+    if (actions && typeof actions.setWorkshopMode === 'function') {
+      actions.setWorkshopMode(mode);
+    }
+    return true;
+  }
   if (action === 'ws:clear_error') {
     uiState.workshopError = '';
     viewCtx.rerender();
@@ -203,8 +264,8 @@ export async function handleAction(action, el, viewCtx) {
           const rejList = Array.isArray(res.rejectedOps) ? res.rejectedOps : [];
           const rejText = rejList.slice(0, 3).map((r) => (r && r.error ? String(r.error) : '')).filter(Boolean).join('；');
           uiState.workshopError = rejText
-            ? `后台模型未产出可用提案（已过滤 ${rejList.length} 项：${truncate(rejText, 140)}）`
-            : '后台模型未返回有效变更提案，请补充说明后重试。';
+            ? `模型未产出可用提案（已过滤 ${rejList.length} 项：${truncate(rejText, 140)}）`
+            : '模型未返回有效变更提案，请补充说明后重试。';
         }
       } else {
         uiState.workshopError = (res && res.error) || '工坊生成失败，请检查模型设置后重试。';
@@ -243,8 +304,13 @@ export async function handleAction(action, el, viewCtx) {
     return true;
   }
   if (action === 'ws:goal_add') {
-    const text = await modal.promptInput({ title: '新增渐进设定方向', placeholder: '例：让城南医院的院长逐渐暴露暗中收贿线索', multiline: true });
-    if (text && text.trim()) actions.addGoal({ kind: 'auto', text: text.trim() });
+    if (typeof modal.promptSettingGoal === 'function') {
+      const res = await modal.promptSettingGoal({ state });
+      if (res && res.text) actions.addGoal(res);
+    } else {
+      const text = await modal.promptInput({ title: '新增渐进设定方向', placeholder: '例：让城南医院的院长逐渐暴露暗中收贿线索', multiline: true });
+      if (text && text.trim()) actions.addGoal({ kind: 'auto', text: text.trim() });
+    }
     return true;
   }
   if (action === 'ws:goal_toggle') {
@@ -297,7 +363,7 @@ export async function handleAction(action, el, viewCtx) {
           const rejText = rejList.slice(0, 3).map((r) => (r && r.error ? String(r.error) : '')).filter(Boolean).join('；');
           uiState.onboardingError = rejText
             ? `未能拆解出有效条目（已过滤 ${rejList.length} 项：${truncate(rejText, 140)}）`
-            : '后台模型未能从文本中拆解出有效条目，请补充设定细节后重试。';
+            : '模型未能从文本中拆解出有效条目，请补充设定细节后重试。';
         }
       } else {
         uiState.onboardingError = (res && res.error) || '开局拆解失败，请检查模型设置后重试。';

@@ -32,7 +32,6 @@ import {
   BUILTIN_CORE_RULE_PROMPT,
   collectSecretBoundaries,
 } from '../../src/scheduler/renderer.js';
-import { readMvuSnapshot } from '../../src/scheduler/mvu-bridge.js';
 import {
   applyInjectionToHost,
   buildL0CandidateDirectory,
@@ -50,7 +49,7 @@ function test(name, fn) {
   console.log(`  ✓ ${name}`);
 }
 
-console.log('=== [v4] test-scheduler.mjs ===');
+console.log('=== [v5] test-scheduler.mjs ===');
 
 test('1. stripHiddenTags prevents <world_edit> and <think> self-triggering', () => {
   const dirty = '<think>要提到秘密组织影阁</think>他喝了口茶。\n<world_edit>\n+ 人物｜老陈｜触发:老陈\n</world_edit>';
@@ -116,7 +115,7 @@ test('3. multi-dimensional scoring hierarchy & round-based heat decay', () => {
   ];
   s.director = setSceneOverride(s.director, { forcePresentIds: ['e_force'] }, chat);
 
-  const { scoresMap } = scoreEntities(s, chat);
+  const { scoresMap } = scoreEntities(s, chat, { useLegacyScene: true });
   const sc = (id) => scoresMap.get(id).total;
   assert.ok(sc('e_pin') > sc('e_force'), 'pinned > forcePresent');
   assert.ok(sc('e_force') > sc('e_scene'), 'forcePresent > inScene');
@@ -125,15 +124,19 @@ test('3. multi-dimensional scoring hierarchy & round-based heat decay', () => {
   assert.ok(sc('e_ai') > sc('e_prewarm'), 'AI mention > prewarm');
   assert.ok(sc('e_prewarm') > sc('e_heat'), 'prewarm > heat decay');
 
+  // 默认 v5.0.0 不再依赖废弃的 scene.presentEntityIds / predictedNextIds
+  const defaultScores = scoreEntities(s, chat).scoresMap;
+  assert.equal(defaultScores.get('e_scene').inScene, false, 'useLegacyScene=false must ignore legacy scene.presentEntityIds');
+
   // 轮次计数验证：同一回合内再追加一条 user 消息，deltaRounds 不变（不像 v3 按消息条数衰减）
   const chatSameRound = [
     { is_user: true, mes: 'u0' },
     { is_user: false, mes: 'a0' }, // idx 1, round 1
   ];
-  const rA = scoreEntities(s, chatSameRound);
+  const rA = scoreEntities(s, chatSameRound, { useLegacyScene: true });
   s.entities.e_heat.heat.lastMentionFloor = 1;
-  const d1 = scoreEntities(s, chatSameRound).scoresMap.get('e_heat').breakdown.decay;
-  const d2 = scoreEntities(s, [...chatSameRound, { is_user: true, mes: 'u1_no_ai_yet' }]).scoresMap.get('e_heat').breakdown.decay;
+  const d1 = scoreEntities(s, chatSameRound, { useLegacyScene: true }).scoresMap.get('e_heat').breakdown.decay;
+  const d2 = scoreEntities(s, [...chatSameRound, { is_user: true, mes: 'u1_no_ai_yet' }], { useLegacyScene: true }).scoresMap.get('e_heat').breakdown.decay;
   assert.equal(d1, d2, 'adding a user msg within same round must NOT decay heat');
   assert.equal(rA.scoresMap.get('e_heat').breakdown.decay, DEFAULT_SCORER_CONFIG.heatDecayBase);
 });
@@ -154,7 +157,7 @@ test('4. 1-2 hop graph expansion, hub throttling (<=5 hop-1), and 2-hop L2 cap',
   s.entities[hop2.id] = hop2;
   s.relations.rel_hop2 = createRelation({ id: 'rel_hop2', fromId: 'e_n01', toId: 'e_hop2', labelAB: '表亲', labelBA: '表亲' });
 
-  const baseScores = scoreEntities(s, []).scoresMap;
+  const baseScores = scoreEntities(s, [], { useLegacyScene: true }).scoresMap;
   const { scoresMap, edges } = expandGraphScores(s, baseScores);
   const hop1EdgesFromHub = edges.filter((e) => e.hop === 1 && e.fromId === 'e_hub');
   assert.equal(hop1EdgesFromHub.length, 5, 'hub expansion must cap at 5 hop-1 neighbors');
@@ -181,7 +184,7 @@ test('5. hard token budget, graceful L2->L1->L0 downgrade, and idle-bucket overf
   }
   s.scene.presentEntityIds = ['e_0', 'e_1', 'e_2', 'e_3', 'e_4', 'e_5'];
 
-  const scores = scoreEntities(s, []).scoresMap;
+  const scores = scoreEntities(s, [], { useLegacyScene: true }).scoresMap;
   const tight = allocateLodBudget(s, scores, { events: [], chapters: [] }, [], { totalTokens: 600 });
   assert.ok(tight.stats.totalUsed <= 600, `must respect hard budget: ${tight.stats.totalUsed} <= 600`);
   assert.ok(tight.stats.downgradedCount > 0, 'tight budget must downgrade items gracefully instead of all-or-nothing');
@@ -199,7 +202,7 @@ test('5. hard token budget, graceful L2->L1->L0 downgrade, and idle-bucket overf
   assert.ok(roomy.stats.byBucket.archive > roomy.stats.limits.archive, 'archive must borrow unused chronicle/threads quota');
 });
 
-test('6. Pre-Turn Selector merge promotes l2, drops noise, and NEVER drops pinned or inScene', () => {
+test('6. mergeSelectorOverrides helper remains backward-compatible and never drops pinned or inScene', () => {
   const s = createEmptyState();
   s.entities.e_pin = createEntity({ id: 'e_pin', catId: 'cat_char', name: '钉选', flags: { pinMode: 'next' } });
   s.entities.e_scene = createEntity({ id: 'e_scene', catId: 'cat_char', name: '在场' });
@@ -207,7 +210,7 @@ test('6. Pre-Turn Selector merge promotes l2, drops noise, and NEVER drops pinne
   s.entities.e_noise = createEntity({ id: 'e_noise', catId: 'cat_item', name: '无关路人' });
   s.scene.presentEntityIds = ['e_scene'];
 
-  const base = scoreEntities(s, []).scoresMap;
+  const base = scoreEntities(s, [], { useLegacyScene: true }).scoresMap;
   const merged = mergeSelectorOverrides(base, {
     l2: ['e_cold'],
     l1: [],
@@ -235,7 +238,7 @@ test('7. <secret_boundaries> epistemic rendering & omission when no secrets appl
   s.entities[lin.id] = lin;
   s.scene.presentEntityIds = ['e_zhou', 'e_lin'];
 
-  const res = runSchedulePipeline(s, []);
+  const res = runSchedulePipeline(s, [], { useLegacyScene: true });
   const d1 = res.slots[SLOTS.SCENE_D1];
   assert.ok(d1.includes('<secret_boundaries>'));
   assert.ok(d1.includes('<user>、老周'));
@@ -249,11 +252,20 @@ test('7. <secret_boundaries> epistemic rendering & omission when no secrets appl
   assert.deepEqual(collectSecretBoundaries(cleanState, cleanRes.allocation, ['e_a']), []);
 });
 
-test('8. 4-slot Prompt Cache stability & zero-output on empty state', () => {
+test('8. v5.0.0: Option A empty start, Prompt Cache stability, no <scene_now>, and <world_edit> protocol placement', () => {
   const empty = createEmptyState();
-  const emptyRes = runSchedulePipeline(empty, []);
+  // Option A: mainApiAutoEdit=true (default) injects core rules + static <world_edit> protocol + <world_edit_rule>
+  const emptyOn = runSchedulePipeline(empty, [], { mainApiAutoEdit: true });
+  assert.ok(emptyOn.slots[SLOTS.RULES_TOP].includes(BUILTIN_CORE_RULE_PROMPT));
+  assert.ok(emptyOn.slots[SLOTS.RULES_TOP].includes('<world_edit>'));
+  assert.equal(emptyOn.slots[SLOTS.CANON_MID], '');
+  assert.ok(emptyOn.slots[SLOTS.SCENE_D1].includes('<world_edit_rule>'));
+  assert.equal(emptyOn.slots[SLOTS.DIRECTOR_D0], '');
+
+  // Option A off: 0-char injection on empty state
+  const emptyOff = runSchedulePipeline(empty, [], { mainApiAutoEdit: false });
   for (const key of Object.values(SLOTS)) {
-    assert.equal(emptyRes.slots[key], '', `empty state slot ${key} must be empty`);
+    assert.equal(emptyOff.slots[key], '', `empty state slot ${key} must be empty when mainApiAutoEdit=false`);
   }
 
   const s = createEmptyState();
@@ -278,8 +290,10 @@ test('8. 4-slot Prompt Cache stability & zero-output on empty state', () => {
 
   assert.equal(turn1.slots[SLOTS.RULES_TOP], turn2.slots[SLOTS.RULES_TOP], 'wb4_rules_top MUST stay identical across turns');
   assert.ok(turn1.slots[SLOTS.RULES_TOP].includes(BUILTIN_CORE_RULE_PROMPT));
-  assert.ok(!turn1.slots[SLOTS.RULES_TOP].includes('<world_edit>'));
-  assert.notEqual(turn1.slots[SLOTS.SCENE_D1], turn2.slots[SLOTS.SCENE_D1], 'dynamic d1 slot must reflect state changes');
+  assert.ok(turn1.slots[SLOTS.RULES_TOP].includes('<world_edit>'), 'static <world_edit> protocol must live in wb4_rules_top');
+  assert.ok(!turn2.slots[SLOTS.SCENE_D1].includes('<scene_now>'), '<scene_now> must NOT be injected in v5.0.0');
+  assert.ok(turn1.slots[SLOTS.SCENE_D1].includes('<world_edit_rule>'));
+  assert.notEqual(turn1.slots[SLOTS.SCENE_D1], turn2.slots[SLOTS.SCENE_D1], 'dynamic d1 slot must reflect changes');
 });
 
 test('9. applyInjectionToHost & clearAllInjectionSlots verify exact pos/depth and scan=false', () => {
@@ -297,7 +311,7 @@ test('9. applyInjectionToHost & clearAllInjectionSlots verify exact pos/depth an
   s.entities.e_a = createEntity({ id: 'e_a', catId: 'cat_char', name: '林晚', summary: '记者' });
   s.scene.presentEntityIds = ['e_a'];
   s.director = setDirectorNote(s.director, '让林晚敲门', [{ is_user: true, mes: '我在屋里' }]);
-  applyInjectionToHost(host, s, [{ is_user: true, mes: '我在屋里' }]);
+  applyInjectionToHost(host, s, [{ is_user: true, mes: '我在屋里' }], { useLegacyScene: true });
 
   assert.equal(injected[SLOTS.RULES_TOP].pos, 0);
   assert.equal(injected[SLOTS.RULES_TOP].depth, 0);
@@ -319,53 +333,18 @@ test('9. applyInjectionToHost & clearAllInjectionSlots verify exact pos/depth an
   }
 });
 
-test('10. mvu-bridge: zero reads when disabled, safe read-only access on frozen stat_data when enabled', () => {
-  let touchCount = 0;
-  const proxyCtx = new Proxy({}, {
-    get() {
-      touchCount += 1;
-      throw new Error('must NOT read ctx when disabled');
-    },
-  });
-  const off = readMvuSnapshot(proxyCtx, { enabled: false });
-  assert.equal(off.enabled, false);
-  assert.equal(off.detected, false);
-  assert.equal(touchCount, 0);
-
-  const frozenStat = Object.freeze({
-    $meta: { hidden: true },
-    _internal: 'skip',
-    HP: 80,
-    角色: Object.freeze({ 林晚: Object.freeze({ 好感: 45, 状态: '警惕' }) }),
-    fn: () => 1,
-  });
-  const ctx = {
-    chat: [
-      { is_user: true, mes: 'hi' },
-      { is_user: false, mes: 'hello', swipe_id: 0, variables: [{ stat_data: frozenStat }] },
-    ],
-  };
-  const on = readMvuSnapshot(ctx, { enabled: true });
-  assert.equal(on.detected, true);
-  assert.equal(on.source, 'message:1:swipe:0');
-  assert.ok(on.xmlBlock.includes('<external_mvu_readonly>'));
-  assert.ok(on.xmlBlock.includes('HP=80'));
-  assert.ok(on.xmlBlock.includes('角色.林晚.好感=45'));
-  assert.ok(!on.xmlBlock.includes('hidden'));
-  assert.ok(!on.xmlBlock.includes('_internal'));
-});
-
-test('11. end-to-end 东北纺织厂1998 + X-Ray simulatedUserInput + L0 directory', () => {
+test('10. end-to-end 东北纺织厂1998 + X-Ray simulatedUserInput + L0 directory', () => {
   const state = createFactory1998State();
   const chat = [
     { is_user: true, mes: '下班了，去澡堂冲一把。' },
     { is_user: false, mes: '蒸汽弥漫，你看到门口摆着一排竹牌。' },
   ];
 
-  const normal = runSchedulePipeline(state, chat, { budget: { preset: 'balanced' } });
+  const normal = runSchedulePipeline(state, chat, { budget: { preset: 'balanced' }, useLegacyScene: true });
   const sim = runSchedulePipeline(state, chat, {
     budget: { preset: 'balanced' },
     simulatedUserInput: '老陈的尘肺药费怎么报，找孙秘书问名单吧',
+    useLegacyScene: true,
   });
 
   const chenId = resolveEntityRef(state, '陈建国').entity.id;
@@ -376,14 +355,15 @@ test('11. end-to-end 东北纺织厂1998 + X-Ray simulatedUserInput + L0 directo
   assert.equal(chat.length, 2, 'chat array must remain untouched');
   assert.ok(sim.trace.decisions.find((d) => d.entityId === chenId).score > 0);
   assert.ok(sim.stats.budget.totalUsed <= 4000);
+  assert.equal(sim.trace.selectorMode, 'local');
 
-  const dir = buildL0CandidateDirectory(state, scoreEntities(state, chat).scoresMap, 800);
+  const dir = buildL0CandidateDirectory(state, scoreEntities(state, chat, { useLegacyScene: true }).scoresMap, 800);
   assert.ok(dir.items.length > 0);
   assert.ok(dir.tokens <= 800);
   assert.ok(estimateTokens(dir.text) <= 800);
 });
 
-test('12. v4.3.3: alwaysOn character injects full L2 + all relations + secrets in IN_CHAT d1; idle budget upgrades unmentioned characters', () => {
+test('11. alwaysOn character injects full L2 + all relations + secrets in IN_CHAT d1; idle budget upgrades unmentioned characters to L1', () => {
   const s = createEmptyState();
   const lin = createEntity({
     id: 'ent_lin',
@@ -398,7 +378,6 @@ test('12. v4.3.3: alwaysOn character injects full L2 + all relations + secrets i
     flags: { alwaysOn: true },
   });
   s.entities[lin.id] = lin;
-  // 创建 10 条关系，确认 L2 不再在 8 条处截断
   for (let i = 1; i <= 10; i++) {
     const npc = createEntity({ id: `ent_npc_${i}`, catId: 'cat_char', name: `联系人${i}`, summary: `角色${i}背景设定` });
     s.entities[npc.id] = npc;
@@ -410,14 +389,12 @@ test('12. v4.3.3: alwaysOn character injects full L2 + all relations + secrets i
   const rulesTop = res.slots[SLOTS.RULES_TOP];
   const sceneD1 = res.slots[SLOTS.SCENE_D1];
 
-  // 非规则类的常驻角色不得被剥离到 wb4_rules_top（会丢失状态、关系和秘密）
   assert.ok(!rulesTop.includes('林洋'), 'alwaysOn character must NOT be stripped into <world_laws>');
   assert.ok(sceneD1.includes('冷静敏锐的私家侦探'), 'alwaysOn character persona must be in IN_CHAT d1');
   assert.ok(sceneD1.includes('警觉'), 'alwaysOn character state must be in IN_CHAT d1');
   assert.ok(sceneD1.includes('联系人10'), 'L2 relations must not truncate at 8');
   assert.ok(sceneD1.includes('<secret_boundaries>') && sceneD1.includes('失踪案底片'), 'alwaysOn character secrets must be in <secret_boundaries>');
 
-  // 普通未提及角色在无前台 L2 实体（空场景开局）时温和补入后台 L1（BEFORE_PROMPT d0），不再强塞进 IN_CHAT d1 的 L2
   const s2 = createEmptyState();
   s2.entities.e_a = createEntity({ id: 'e_a', catId: 'cat_char', name: '苏晚', summary: '性格外冷内热的法医，对旧案十分执着。' });
   s2.entities.e_b = createEntity({ id: 'e_b', catId: 'cat_char', name: '周明', summary: '老刑警，苏晚的师父。' });
@@ -432,7 +409,7 @@ test('12. v4.3.3: alwaysOn character injects full L2 + all relations + secrets i
   assert.ok(!res2.slots[SLOTS.SCENE_D1].includes('性格外冷内热的法医'), 'unmentioned off-scene character must NOT be forced into IN_CHAT d1');
 });
 
-test('13. v4.3.3: protagonist speaker retention, AI mention L2 threshold, v3.2 adherence laws & clean preview text', () => {
+test('12. protagonist speaker retention, AI mention L2 threshold, v3.2 adherence laws & clean preview text', () => {
   const s = createEmptyState();
   s.entities.e_lin = createEntity({
     id: 'e_lin',
@@ -480,7 +457,7 @@ test('13. v4.3.3: protagonist speaker retention, AI mention L2 threshold, v3.2 a
   }
 });
 
-test('14. v4.3.5: stripNonStoryBlocks removes <draft>/CoT/style/prefill-orphan tags without harming prose or status <details>', () => {
+test('13. stripNonStoryBlocks removes <draft>/CoT/style/prefill-orphan tags without harming prose or status <details>', () => {
   const sample = [
     '<Draft>三个小公子发来消息</Draft>',
     '<think>推理老陈在这里</think>',
@@ -504,25 +481,21 @@ test('14. v4.3.5: stripNonStoryBlocks removes <draft>/CoT/style/prefill-orphan t
   assert.ok(cleaned.includes('当前状态栏') && cleaned.includes('体力：80'), 'must preserve non-CoT <details>');
   assert.ok(cleaned.includes('轻轻推门走入。'), 'must preserve prose');
 
-  // Prefill 孤立闭合标签：开头只有草稿内容 + </draft> + 足够长正文
   const prefillOrphan = '这是预设预填里留下的草稿内容\n</draft>\n午后的阳光透过玻璃洒在书桌上，姚曦合上笔记本起身下楼。';
   const orphanClean = stripNonStoryBlocks(prefillOrphan);
   assert.ok(!orphanClean.includes('预填里留下的草稿'), 'must strip prefill orphan draft');
   assert.ok(orphanClean.includes('午后的阳光透过玻璃洒在书桌上'), 'must keep prose after orphan closing tag');
 
-  // 未闭合开标签在消息开头且后接正文时，只剔除孤立标签本身，不清空整段正文
   const unclosedLead = '<draft>姚曦走进地下车库，见到了等候多时的司机。';
   assert.ok(stripNonStoryBlocks(unclosedLead).includes('姚曦走进地下车库'), 'unclosed leading <draft> must not wipe prose');
 
-  // scoreEntities 不得被 <draft> 内的角色名误触发
   const s = createEmptyState();
   s.entities.e_ghost = createEntity({ id: 'e_ghost', catId: 'cat_char', name: '影阁杀手' });
   const sc = scoreEntities(s, [{ is_user: false, mes: '<draft>考虑要不要让影阁杀手出场</draft>她只是安静地喝茶。' }]).scoresMap;
   assert.equal(sc.get('e_ghost').breakdown.mention, 0, '<draft> mention must not trigger entity scoring');
 });
 
-test('15. v4.4: entity pinMode/muteMode next auto-expires via isOneShotAlive and pruneExpiredEntityOneShots', () => {
-  // 设在 1 条 AI 消息（开场白）之后，玩家即将发送第 1 轮消息
+test('14. entity pinMode/muteMode next auto-expires via isOneShotAlive and pruneExpiredEntityOneShots', () => {
   const chatPre = [
     { is_user: false, mes: '开场白' },
     { is_user: true, mes: '你好' },
@@ -544,16 +517,14 @@ test('15. v4.4: entity pinMode/muteMode next auto-expires via isOneShotAlive and
     id: 'e_legacy',
     catId: 'cat_char',
     name: '旧存档钉选',
-    flags: { pinMode: 'next' }, // pinNextAt = -1
+    flags: { pinMode: 'next' },
   });
 
-  // 1) 待生成（depth=1）：均生效
   const sc1 = scoreEntities(s, chatPre);
   assert.equal(sc1.scoresMap.get('e_pin').pinned, true);
   assert.ok(sc1.excluded.some((x) => x.entityId === 'e_mute' && x.reason === 'muted'));
   assert.equal(sc1.scoresMap.get('e_legacy').pinned, true);
 
-  // 2) AI 回复落地（depth=2, lastMsgIsAI=true）：支持 swipe / 重生成期间继续保活
   const chatAfterAi = [
     ...chatPre,
     { is_user: false, mes: 'AI 回复 1' },
@@ -565,7 +536,6 @@ test('15. v4.4: entity pinMode/muteMode next auto-expires via isOneShotAlive and
   assert.equal(s.entities.e_legacy.flags.pinNextAt, 2);
   assert.equal(s.entities.e_pin.flags.pinMode, 'next', 'anchored pinMode=next must remain alive during AI reply window');
 
-  // 3) 玩家发出下一条消息（depth=2, lastMsgIsAI=false）：pinNextAt=1 已过期，自动回退为 none！
   const chatNextUser = [
     ...chatAfterAi,
     { is_user: true, mes: '下一轮发言' },
@@ -582,26 +552,23 @@ test('15. v4.4: entity pinMode/muteMode next auto-expires via isOneShotAlive and
   assert.equal(s.entities.e_mute.flags.muteNextAt, -1);
   assert.equal(s.entities.e_legacy.flags.pinMode, 'next');
 
-  // 再过一轮 AI 回复 + 用户发言，legacy 同样回退
   const chatTurn3 = [...chatNextUser, { is_user: false, mes: 'AI 回复 2' }, { is_user: true, mes: '第三轮' }];
   assert.equal(pruneExpiredEntityOneShots(s, chatTurn3), true);
   assert.equal(s.entities.e_legacy.flags.pinMode, 'none');
   assert.equal(s.entities.e_legacy.flags.pinNextAt, -1);
 });
 
-test('16. v4.4.4: anti-shoehorning rules, IN_CHAT d1 vs BEFORE_PROMPT slot separation, 1-hop L1 cap, tag weight cap & off-scene secret isolation', () => {
-  // 16a. 核心规则与贴身锚恢复 v3.2 静默底色纪律与适用边界
+test('15. anti-shoehorning rules, IN_CHAT d1 vs BEFORE_PROMPT separation, 1-hop L1 cap, tag weight cap, <setting_goal> & off-scene secret isolation', () => {
   for (const phrase of ['是本来如此，不是刚刚变动', '静默底色', '禁止顺嘴提一嘴', '只管「不主动硬塞无关设定」，管不着', '露钩子']) {
     assert.ok(BUILTIN_CORE_RULE_PROMPT.includes(phrase), `BUILTIN_CORE_RULE_PROMPT missing phrase: ${phrase}`);
   }
 
-  // 16b. 东北纺织厂1998：仅在场陈建国进 d1，一跳邻居在 L1 后台，零分冷门留在 L0 名录
   const factory = createFactory1998State();
   const facChat = [
     { is_user: true, mes: '下班了，去澡堂冲一把。' },
     { is_user: false, mes: '蒸汽弥漫，你看到门口摆着一排竹牌。' },
   ];
-  const facRes = runSchedulePipeline(factory, facChat, { budget: { preset: 'balanced' } });
+  const facRes = runSchedulePipeline(factory, facChat, { budget: { preset: 'balanced' }, useLegacyScene: true });
   const d1 = facRes.slots[SLOTS.SCENE_D1];
   const mid = facRes.slots[SLOTS.CANON_MID];
   assert.ok(d1.includes('【最高铁律】') && d1.includes('静默底色，非必提清单') && d1.includes('留白不提'));
@@ -620,21 +587,19 @@ test('16. v4.4.4: anti-shoehorning rules, IN_CHAT d1 vs BEFORE_PROMPT slot separ
     assert.ok(!d1.includes(coldName), `cold entity ${coldName} must NOT enter d1`);
   }
 
-  // 16c. 高分枢纽（在场 + 玩家提及 = 160 -> 150）：未提及的一跳邻居仍封顶 58（L1），绝不挤进 d1
   const hubState = createEmptyState();
   hubState.entities.e_hub = createEntity({ id: 'e_hub', catId: 'cat_char', name: '主角甲', summary: '在场核心。' });
   hubState.entities.e_nb = createEntity({ id: 'e_nb', catId: 'cat_char', name: '老友乙', summary: '远在省城的旧友。' });
   hubState.relations.r1 = createRelation({ fromId: 'e_hub', toId: 'e_nb', labelAB: '好友', labelBA: '好友' });
   hubState.scene.presentEntityIds = ['e_hub'];
   const hubChat = [{ is_user: true, mes: '主角甲走进院子。' }];
-  const expanded = expandGraphScores(hubState, scoreEntities(hubState, hubChat).scoresMap).scoresMap;
+  const expanded = expandGraphScores(hubState, scoreEntities(hubState, hubChat, { useLegacyScene: true }).scoresMap).scoresMap;
   assert.ok(expanded.get('e_nb').total <= 58, `1-hop graph-only score must cap <= 58, got ${expanded.get('e_nb').total}`);
   assert.equal(expanded.get('e_nb').targetLod, 'L1');
-  const hubRes = runSchedulePipeline(hubState, hubChat, { budget: { preset: 'balanced' } });
+  const hubRes = runSchedulePipeline(hubState, hubChat, { budget: { preset: 'balanced' }, useLegacyScene: true });
   assert.ok(!hubRes.slots[SLOTS.SCENE_D1].includes('远在省城的旧友'));
   assert.ok(hubRes.slots[SLOTS.CANON_MID].includes('远在省城的旧友'));
 
-  // 16d. 通用 tags 降权为 L1 背景，直接 name/alias 命中才进 L2 d1
   const tagState = createEmptyState();
   tagState.entities.e_tag = createEntity({ id: 'e_tag', catId: 'cat_char', name: '周医生', tags: ['医生'], summary: '城南医院内科大夫。' });
   tagState.entities.e_direct = createEntity({ id: 'e_direct', catId: 'cat_char', name: '林晚', aliases: ['阿晚'], summary: '直接点名的调查记者。' });
@@ -648,7 +613,7 @@ test('16. v4.4.4: anti-shoehorning rules, IN_CHAT d1 vs BEFORE_PROMPT slot separ
   assert.ok(!tagRes.slots[SLOTS.SCENE_D1].includes('城南医院内科大夫'));
   assert.ok(tagRes.slots[SLOTS.CANON_MID].includes('城南医院内科大夫'));
 
-  // 16e. chronicle / active_threads / setting_goals 均落在 CANON_MID；已解决线索不主动注入；不在场角色秘密不进 d1
+  // chronicle / active_threads / <setting_goal> 均落在 CANON_MID；已解决线索不主动注入；不在场角色秘密不进 d1
   const bgState = createEmptyState();
   bgState.entities.e_on = createEntity({
     id: 'e_on', catId: 'cat_char', name: '沈砚',
@@ -665,21 +630,22 @@ test('16. v4.4.4: anti-shoehorning rules, IN_CHAT d1 vs BEFORE_PROMPT slot separ
   }));
   bgState.threads.th_act = createThread({ id: 'th_act', kind: 'mystery', title: '失踪的船票', detail: '去向不明', status: 'active', relatedEntityIds: ['e_off'] });
   bgState.threads.th_res = createThread({ id: 'th_res', kind: 'clue', title: '早已查清的旧账', detail: '已结案', status: 'resolved', relatedEntityIds: ['e_off'] });
-  bgState.goals.g1 = createSettingGoal({ id: 'g1', text: '逐步拓展城北商帮', on: true, done: false });
+  bgState.goals.g1 = createSettingGoal({ id: 'g1', kind: 'auto', text: '逐步拓展城北商帮', on: true, done: false });
 
-  const bgRes = runSchedulePipeline(bgState, [{ is_user: true, mes: '沈砚，给我泡壶茶。' }], { budget: { preset: 'balanced' } });
+  const bgRes = runSchedulePipeline(bgState, [{ is_user: true, mes: '沈砚，给我泡壶茶。' }], { budget: { preset: 'balanced' }, useLegacyScene: true });
   const bgD1 = bgRes.slots[SLOTS.SCENE_D1];
   const bgMid = bgRes.slots[SLOTS.CANON_MID];
   assert.ok(bgMid.includes('<chronicle>') && bgMid.includes('旧案复查'));
   assert.ok(bgMid.includes('<active_threads>') && bgMid.includes('失踪的船票'));
   assert.ok(!bgMid.includes('早已查清的旧账'), 'unmentioned resolved thread must be skipped');
-  assert.ok(bgMid.includes('<setting_goals>') && bgMid.includes('逐步拓展城北商帮'));
-  assert.ok(!bgD1.includes('<chronicle>') && !bgD1.includes('<active_threads>') && !bgD1.includes('<setting_goals>'));
+  assert.ok(bgMid.includes('<setting_goal>') && bgMid.includes('逐步拓展城北商帮'));
+  assert.ok(!bgD1.includes('<chronicle>') && !bgD1.includes('<active_threads>') && !bgD1.includes('逐步拓展城北商帮'), 'goal text and chronicle must stay out of d1');
+  assert.ok(bgD1.includes('<world_edit_rule>') && bgD1.includes('最多 3 条新增'));
   assert.ok(bgD1.includes('柜台下有暗门'), 'in-scene character secret must stay in d1');
   assert.ok(!bgD1.includes('藏有海外账户'), 'off-scene character secret must NOT enter d1');
 });
 
-test('17. v4.4.5: rule 5 example & rule 8 special-system yield, multi-relation aggregation, single-side dedup & dangling filter', () => {
+test('16. rule 5 example & rule 8 special-system yield, multi-relation aggregation, single-side dedup & dangling filter', () => {
   assert.ok(BUILTIN_CORE_RULE_PROMPT.includes('对方是女儿，本方是父亲'));
   assert.ok(BUILTIN_CORE_RULE_PROMPT.includes('特殊干预优先') && BUILTIN_CORE_RULE_PROMPT.includes('<special_system>'));
 
@@ -687,16 +653,13 @@ test('17. v4.4.5: rule 5 example & rule 8 special-system yield, multi-relation a
   s.entities.e_a = createEntity({ id: 'e_a', catId: 'cat_char', name: '沈砚', summary: '在场核心A。' });
   s.entities.e_b = createEntity({ id: 'e_b', catId: 'cat_char', name: '林晚', summary: '在场核心B。' });
   s.entities.e_c = createEntity({ id: 'e_c', catId: 'cat_char', name: '陆远舟', summary: '后台一跳邻居C。' });
-  // 同对多关系（同学 + 恋人）应聚合成一项，不得拆成两条
   s.relations.r_ab1 = createRelation({ id: 'r_ab1', fromId: 'e_a', toId: 'e_b', labelAB: '同学', labelBA: '同学' });
   s.relations.r_ab2 = createRelation({ id: 'r_ab2', fromId: 'e_a', toId: 'e_b', labelAB: '恋人', labelBA: '恋人' });
-  // e_a 与后台 e_c 的关系应仅挂在前台 e_a 上，后台 e_c 不重复打印
   s.relations.r_ac = createRelation({ id: 'r_ac', fromId: 'e_a', toId: 'e_c', labelAB: '旧友', labelBA: '旧友' });
-  // 悬空已删除实体关系不应泄漏裸 ID
   s.relations.r_dead = createRelation({ id: 'r_dead', fromId: 'e_a', toId: 'ent_deleted_ghost', labelAB: '仇人', labelBA: '仇人' });
   s.scene.presentEntityIds = ['e_a', 'e_b'];
 
-  const res = runSchedulePipeline(s, [{ is_user: true, mes: '沈砚和林晚对坐喝茶。' }], { budget: { preset: 'balanced' } });
+  const res = runSchedulePipeline(s, [{ is_user: true, mes: '沈砚和林晚对坐喝茶。' }], { budget: { preset: 'balanced' }, useLegacyScene: true });
   const d1 = res.slots[SLOTS.SCENE_D1];
   const mid = res.slots[SLOTS.CANON_MID];
 
@@ -706,6 +669,25 @@ test('17. v4.4.5: rule 5 example & rule 8 special-system yield, multi-relation a
   assert.ok(d1.includes('与 陆远舟（旧友）'), 'd1 entity should carry relation to background neighbor');
   assert.ok(!mid.includes('与 沈砚（旧友）'), 'background entity must NOT duplicate relation already emitted in d1');
   assert.ok(!d1.includes('ent_deleted_ghost') && !mid.includes('ent_deleted_ghost'), 'dangling relation must be skipped');
+});
+
+test('17. v5.0.0: anti-personality-rigidity rules separate objective canon from personality baseline and starting mood', () => {
+  for (const phrase of ['客观事实', '只管「设定本身是什么样」，管不着', '本轮起手状态', '严禁性格矫枉过正', '动怒/破防的阈值与表现方式']) {
+    assert.ok(BUILTIN_CORE_RULE_PROMPT.includes(phrase), `BUILTIN_CORE_RULE_PROMPT missing phrase: ${phrase}`);
+  }
+  const s = createEmptyState();
+  s.entities.e_calm = createEntity({
+    id: 'e_calm',
+    catId: 'cat_char',
+    name: '顾沉',
+    summary: '冷静理性的刑警。',
+    state: { statusText: '平静' },
+  });
+  const res = runSchedulePipeline(s, [{ is_user: true, mes: '你刚才的话真让人恶心，顾沉。' }], { budget: { preset: 'balanced' } });
+  const d1 = res.slots[SLOTS.SCENE_D1];
+  for (const phrase of ['【最高铁律】', '静默底色，非必提清单', '留白不提', '常态底色与本轮起手状态', '严禁演成标签木头人', '动怒、刺痛、难堪、反击或破防']) {
+    assert.ok(d1.includes(phrase), `IN_CHAT d1 missing phrase: ${phrase}`);
+  }
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

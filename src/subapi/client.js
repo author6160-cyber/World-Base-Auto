@@ -96,9 +96,10 @@ function cleanPlainObject(raw) {
 
 export function createDefaultSubApiConfig() {
   return {
-    configVersion: 3,
+    configVersion: 4,
+    workshopMode: 'main_api', // 'main_api' | 'sub_api'
     enabled: false,
-    cadence: 'every_turn', // 'every_turn' | 'every_n_turns' | 'manual'
+    cadence: 'every_turn',
     batchIntervalTurns: 3,
     enablePreTurnSelector: false,
     selectorTimeoutMs: 3000,
@@ -171,6 +172,7 @@ function normalizeSlot(raw, def) {
 export function normalizeSubApiConfig(raw) {
   const def = createDefaultSubApiConfig();
   if (!raw || typeof raw !== 'object') return def;
+  const workshopMode = raw.workshopMode === 'sub_api' ? 'sub_api' : 'main_api';
   const cadence = ['every_turn', 'every_n_turns', 'manual'].includes(raw.cadence) ? raw.cadence : def.cadence;
   const batchIntervalTurns = Number.isFinite(Number(raw.batchIntervalTurns))
     ? Math.max(2, Math.min(20, Math.floor(Number(raw.batchIntervalTurns))))
@@ -206,7 +208,8 @@ export function normalizeSubApiConfig(raw) {
   };
 
   return {
-    configVersion: 3,
+    configVersion: 4,
+    workshopMode,
     enabled: raw.enabled === true,
     cadence,
     batchIntervalTurns,

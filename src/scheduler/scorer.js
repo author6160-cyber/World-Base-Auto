@@ -279,9 +279,12 @@ export function scoreEntities(state, chatMessages = [], opts = {}) {
   const pinNextSet = new Set(directorOverrides ? directorOverrides.pinNextIds : []);
   const muteNextSet = new Set(directorOverrides ? directorOverrides.muteNextIds : []);
 
-  const presentSet = new Set(state && state.scene && Array.isArray(state.scene.presentEntityIds) ? state.scene.presentEntityIds : []);
-  const locationId = state && state.scene ? state.scene.locationId : null;
-  const prewarmSet = buildPrewarmIdSet(state);
+  const useLegacyScene = opts.useLegacyScene === true;
+  const presentSet = useLegacyScene
+    ? new Set(state && state.scene && Array.isArray(state.scene.presentEntityIds) ? state.scene.presentEntityIds : [])
+    : new Set();
+  const locationId = useLegacyScene && state && state.scene ? state.scene.locationId : null;
+  const prewarmSet = useLegacyScene ? buildPrewarmIdSet(state) : new Set();
   const activeSpeakerSet = new Set(
     (Array.isArray(opts.activeSpeakerNames) ? opts.activeSpeakerNames : [])
       .map((s) => String(s || '').trim().toLowerCase())

@@ -1,26 +1,32 @@
 /* ============================================================
- * 世界基底（自动）v4.0 · 语义 XML 渲染器与信息差红线收集器
+ * 世界基底（自动）v5.0.0 · 语义 XML 渲染器与信息差红线收集器
  * ------------------------------------------------------------
- * 严格落实设计方案 4.2（动静分槽）与 4.6（排版与信息差防穿帮）：
- *   - wb4_rules_top   : IN_PROMPT d0  极低变动（利好 Prompt Cache），不含任何 <world_edit> 指令
- *   - wb4_canon_mid   : BEFORE_PROMPT d0  低频变化（归档章节 + 非在场 L1 + L0 名录）
- *   - wb4_scene_d1    : IN_CHAT d1  每轮动态（场景 + 在场 L2/L1 + 信息差红线 + 近期事件 + 线索 + 上帝模式）
+ * 严格落实 v5.0.0 动静分槽与信息差防穿帮：
+ *   - wb4_rules_top   : IN_PROMPT d0  极低变动（利好 Prompt Cache）：核心规则 + 静态 <world_edit> 协议 + 常驻规则
+ *   - wb4_canon_mid   : BEFORE_PROMPT d0  低频变化（归档章节 + 后台参考 L1 + 伏笔 + <setting_goal> + L0 名录）
+ *   - wb4_scene_d1    : IN_CHAT d1  紧贴对话末尾（前台 L2/L1 + 信息差红线 + 上帝模式 + <world_edit_rule>；不注入 <scene_now>）
  *   - wb4_director_d0 : IN_CHAT d0  一次性最高权重（导演指令）
  * ============================================================ */
 import { SLOTS, TAGS, USER_TOKEN } from '../core/constants.js';
 import { isRuleCategory } from '../core/schema.js';
+import {
+  buildSettingGoalBlock,
+  buildWorldEditRuleBlock,
+  buildWorldEditStaticProtocol,
+  listAliveGoals,
+} from '../core/world-edit.js';
 import { renderDirectorBlock, renderGodBlock } from '../director/director.js';
 
 export const BUILTIN_CORE_RULE_PROMPT = [
   '<world_base_rules>',
-  '以下世界档案、实时状态、编年史与线索由系统维护并按需注入，是你演绎当前世界的唯一事实依据：',
-  '1. 基底即事实：`<world_entities>` 与 `<world_laws>` 中的角色性格、身份、能力、外貌、背景、关系、势力、器物与规则都是一向如此的既有事实。',
-  '2. 是本来如此，不是刚刚变动：这些设定不是「最近才出现的变化」——正文不演它「怎么变成这样」，不为它解释由来，不借角色之口点评设定，也不惊讶追问；作者新增或修改设定后立即成立并视为「一直如此」（设定优先于既有剧情），仅与新设定相悖的旧表现按另有隐情或误会重新解释，绝不沿用旧状态。',
-  '3. 静默底色，绝非本轮必提清单（严禁强行提一嘴）：注入设定是供你避免穿帮的背景参考，**不是**要求你每轮都展示或报菜名的任务。禁止顺嘴提一嘴、禁止借角色莫名想起或内心念叨、禁止旁白强行科普、禁止借他人之口报设定、禁止把不在场的人事物生拉硬拽进当前场景；连续多轮完全不提某条注入设定是完全正常且应当的。本条只管「不主动硬塞无关设定」，管不着「当前戏份自然涉及时的真实演绎」——一旦剧情自然触及，或在场角色的反应受其性格、立场、关系、能力或伤势影响，仍须严格以基底为准。',
-  '4. 严守场景与状态：严格遵循 `<scene_now>` 的时间、地点与在场名单，以及各实体的实时状态（位置、伤势、情绪、持物），不得凭空瞬移或重置状态。',
+  '以下世界档案、编年史与线索由系统维护并按需注入，是你演绎当前世界的事实基底：',
+  '1. 基底即事实：`<world_entities>` 与 `<world_laws>` 中的客观事实（身份、能力、外貌、背景、关系、势力、器物与世界规则）都是一向如此的既有事实；角色性格描述则是其常态底色与习惯倾向（见第 6 条，绝非情绪封死）。',
+  '2. 是本来如此，不是刚刚变动：这些设定不是「最近才出现的变化」——正文不演它「怎么变成这样」，不为它解释由来，不借角色之口点评设定，也不惊讶追问；作者新增或修改设定后立即成立并视为「一直如此」（设定优先于既有剧情），仅与新设定相悖的旧表现按另有隐情或误会重新解释，绝不沿用旧状态。本条只管「设定本身是什么样」，管不着「角色面对当下言行、冒犯或变故时如何真实反应」。',
+  '3. 静默底色，绝非本轮必提清单（严禁强行提一嘴）：注入设定是供你避免穿帮的背景参考，**不是**要求你每轮都展示或报菜名的任务。禁止顺嘴提一嘴、禁止借角色莫名想起或内心念叨、禁止旁白强行科普、禁止借他人之口报设定、禁止把不在场的人事物生拉硬拽进当前场景；连续多轮完全不提某条注入设定是完全正常且应当的。本条只管「不主动硬塞无关设定」，管不着「当前戏份自然涉及时的真实演绎」——一旦剧情自然触及，客观事实、关系、能力与伤势须以基底为准，人物情绪与应对则随情境真实流露。',
+  '4. 实时状态分轻重：条目中记录的位置、伤势与随身物品属于客观现况，正文须保持连贯，不得凭空瞬移、骤然痊愈或无故消失；而情绪与神态仅代表**本轮起手状态**，必须随当下对话、冲突、挑衅或变故自然起伏转变，绝不可死锁在原有情绪标签上。',
   '5. 读准关系与秘密边界：准确按双方称谓演绎关系，不可反读（如「与 角色B（对方是女儿，本方是父亲）」表示对方是女儿、本方是父亲）；若出现 `<secret_boundaries>`，必须严格遵守知情者范围，严禁让不知情角色说破、暗示或表现得提前知晓秘密（保密管嘴不管手，亦禁写「似乎藏着什么」「眼里闪过难以言说」等露钩子描写）。',
-  '6. 是底色不是结局：设定决定世界的本来面貌与人物基础，角色如何回应由其性格、立场与处境自然推出，不强行顺从。',
-  '7. 后台备忘与名录：`<world_index>` 仅用于避免起冲突新名；`<chronicle>`、`<active_threads>` 与 `<setting_goals>` 均为后台背景备忘，未自然涉及时保持静默，无需强行提起或推进。你只需专注高质量正文演绎，无需在正文末尾附加任何设定更新、摘要或元数据区块。',
+  '6. 性格是活人底色，不是标签木头人（严禁性格矫枉过正）：性格标签（如「冷静」「温柔」「理性」「高冷」「怯懦」）只代表角色在常态下的倾向、情绪阈值与表达习惯，**绝不是**任何情境下都不得打破的死命令。角色首先是会痛、会怒、有自尊与底线的活人——当遭到当面侮辱、羞辱、背叛、威胁或触及逆鳞时，即使设定为「冷静」「温柔」，也必须产生真实的情绪波动、反感、冷怒、难堪、反唇相讥、动摇、翻脸或反击，绝不可像机器人一样面无波澜、一味克制或顺从；性格决定的是**「动怒/破防的阈值与表现方式」**（例如冷静者发火可能语调骤冷、眸色沉下、一针见血反击或忍到临界点失态爆发），而非取消人的正常反应。设定只定底色，不预写互动结局。',
+  '7. 作者与写入区块可改，正文不可改：设定由 `<user>` 在面板维护；AI 仅可通过正文最末的 `<world_edit>` 区块记录新增或变更（格式见下方写入协议与每轮 `<world_edit_rule>`）。正文、对白、旁白都不承担记录职责——不在区块里写的，一律不算设定。`<world_index>` 仅防起冲突新名，`<chronicle>` 与 `<active_threads>` 为静默后台备忘，未自然涉及时保持静默。',
   '8. 特殊干预优先：若本轮同时注入了 `<director_note>` 或 `<special_system>`（含 `<god_mode>` / `<god_mode_off>`），它们属于作者级强制干预，优先级高于一切世界设定、角色性格与前文；发生冲突时以特殊干预为准并自然重新解释旧表现，严禁点破外部指令、解释来源或质疑合理性，两者同现时同时生效。',
   '</world_base_rules>',
 ].join('\n');
@@ -302,18 +308,21 @@ export function collectSecretBoundaries(state, allocation, presentEntityIds = []
   return lines;
 }
 
-export function renderRulesTopSlot(state, alwaysOnEntities = []) {
+export function renderRulesTopSlot(state, alwaysOnEntities = [], opts = {}) {
+  const mainApiAutoEdit = opts.mainApiAutoEdit !== false;
   const hasAnyEntities = state && state.entities && Object.keys(state.entities).length > 0;
-  const hasScene = !!(state && state.scene && (state.scene.locationName || state.scene.inWorldTime || (state.scene.presentEntityIds && state.scene.presentEntityIds.length)));
   const hasChronicle = !!(state && state.chronicle && ((state.chronicle.events && state.chronicle.events.length) || (state.chronicle.chapters && state.chronicle.chapters.length)));
   const hasThreads = !!(state && state.threads && Object.keys(state.threads).length);
-  const hasGoals = !!(state && state.goals && Object.values(state.goals).some((g) => g.on && !g.done));
+  const hasGoals = listAliveGoals(state).length > 0;
 
-  if (!alwaysOnEntities.length && !hasAnyEntities && !hasScene && !hasChronicle && !hasThreads && !hasGoals) {
+  if (!mainApiAutoEdit && !alwaysOnEntities.length && !hasAnyEntities && !hasChronicle && !hasThreads && !hasGoals) {
     return '';
   }
 
   const parts = [BUILTIN_CORE_RULE_PROMPT];
+  if (mainApiAutoEdit) {
+    parts.push(buildWorldEditStaticProtocol());
+  }
   const ruleLines = alwaysOnEntities
     .filter((ent) => ent && isRuleCategory(state, ent.catId) && ent.canon && ent.canon.summary)
     .map((ent) => `- [${ent.name}] ${ent.canon.summary}`);
@@ -325,22 +334,24 @@ export function renderRulesTopSlot(state, alwaysOnEntities = []) {
 
 export function renderSlotsPayload(state, allocation, chatMessages = [], opts = {}) {
   const est = typeof opts.tokenEstimator === 'function' ? opts.tokenEstimator : defaultEstimateTokens;
+  const mainApiAutoEdit = opts.mainApiAutoEdit !== false;
+  const useLegacyScene = opts.useLegacyScene === true;
   const alwaysOnEntities = Array.isArray(opts.alwaysOnEntities)
     ? opts.alwaysOnEntities
     : Object.values((state && state.entities) || {}).filter((e) => e.flags && e.flags.enabled && e.flags.alwaysOn && e.flags.muteMode === 'none');
   const alwaysOnRules = alwaysOnEntities.filter((e) => e && isRuleCategory(state, e.catId));
   const alwaysOnChars = alwaysOnEntities.filter((e) => e && !isRuleCategory(state, e.catId));
 
-  const presentIds = (state && state.scene && Array.isArray(state.scene.presentEntityIds))
+  const presentIds = useLegacyScene && state && state.scene && Array.isArray(state.scene.presentEntityIds)
     ? state.scene.presentEntityIds
     : [];
   const presentSet = new Set(presentIds);
-  const locationId = state && state.scene ? state.scene.locationId : null;
+  const locationId = useLegacyScene && state && state.scene ? state.scene.locationId : null;
   const decisionById = new Map(((allocation && allocation.decisions) || []).map((d) => [d.entityId, d]));
 
   const isForegroundD1 = (ent) => {
     if (!ent) return false;
-    if (presentSet.has(ent.id) || ent.id === locationId) return true;
+    if (useLegacyScene && (presentSet.has(ent.id) || ent.id === locationId)) return true;
     const d = decisionById.get(ent.id);
     if (!d) return false;
     if (d.reason === 'pinned' || d.reason === 'in_scene' || d.reason === 'protagonist') return true;
@@ -351,8 +362,8 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
       || (Number(bd.mention) || 0) >= 60;
   };
 
-  // 1. wb4_rules_top（高度稳定，利好 Prompt Cache；仅放常驻规则）
-  const rulesTop = renderRulesTopSlot(state, alwaysOnRules);
+  // 1. wb4_rules_top（高度稳定，利好 Prompt Cache；核心规则 + 静态 <world_edit> 协议 + 常驻世界规则）
+  const rulesTop = renderRulesTopSlot(state, alwaysOnRules, { mainApiAutoEdit });
 
   // 2. wb4_scene_d1 前台实体筛选与 wb4_canon_mid 后台实体分流（单边关系去重：前台先输出，后台跳过已输出对）
   const emittedRelPairs = new Set();
@@ -383,7 +394,7 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
   }
   for (const e of ((allocation && allocation.selectedEntities && allocation.selectedEntities.L1) || [])) {
     if (!e || d1EntityIds.has(e.id)) continue;
-    if (presentSet.has(e.id) || e.id === locationId) {
+    if (useLegacyScene && (presentSet.has(e.id) || e.id === locationId)) {
       d1EntityIds.add(e.id);
       activeEntities.push(formatEntityL1(state, e, relOpts));
     } else {
@@ -391,7 +402,7 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
     }
   }
 
-  // 3. wb4_canon_mid（BEFORE_PROMPT d0：低权重后台背景，附静默表头防强行提一嘴）
+  // 3. wb4_canon_mid（BEFORE_PROMPT d0：低权重后台背景与完整三形态 <setting_goal>）
   const midParts = [];
   const chapters = (allocation && allocation.selectedChapters) || [];
   if (chapters.length) {
@@ -408,9 +419,9 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
   if (threads.length) {
     midParts.push(`<${TAGS.THREADS}>\n（后台未解伏笔与线索备忘：仅在当前剧情自然触发时呼应，未涉及时保持静默，切勿生硬点破、强行推进或顺嘴提起）\n${threads.map((th) => formatThreadLine(state, th)).join('\n')}\n</${TAGS.THREADS}>`);
   }
-  const goals = (allocation && allocation.selectedGoals) || [];
-  if (goals.length) {
-    midParts.push(`<setting_goals>\n（长期渐进方向：仅作远景参考，正文照常自然推进，不必为此特意让谁出场、也不必特意提起）\n${goals.map((g) => formatGoalHint(g)).join('\n')}\n</setting_goals>`);
+  const settingGoalBlock = buildSettingGoalBlock(state);
+  if (settingGoalBlock) {
+    midParts.push(settingGoalBlock);
   }
   const l0List = (allocation && allocation.selectedEntities && allocation.selectedEntities.L0) || [];
   if (l0List.length) {
@@ -418,13 +429,10 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
   }
   const canonMid = midParts.join('\n\n');
 
-  // 4. wb4_scene_d1（IN_CHAT d1：仅放场景锚点、前台活跃实体、相关秘密红线与上帝模式）
+  // 4. wb4_scene_d1（IN_CHAT d1：前台活跃实体、相关秘密红线、上帝模式、贴身 <world_edit_rule>）
   const d1Parts = [];
-  const sceneBlock = formatSceneNow(state);
-  if (sceneBlock) d1Parts.push(sceneBlock);
-
   if (activeEntities.filter(Boolean).length) {
-    const closeAnchor = '【最高铁律】（静默底色，非必提清单）以下档案中的人设、能力、实时状态与关系均为既成事实，优先于此前聊天惯性（改动后视为一直如此）。当前戏份未自然涉及的能力、物品、背景、关系或不在场角色一律留白不提，严禁顺嘴提一嘴、借回忆/旁白科普或强行拉出场；仅在剧情自然触及时严格照此演绎。';
+    const closeAnchor = '【最高铁律】（静默底色，非必提清单）以下档案中的身份、能力、关系、位置与伤势等客观事实优先于此前聊天惯性（改动后视为一直如此），未自然涉及的设定一律留白不提，严禁顺嘴提一嘴、借回忆/旁白科普或强行拉出场。角色性格与情绪状态只是活人的常态底色与本轮起手状态，严禁演成标签木头人：遭遇侮辱、挑衅、背叛或触及底线时，即便性格冷静/温柔也须按真实人性动怒、刺痛、难堪、反击或破防，性格只决定反应门槛与表达方式。';
     d1Parts.push(`<${TAGS.ENTITIES}>\n${closeAnchor}\n\n${activeEntities.filter(Boolean).join('\n\n')}\n</${TAGS.ENTITIES}>`);
   }
 
@@ -435,6 +443,10 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
 
   const godBlock = state && state.director ? renderGodBlock(state.director, chatMessages) : '';
   if (godBlock) d1Parts.push(godBlock);
+
+  if (mainApiAutoEdit) {
+    d1Parts.push(buildWorldEditRuleBlock(state));
+  }
 
   const sceneD1 = d1Parts.join('\n\n');
 
@@ -460,9 +472,9 @@ export function renderSlotsPayload(state, allocation, chatMessages = [], opts = 
   const cacheFriendlyRatio = totalTokens > 0 ? Number((cacheStableTokens / totalTokens).toFixed(3)) : 0;
 
   const fullPreviewText = [
-    rulesTop && `=== 【基础遵守规则与世界法则（顶部常驻）】 ===\n${rulesTop}`,
-    canonMid && `=== 【后台参考档案、往事备忘与名录（低权重背景）】 ===\n${canonMid}`,
-    sceneD1 && `=== 【当前场景、前台核心档案与秘密边界（紧贴对话末尾）】 ===\n${sceneD1}`,
+    rulesTop && `=== 【基础规则、写入协议与世界法则（顶部常驻）】 ===\n${rulesTop}`,
+    canonMid && `=== 【后台参考档案、设定方向、往事备忘与名录（低权重背景）】 ===\n${canonMid}`,
+    sceneD1 && `=== 【前台核心档案、秘密边界与写入提醒（紧贴对话末尾）】 ===\n${sceneD1}`,
     directorD0 && `=== 【导演单轮指令（最高优先级）】 ===\n${directorD0}`,
   ].filter(Boolean).join('\n\n');
 

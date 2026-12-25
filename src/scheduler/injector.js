@@ -8,15 +8,15 @@
  * ============================================================ */
 import { SLOTS } from '../core/constants.js';
 import { isRuleCategory } from '../core/schema.js';
-import { allocateLodBudget, estimateTokens, mergeSelectorOverrides } from './budget-lod.js';
+import { allocateLodBudget, estimateTokens } from './budget-lod.js';
 import { expandGraphScores } from './graph-expand.js';
 import {
   formatEntityL0,
   formatEntityL2,
-  formatSceneNow,
   renderRulesTopSlot,
   renderSlotsPayload,
 } from './renderer.js';
+import { buildWorldEditRuleBlock } from '../core/world-edit.js';
 import { scoreChronicleAndThreads, scoreEntities } from './scorer.js';
 
 function nowMs() {
@@ -39,7 +39,7 @@ function resolvePromptTypes(ctx) {
 }
 
 /**
- * 构建供 Mode B 发前精筛槽使用的极轻量 L0 候选名片目录（id|名|15字定位）。
+ * 构建极轻量 L0 候选名片目录（id|名|15字定位）。
  */
 export function buildL0CandidateDirectory(state, scoredEntitiesMap, maxTokens = 1200) {
   const limit = Math.max(100, Number(maxTokens) || 1200);
@@ -81,12 +81,14 @@ export function buildL0CandidateDirectory(state, scoredEntitiesMap, maxTokens = 
 
 export function runSchedulePipeline(state, chatMessages = [], opts = {}) {
   const t0 = nowMs();
+  const mainApiAutoEdit = opts.mainApiAutoEdit !== false;
 
   const scoreRes = scoreEntities(state, chatMessages, {
     config: opts.scorerConfig,
     simulatedUserInput: opts.simulatedUserInput,
     directorOverrides: opts.directorOverrides,
     activeSpeakerNames: opts.activeSpeakerNames,
+    useLegacyScene: opts.useLegacyScene === true,
   });
 
   const graphRes = expandGraphScores(state, scoreRes.scoresMap, {
@@ -94,15 +96,7 @@ export function runSchedulePipeline(state, chatMessages = [], opts = {}) {
     scorerConfig: opts.scorerConfig,
   });
 
-  let finalScoresMap = graphRes.scoresMap;
-  let selectorMode = 'local';
-  if (opts.selectorFallback) {
-    selectorMode = 'selector_fallback';
-  } else if (opts.selectorResult && typeof opts.selectorResult === 'object') {
-    finalScoresMap = mergeSelectorOverrides(graphRes.scoresMap, opts.selectorResult);
-    selectorMode = 'selector';
-  }
-
+  const finalScoresMap = graphRes.scoresMap;
   const ctScores = scoreChronicleAndThreads(state, finalScoresMap, chatMessages, {
     config: opts.scorerConfig,
     simulatedUserInput: opts.simulatedUserInput,
@@ -114,9 +108,10 @@ export function runSchedulePipeline(state, chatMessages = [], opts = {}) {
   const alwaysOnRules = alwaysOnEntities.filter((e) => isRuleCategory(state, e.catId));
   const alwaysOnChars = alwaysOnEntities.filter((e) => !isRuleCategory(state, e.catId));
 
-  const rulesTokens = estimateTokens(renderRulesTopSlot(state, alwaysOnRules));
+  const rulesTokens = estimateTokens(renderRulesTopSlot(state, alwaysOnRules, { mainApiAutoEdit }));
   const alwaysOnCharTokens = alwaysOnChars.reduce((sum, e) => sum + estimateTokens(formatEntityL2(state, e)), 0);
-  const sceneTokens = estimateTokens(formatSceneNow(state)) + alwaysOnCharTokens;
+  const weRuleTokens = mainApiAutoEdit ? estimateTokens(buildWorldEditRuleBlock(state)) : 0;
+  const sceneTokens = alwaysOnCharTokens + weRuleTokens;
 
   const allocation = allocateLodBudget(
     state,
@@ -130,6 +125,8 @@ export function runSchedulePipeline(state, chatMessages = [], opts = {}) {
   const rendered = renderSlotsPayload(state, allocation, chatMessages, {
     alwaysOnEntities,
     tokenEstimator: estimateTokens,
+    mainApiAutoEdit,
+    useLegacyScene: opts.useLegacyScene === true,
   });
 
   const elapsedMs = Number(Math.max(0, nowMs() - t0).toFixed(2));
@@ -142,7 +139,7 @@ export function runSchedulePipeline(state, chatMessages = [], opts = {}) {
     },
     allocation,
     trace: {
-      selectorMode,
+      selectorMode: 'local',
       elapsedMs,
       curRound: scoreRes.curRound,
       decisions: allocation.decisions,

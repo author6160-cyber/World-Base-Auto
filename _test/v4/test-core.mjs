@@ -14,8 +14,10 @@ import {
   getOpLabel,
 } from '../../src/core/constants.js';
 import {
+  createEmptyOpsLog,
   createEmptyState,
   createEntity,
+  createPendingChange,
   createRelation,
   deterministicId,
   floorKeyOf,
@@ -43,11 +45,11 @@ async function test(name, fn) {
   console.log(`  ✓ ${name}`);
 }
 
-console.log('=== [v4] test-core.mjs ===');
+console.log('=== [v5] test-core.mjs ===');
 
 await test('constants: eight-surface wb4_* isolation & 6 genre presets', () => {
   assert.equal(SCHEMA_VERSION, 4);
-  assert.ok(WB4_VERSION.startsWith('4.'));
+  assert.equal(WB4_VERSION, '5.0.0');
   for (const val of Object.values(KEYS)) {
     assert.ok(val.startsWith('wb4_') || val === 'world_base_v4', `unexpected key: ${val}`);
     assert.ok(!val.includes('sjda') && !val.includes('tsxt') && !val.includes('stat_data'));
@@ -552,6 +554,71 @@ await test('v4.4.5: store.restoreTrashItem recovers entity+relations, filters or
   assert.equal(r2.state.entities[r2.entity.id].name, '同名旧档');
 
   assert.equal(store.restoreTrashItem('non_existent', r2.state).ok, false);
+});
+
+await test('v5.0.0: main_api governance mode, pending rawLine, opsLog basisFloorIndex/lastTurnReport, and validateOp canon fields', () => {
+  const s = createEmptyState();
+  s.entities.e_z = createEntity({ id: 'e_z', catId: 'cat_char', name: '老周', summary: '调度员' });
+  s.entities.e_l = createEntity({ id: 'e_l', catId: 'cat_char', name: '林晚', summary: '记者' });
+  s.entities.e_lock = createEntity({ id: 'e_lock', catId: 'cat_char', name: '顾总', summary: '锁定', flags: { locked: true } });
+  s.entities.e_rule = createEntity({ id: 'e_rule', catId: 'cat_rules', name: '禁行令', summary: '夜禁' });
+  s.relations.r1 = createRelation({ id: 'r1', fromId: 'e_z', toId: 'e_l', labelAB: '旧识', labelBA: '旧识' });
+
+  // main_api: unlocked non-rule canon patch & relation change auto-apply
+  assert.equal(classifyOpGovernance(s, { op: 'entity_patch_canon', target: '老周', canonAppend: '曾任船长' }, { mode: 'main_api' }).decision, 'auto');
+  assert.equal(classifyOpGovernance(s, { op: 'relation_upsert', from: '老周', to: '林晚', labelAB: '仇敌', labelBA: '仇敌' }, { mode: 'main_api' }).decision, 'auto');
+  // main_api: delete / locked / world rule remain pending
+  assert.equal(classifyOpGovernance(s, { op: 'entity_delete', target: '老周' }, { mode: 'main_api' }).decision, 'pending');
+  assert.equal(classifyOpGovernance(s, { op: 'entity_patch_canon', target: '顾总', canonAppend: 'x' }, { mode: 'main_api' }).riskReason, HIGH_RISK_REASONS.LOCKED);
+  assert.equal(classifyOpGovernance(s, { op: 'entity_patch_canon', target: '禁行令', canonAppend: 'x' }, { mode: 'main_api' }).riskReason, HIGH_RISK_REASONS.WORLD_RULE);
+  // workshop: canon patch & major relation change remain pending
+  assert.equal(classifyOpGovernance(s, { op: 'entity_patch_canon', target: '老周', canonAppend: '曾任船长' }, { mode: 'workshop' }).riskReason, HIGH_RISK_REASONS.CORE_CANON_REWRITE);
+  assert.equal(classifyOpGovernance(s, { op: 'relation_upsert', from: '老周', to: '林晚', labelAB: '仇敌', labelBA: '仇敌' }, { mode: 'workshop' }).riskReason, HIGH_RISK_REASONS.MAJOR_REL_CHANGE);
+
+  // Pending rawLine preservation & empty opsLog fields
+  const p = createPendingChange({ riskReason: HIGH_RISK_REASONS.BLOCKED_LINE, note: '格式错误', rawLine: '~ 角色｜未知｜状态:无' });
+  assert.equal(p.rawLine, '~ 角色｜未知｜状态:无');
+  const ops = createEmptyOpsLog();
+  assert.equal(ops.basisFloorIndex, -1);
+  assert.equal(ops.lastTurnReport, null);
+
+  // store.saveOps -> loadOps round-trips basisFloorIndex and lastTurnReport
+  const meta = {};
+  const fakeST = {
+    getContext: () => ({
+      chatMetadata: meta,
+      chatId: 'v5_ops_roundtrip',
+      getCurrentChatId: () => 'v5_ops_roundtrip',
+      saveMetadata() {},
+    }),
+  };
+  const store = createStore(createHostAdapter(() => fakeST));
+  const savedOps = {
+    ...ops,
+    basisFloorIndex: 5,
+    lastTurnReport: {
+      floorKey: 'fk_5',
+      floorIndex: 5,
+      at: 123456,
+      foundBlock: true,
+      truncated: true,
+      appliedCount: 1,
+      pendingCount: 0,
+      blockedCount: 0,
+      summaries: ['新增 角色「阿福」'],
+    },
+  };
+  assert.equal(store.saveOps(savedOps, { immediate: true }), true);
+  const loadedOps = store.loadOps();
+  assert.equal(loadedOps.basisFloorIndex, 5);
+  assert.deepEqual(loadedOps.lastTurnReport, savedOps.lastTurnReport);
+
+  // validateOp accepts renameTo / aliases / enabled / stickyHint on ENTITY_PATCH_CANON
+  assert.equal(validateOp({ op: 'entity_patch_canon', target: '老周', renameTo: '周伯' }).ok, true);
+  assert.equal(validateOp({ op: 'entity_patch_canon', target: '老周', aliases: ['周老'] }).ok, true);
+  assert.equal(validateOp({ op: 'entity_patch_canon', target: '老周', enabled: false }).ok, true);
+  assert.equal(validateOp({ op: 'entity_patch_canon', target: '老周', stickyHint: 6 }).ok, true);
+  assert.equal(validateOp({ op: 'entity_patch_canon', target: '老周' }).ok, false);
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

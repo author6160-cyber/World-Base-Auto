@@ -19,7 +19,7 @@ import { runSchedulePipeline } from '../../src/scheduler/injector.js';
 import { collectSecretBoundaries, formatEntityL2 } from '../../src/scheduler/renderer.js';
 import { createDefaultSubApiConfig } from '../../src/subapi/client.js';
 import { createDefaultUiPrefs, diffLinesSimple, escapeHtml, formatRelationPerspective, normalizeUiPrefs } from '../../src/ui/dom.js';
-import { createChatHud, renderFloorCapsuleHtml } from '../../src/ui/hud.js';
+import { createChatHud } from '../../src/ui/hud.js';
 import { createModalController } from '../../src/ui/modal.js';
 import { createWorkbenchShell } from '../../src/ui/shell.js';
 import * as dashboardView from '../../src/ui/views/dashboard.js';
@@ -192,7 +192,7 @@ function makeMockHostEnv(sheldBottom = 640) {
 
 console.log('=== [v4] test-ui-runtime.mjs ===');
 
-await test('1. XSS security audit across all 9 views and floor micro-capsule', () => {
+await test('1. XSS security audit across all views', () => {
   const xss = '"><img src=x onerror="window.__xss=1">';
   const state = createEmptyState();
   const ent = createEntity({
@@ -272,7 +272,6 @@ await test('1. XSS security audit across all 9 views and floor micro-capsule', (
     ['workshop', workshopView.render(viewCtx)],
     ['director', directorView.render(viewCtx)],
     ['settings', settingsView.render(viewCtx)],
-    ['capsule', renderFloorCapsuleHtml('fk1', 1, { status: 'refused', refusalReason: xss, summaries: [xss] }, { expanded: true })],
   ];
 
   for (const [label, html] of outputs) {
@@ -397,7 +396,7 @@ await test('5. shell.js zero-leak lifecycle across 5 open/close cycles & #sheld 
   assert.equal(env.activeObservers.size, 0);
 });
 
-await test('6. end-to-end runtime/app.js: activate, shallow-clone interceptor, MESSAGE_RECEIVED extract, MESSAGE_DELETED rollback, teardown', async () => {
+await test('6. end-to-end runtime/app.js: activate, shallow-clone interceptor, MESSAGE_RECEIVED <world_edit> consume, MESSAGE_DELETED rollback, teardown', async () => {
   const env = makeMockHostEnv(720);
   const listeners = new Map();
   const injections = {};
@@ -409,22 +408,11 @@ await test('6. end-to-end runtime/app.js: activate, shallow-clone interceptor, M
       },
     }),
   };
-  const origAiMes = '老周坐在屋里。\n<world_edit>\n+ 人物｜假路人｜测试\n</world_edit>';
+  const origAiMes = '老周坐在屋里。\n<world_edit>\n~ 角色｜老周｜状态:喝茶压惊\n+ 人物｜新茶客｜路过的陌生人\n</world_edit>';
   const chat = [
     { is_user: false, mes: '欢迎来到老茶馆，故事尚未开始。', swipe_id: 0 },
   ];
-  const globalStore = {
-    [KEYS.GLOBAL_SUBAPI]: JSON.stringify({
-      ...createDefaultSubApiConfig(),
-      enabled: true,
-      primary: {
-        ...createDefaultSubApiConfig().primary,
-        backend: 'custom_openai',
-        baseUrl: 'https://mock.test/v1',
-        model: 'flash',
-      },
-    }),
-  };
+  const globalStore = {};
 
   const fakeST = {
     getContext: () => ({
@@ -470,21 +458,7 @@ await test('6. end-to-end runtime/app.js: activate, shallow-clone interceptor, M
     autosaveDelay: 20,
     fetchImpl: async () => {
       fetchCalls += 1;
-      return {
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({
-          choices: [{
-            finish_reason: 'stop',
-            message: {
-              content: JSON.stringify({
-                scene: { locationName: '茶楼', presentNames: ['老周'] },
-                ops: [{ op: 'entity_patch_state', target: '老周', patch: { statusText: '喝茶压惊' } }],
-              }),
-            },
-          }],
-        }),
-      };
+      throw new Error('v5 daily maintenance must never call a background API');
     },
   });
 
@@ -494,7 +468,7 @@ await test('6. end-to-end runtime/app.js: activate, shallow-clone interceptor, M
 
   // 新建聊天自带 0 楼开场白触发 MESSAGE_RECEIVED(0, 'first_message') -> 绝不调用副 API
   for (const cb of listeners.get('message_received') || []) await cb(0, 'first_message');
-  assert.equal(fetchCalls, 0, 'opening greeting floor 0 MUST NOT trigger Sub-API extraction');
+  assert.equal(fetchCalls, 0, 'opening greeting floor 0 MUST NOT trigger any API call');
 
   // 用户发言后再收 AI 回复 -> interceptor 浅克隆去旧标签 + MESSAGE_RECEIVED(2, 'normal') 触发提取
   chat.push({ is_user: true, mes: '我去见老周', swipe_id: 0 });
@@ -507,13 +481,26 @@ await test('6. end-to-end runtime/app.js: activate, shallow-clone interceptor, M
   assert.equal(injections[SLOTS.SCENE_D1].scan, false);
 
   for (const cb of listeners.get('message_received') || []) await cb(2, 'normal');
-  assert.equal(fetchCalls, 1, 'normal AI reply after user message MUST trigger extraction');
+  assert.equal(fetchCalls, 0, 'v5 consumes <world_edit> locally with zero background API calls');
   assert.equal(runtime.getState().entities.ent_zhou.state.statusText, '喝茶压惊');
+  assert.ok(Object.values(runtime.getState().entities).some((e) => e.name === '新茶客'), 'unlocked + line auto-applies');
+  assert.ok(chat[2].mes.includes('<world_edit>'), 'consuming a floor MUST NOT mutate ctx.chat[i].mes');
+  const rep = runtime.getLastTurnReport();
+  assert.ok(rep && rep.floorIndex === 2, 'lastTurnReport recorded for floor 2');
+
+  // 下一轮发送前调用 interceptor：浅克隆去块不得改变 floorKeyOf 导致误回滚刚写入的楼层 #2 补丁
+  const nextTurnClone = chat.map((m) => ({ ...m }));
+  await runtime.interceptor(nextTurnClone);
+  assert.ok(!nextTurnClone[2].mes.includes('<world_edit>'), 'next-turn interceptor copy must strip <world_edit>');
+  assert.ok(chat[2].mes.includes('<world_edit>'), 'next-turn interceptor must keep original ctx.chat[2].mes untouched');
+  assert.equal(runtime.getState().entities.ent_zhou.state.statusText, '喝茶压惊', 'interceptor MUST NOT falsely roll back persisted <world_edit> patch');
+  assert.ok(Object.values(runtime.getState().entities).some((e) => e.name === '新茶客'), 'interceptor MUST preserve newly created entity');
 
   // MESSAGE_DELETED 触发回滚
   chat.pop();
   for (const cb of listeners.get('message_deleted') || []) cb();
   assert.equal(runtime.getState().entities.ent_zhou.state.statusText, '', 'deleted floor state MUST roll back');
+  assert.ok(!Object.values(runtime.getState().entities).some((e) => e.name === '新茶客'), 'deleted floor entity MUST roll back');
 
   // teardown 彻底清理所有监听、槽位与 DOM
   runtime.teardown();
@@ -582,13 +569,13 @@ await test('7. shell.js implements Plan A dual navigation (grouped desktop sideb
   const navIds = navBefore.children
     .filter((c) => c.classList.contains('wb4-nav-item'))
     .map((c) => c.getAttribute('data-wb4-nav-id'));
-  assert.deepEqual(navIds, ['dashboard', 'archive', 'graph', 'chronicle', 'review', 'workshop', 'templates', 'settings']);
+  assert.deepEqual(navIds, ['dashboard', 'archive', 'graph', 'chronicle', 'workshop', 'review', 'templates', 'settings']);
 
   // 移动端底栏固定 5 格（4 个高频 + 更多 ≡），零横向溢出
   assert.equal(mobileBar.children.length, 5, 'mobile tabbar MUST have exactly 5 slots');
   assert.deepEqual(
     mobileBar.children.map((c) => c.getAttribute('data-wb4-tab-id')),
-    ['dashboard', 'archive', 'graph', 'chronicle', 'more'],
+    ['dashboard', 'archive', 'graph', 'workshop', 'more'],
   );
 
   // 「更多」抽屉默认隐藏
@@ -733,16 +720,15 @@ await test('8. v4.2: director role filter, settings dynamic visibility, plain-la
     workshopView.render(baseCtx),
     directorView.render(baseCtx),
     settingsView.render(baseCtx),
-    renderFloorCapsuleHtml('fk0', 0, null, { expanded: true }),
   ].join('\n');
   for (const forbidden of ['IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE', '一键迁移旧版数据', '检测到旧版']) {
     assert.ok(!renderedAll.includes(forbidden), `UI copy MUST NOT expose forbidden text: ${forbidden}`);
   }
   const visibleAll = renderedAll.replace(/<[^>]+>/g, ' ');
-  for (const forbiddenVisible of ['__USER__', '目标实体', '副 API']) {
+  for (const forbiddenVisible of ['__USER__', '目标实体', 'subapi', 'selector', 'floorKey', 'basisFloor']) {
     assert.ok(!visibleAll.includes(forbiddenVisible), `Visible UI text MUST NOT expose forbidden term: ${forbiddenVisible}`);
   }
-  assert.ok(renderedAll.includes('分析本楼') && renderedAll.includes('一楼开场白默认不自动分析'));
+  assert.ok(!renderedAll.includes('分析本楼') && !renderedAll.includes('补扫'), 'v5 retired per-floor analysis / catch-up copy must be gone');
 });
 
 await test('9. v4.2.1: promptNewEntity supports category pick, rejects empty name, handles text-node clicks, and guards !chatReady', async () => {
@@ -1981,18 +1967,25 @@ await test('14. v4.3.6: pending AI_QUESTION UI renders 回答并入库 / 让 AI 
   });
   const initState = { ...s, pendingQueue: [q1, q2] };
   const chat_metadata = { [KEYS.CHAT_STATE]: JSON.stringify(initState) };
+  let rawCalls = 0;
+  let fetchCalls14 = 0;
   const fakeST = {
     getContext: () => ({
       chatMetadata: chat_metadata,
       chat: [{ is_user: true, mes: '你晚餐吃什么？', swipe_id: 0 }, { is_user: false, mes: '晚饭你叫外卖或者去阿姨那儿吃。', swipe_id: 0 }],
       chatId: 'v436_q',
       getCurrentChatId: () => 'v436_q',
-      extensionSettings: {
-        [KEYS.GLOBAL_SUBAPI]: JSON.stringify({
-          primary: { backend: 'custom_openai', baseUrl: 'https://mock.v436/v1', apiKey: 'k', model: 'mock' },
-          selector: { sharePrimary: true },
-        }),
+      isGenerating: () => false,
+      async generateRaw() {
+        rawCalls += 1;
+        return JSON.stringify({
+          ops: [
+            { op: 'entity_create', cat: '角色', name: '王姨', summary: '姚家请的住家保姆，照顾日常饮食。' },
+            { op: 'relation_upsert', from: '王姨', to: '姚曦', labelAB: '住家保姆', labelBA: '雇主', group: '社会' },
+          ],
+        });
       },
+      extensionSettings: {},
       event_types: {},
       extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
       eventSource: { on() {}, removeListener() {} },
@@ -2006,29 +1999,18 @@ await test('14. v4.3.6: pending AI_QUESTION UI renders 回答并入库 / 让 AI 
     getST: () => fakeST,
     win: rtEnv.win,
     doc: rtEnv.doc,
-    fetchImpl: async () => ({
-      ok: true,
-      status: 200,
-      text: async () => JSON.stringify({
-        choices: [{
-          finish_reason: 'stop',
-          message: {
-            content: JSON.stringify({
-              ops: [
-                { op: 'entity_create', cat: '角色', name: '王姨', summary: '姚家请的住家保姆，照顾日常饮食。' },
-                { op: 'relation_upsert', from: '王姨', to: '姚曦', labelAB: '住家保姆', labelBA: '雇主', group: '社会' },
-              ],
-            }),
-          },
-        }],
-      }),
-    }),
+    fetchImpl: async () => {
+      fetchCalls14 += 1;
+      throw new Error('default main_api mode must NOT call fetchImpl');
+    },
   });
   rt.activate();
 
   // 1) 让 AI 帮我定 → 返回预览 → 采纳并关闭 q1
   const propRes = await rt.actions.proposeQuestionResolution('pend_q_aunt', { mode: 'ai_decide' });
   assert.equal(propRes.ok, true);
+  assert.equal(rawCalls, 1, 'default main_api question resolution must call generateRaw once');
+  assert.equal(fetchCalls14, 0, 'default main_api question resolution must NOT call fetchImpl');
   assert.equal(propRes.previews.length, 2);
   assert.equal(rt.actions.commitQuestionResolution('pend_q_aunt', propRes.ops), true);
   const afterCommit = rt.getState();
@@ -2046,89 +2028,71 @@ await test('14. v4.3.6: pending AI_QUESTION UI renders 回答并入库 / 让 AI 
   rt.teardown();
 });
 
-await test('15. v4.4: quiet HUD mode, simplified 8-tab nav, dashboard integrated director, settings 2-card + advanced preservation, archive simplification & copy audit', async () => {
-  // 15a. Quiet HUD mode ('issues' default hides idle/ok/floor-0 capsules, shows syncing/pending/refused/error, removes when ok)
-  assert.equal(normalizeUiPrefs({}).floorCapsuleMode, 'issues');
-  assert.equal(normalizeUiPrefs({ showFloorCapsules: false }).floorCapsuleMode, 'off');
+await test('15. v5.0: compact HUD ball, 8-tab nav, dashboard lastTurnReport & director, settings v5 controls & copy audit', async () => {
+  // 15a. HUD: legacy capsules removed, pending badge & truncatedAlert ⚠ on #wb4-hud-ball, hide when showHudBall=false
+  const defPrefs = normalizeUiPrefs({});
+  assert.equal(defPrefs.floorCapsuleMode, 'off');
+  assert.equal(defPrefs.mainApiAutoEdit, true);
+  assert.equal(defPrefs.hideWorldEdit, true);
 
-  const capsuleNodes = new Map();
-  const makeMesEl = (idx) => {
-    const mesEl = {
-      idx,
-      _cap: null,
-      querySelector(sel) { return sel === '.wb4-capsule' ? mesEl._cap : null; },
-      appendChild(node) { node.parentNode = mesEl; mesEl._cap = node; capsuleNodes.set(idx, node); },
-      removeChild(node) { if (mesEl._cap === node) { mesEl._cap = null; node.parentNode = null; capsuleNodes.delete(idx); } },
-    };
-    return mesEl;
+  const bodyChildren = [];
+  const legacyCapsules = [
+    { parentNode: null, remove() { if (this.parentNode) this.parentNode.removeChild(this); } },
+  ];
+  const capsuleHost = {
+    removeChild(node) {
+      const idx = legacyCapsules.indexOf(node);
+      if (idx >= 0) legacyCapsules.splice(idx, 1);
+      node.parentNode = null;
+    },
   };
-  const mesMap = new Map([[0, makeMesEl(0)], [2, makeMesEl(2)], [4, makeMesEl(4)]]);
+  legacyCapsules[0].parentNode = capsuleHost;
+
   const hudDoc = {
-    body: { appendChild() {}, removeChild() {} },
+    body: {
+      appendChild(el) { el.parentNode = hudDoc.body; bodyChildren.push(el); },
+      removeChild(el) {
+        const i = bodyChildren.indexOf(el);
+        if (i >= 0) bodyChildren.splice(i, 1);
+        el.parentNode = null;
+      },
+    },
     createElement() {
-      const el = {
+      const attrs = new Map();
+      return {
+        id: '',
         style: {},
         innerHTML: '',
-        setAttribute() {},
+        parentNode: null,
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.get(k) || ''; },
         addEventListener() {},
         removeEventListener() {},
-        get firstElementChild() {
-          const node = { outerHTML: el.innerHTML, parentNode: null };
-          return node;
-        },
       };
-      return el;
     },
-    querySelector(sel) {
-      const m = sel.match(/mesid="(\d+)"/);
-      return m ? mesMap.get(Number(m[1])) || null : null;
-    },
-    querySelectorAll() {
-      return Array.from(capsuleNodes.values());
+    querySelectorAll(sel) {
+      return sel === '.wb4-capsule' ? [...legacyCapsules] : [];
     },
     addEventListener() {},
     removeEventListener() {},
   };
-  let curPrefs = { ...createDefaultUiPrefs(), showHudBall: false, floorCapsuleMode: 'issues' };
+  let curPrefs = { ...createDefaultUiPrefs(), showHudBall: true };
   const hud = createChatHud({ doc: hudDoc, win: null, getUiPrefs: () => curPrefs });
-  const chat = [
-    { is_user: false, mes: '开场白', swipe_id: 0 },
-    { is_user: true, mes: '第一句', swipe_id: 0 },
-    { is_user: false, mes: '正常回复', swipe_id: 0 },
-    { is_user: true, mes: '第二句', swipe_id: 0 },
-    { is_user: false, mes: '出错回复', swipe_id: 0 },
-  ];
-  const fk2 = 'k2';
-  const fk4 = 'k4';
-  // Use real floorKeyOf by syncing statuses keyed with actual floorKeyOf
-  const { floorKeyOf } = await import('../../src/core/schema.js');
-  const statuses = {
-    [floorKeyOf(chat[2])]: { status: 'ok', appliedCount: 1, pendingCount: 0 },
-    [floorKeyOf(chat[4])]: { status: 'error', error: '网络超时' },
-  };
-  hud.syncFloorCapsules(chat, statuses);
-  assert.equal(capsuleNodes.has(0), false, 'quiet mode must hide floor 0 idle capsule');
-  assert.equal(capsuleNodes.has(2), false, 'quiet mode must hide ok floor capsule');
-  assert.equal(capsuleNodes.has(4), true, 'quiet mode must show error floor capsule');
-  assert.ok(fk2 && fk4);
+  hud.syncFloorCapsules([], {}, { pendingCount: 3, truncatedAlert: false });
+  assert.equal(legacyCapsules.length, 0, 'legacy .wb4-capsule elements must be removed');
+  assert.equal(bodyChildren.length, 1);
+  assert.ok(bodyChildren[0].innerHTML.includes('>3<'), 'HUD ball must show pending count badge');
+  assert.ok(bodyChildren[0].innerHTML.includes('🌐'));
 
-  // Error recovers to ok -> capsule removed automatically
-  statuses[floorKeyOf(chat[4])] = { status: 'ok', appliedCount: 1, pendingCount: 0 };
-  hud.syncFloorCapsules(chat, statuses);
-  assert.equal(capsuleNodes.has(4), false, 'quiet mode must remove capsule once floor recovers to ok');
+  hud.syncFloorCapsules([], {}, { pendingCount: 0, truncatedAlert: true });
+  assert.ok(bodyChildren[0].innerHTML.includes('⚠') && bodyChildren[0].innerHTML.includes('>!<'), 'HUD ball must show truncation alert icon and ! badge');
 
-  // 'all' mode shows every AI floor
-  curPrefs = { ...curPrefs, floorCapsuleMode: 'all', showFloorCapsules: true };
-  hud.syncFloorCapsules(chat, statuses);
-  assert.equal(capsuleNodes.size, 3, 'all mode must show all 3 AI floors');
-
-  // 'off' mode hides everything
-  curPrefs = { ...curPrefs, floorCapsuleMode: 'off', showFloorCapsules: false };
-  hud.syncFloorCapsules(chat, statuses);
-  assert.equal(capsuleNodes.size, 0, 'off mode must remove all capsules');
+  curPrefs = { ...curPrefs, showHudBall: false };
+  hud.syncFloorCapsules([], {}, { pendingCount: 2, truncatedAlert: true });
+  assert.equal(bodyChildren.length, 0, 'HUD ball must unmount when showHudBall=false');
   hud.teardown();
 
-  // 15b. Dashboard: hides empty pending & catchup, maps field keys to Chinese labels, simplified integrated director
+  // 15b. Dashboard: v5 lastTurnReport summary/truncation, hides empty pending/catchup/xray, integrated director
   const s = createEmptyState();
   s.stateFieldsSchema = [{ key: 'mood', label: '情绪' }];
   s.entities.ent_a = createEntity({
@@ -2141,34 +2105,42 @@ await test('15. v4.4: quiet HUD mode, simplified 8-tab nav, dashboard integrated
   s.scene.presentEntityIds = ['ent_a'];
   const dashClean = dashboardView.render({
     state: s,
-    opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] },
-    chatMessages: chat,
-    unsyncedCount: 0,
+    opsLog: { v: 4, patchOrder: [], patches: {}, audit: [], lastTurnReport: { floorIndex: 2, appliedCount: 1, pendingCount: 0, blockedCount: 0, truncated: false, summaries: ['更新 角色「林晚」'] } },
+    chatMessages: [],
+    uiPrefs: createDefaultUiPrefs(),
     uiState: { dashDirectorExpanded: false, directorScope: 'character' },
   });
+  assert.ok(dashClean.includes('世界概览与主 API 维护状态'));
+  assert.ok(dashClean.includes('data-dash-last-report') && dashClean.includes('更新 角色「林晚」'));
   assert.ok(!dashClean.includes('待确认提醒'), 'dashboard must hide empty pending card');
-  assert.ok(!dashClean.includes('补扫未整理楼层'), 'dashboard must hide catchup button when 0 unsynced');
+  assert.ok(!dashClean.includes('补扫未整理楼层'), 'dashboard must hide retired catchup button');
   assert.ok(!dashClean.includes('调度预览'), 'dashboard must remove xray shortcut');
-  assert.ok(dashClean.includes('情绪: 紧张') && !dashClean.includes('mood:'), 'dashboard must map field key to Chinese label');
+
+  const dashTrunc = dashboardView.render({
+    state: s,
+    opsLog: { v: 4, patchOrder: [], patches: {}, audit: [], lastTurnReport: { floorIndex: 3, truncated: true, appliedCount: 0, pendingCount: 0, blockedCount: 0, summaries: [] } },
+    chatMessages: [],
+    uiPrefs: createDefaultUiPrefs(),
+    uiState: {},
+  });
+  assert.ok(dashTrunc.includes('疑似被截断'));
 
   const dashDirExp = dashboardView.render({
     state: s,
     opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] },
-    chatMessages: chat,
-    unsyncedCount: 0,
+    chatMessages: [],
+    uiPrefs: createDefaultUiPrefs(),
     uiState: { dashDirectorExpanded: true, directorScope: 'character' },
   });
   assert.ok(dashDirExp.includes('必出场') && dashDirExp.includes('暂离'));
   assert.ok(!dashDirExp.includes('详细提醒') && !dashDirExp.includes('本轮不带入'), 'simplified director must hide pinNext/muteNext buttons');
   assert.ok(!dashDirExp.includes('隐秘仓库'), 'director must exclude locations');
 
-  // 15c. Settings: hides v4.4 context params, batchIntervalTurns when every_turn, selector when disabled, preserves collapsed settings
+  // 15c. Settings: v5 controls present, retired controls absent, save preserves hidden/collapsed values
   const cfg = createDefaultSubApiConfig();
-  cfg.cadence = 'every_turn';
-  cfg.enablePreTurnSelector = false;
-  cfg.mvuReadOnlyBridge = true;
-  cfg.extractHistoryRounds = 3;
-  cfg.extractWorldMaxChars = 9000;
+  cfg.workshopMode = 'main_api';
+  cfg.primary.maxTokens = 12000;
+  cfg.wrapperPreset = { ...cfg.wrapperPreset, sourceMode: 'st_main_live', triggerMode: 'on_refusal', prefill: '```json\n{' };
   const setMain = settingsView.render({
     subApiConfig: cfg,
     uiPrefs: createDefaultUiPrefs(),
@@ -2176,31 +2148,22 @@ await test('15. v4.4: quiet HUD mode, simplified 8-tab nav, dashboard integrated
     state: s,
     uiState: { settingsAdvOpen: false },
   });
-  assert.ok(!setMain.includes('extractHistoryRounds') && !setMain.includes('extractWorldMaxChars') && !setMain.includes('附带最近历史轮数'));
-  assert.ok(!setMain.includes('data-set="batchIntervalTurns"'), 'batchIntervalTurns hidden when every_turn');
-  assert.ok(!setMain.includes('data-slot="selector"'), 'selector slot hidden when enablePreTurnSelector is false');
+  assert.ok(setMain.includes('data-set="ui.mainApiAutoEdit"'));
+  assert.ok(setMain.includes('data-set="ui.hideWorldEdit"'));
+  assert.ok(setMain.includes('data-set="ui.showHudBall"'));
+  assert.ok(setMain.includes('data-set="workshopMode"'));
   assert.ok(setMain.includes('data-set-adv') && !setMain.includes('data-set-adv open'), 'advanced section starts collapsed');
-  assert.ok(setMain.includes('data-set="ui.floorCapsuleMode"'));
+  for (const retired of ['data-set="cadence"', 'data-set="batchIntervalTurns"', 'data-slot="selector"', 'data-set="ui.floorCapsuleMode"']) {
+    assert.ok(!setMain.includes(retired), `retired settings control must NOT appear: ${retired}`);
+  }
 
-  const setWithBatch = settingsView.render({
-    subApiConfig: { ...cfg, cadence: 'every_n_turns', enablePreTurnSelector: true },
-    uiPrefs: createDefaultUiPrefs(),
-    stProfiles: [],
-    state: s,
-    uiState: { settingsAdvOpen: true },
-  });
-  assert.ok(setWithBatch.includes('data-set="batchIntervalTurns"'));
-  assert.ok(setWithBatch.includes('data-slot="selector"'));
-  assert.ok(setWithBatch.includes('data-set-adv open'));
-
-  // 保存时即使部分控件处于折叠/未渲染状态，也必须保留已有值
   let savedSub = null;
   let savedUi = null;
   const mockRoot = {
     querySelector: (sel) => ({
-      '[data-set="enabled"]': { checked: true },
-      '[data-set="cadence"]': { value: 'every_turn' },
-      '[data-set="ui.floorCapsuleMode"]': { value: 'off' },
+      '[data-set="workshopMode"]': { value: 'sub_api' },
+      '[data-set="ui.mainApiAutoEdit"]': { checked: false },
+      '[data-set="ui.hideWorldEdit"]': { checked: false },
       '[data-set="ui.showHudBall"]': { checked: true },
     })[sel] || null,
   };
@@ -2212,12 +2175,13 @@ await test('15. v4.4: quiet HUD mode, simplified 8-tab nav, dashboard integrated
     modal: { toast() {} },
     actions: { saveSettings(ns, nu) { savedSub = ns; savedUi = nu; } },
   });
-  assert.equal(savedSub.enabled, true);
-  assert.equal(savedSub.mvuReadOnlyBridge, true, 'hidden advanced boolean must be preserved');
-  assert.equal(savedSub.extractHistoryRounds, 3, 'internal v4.4 field must be preserved');
-  assert.equal(savedSub.extractWorldMaxChars, 9000, 'internal v4.4 field must be preserved');
-  assert.equal(savedUi.floorCapsuleMode, 'off');
-  assert.equal(savedUi.showFloorCapsules, false);
+  assert.equal(savedSub.workshopMode, 'sub_api');
+  assert.equal(savedSub.primary.maxTokens, 12000, 'collapsed maxTokens must be preserved');
+  assert.equal(savedSub.wrapperPreset.sourceMode, 'st_main_live', 'collapsed wp.sourceMode must be preserved');
+  assert.equal(savedSub.wrapperPreset.prefill, '```json\n{', 'collapsed wp.prefill must be preserved');
+  assert.equal(savedUi.mainApiAutoEdit, false);
+  assert.equal(savedUi.hideWorldEdit, false);
+  assert.equal(savedUi.showHudBall, true);
 
   // 15d. Archive: hides pinMode/l0/l1, keeps locked & visibility at top, folds enabled/alwaysOn/aliases/tags
   const archHtml = archiveView.render({
@@ -2236,8 +2200,9 @@ await test('15. v4.4: quiet HUD mode, simplified 8-tab nav, dashboard integrated
   const chronHtml = chronicleView.render({ state: s, uiState: {} });
   assert.ok(!chronHtml.includes('尚无归档章节'));
   assert.ok(!chronHtml.includes('归档早期'), 'archive button hidden when < 8 events');
-  const wsHtml = workshopView.render({ state: s, uiState: {} });
+  const wsHtml = workshopView.render({ state: s, subApiConfig: cfg, uiState: {} });
   assert.ok(wsHtml.includes('<summary>开局一键拆解'), 'onboarding card collapses when entities exist');
+  assert.ok(wsHtml.includes('data-ws-mode="main_api"'));
   const tplHtml = templatesView.render({
     state: s,
     templateLib: { v: 4, defaultId: '', list: [{ id: 't1', name: '测试', state: s, persona: null, updatedAt: '' }] },
@@ -2250,9 +2215,9 @@ await test('15. v4.4: quiet HUD mode, simplified 8-tab nav, dashboard integrated
   // 15f. xray return button & plain-language audit on simplified rendered views
   const xrayHtml = xrayView.render({ scheduleResult: runSchedulePipeline(s, [], { budgetTokens: 2000 }), uiState: {}, state: s });
   assert.ok(xrayHtml.includes('返回设置') && xrayHtml.includes('data-wb4-action="nav:settings"'));
-  const visibleCheck = [dashDirExp, setWithBatch, archHtml, chronHtml, wsHtml, tplHtml, xrayHtml].join('\n').replace(/<[^>]+>/g, ' ');
-  for (const bad of ['__USER__', '目标实体', '副 API', 'IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE']) {
-    assert.ok(!visibleCheck.includes(bad), `v4.4 UI must not leak forbidden copy: ${bad}`);
+  const visibleCheck = [dashClean, dashDirExp, setMain, archHtml, chronHtml, wsHtml, tplHtml, xrayHtml].join('\n').replace(/<[^>]+>/g, ' ');
+  for (const bad of ['__USER__', '目标实体', 'IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE', 'subapi', 'selector', 'floorKey', 'basisFloor']) {
+    assert.ok(!visibleCheck.includes(bad), `v5.0 UI must not leak forbidden copy: ${bad}`);
   }
 });
 
@@ -2406,13 +2371,12 @@ await test('16. v4.4.1: body-mounted toast host, fallback toast, persistent inli
 
   const dashErrHtml = dashboardView.render({
     state: s,
-    opsLog: { v: 4, patchOrder: [], patches: {}, audit: [] },
+    opsLog: { v: 4, patchOrder: [], patches: {}, audit: [], lastTurnReport: { floorIndex: 4, truncated: true, appliedCount: 0, pendingCount: 0, blockedCount: 0, summaries: [] } },
     chatMessages: [],
-    unsyncedCount: 1,
-    failedFloors: [{ floorIndex: 4, status: 'error', error: '输出达到长度上限（已自动扩容至 16384 仍被截断）' }],
-    uiState: { dashCatchupError: '有 1 层整理失败：输出达到长度上限' },
+    uiPrefs: createDefaultUiPrefs(),
+    uiState: {},
   });
-  assert.ok(dashErrHtml.includes('data-dash-error') && dashErrHtml.includes('data-dash-floor-errors') && dashErrHtml.includes('楼层 #4'));
+  assert.ok(dashErrHtml.includes('data-dash-last-report') && dashErrHtml.includes('疑似被截断'));
 
   const setUi = {};
   await settingsView.handleAction('set:test_slot', { getAttribute: () => 'primary' }, {
@@ -2471,7 +2435,7 @@ await test('16. v4.4.1: body-mounted toast host, fallback toast, persistent inli
 
   // Plain-language jargon audit on all new error banners
   const allNewText = [wsErrHtml, wsNoticeHtml, onbErrHtml, revErrHtml, chronErrHtml, dashErrHtml, setErrHtml].join('\n').replace(/<[^>]+>/g, ' ');
-  for (const bad of ['__USER__', '目标实体', '副 API', 'IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE']) {
+  for (const bad of ['__USER__', '目标实体', 'IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE', 'subapi', 'selector', 'floorKey', 'basisFloor']) {
     assert.ok(!allNewText.includes(bad), `v4.4.1 inline alerts must not leak forbidden copy: ${bad}`);
   }
 });
@@ -2594,8 +2558,8 @@ await test('17. v4.4.3: batch AI_QUESTION toolbar, selection toggle, single-call
       getCurrentChatId: () => 'v443_batch',
       extensionSettings: {
         [KEYS.GLOBAL_SUBAPI]: JSON.stringify({
+          workshopMode: 'sub_api',
           primary: { backend: 'custom_openai', baseUrl: 'https://mock.v443/v1', apiKey: 'k', model: 'mock' },
-          selector: { sharePrimary: true },
         }),
       },
       event_types: {},
@@ -2659,7 +2623,7 @@ await test('17. v4.4.3: batch AI_QUESTION toolbar, selection toggle, single-call
   assert.ok(previewHtml.includes('覆盖 2 条提问 · 2 项变更'));
   assert.ok(previewHtml.includes('采纳勾选并关闭这 2 条提问'));
   const plainPrev = previewHtml.replace(/<[^>]+>/g, ' ');
-  for (const bad of ['__USER__', '目标实体', '副 API', 'IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE', 'ent_yaoxi']) {
+  for (const bad of ['__USER__', '目标实体', 'IN_CHAT d0', 'IN_CHAT d1', '钉选L2', 'Mode B', 'CORE_CANON_REWRITE', 'subapi', 'selector', 'floorKey', 'basisFloor', 'ent_yaoxi']) {
     assert.ok(!plainPrev.includes(bad), `batch preview leaked forbidden text: ${bad}`);
   }
 
@@ -2842,22 +2806,16 @@ await test('v4.4.6: regenerate/swipe pre-gen rollback, director preserves rollba
   const prompts = new Map();
   const chatMetadata = {};
   const chat = [
-    { is_user: false, mes: '欢迎来到旧宅大厅。', name: '沈砚', swipe_id: 0 },
-    { is_user: true, mes: '我推开楼梯间的木门。', name: '林洋', swipe_id: 0 },
+    { is_user: false, mes: '开场。', name: '沈砚' },
+    { is_user: true, mes: '我们先在茶室聊聊。', name: '林洋' },
   ];
   const ctx = {
+    name1: '林洋',
     chatMetadata,
     chat,
     chatId: 'v446_regen_chat',
     getCurrentChatId: () => 'v446_regen_chat',
-    extensionSettings: {
-      [KEYS.GLOBAL_SUBAPI]: JSON.stringify({
-        enabled: true,
-        cadence: 'every_turn',
-        primary: { backend: 'custom_openai', baseUrl: 'https://mock.v446/v1', apiKey: 'k', model: 'flash' },
-        selector: { sharePrimary: true },
-      }),
-    },
+    extensionSettings: {},
     event_types: {
       GENERATION_AFTER_COMMANDS: 'generation_after_commands',
       MESSAGE_SENT: 'message_sent',
@@ -2884,39 +2842,14 @@ await test('v4.4.6: regenerate/swipe pre-gen rollback, director preserves rollba
     saveMetadata() {},
     saveSettingsDebounced() {},
   };
-  let extractMode = 'attic';
+  let fetchCalls446 = 0;
   const rt = createWorldBaseV4Runtime({
     getST: () => ({ getContext: () => ctx }),
     win: rtEnv.win,
     doc: rtEnv.doc,
     fetchImpl: async () => {
-      const payload = extractMode === 'attic'
-        ? {
-            scene: { locationName: '二楼阁楼', presentNames: ['林洋'] },
-            ops: [
-              { op: 'entity_patch_state', target: '林洋', patch: { inventoryAdd: ['铜钥匙'] } },
-              { op: 'chronicle_append', title: '拿到铜钥匙', detail: '在二楼阁楼暗格找到铜钥匙。' },
-            ],
-          }
-        : (extractMode === 'swipe_new'
-            ? {
-                scene: { locationName: '一楼客厅', presentNames: ['林洋'] },
-                ops: [
-                  { op: 'entity_patch_state', target: '林洋', patch: { inventoryAdd: ['手电筒'] } },
-                  { op: 'chronicle_append', title: '发现手电筒', detail: '客厅抽屉里找到手电筒。' },
-                ],
-              }
-            : {
-                scene: { locationName: '后院井边', presentNames: ['林洋'] },
-                ops: [
-                  { op: 'entity_patch_state', target: '林洋', patch: { inventoryAdd: ['麻绳'] } },
-                ],
-              });
-      return {
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(payload) } }] }),
-      };
+      fetchCalls446 += 1;
+      throw new Error('v5 regenerate/swipe must never call background API');
     },
   });
   const emit = async (name, ...args) => {
@@ -2925,16 +2858,15 @@ await test('v4.4.6: regenerate/swipe pre-gen rollback, director preserves rollba
   };
 
   rt.activate();
-  rt.actions.updateScene({ locationName: '旧宅大厅' });
   const lin = rt.actions.createEntityManual({ name: '林洋', catId: 'cat_char', summary: '探访者。' });
-  rt.actions.updateScene({ locationName: '旧宅大厅', presentEntityIds: [lin.id] });
 
-  // 1. 落地楼层 #2（ai1: 二楼阁楼 + 铜钥匙 + 拿到铜钥匙）
-  chat.push({ is_user: false, mes: '你在二楼阁楼里拿到了一把铜钥匙。', name: '沈砚', swipe_id: 0 });
+  // 1. 落地楼层 #2（ai1: 二楼阁楼 + 拿到铜钥匙），且原消息保留 <world_edit>
+  const ai1Mes = '你在二楼阁楼里拿到了一把铜钥匙。\n<world_edit>\n~ 角色｜林洋｜位置:二楼阁楼；追加:拿到铜钥匙\n</world_edit>';
+  chat.push({ is_user: false, mes: ai1Mes, name: '沈砚', swipe_id: 0 });
   await emit('MESSAGE_RECEIVED', 2, 'normal');
-  assert.equal(rt.getState().scene.locationName, '二楼阁楼');
-  assert.deepEqual(rt.getState().entities[lin.id].state.inventory, ['铜钥匙']);
-  assert.equal(rt.getState().chronicle.events.length, 1);
+  assert.equal(rt.getState().entities[lin.id].state.locationText, '二楼阁楼');
+  assert.ok(rt.getState().entities[lin.id].canon.summary.includes('拿到铜钥匙'));
+  assert.ok(chat[2].mes.includes('<world_edit>'));
 
   // 2. 在 ai1 之上设置导演指令 -> 绝不能清空 wb4_ops.patches！
   rt.actions.setDirectorNote('本轮改成在一楼客厅遇到停电');
@@ -2946,10 +2878,8 @@ await test('v4.4.6: regenerate/swipe pre-gen rollback, director preserves rollba
   await emit('GENERATION_AFTER_COMMANDS', 'regenerate', {}, false);
   await rt.interceptor([...chat], 4096, () => {}, 'regenerate');
   const d1AfterRegen = prompts.get(SLOTS.SCENE_D1)?.value || '';
-  const midAfterRegen = prompts.get(SLOTS.CANON_MID)?.value || '';
   const dirAfterRegen = prompts.get(SLOTS.DIRECTOR_D0)?.value || '';
-  assert.ok(!d1AfterRegen.includes('二楼阁楼') && !d1AfterRegen.includes('铜钥匙'), 'regenerated reply must NOT see discarded floor state');
-  assert.ok(!midAfterRegen.includes('拿到铜钥匙'), 'regenerated reply must NOT see discarded chronicle');
+  assert.ok(!d1AfterRegen.includes('二楼阁楼') && !d1AfterRegen.includes('拿到铜钥匙'), 'regenerated reply must NOT see discarded floor state');
   assert.ok(dirAfterRegen.includes('本轮改成在一楼客厅遇到停电'), 'director note set right before regenerate must be rebased and kept');
 
   // 4. dryRun=true 与 quiet 均不得改动状态或槽位
@@ -2959,35 +2889,220 @@ await test('v4.4.6: regenerate/swipe pre-gen rollback, director preserves rollba
   await rt.interceptor([...chat], 4096, () => {}, 'quiet');
   assert.equal(prompts.get(SLOTS.SCENE_D1)?.value || '', prevD1, 'dryRun/quiet must NOT overwrite prompt slots');
 
-  // 5. swipe 场景：恢复 ai1 并补回楼层 #2 补丁，生成 swipe 时末尾仍挂旧 AI -> 仅内存回滚注入，落盘保留旧补丁直到新 swipe 落地（即使 eventType=undefined）
-  extractMode = 'attic';
+  // 5. swipe 场景：恢复 ai1 并补回楼层 #2 补丁，生成 swipe 时末尾仍挂旧 AI -> 仅内存回滚注入，落盘保留旧补丁直到新 swipe 落地
   await emit('MESSAGE_RECEIVED', 2, 'normal');
-  assert.equal(rt.getState().scene.locationName, '二楼阁楼');
+  assert.equal(rt.getState().entities[lin.id].state.locationText, '二楼阁楼');
   await emit('GENERATION_AFTER_COMMANDS', 'swipe', {}, false);
   await rt.interceptor([...chat], 4096, () => {}, 'swipe');
-  assert.ok(!(prompts.get(SLOTS.SCENE_D1)?.value || '').includes('铜钥匙'), 'swipe prompt must hide old swipe state in memory');
-  assert.equal(rt.getState().scene.locationName, '二楼阁楼', 'swipe preview must NOT erase persisted state before reply lands');
+  assert.ok(!(prompts.get(SLOTS.SCENE_D1)?.value || '').includes('拿到铜钥匙'), 'swipe prompt must hide old swipe state in memory');
+  assert.equal(rt.getState().entities[lin.id].state.locationText, '二楼阁楼', 'swipe preview must NOT erase persisted state before reply lands');
 
-  // 新 swipe 落地（故意不传 eventType = undefined）-> 仍须自动识别旧补丁失配并回滚后提取新楼层
-  extractMode = 'swipe_new';
-  chat[2] = { is_user: false, mes: '你留在一楼客厅找到了手电筒。', name: '沈砚', swipe_id: 1 };
+  // 新 swipe 落地（eventType=undefined）-> 自动识别旧补丁失配并回滚后解析新楼层
+  chat[2] = { is_user: false, mes: '你留在一楼客厅找到了手电筒。\n<world_edit>\n~ 角色｜林洋｜位置:一楼客厅；追加:发现手电筒\n</world_edit>', name: '沈砚', swipe_id: 1 };
   await emit('MESSAGE_RECEIVED', 2, undefined);
-  assert.equal(rt.getState().scene.locationName, '一楼客厅');
-  assert.deepEqual(rt.getState().entities[lin.id].state.inventory, ['手电筒'], 'old 铜钥匙 must be rolled back on swipe landing');
-  assert.equal(rt.getState().chronicle.events.length, 1);
-  assert.equal(rt.getState().chronicle.events[0].title, '发现手电筒');
+  assert.equal(rt.getState().entities[lin.id].state.locationText, '一楼客厅');
+  assert.ok(rt.getState().entities[lin.id].canon.summary.includes('发现手电筒'));
+  assert.ok(!rt.getState().entities[lin.id].canon.summary.includes('拿到铜钥匙'), 'old 拿到铜钥匙 must be rolled back on swipe landing');
 
-  // 6. continue 场景：续写前保留当前楼层状态，落地后替换旧指纹补丁并重新提取完整续写楼层
+  // 6. continue 场景：续写前保留当前楼层状态，落地后重新解析完整续写楼层
   await emit('GENERATION_AFTER_COMMANDS', 'continue', {}, false);
   assert.ok((prompts.get(SLOTS.SCENE_D1)?.value || '').includes('一楼客厅'), 'continue MUST keep current floor state before continuation');
-  extractMode = 'continue_full';
-  chat[2] = { is_user: false, mes: '你留在一楼客厅找到了手电筒。随后走到后院井边拾起麻绳。', name: '沈砚', swipe_id: 1 };
+  chat[2] = { is_user: false, mes: '你留在一楼客厅找到了手电筒。随后走到后院井边拾起麻绳。\n<world_edit>\n~ 角色｜林洋｜位置:后院井边；追加:拾起麻绳\n</world_edit>', name: '沈砚', swipe_id: 1 };
   await emit('MESSAGE_RECEIVED', 2, 'continue');
-  assert.equal(rt.getState().scene.locationName, '后院井边');
-  assert.deepEqual(rt.getState().entities[lin.id].state.inventory, ['麻绳']);
+  assert.equal(rt.getState().entities[lin.id].state.locationText, '后院井边');
+  assert.ok(rt.getState().entities[lin.id].canon.summary.includes('拾起麻绳'));
+  assert.equal(fetchCalls446, 0);
+
+  rt.teardown();
+});
+
+await test('18. v5.0.0: MESSAGE_SWIPED A↔B, MESSAGE_EDITED truncation repair & replay, workshopMainApiBusy guard, 3-kind goals, AI delete trash restore, BLOCKED_LINE retry & setWorkshopMode', async () => {
+  const rtEnv = makeMockHostEnv(730);
+  const listeners = new Map();
+  const prompts = new Map();
+  const chatMetadata = {};
+  const extSettings = {};
+  const chat = [
+    { is_user: false, mes: '开场。', name: '沈砚', swipe_id: 0 },
+    { is_user: true, mes: '开始调查。', name: '林洋', swipe_id: 0 },
+  ];
+  let deferredResolve = null;
+  const ctx = {
+    chatMetadata,
+    chat,
+    chatId: 'v5_e2e_unit',
+    getCurrentChatId: () => 'v5_e2e_unit',
+    extensionSettings: extSettings,
+    isGenerating: () => false,
+    async generateRaw() {
+      return new Promise((resolve) => { deferredResolve = resolve; });
+    },
+    event_types: {
+      GENERATION_AFTER_COMMANDS: 'generation_after_commands',
+      MESSAGE_SENT: 'message_sent',
+      MESSAGE_RECEIVED: 'message_received',
+      GENERATION_ENDED: 'generation_ended',
+      MESSAGE_SWIPED: 'message_swiped',
+      MESSAGE_EDITED: 'message_edited',
+      MESSAGE_DELETED: 'message_deleted',
+      CHAT_CHANGED: 'chat_changed',
+      CHAT_LOADED: 'chat_loaded',
+      CHAT_CREATED: 'chat_created',
+      PERSONA_CHANGED: 'persona_changed',
+      CHARACTER_MESSAGE_RENDERED: 'character_message_rendered',
+    },
+    extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+    eventSource: {
+      on(ev, cb) { listeners.set(ev, [...(listeners.get(ev) || []), cb]); },
+      removeListener(ev, cb) { listeners.set(ev, (listeners.get(ev) || []).filter((x) => x !== cb)); },
+    },
+    accountStorage: {
+      getItem: (k) => (k in extSettings ? extSettings[k] : null),
+      setItem: (k, v) => { extSettings[k] = v; },
+    },
+    setExtensionPrompt(key, value, pos, depth, scan) {
+      prompts.set(key, { value, pos, depth, scan });
+    },
+    saveMetadata() {},
+    saveSettingsDebounced() {},
+  };
+  const emit = async (name, ...args) => {
+    const ev = ctx.event_types[name] || name;
+    for (const cb of [...(listeners.get(ev) || [])]) await cb(...args);
+  };
+
+  const rt = createWorldBaseV4Runtime({ getST: () => ({ getContext: () => ctx }), win: rtEnv.win, doc: rtEnv.doc });
+  rt.activate();
+
+  // 1) MESSAGE_SWIPED A↔B instant re-parse
+  chat.push({ is_user: false, mes: '遇见A。\n<world_edit>\n+ 角色｜分支甲｜第一条分支\n</world_edit>', name: '沈砚', swipe_id: 0 });
+  await emit('MESSAGE_RECEIVED', 2, 'normal');
+  assert.ok(Object.values(rt.getState().entities).some((e) => e.name === '分支甲'));
+
+  chat[2] = { is_user: false, mes: '遇见B。\n<world_edit>\n+ 角色｜分支乙｜第二条分支\n</world_edit>', name: '沈砚', swipe_id: 1 };
+  await emit('MESSAGE_SWIPED', 2);
+  assert.ok(!Object.values(rt.getState().entities).some((e) => e.name === '分支甲'));
+  assert.ok(Object.values(rt.getState().entities).some((e) => e.name === '分支乙'));
+
+  chat[2] = { is_user: false, mes: '遇见A。\n<world_edit>\n+ 角色｜分支甲｜第一条分支\n</world_edit>', name: '沈砚', swipe_id: 0 };
+  await emit('MESSAGE_SWIPED', 2);
+  assert.ok(Object.values(rt.getState().entities).some((e) => e.name === '分支甲'));
+  assert.ok(!Object.values(rt.getState().entities).some((e) => e.name === '分支乙'));
+
+  // 2) MESSAGE_EDITED truncation repair & earlier-floor replay preserving later floor
+  chat.push({ is_user: true, mes: '继续。', name: '林洋', swipe_id: 0 });
+  chat.push({ is_user: false, mes: '半截。\n<world_edit>\n+ 角色｜修补角色｜未闭合', name: '沈砚', swipe_id: 0 });
+  await emit('MESSAGE_RECEIVED', 4, 'normal');
+  assert.equal(rt.getLastTurnReport().truncated, true, 'unclosed <world_edit> must flag truncated');
+  assert.ok(rtEnv.doc.getElementById('wb4-hud-ball').innerHTML.includes('⚠'), 'HUD ball must show ⚠ on truncation');
+
+  chat[4] = { is_user: false, mes: '修好。\n<world_edit>\n+ 角色｜修补角色｜已闭合角色\n</world_edit>', name: '沈砚', swipe_id: 0 };
+  await emit('MESSAGE_EDITED', 4);
+  assert.equal(rt.getLastTurnReport().truncated, false, 'closing tag via edit must clear truncation');
+  assert.ok(Object.values(rt.getState().entities).some((e) => e.name === '修补角色'));
+
+  // Editing earlier floor #2 replaces 分支甲 -> 新甲 while preserving floor #4 修补角色
+  chat[2] = { is_user: false, mes: '改写A。\n<world_edit>\n+ 角色｜新甲｜编辑后角色\n</world_edit>', name: '沈砚', swipe_id: 0 };
+  await emit('MESSAGE_EDITED', 2);
+  const afterEditNames = Object.values(rt.getState().entities).map((e) => e.name);
+  assert.ok(afterEditNames.includes('新甲') && !afterEditNames.includes('分支甲'), 'edited floor #2 must replace patch');
+  assert.ok(afterEditNames.includes('修补角色'), 'later floor #4 patch must replay and survive');
+
+  // 3) workshopMainApiBusy guard prevents re-entrant runtime events while generateRaw is running
+  const pendingWs = rt.actions.runWorkshop('加个测试人物');
+  const opsBeforeBusy = JSON.stringify(chatMetadata[KEYS.CHAT_OPS]);
+  chat.push({ is_user: true, mes: '并发插嘴', name: '林洋', swipe_id: 0 });
+  chat.push({ is_user: false, mes: '并发回复。\n<world_edit>\n+ 角色｜并发幽灵｜不应写入\n</world_edit>', name: '沈砚', swipe_id: 0 });
+  await emit('GENERATION_AFTER_COMMANDS', 'normal', {}, false);
+  await rt.interceptor([...chat], 4096, () => {}, 'normal');
+  await emit('MESSAGE_RECEIVED', 6, 'normal');
+  await emit('GENERATION_ENDED');
+  assert.ok(!Object.values(rt.getState().entities).some((e) => e.name === '并发幽灵'), 'busy guard must block MESSAGE_RECEIVED mutation');
+  assert.equal(JSON.stringify(chatMetadata[KEYS.CHAT_OPS]), opsBeforeBusy, 'busy guard must not touch wb4_ops');
+  deferredResolve('{"ops":[{"op":"entity_create","cat":"角色","name":"工坊角色","summary":"生成完成"}]}');
+  const wsDone = await pendingWs;
+  assert.equal(wsDone.ok, true);
+  assert.equal(wsDone.usedMode, 'main_api');
+  // Once finished, normal MESSAGE_RECEIVED resumes
+  await emit('MESSAGE_RECEIVED', 6, 'normal');
+  assert.ok(Object.values(rt.getState().entities).some((e) => e.name === '并发幽灵'));
+
+  // 4) 3-kind goals + <setting_goal> injection + progress badge + auto-complete
+  rt.actions.addGoal({ kind: 'build', cat: '角色', need: 1, text: '补充一名线人' });
+  rt.actions.addGoal({ kind: 'modify', target: '新甲', text: '补写新甲的旧伤' });
+  rt.actions.addGoal({ kind: 'auto', text: '明确码头夜班规矩' });
+  await rt.interceptor([...chat], 4096, () => {}, 'normal');
+  const midGoal = prompts.get(SLOTS.CANON_MID)?.value || '';
+  assert.ok(midGoal.includes('<setting_goal>') && midGoal.includes('补充一名线人') && midGoal.includes('补写新甲的旧伤') && midGoal.includes('明确码头夜班规矩'));
+  const wsGoalHtml = workshopView.render({ state: rt.getState(), subApiConfig: { workshopMode: 'main_api', primary: {} }, uiState: {} });
+  assert.ok(wsGoalHtml.includes('已新增 0/1 条'), 'workshop must show build goal progress badge');
+  chat.push({ is_user: true, mes: '继续推进。', name: '林洋', swipe_id: 0 });
+  chat.push({ is_user: false, mes: '推进完成。\n<world_edit>\n+ 角色｜阿林｜码头线人\n~ 角色｜新甲｜追加:右腕有旧伤\n! 设定方向｜明确码头夜班规矩｜达成\n</world_edit>', name: '沈砚', swipe_id: 0 });
+  await emit('MESSAGE_RECEIVED', 8, 'normal');
+  const goalsAfter = Object.values(rt.getState().goals);
+  assert.equal(goalsAfter.length, 3);
+  assert.ok(goalsAfter.every((g) => g.done === true), 'all 3 goal kinds should auto-complete');
+
+  // 5) Accepted AI ENTITY_DELETE -> trash restore (+ surviving relation)
+  const entDel = Object.values(rt.getState().entities).find((e) => e.name === '阿林');
+  const entKeep = Object.values(rt.getState().entities).find((e) => e.name === '新甲');
+  const sRel = rt.getState();
+  sRel.relations.rel_test_del = createRelation({ id: 'rel_test_del', fromId: entDel.id, toId: entKeep.id, labelAB: '线人', labelBA: '接头人' });
+  chatMetadata[KEYS.CHAT_STATE] = sRel;
+
+  chat.push({ is_user: true, mes: '离场与错行。', name: '林洋', swipe_id: 0 });
+  chat.push({ is_user: false, mes: '测试删除与错行。\n<world_edit>\n- 角色｜阿林\n~ 角色｜不存在目标｜状态:未知\n</world_edit>', name: '沈砚', swipe_id: 0 });
+  await emit('MESSAGE_RECEIVED', 10, 'normal');
+  const pendDel = rt.getState().pendingQueue.find((p) => p.riskReason === 'DELETE' && p.targetName === '阿林');
+  const pendBlk = rt.getState().pendingQueue.find((p) => p.riskReason === 'BLOCKED_LINE');
+  assert.ok(pendDel, 'AI delete must land in pendingQueue');
+  assert.ok(pendBlk, 'bad line must land in pendingQueue as BLOCKED_LINE');
+
+  // 6) BLOCKED_LINE card isolated from AI_QUESTION batch bar & retryBlockedLine fixes it
+  const revBlkHtml = reviewView.render({
+    state: {
+      ...rt.getState(),
+      pendingQueue: [
+        pendBlk,
+        createPendingChange({ id: 'q_iso_1', riskReason: 'AI_QUESTION', targetName: '新甲', note: '提问1' }),
+      ],
+    },
+    opsLog: { v: 4, patches: {}, patchOrder: [] },
+    trash: { snapshots: [], items: [] },
+    uiState: { reviewSubTab: 'pending' },
+  });
+  assert.ok(revBlkHtml.includes('data-blocked-line-card'), 'BLOCKED_LINE card must render data-blocked-line-card');
+  assert.ok(!revBlkHtml.includes('data-q-batch-bar'), 'BLOCKED_LINE must NOT be counted as an AI_QUESTION in batch bar');
+
+  const retryRes = rt.actions.retryBlockedLine(pendBlk.id, '~ 角色｜新甲｜状态:已警觉');
+  assert.equal(retryRes.ok, true);
+  assert.equal(retryRes.appliedCount, 1);
+  assert.equal(rt.getState().entities[entKeep.id].state.statusText, '已警觉');
+  assert.ok(!rt.getState().pendingQueue.some((p) => p.id === pendBlk.id), 'retried BLOCKED_LINE must be removed');
+
+  // Accept AI delete -> moves entity + relation to trash -> restoreTrashItem recovers both
+  rt.actions.resolvePending(pendDel.id, 'accept');
+  assert.equal(rt.getState().entities[entDel.id], undefined, 'accepted AI delete must remove entity');
+  const trashItems = (chatMetadata[KEYS.CHAT_TRASH] && chatMetadata[KEYS.CHAT_TRASH].items) || [];
+  assert.ok(trashItems.length >= 1, 'accepted AI delete must push entity to trash');
+  const restRes = rt.actions.restoreTrashItem(trashItems[0].id);
+  assert.equal(restRes, true);
+  assert.ok(rt.getState().entities[entDel.id], 'restored entity must return');
+  assert.ok(rt.getState().relations.rel_test_del, 'restored surviving relation must return');
+
+  // 7) setWorkshopMode persistence & Workshop mode bar rendering
+  rt.actions.setWorkshopMode('sub_api');
+  const rawCfg1 = extSettings[KEYS.GLOBAL_SUBAPI];
+  const savedCfg1 = typeof rawCfg1 === 'string' ? JSON.parse(rawCfg1) : rawCfg1;
+  assert.equal(savedCfg1.workshopMode, 'sub_api');
+  const wsSubHtml = workshopView.render({ state: rt.getState(), subApiConfig: savedCfg1, uiState: {} });
+  assert.ok(wsSubHtml.includes('data-ws-mode="sub_api"') && wsSubHtml.includes('data-ws-mode-warn'));
+  rt.actions.setWorkshopMode('main_api');
+  const rawCfg2 = extSettings[KEYS.GLOBAL_SUBAPI];
+  const savedCfg2 = typeof rawCfg2 === 'string' ? JSON.parse(rawCfg2) : rawCfg2;
+  assert.equal(savedCfg2.workshopMode, 'main_api');
 
   rt.teardown();
 });
 
 console.log(`ALL PASSED (${passed} tests)`);
-

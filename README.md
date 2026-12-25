@@ -1,41 +1,44 @@
-# 世界基底（自动）v4.4.6
+# 世界基底（自动）v5.0.0
 
-> **SillyTavern 原生模块化扩展 · 零酒馆助手（Tavern Helper）依赖 · 副 API 双槽驱动 · 静默底色四槽调度 · 自适应扩容与极简工作台**
-> 完整架构与需求设计见 [`_docs/方案-v4.0架构与需求设计.md`](_docs/方案-v4.0架构与需求设计.md)，实战沉淀见 [`经验库/README.md`](经验库/README.md)。
+> **SillyTavern 原生模块化扩展 · 主 API `<world_edit>` 日常维护 + v4 结构化底座 · 双模式 AI 设定工坊（主 API 默认 / 独立副 API 可选） · 零酒馆助手依赖**
+> 完整架构与演进复盘见 [`经验库/README.md`](经验库/README.md)。
 
 ## 核心特性
 
-1. **主 API 彻底解耦（零 `<world_edit>`）与 `v3.2` 静默底色纪律**
-   - 正文生成不再输出更新标签，让主模型 100% 专注文风与演绎，不拖慢首字与生成速度。
-   - 内置核心规则完整继承 `v3.2.0` 的「基底即事实」「是本来如此，不是刚刚变动」「静默底色，绝非本轮必提清单（严禁顺嘴提一嘴）」「关系正反读法示例」以及「`<special_system>` / `<director_note>` 作者级最高优先级与防破戏约束」。
-   - 统一使用 `wb4_*` 命名空间，与旧版 `sjda_*` / `tsxt_*` 及第三方变量彻底隔离；保留历史聊天中旧版 `<world_edit>` 标签的浅克隆拦截剥离与 CSS 隐藏兜底（不原地修改原始 `chat[i].mes`）。
-2. **严格双槽副 API + 全量分层上下文 + 模型感知自适应上限**
-   - 仅保留 **`primary`**（提取 / 归档 / 工坊 / 开局拆解 / 批量定案）与可选 **`selector`**（回合前选条，默认 `sharePrimary: true` 复用主槽）。
-   - 同时支持 SillyTavern Connection Manager Profile（`st_profile`）与独立 OpenAI 兼容端点（`custom_openai`），兼容推理模型无 `temperature` 参数约束。
-   - 后台提取自动携带**只读近期历史窗口**（硬声明禁止从历史重复提取旧事件）、**全量精简名录**以及本轮关联的 **1 跳设定全文与既有关系网**，避免跨楼层失忆与重复建条。
-   - `max_tokens` **留空即自动**：按模型族设定默认上限（常规模型 `8192` / 推理模型 `16384`）；遇 `MAX_TOKENS` / `length` 截断自动逐级扩容重试（不误判拒答）；遇 HTTP-400 上限错误自动降档；会话级自适应下限封顶 `32768`。
-3. **四槽动静分流注入 + 防硬塞调度 + 单边关系去重**
-   - **`wb4_rules_top`（`IN_PROMPT d0`）**：高度稳定的常驻核心规则与世界法则，利好 Prompt Cache。
-   - **`wb4_canon_mid`（`BEFORE_PROMPT d0`）**：低权重后台背景（归档章节、近期事件、非在场/1 跳 `L1` 实体、活跃伏笔、设定方向、`L0` 名录），附静默表头；已解决/废弃线索在未提及时不主动注入。
-   - **`wb4_scene_d1`（`IN_CHAT d1`）**：仅放当前场景、前台活跃核心实体（在场 / 钉选 / `alwaysOn` / 主角 / 直接点名，附**同对多关系聚合、单边去重与悬空过滤**）、仅限前台相关的 `<secret_boundaries>` 信息差红线，以及 `<special_system>` 包裹的 `<god_mode>` / `<god_mode_off>`（2 轮收尾冷却）。
-   - **`wb4_director_d0`（`IN_CHAT d0`）**：一次性最高权重 `<director_note>`（`oneShotAlive` 生命周期，回复落地不删，支持反复重新生成重试）。
-   - 完整挂载 `GENERATION_AFTER_COMMANDS`、`MESSAGE_SENT`、`MESSAGE_RECEIVED`、`GENERATION_ENDED` **无条件**刷新注入与冷却清理（即使后台自动整理关闭或跳过当前轮也不滞后）。
-4. **四层防拒答体系 + 直连酒馆主预设**
-   - 中立虚构数据库语义框架与最小单轮上下文；
-   - 可插拔 Wrapper 预设（`triggerMode: 'on_refusal' | 'always' | 'off'`，默认 `'on_refusal'`），支持**直接使用酒馆当前主预设（自动跟随）**、一键读取主预设或粘贴 JSON 提取；
-   - 修复 Assistant Prefill 空响应拼接与多行换行保留（编辑框使用 `<textarea>`）；
-   - 显式 `RefusalDetector`（区分拒答与 `MAX_TOKENS` 截断）；所有异步入口统一配备可关闭的**页内持久错误条**与直挂 `document.body` 的顶层 Toast，绝不静默丢错。
-5. **渐进披露提取、批量定案、事件溯源与回收站**
-   - 坚持**渐进披露**：初登场人物/事物只记录正文已露事实，不强求补全完整履历；每楼层最多产出 **1 条** `AI 提问待确认`；待确认队列支持**多条提问单次 AI 合并定案**，以及「回答并入库 / 让 AI 帮我定 / 记为待解伏笔 / 先不管」四出路。
-   - 静态设定（`canon`）与动态状态（`state`）分离，内置认知隔离字段（`visibility: 'secret' / knownBy`）。低风险变动（含同对反向等价关系更新）自动落库，高风险操作拦截至待确认队列。
-   - 指纹锚定（`hash|swipe_id|len`）事件溯源，删楼 / swipe / 编辑时精确回滚；提供可逆安全快照、**已删除条目回收站一键恢复（含连带存活关系）**，以及备份 JSON **幂等合并导入（四重判重、按需建分类） / 覆盖导入**。
-6. **极简 8 标签工作台、全局模板库（Persona 自动挂载）与静默 HUD**
-   - 暗色优先双主题（Dark / Light / Auto），桌面分组侧栏与移动端 `<960px` 固定 5 格底栏 + 4 格「更多」抽屉（采用 `#sheld.getBoundingClientRect().bottom -> --wb4-h` 高度跟随）。
-   - 8 个主标签：**总览（集成快捷导演与上帝模式）/ 世界档案 / 关系图谱（角色·势力·器物三视角）/ 编年史 / 待审与时光机 / 设定工坊 / 模板库 / 设置（调度预览收拢在高级与诊断）**。
-   - 全局模板库支持 **Persona 1 对 1 自动挂载**、无聊天独立模板编辑模式与局部条目片段库。
-   - 聊天楼层微胶囊默认静默（仅异常或待确认时提示），最小权限降低游玩干扰。
-7. **可选只读 MVU 桥接**
-   - 默认关闭（`mvuReadOnlyBridge: false`），开启后仅作只读参考，绝不写入 `stat_data`。
+1. **主 API 主导日常维护（回归 `v3.2.0` `<world_edit>` 行协议，零额外调用）**
+   - 日常对话由主 API 在回复末尾顺手输出 `<world_edit>` 行协议（`+` 新增 / `~` 局部追加与改写 / `-` 删除 / `=` 关系 / `?` 提问 / `!` 设定方向达成），与当前叙事意图、伏笔规划完全同源，彻底消除「副 API 看不懂主 API 规划」导致的双脑割裂。
+   - **双层无损隐藏**：显示层仅改写 `.mes_text`（含流式尾巴剥离），提示词层通过 `generate_interceptor` 浅克隆去块，**绝不原地修改 `ctx.chat[i].mes`**。
+   - **解析容错与机械治理**：兼容全角符号、竖线族与括号分类前缀，`+` 撞同分类同名自动转为更新且不占新增额度；每轮最多处理 8 行（默认新增上限 1 条，存在活跃设定方向时放宽至 3 条）。未锁定非规则 `+`/`~`/`=`/`!` 自动写入；锁定目标、`-` 删除、世界规则、歧义目标、超额/格式错误行与 `?` 提问进入「待确认」（拦截行独立卡片支持**修改行并重试**，不混入 AI 提问合并栏）。
+   - 支持 **空开局（方案 A）**：开启 `mainApiAutoEdit` 时，即使 0 条目仍注入核心规则、静态 `<world_edit>` 协议与贴身 `<world_edit_rule>`；关闭后空世界严格零注入。
+2. **反硬塞 + 反性格矫枉过正（v5.0.0 重点修复）**
+   - 保留 `v3.2.0`「基底即事实」「是本来如此，不是刚刚变动」「静默底色，绝非本轮必提清单（严禁顺嘴提一嘴）」「关系正反读法示例」以及「`<special_system>` / `<director_note>` 作者级最高优先级与防破戏约束」。
+   - **修复性格/情绪矫枉过正（纸片人/木头人）**：将**客观事实**（身份、能力、关系、位置、伤势）与**活人性格/本轮起手情绪**严格分离——明确「第 2 条只管设定本身是什么样，管不着人如何真实反应」，第 4 条写明情绪仅代表本轮起手状态，第 6 条与贴身 `IN_CHAT d1` 锚点明令**严禁性格矫枉过正**：遭遇侮辱、挑衅、背叛或触及底线时，冷静/温柔角色也必须有真实的愤怒、刺痛、难堪、反击或破防，性格只决定反应阈值与表达方式。
+3. **四槽动静分流注入 + 事件溯源精准回滚**
+   - **`wb4_rules_top`（`IN_PROMPT d0`）**：极低变动（核心规则 + 静态 `<world_edit>` 协议 + 常驻世界规则），利好 Prompt Cache。
+   - **`wb4_canon_mid`（`BEFORE_PROMPT d0`）**：低权重后台背景（归档章节、近期事件、非在场/1 跳 `L1` 实体、活跃伏笔、三形态 `<setting_goal>` 与 6000 字全文上下文、`L0` 名录）。
+   - **`wb4_scene_d1`（`IN_CHAT d1`）**：前台核心实体（在场 / 钉选 / `alwaysOn` / 主角 / 直接点名，同对多关系聚合与单边去重）、前台相关 `<secret_boundaries>`、`<special_system>` 上帝模式（2 轮收尾冷却）及贴身 `<world_edit_rule>`（不再注入 `<scene_now>`）。
+   - **`wb4_director_d0`（`IN_CHAT d0`）**：一次性最高权重 `<director_note>`（`oneShotAlive` 生命周期，支持反复重新生成重试）。
+   - 完整挂载 `GENERATION_AFTER_COMMANDS`、`MESSAGE_SENT`、`MESSAGE_RECEIVED`、`MESSAGE_SWIPED`、`MESSAGE_EDITED`、`MESSAGE_DELETED`、`GENERATION_ENDED`：支持 **swipe A↔B 即时重解析**、**编辑补全截断标签后自动修复并重放后续楼层**、**重新生成前精准回滚且保留导演锚点**，并持久化 `basisFloorIndex` 与 `lastTurnReport`。
+4. **双模式 AI 设定工坊（主 API 默认 / 独立副 API 可选）**
+   - **主 API 模式（默认，零配置）**：工坊立即生成、开局一键拆解、待确认提问 AI 代定与编年史归档直接走官方 `generateRaw()`，内置 `isGenerating` 检测与 `workshopMainApiBusy` 重入锁，防止干扰主聊天回滚或一次性指令。
+   - **独立副 API 模式（可选）**：保留 `primary` 独立连接（支持 ST Connection Manager Profile 或 OpenAI 兼容接口）、模型感知自适应 `max_tokens`（常规 `8192` / 推理 `16384`，截断自动扩容封顶 `32768`，HTTP-400 自动降档）、Wrapper 预设（实时跟随酒馆主预设 / 一键读取 / 粘贴 JSON 提取）与四层防拒答检测。
+   - 移除已淘汰的日常每轮异步提取器、前置 AI 精筛器、手动补扫、单楼重扫、快速便签、只读 MVU 桥与常驻楼层微胶囊。
+5. **三形态设定方向、全局模板库与回收站**
+   - 支持 **建设新条目（`build`，带 `已新增 X/Y 条` 衍生进度）**、**修改指定条目（`modify`）**、**自动判断（`auto`）** 三种设定方向，自动达标后停注。
+   - 全局模板库支持 **Persona 1 对 1 自动挂载**、无聊天独立模板编辑模式与局部条目片段库；备份 JSON 支持**幂等合并导入 / 覆盖导入**。
+   - 待确认采纳 AI 删除条目时自动连带存活关系移入回收站，可在「历史回溯」一键恢复。
+6. **4+4 移动端优先工作台与精简 HUD**
+   - 暗色优先双主题（Dark / Light / Auto）；桌面端 2 组 8 项侧栏，移动端（`<960px`）底栏固定 5 格（**总览 / 档案 / 图谱 / 工坊 / 更多**），低频入口（**待确认 / 编年史 / 模板 / 设置**）收纳于「更多」抽屉，采用 `#sheld.getBoundingClientRect().bottom -> --wb4-h` 高度跟随。
+   - 移除楼层微胶囊，仅保留可拖拽悬浮球（有待确认时显示数量角标，上一轮 `<world_edit>` 疑似截断时显示 `⚠` 提醒）。
+
+## 版本对比：v3.2.0 vs v4.4.5 vs v5.0.0
+
+| 维度 | v3.2.0（原生旧版） | v4.4.5（副 API 版） | v5.0.0（当前版本） |
+|---|---|---|---|
+| 短期正文质量 | 良好（主 API 同源维护），但无防木头人反制 | 较易受副 API「盲猜意图」与硬塞/性格僵化影响 | **最佳**：主 API 同源 `<world_edit>` + 静默底色 + 反性格矫枉过正 |
+| 长期正文逻辑 | 较好（行协议 + 事件溯源），UI/关系/模板较简陋 | 强（关系网、秘密隔离、回收站、模板），但存在双脑割裂与漏扫问题 | **最强**：继承 v4 完整数据底座 + 精准 swipe/edit 重放 + 三形态设定方向 |
+| 成本与延迟 | 零额外调用，仅尾部多几行 `<world_edit>` | 每轮额外调用副 API，需维护补扫/重试/微胶囊 | **最低**：日常零额外调用，工坊默认复用主 API（可按需切独立副 API） |
+| 结论 | 理念正确但底座老旧 | 底座优秀但日常副 API 是天然短板 | **已全面替代 v3.2.0 与 v4.4.5** |
 
 ## 快速安装
 
@@ -45,42 +48,27 @@
   `https://github.com/author6160-cyber/World-Base-Auto.git`
 - **私有仓库 / 手动安装**：`git clone` 到 `data/<用户名>/extensions/third-party/World-Base-Auto`，刷新酒馆页面即可。
 
-## 与旧版 v3.2.0 共存与回退
+## 存储兼容性与旧版共处
 
-- **八面隔离，互不干扰**：`v4.4.6` 全量使用 `wb4_*` 命名空间，不会修改或删除旧版 `sjda_*` / `tsxt_*` 聊天数据（自 `v4.2` 起已移除旧版数据自动迁移弹窗与 UI，避免频繁打扰）。
-- **防重复注入提醒**：安装 `v4.4.6` 后，请取消勾选旧的全局世界书（`【世界基底（自动）】` / `【特殊系统】` / `世界基底-自动-世界书`）并停用旧版酒馆助手脚本或旧正则；若检测到旧世界书仍处于启用状态，ST 扩展设置抽屉顶部会自动给出黄色提醒。
-- **新聊天快速起档**：可通过「模板库」（或挂载到 Persona 自动带入）、「AI 设定工坊 → 开局一键拆解」，或在「设置」中使用「合并导入 JSON / 覆盖导入 JSON」导入 v4 备份。
-- **回退旧版 v3.2.0**：`v3.2.0` 完整快照已永久归档在 Git Tag `v3.2.0` 与分支 `legacy/v3.2`，如需切回旧版：
-  ```bash
-  git checkout v3.2.0
-  # 或
-  git checkout legacy/v3.2
-  ```
-
-## 副 API 配置与防拒答指引
-
-1. 打开工作台「设置」：
-   - **后台自动整理（`primary` 槽）**：选择 ST Connection Manager Profile，或配置独立 OpenAI 兼容接口（Base URL / API Key / Model）。`max_tokens` 留空即可自动适配常规（`8192`）/ 推理（`16384`）模型并在截断时自动扩容。
-   - **发送前辅助挑选（`selector` 槽，可选）**：收纳在「高级与诊断」内，默认关闭；开启后默认勾选「共用主力模型」，如需低延迟精筛可绑定轻量模型。
-2. **防拒答重试与预设包装**：
-   - 默认模式 `on_refusal`：仅在检测到拒答/安全拦截时自动挂载 Wrapper 重试 1 次；
-   - 支持「直接使用酒馆当前主预设（自动跟随）」或「直接读取当前主预设」，也可粘贴外部预设 JSON 提取破限段。
+- **100% 兼容 `wb4_*`**：保留全部 `wb4_*` 聊天/全局键名、四槽注入 ID 与主要 DOM ID，从 v4.x 升级无需迁移数据。
+- **与旧版 v3.2.0 隔离**：与旧版 `sjda_*` / `tsxt_*` 彻底隔离；安装后请停用旧版全局世界书（`【世界基底（自动）】` / `【特殊系统】` / `世界基底-自动-世界书`）与旧正则（检测启用时抽屉顶部自动黄条提醒）。
+- **回退旧版 v3.2.0**：完整快照永久保存在 Git Tag `v3.2.0` 与分支 `legacy/v3.2`。
 
 ## 仓库结构
 
 ```text
 World-Base-Auto/
-├── manifest.json              # ST 原生扩展清单（v4.4.6，generate_interceptor: worldBaseV4Interceptor）
+├── manifest.json              # ST 原生扩展清单（v5.0.0，generate_interceptor: worldBaseV4Interceptor）
 ├── index.js                   # ST 原生扩展入口与生命周期钩子（activate / onEnable / onDisable / onDelete）
-├── style.css                  # 样式入口（导入 src/ui/theme.css?v=4.4.6 + 旧 <world_edit> 隐藏兜底）
+├── style.css                  # 样式入口（导入 src/ui/theme.css?v=5.0.0 + <world_edit> 隐藏兜底）
 ├── src/
-│   ├── core/                  # 常量、Schema、校验器、持久化 Store（含回收站恢复）、事件溯源、模板库与幂等合并
+│   ├── core/                  # 常量、Schema、world-edit 行协议引擎、校验器、Store、事件溯源、模板库
 │   ├── director/              # 单轮导演指令（oneShotAlive）、<special_system> 上帝模式与 2 轮收尾冷却
-│   ├── scheduler/             # 多维评分、图谱扩展、LOD 硬预算、关系聚合去重渲染器、只读 MVU 桥、4 槽注入
-│   ├── subapi/                # 双槽客户端（自适应扩容）、Wrapper 预设、拒答检测、提示词、选条器、提取器、工坊
-│   ├── ui/                    # DOM/工具、弹窗、静默 HUD 微胶囊/悬浮球、主壳、主题样式、8 主标签 + 预览视图
-│   └── runtime/app.js         # 运行时总控与事件装配（含全事件无条件刷新与旧世界书检测）
-├── _test/v4/                  # 8 个零依赖 Node ESM 单元测试 + e2e-browser.py 双视口 Playwright E2E
+│   ├── scheduler/             # 多维评分、图谱扩展、LOD 硬预算、反硬塞/反僵化渲染器、4 槽注入
+│   ├── subapi/                # 主 API generateRaw 适配器、可选副 API 客户端、Wrapper 预设、拒答检测、工坊提示词
+│   ├── ui/                    # DOM/工具、弹窗、精简悬浮球 HUD、4+4 双端主壳、主题样式、视图模块
+│   └── runtime/               # app.js 运行时总控 + display-hide.js <world_edit> 显示层无损隐藏
+├── _test/v4/                  # 9 个零依赖 Node ESM 单元测试（82 用例）+ e2e-browser.py 双视口 Playwright E2E
 ├── _docs/                     # 设计方案与测试样例（含样例-东北纺织厂1998.json、样例-模板库.json）
 ├── 经验库/                    # ST 架构、协议、提示词与重构方法论沉淀（9 篇）
 ├── .agents/skills/            # 精选 SillyTavern 开发与校验 Skills
@@ -92,8 +80,12 @@ World-Base-Auto/
 所有单元测试均为零依赖纯 Node ESM（Node 22+）：
 
 ```bash
-# 运行全部 v4 单元测试（8 个文件，80 项用例）
-for f in _test/v4/test-*.mjs; do echo "=== $f ==="; node "$f" || exit 1; done
+# 运行全部 v5 单元测试（9 个文件，82 项用例）
+set -e
+for f in test-entry test-core test-event-sourcing test-world-edit test-scheduler test-subapi test-director test-templates test-ui-runtime; do
+  echo "=== $f ==="
+  node "_test/v4/${f}.mjs"
+done
 
 # 运行真实浏览器桌面（1280×800）+ 移动（390×844）全链路 E2E
 python3 _test/v4/e2e-browser.py

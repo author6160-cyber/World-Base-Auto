@@ -12,8 +12,6 @@ const LOD_LABELS = {
 
 const MODE_LABELS = {
   local: '本地智能挑选',
-  selector: 'AI 辅助挑选',
-  selector_fallback: '超时回退本地',
 };
 
 function explainReason(reason) {
@@ -28,8 +26,6 @@ function explainReason(reason) {
   if (r.includes('downgraded')) return '受篇幅上限自动精简';
   if (r.includes('budget_fit')) return '按关联度入选';
   if (r.includes('budget')) return '超出篇幅上限未带入';
-  if (r.includes('selector_drop')) return 'AI 判定本轮无关';
-  if (r.includes('selector_promote')) return 'AI 推荐详细带入';
   if (r.includes('overflow')) return '利用剩余篇幅补入';
   if (r.includes('score_fit') || r.includes('index_fit')) return '按关联度入选';
   return r;
@@ -68,7 +64,6 @@ export function render(viewCtx) {
             ${bd.protagonist > 0 ? `<span class="wb4-badge">主:${escapeHtml(bd.protagonist)}</span>` : ''}
             <span class="wb4-badge">提:${escapeHtml(bd.mention || 0)}</span>
             <span class="wb4-badge">图:${escapeHtml(bd.graph || 0)}</span>
-            <span class="wb4-badge">预:${escapeHtml(bd.prewarm || 0)}</span>
             <span class="wb4-badge">近:${escapeHtml(bd.decay || 0)}</span>
           </td>
           <td>${lodBadge}<div class="wb4-sub">${escapeHtml(explainReason(d.reason))}</div></td>
@@ -86,7 +81,7 @@ export function render(viewCtx) {
       <div class="wb4-card-head">
         <div class="wb4-card-info">
           <h3 class="wb4-card-title">上下文占用与带入预览</h3>
-          <div class="wb4-sub">挑选方式：<strong>${escapeHtml(MODE_LABELS[trace.selectorMode] || trace.selectorMode)}</strong> · 耗时 ${escapeHtml(trace.elapsedMs)}ms · 稳定缓存占比 <strong>${escapeHtml(Math.round((stats.cacheFriendlyRatio || 0) * 100))}%</strong></div>
+          <div class="wb4-sub">挑选方式：<strong>${escapeHtml(MODE_LABELS[trace.selectorMode] || '本地智能挑选')}</strong> · 耗时 ${escapeHtml(trace.elapsedMs)}ms · 稳定缓存占比 <strong>${escapeHtml(Math.round((stats.cacheFriendlyRatio || 0) * 100))}%</strong></div>
         </div>
         <div class="wb4-card-acts">
           <span class="wb4-badge wb4-badge-accent">占用 ${escapeHtml(budget.totalUsed)} / ${escapeHtml(budget.totalBudget)}</span>
@@ -94,14 +89,14 @@ export function render(viewCtx) {
         </div>
       </div>
       <div class="wb4-stacked-bar">
-        <div class="wb4-bar-seg wb4-seg-reserved" style="width:${pct(bb.reserved)}" title="规则与当前场景 ${escapeHtml(bb.reserved || 0)}"></div>
+        <div class="wb4-bar-seg wb4-seg-reserved" style="width:${pct(bb.reserved)}" title="规则与协议 ${escapeHtml(bb.reserved || 0)}"></div>
         <div class="wb4-bar-seg wb4-seg-archive" style="width:${pct(bb.archive)}" title="档案与状态 ${escapeHtml(bb.archive || 0)}"></div>
         <div class="wb4-bar-seg wb4-seg-chronicle" style="width:${pct(bb.chronicle)}" title="编年史 ${escapeHtml(bb.chronicle || 0)}"></div>
         <div class="wb4-bar-seg wb4-seg-threads" style="width:${pct(bb.threads)}" title="伏笔与方向 ${escapeHtml(bb.threads || 0)}"></div>
         <div class="wb4-bar-seg wb4-seg-index" style="width:${pct(bb.index)}" title="简要名片目录 ${escapeHtml(bb.index || 0)}"></div>
       </div>
       <div class="wb4-row">
-        <span class="wb4-badge">■ 基础规则与场景: ${escapeHtml(bb.reserved || 0)}</span>
+        <span class="wb4-badge">■ 基础规则与协议: ${escapeHtml(bb.reserved || 0)}</span>
         <span class="wb4-badge wb4-badge-accent">■ 档案与状态: ${escapeHtml(bb.archive || 0)}</span>
         <span class="wb4-badge wb4-badge-info">■ 编年史: ${escapeHtml(bb.chronicle || 0)}</span>
         <span class="wb4-badge wb4-badge-warn">■ 线索与方向: ${escapeHtml(bb.threads || 0)}</span>
@@ -113,12 +108,11 @@ export function render(viewCtx) {
       <div class="wb4-card-head">
         <div class="wb4-card-info"><h3 class="wb4-card-title">模拟下一轮试跑</h3></div>
         <div class="wb4-card-acts">
-          <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="xray:run_local">本地试跑</button>
-          <button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="xray:run_selector">含 AI 辅助试跑</button>
+          <button type="button" class="wb4-btn wb4-btn-sm wb4-btn-primary" data-wb4-action="xray:run_local">模拟试跑</button>
           ${uiState.sandboxResult ? '<button type="button" class="wb4-btn wb4-btn-sm" data-wb4-action="xray:clear">恢复当前</button>' : ''}
         </div>
       </div>
-      <textarea class="wb4-textarea" style="min-height:60px;" data-wb4-input="xray:sim" placeholder="输入一段假设的下一轮消息，预览哪些设定会被带入…">${escapeHtml(simInput)}</textarea>
+      <textarea class="wb4-textarea" style="min-height:60px;" data-wb4-input="xray:sim" placeholder="输入一段假设的下一轮消息，预览哪些设定与规则会被带入…">${escapeHtml(simInput)}</textarea>
     </div>
 
     <div class="wb4-card">
@@ -140,12 +134,7 @@ export function render(viewCtx) {
 export async function handleAction(action, el, viewCtx) {
   const { actions, uiState } = viewCtx;
   if (action === 'xray:run_local') {
-    uiState.sandboxResult = await actions.runSandbox(uiState.sandboxInput || '', false);
-    viewCtx.rerender();
-    return true;
-  }
-  if (action === 'xray:run_selector') {
-    uiState.sandboxResult = await actions.runSandbox(uiState.sandboxInput || '', true);
+    uiState.sandboxResult = await actions.runSandbox(uiState.sandboxInput || '');
     viewCtx.rerender();
     return true;
   }

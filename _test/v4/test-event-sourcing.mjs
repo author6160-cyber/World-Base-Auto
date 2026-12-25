@@ -45,13 +45,14 @@ test('replay, high-risk interception, and pending resolution (accept / edited / 
   let r1 = applyFloorBatch(init, ops, {
     floorKey: fk1,
     floorIndex: 1,
+    governanceMode: 'workshop',
     scene: { inWorldTime: '1998年冬', locationName: '城南仓库', presentNames: ['老周'], atmosphere: '紧张' },
     ops: [
       { op: 'entity_patch_state', target: '老周', patch: { statusText: '右臂擦伤', inventoryAdd: ['铁撬棍'] } },
       { op: 'chronicle_append', title: '码头夜会', detail: '老周交给主角撬棍。', participants: ['老周'] },
       { op: 'thread_upsert', kind: 'clue', title: '旧底单', detail: '藏在夹层', relatedNames: ['老周'], progressNote: '首次提及' },
       { op: 'goal_progress', goalId: 'g1', done: true, note: '线索确认' },
-      // high-risk core canon rewrite -> intercepted
+      // high-risk core canon rewrite -> intercepted in workshop mode
       { op: 'entity_patch_canon', target: '老周', canonAppend: '曾为海军水手' },
       // high-risk delete -> intercepted
       { op: 'entity_delete', target: '林晚' },
@@ -124,6 +125,7 @@ test('floor delete and swipe rollback revert entity, state, chronicle, thread, g
   ({ state: s, opsLog: ops } = applyFloorBatch(s, ops, {
     floorKey: fk2,
     floorIndex: 3,
+    governanceMode: 'workshop',
     scene: { locationName: '码头', presentNames: ['老周'] },
     ops: [
       { op: 'entity_create', cat: '器物', name: '锈钥匙', summary: '打开货箱的钥匙' },
@@ -233,6 +235,7 @@ test('compactOpsLog: 80-turn compaction preserves exact stableHash state equival
   assert.equal(foldedCount, 20);
   assert.equal(compacted.patchOrder.length, 60);
   assert.equal(Object.keys(compacted.patches).length, 60);
+  assert.ok(compacted.basisFloorIndex >= 39, 'compactOpsLog must advance basisFloorIndex to folded max floorIndex');
   const hashAfter = stableHash(rebuildFromChat(compacted, chat).state);
   assert.equal(hashAfter, hashBefore, 'compacted replay state must match uncompacted state identically');
 });
@@ -260,6 +263,67 @@ test('category governance: synonyms merge into fixed categories and auto-extract
   assert.equal(state.entities[Object.keys(state.entities).find((k) => state.entities[k].name === '青云宗')].catId, 'cat_faction');
   assert.equal(state.entities[Object.keys(state.entities).find((k) => state.entities[k].name === '玄铁令牌')].catId, 'cat_item');
   assert.equal(state.entities[Object.keys(state.entities).find((k) => state.entities[k].name === '奇怪碎片')].catId, 'cat_other');
+});
+
+test('v5.0.0: main_api auto-apply, renameTo/aliases/enabled/stickyHint, USER_TOKEN relations, blockedItems, lastTurnReport & manual basisFloorIndex', () => {
+  const init = createEmptyState();
+  init.entities.e_dock = createEntity({ id: 'e_dock', catId: 'cat_geo', name: '旧码头', summary: '老港区' });
+  init.scene.locationId = 'e_dock';
+  init.scene.locationName = '旧码头';
+  init.entities.e_z = createEntity({ id: 'e_z', catId: 'cat_char', name: '老周', summary: '调度员' });
+
+  const chat = [
+    { is_user: true, mes: 'u1', swipe_id: 0 },
+    { is_user: false, mes: 'a1', swipe_id: 0 },
+    { is_user: true, mes: 'u2', swipe_id: 0 },
+    { is_user: false, mes: 'a2', swipe_id: 0 },
+  ];
+  const fk1 = floorKeyOf(chat[1]);
+  const fk2 = floorKeyOf(chat[3]);
+
+  const r1 = applyFloorBatch(init, createEmptyOpsLog(), {
+    floorKey: fk1,
+    floorIndex: 1,
+    governanceMode: 'main_api',
+    source: 'main_api',
+    rawLineCount: 4,
+    truncated: true,
+    ops: [
+      { op: 'entity_patch_canon', target: '旧码头', renameTo: '新港区', aliases: ['南码头'], enabled: false, stickyHint: 4 },
+      { op: 'relation_upsert', from: 'e_z', to: '__USER__', labelAB: '引路人', labelBA: '访客' },
+    ],
+    blockedItems: [{ riskReason: 'BLOCKED_LINE', rawLine: '~ 角色｜甲｜坏', note: '未找到目标' }],
+  });
+
+  assert.equal(r1.appliedOps.length, 2);
+  assert.equal(r1.state.entities.e_dock.name, '新港区');
+  assert.equal(r1.state.scene.locationName, '新港区', 'renameTo should sync scene.locationName');
+  assert.deepEqual(r1.state.entities.e_dock.aliases, ['南码头']);
+  assert.equal(r1.state.entities.e_dock.flags.enabled, false);
+  assert.equal(r1.state.entities.e_dock.meta.stickyHint, 4);
+  assert.equal(Object.keys(r1.state.relations).length, 1, 'USER_TOKEN relation must apply cleanly');
+  assert.equal(r1.state.pendingQueue[0].rawLine, '~ 角色｜甲｜坏');
+  assert.equal(r1.opsLog.lastTurnReport.floorKey, fk1);
+  assert.equal(r1.opsLog.lastTurnReport.truncated, true);
+  assert.equal(r1.opsLog.lastTurnReport.blockedCount, 1);
+
+  // USER_TOKEN relation delete works
+  const r2 = applyFloorBatch(r1.state, r1.opsLog, {
+    floorKey: fk2,
+    floorIndex: 3,
+    autoGovernance: false,
+    ops: [{ op: 'relation_delete', from: 'e_z', to: '__USER__' }],
+  });
+  assert.equal(Object.keys(r2.state.relations).length, 0);
+  assert.equal(r2.opsLog.lastTurnReport.floorKey, fk2);
+
+  // rebuildFromChat resets stale lastTurnReport to surviving patch
+  const rb = rebuildFromChat(r2.opsLog, chat.slice(0, 2), r2.state);
+  assert.equal(rb.opsLog.lastTurnReport.floorKey, fk1);
+
+  // markManualBasis({ chatMessages }) sets basisFloorIndex to max AI index
+  const mb = markManualBasis(rb.state, rb.opsLog, '工坊写入', { chatMessages: chat });
+  assert.equal(mb.opsLog.basisFloorIndex, 3);
 });
 
 console.log(`ALL PASSED (${passed} tests)`);

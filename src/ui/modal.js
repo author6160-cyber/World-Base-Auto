@@ -1228,76 +1228,161 @@ export function createModalController(hostRoot, doc) {
     });
   }
 
-  function openQuickNoteModal({ state, floorKey = '', floorIndex = -1, onSubmit } = {}) {
-    const entities = Object.values((state && state.entities) || {});
-    const optionsHtml = entities
-      .map((e) => `<option value="${escapeHtml(e.name)}">${escapeHtml(e.name)}</option>`)
-      .join('');
-    mountModal(
-      `<h3 class="wb4-modal-title">10 秒速记补录（楼层 #${escapeHtml(floorIndex)}）</h3>
-       <div class="wb4-sub" style="margin-bottom:10px;">后台模型离线或拒答时，直接补记本轮核心变化。</div>
-       <div class="wb4-field"><label>目标条目（可选）</label><select class="wb4-select" data-qn="target"><option value="">— 仅记录事件 —</option>${optionsHtml}</select></div>
-       <div class="wb4-field"><label>状态更新（可选）</label><input class="wb4-input" data-qn="status" placeholder="如：右臂擦伤、心情紧绷" /></div>
-       <div class="wb4-field"><label>当前位置（可选）</label><input class="wb4-input" data-qn="loc" value="${escapeHtml((state && state.scene && state.scene.locationName) || '')}" placeholder="如：城南旧码头" /></div>
-       <div class="wb4-field"><label>编年史简记（可选）</label><textarea class="wb4-textarea" data-qn="event" placeholder="一句话记录本轮发生的关键事实"></textarea></div>
-       <div class="wb4-modal-actions">
-         <button type="button" class="wb4-btn" data-qn-act="cancel">取消</button>
-         <button type="button" class="wb4-btn wb4-btn-primary" data-qn-act="save">写入本层</button>
-       </div>`,
-      (bd) => {
-        activeDismiss = () => closeAll();
-        bd.addEventListener('click', (ev) => {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          if (ev.target === bd) return closeAll();
-          const targetEl = resolveEventElement(ev);
-          const btn = targetEl && targetEl.closest ? targetEl.closest('[data-qn-act]') : null;
-          if (!btn) return;
-          if (btn.getAttribute('data-qn-act') === 'cancel') return closeAll();
-          const target = bd.querySelector('[data-qn="target"]')?.value || '';
-          const status = (bd.querySelector('[data-qn="status"]')?.value || '').trim();
-          const loc = (bd.querySelector('[data-qn="loc"]')?.value || '').trim();
-          const eventText = (bd.querySelector('[data-qn="event"]')?.value || '').trim();
-          const ops = [];
-          if (target && (status || loc)) {
-            ops.push({
-              op: 'entity_patch_state',
-              target,
-              patch: {
-                ...(status ? { statusText: status } : {}),
-                ...(loc ? { locationText: loc } : {}),
-              },
+  function promptSettingGoal({ state = null } = {}) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        closeAll();
+        resolve(val);
+      };
+      const rawCats = state && Array.isArray(state.categories) && state.categories.length
+        ? state.categories
+        : [{ id: 'cat_char', name: '角色' }, { id: 'cat_loc', name: '地点' }, { id: 'cat_fac', name: '势力' }, { id: 'cat_item', name: '物品' }];
+      const catOpts = rawCats
+        .map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`)
+        .join('');
+      const allEntities = Object.values((state && state.entities) || {})
+        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN'));
+      const entityOpts = allEntities
+        .map((e) => `<option value="${escapeHtml(e.name)}">${escapeHtml(e.name)}</option>`)
+        .join('');
+
+      mountModal(
+        `<form data-wb4-sg-form>
+           <h3 class="wb4-modal-title">新增长期设定方向</h3>
+           <div class="wb4-sub" style="margin-bottom:10px;">会作为 &lt;setting_goal&gt; 随对话提醒主 API 逐步落实，完成后自动停止注入。</div>
+           <div class="wb4-field">
+             <label>方向类型</label>
+             <select class="wb4-select" data-wb4-sg="kind">
+               <option value="auto">自动判断（自行决定新建或修改）</option>
+               <option value="build">建设新条目（可放宽单轮新增上限至 3 条）</option>
+               <option value="modify">修改指定已有条目（不占新增额度）</option>
+             </select>
+           </div>
+           <div class="wb4-grid-2" data-wb4-sg-build style="display:none;">
+             <div class="wb4-field">
+               <label>目标分类</label>
+               <select class="wb4-select" data-wb4-sg="cat">${catOpts}</select>
+             </div>
+             <div class="wb4-field">
+               <label>目标新增数量</label>
+               <input type="number" min="1" max="50" class="wb4-input" data-wb4-sg="need" value="3" placeholder="例如：3" />
+             </div>
+           </div>
+           <div class="wb4-field" data-wb4-sg-target>
+             <label data-wb4-sg-target-lbl>关联条目（选填）</label>
+             <select class="wb4-select" data-wb4-sg="target">
+               <option value="">— 不指定具体条目 —</option>
+               ${entityOpts}
+             </select>
+           </div>
+           <div class="wb4-field">
+             <label>设定方向内容（必填）</label>
+             <textarea class="wb4-textarea" data-wb4-sg="text" placeholder="例：为城南医院补充 3 名风格各异的医生，各自拥有不同的秘密与动机"></textarea>
+           </div>
+           <div class="wb4-sub" data-wb4-sg-err style="color:var(--wb4-danger);display:none;margin-bottom:6px;"></div>
+           <div class="wb4-modal-actions">
+             <button type="button" class="wb4-btn" data-wb4-modal="cancel">取消</button>
+             <button type="submit" class="wb4-btn wb4-btn-primary" data-wb4-modal="ok">添加方向</button>
+           </div>
+         </form>`,
+        (bd) => {
+          activeDismiss = () => done(null);
+          const form = bd.querySelector('[data-wb4-sg-form]');
+          const kindSel = bd.querySelector('[data-wb4-sg="kind"]');
+          const buildBox = bd.querySelector('[data-wb4-sg-build]');
+          const catSel = bd.querySelector('[data-wb4-sg="cat"]');
+          const needInp = bd.querySelector('[data-wb4-sg="need"]');
+          const targetBox = bd.querySelector('[data-wb4-sg-target]');
+          const targetLbl = bd.querySelector('[data-wb4-sg-target-lbl]');
+          const targetSel = bd.querySelector('[data-wb4-sg="target"]');
+          const textInp = bd.querySelector('[data-wb4-sg="text"]');
+          const errEl = bd.querySelector('[data-wb4-sg-err]');
+          const okBtn = bd.querySelector('[data-wb4-modal="ok"]');
+          const cancelBtn = bd.querySelector('[data-wb4-modal="cancel"]');
+
+          const syncFields = () => {
+            const k = (kindSel && kindSel.value) || 'auto';
+            if (buildBox && buildBox.style) buildBox.style.display = k === 'build' ? '' : 'none';
+            if (targetBox && targetBox.style) targetBox.style.display = k === 'build' ? 'none' : '';
+            if (targetLbl) targetLbl.textContent = k === 'modify' ? '要修改的目标条目（必填）' : '关联条目（选填）';
+            if (errEl) errEl.style.display = 'none';
+          };
+          syncFields();
+
+          if (kindSel && typeof kindSel.addEventListener === 'function') {
+            kindSel.addEventListener('change', syncFields);
+          }
+
+          const showErr = (msg) => {
+            if (errEl) {
+              errEl.textContent = msg;
+              errEl.style.display = '';
+            }
+          };
+
+          const submit = (ev) => {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            const kind = (kindSel && kindSel.value) || 'auto';
+            const text = textInp ? String(textInp.value || '').trim() : '';
+            if (!text) {
+              showErr('请先填写设定方向内容');
+              if (textInp && typeof textInp.focus === 'function') textInp.focus();
+              return;
+            }
+            const cat = kind === 'build' ? ((catSel && catSel.value) || '') : '';
+            const needRaw = kind === 'build' && needInp ? Number(needInp.value) : 0;
+            const need = kind === 'build' ? Math.max(1, Math.min(50, Math.floor(Number.isFinite(needRaw) && needRaw > 0 ? needRaw : 1))) : 0;
+            const target = kind === 'build' ? '' : ((targetSel && targetSel.value) || '').trim();
+            if (kind === 'modify' && !target) {
+              showErr(allEntities.length ? '请选择要修改的目标条目' : '当前尚无已有条目，请改用「建设新条目」或「自动判断」');
+              return;
+            }
+            done({ kind, text, cat, need, target });
+          };
+          const cancel = (ev) => {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            done(null);
+          };
+
+          if (textInp && typeof textInp.focus === 'function') textInp.focus();
+          if (textInp && typeof textInp.addEventListener === 'function') {
+            textInp.addEventListener('input', () => {
+              if (errEl) errEl.style.display = 'none';
             });
           }
-          if (eventText) {
-            ops.push({
-              op: 'chronicle_append',
-              title: truncate(eventText, 18),
-              detail: eventText,
-              locationName: loc,
-              participants: target ? [target] : [],
-            });
-          }
-          const scenePatch = loc ? { locationName: loc } : null;
-          if (typeof onSubmit === 'function') {
-            onSubmit({ floorKey, floorIndex, scenePatch, ops });
-          }
-          closeAll();
-        });
-      }
-    );
+          if (form && typeof form.addEventListener === 'function') form.addEventListener('submit', submit);
+          if (okBtn && typeof okBtn.addEventListener === 'function') okBtn.addEventListener('click', submit);
+          if (cancelBtn && typeof cancelBtn.addEventListener === 'function') cancelBtn.addEventListener('click', cancel);
+          bd.addEventListener('click', (ev) => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            if (ev.target === bd) return done(null);
+            const target = resolveEventElement(ev);
+            const btn = target && target.closest ? target.closest('[data-wb4-modal]') : null;
+            if (!btn) return;
+            if (btn.getAttribute('data-wb4-modal') === 'ok') submit(ev);
+            else cancel(ev);
+          });
+        }
+      );
+    });
   }
 
   function buildSearchIndex(state) {
     const items = [];
     const navItems = [
-      { kind: '视图', id: 'dashboard', title: '总览', sub: '当前场景、导演指令与在场状态' },
+      { kind: '视图', id: 'dashboard', title: '总览', sub: '世界概览、维护状态与导演指令' },
       { kind: '视图', id: 'archive', title: '世界档案', sub: '角色、势力、器物与设定管理' },
       { kind: '视图', id: 'graph', title: '关系图谱', sub: '角色关系、势力归属与器物归属' },
       { kind: '视图', id: 'chronicle', title: '编年史', sub: '剧情时间线与伏笔任务看板' },
       { kind: '视图', id: 'review', title: '待确认与回溯', sub: '变更确认、快照与历史回退' },
-      { kind: '视图', id: 'workshop', title: 'AI 工坊', sub: '一键生成、设定方向与开局拆解' },
+      { kind: '视图', id: 'workshop', title: 'AI 工坊', sub: '双模式生成、设定方向与开局拆解' },
       { kind: '视图', id: 'templates', title: '模板库', sub: '提前搭建世界模板与人物自动挂载' },
-      { kind: '视图', id: 'settings', title: '设置', sub: '后台模型、主题与备份' },
+      { kind: '视图', id: 'settings', title: '设置', sub: '主 API 开关、工坊模式、主题与备份' },
     ];
     for (const n of navItems) items.push({ ...n, haystack: `${n.title} ${n.sub}`.toLowerCase(), type: 'tab' });
     for (const e of Object.values((state && state.entities) || {})) {
@@ -1378,7 +1463,7 @@ export function createModalController(hostRoot, doc) {
     promptThread,
     promptSecret,
     promptEditRelation,
-    openQuickNoteModal,
+    promptSettingGoal,
     openCommandSearch,
     hasActiveModal,
     dismissActive,
