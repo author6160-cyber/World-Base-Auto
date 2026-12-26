@@ -200,6 +200,48 @@ console.log('\n=== 8. 停用的触发条目不注入、也不留命中记录 ===
   check('停用条目不进命中记录', hitsOf(h).a === undefined, JSON.stringify(hitsOf(h)));
 }
 
+console.log('\n=== 9. 3A-1：扫描触发词前剥离 <world_edit>（不自触发、不改 chat[i].mes）===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = book([TRIG]);
+  const rawMes = '今晚院子里安静无事。\n<world_edit>\n+ 势力组织｜商会｜码头上的商帮。｜触发词:码头\n</world_edit>';
+  h.ctx.chat = [msg('开始', true), msg(rawMes)];
+  run(SRC, h); fire(h);
+  check('★★ <world_edit> 里出现的触发词不会触发条目', !v(h).includes('商会'), JSON.stringify(v(h)));
+  check('★ 不污染 sjda_hits', hitsOf(h).a === undefined, JSON.stringify(hitsOf(h)));
+  check('★★ chat[i].mes 原文一字未改', h.ctx.chat[1].mes === rawMes);
+
+  /* 正文里真的提到触发词 + 附带 <world_edit> → 正文里的照常命中 */
+  const h2 = makeHarness();
+  h2.meta.sjda_base = book([TRIG]);
+  h2.ctx.chat = [msg('开始', true), msg('他提着灯去码头。\n<world_edit>\n+ 人物｜路人｜过路人\n</world_edit>')];
+  run(SRC, h2); fire(h2);
+  check('★ 正文里出现的触发词照常命中', v(h2).includes('商会'), JSON.stringify(v(h2)));
+}
+
+console.log('\n=== 10. 3A-2：只读联动当前生效的导演指令（不污染 sjda_hits）===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = book([TRIG]);
+  /* 1 条用户 + 1 条 AI → aiDepth() === 1 */
+  h.ctx.chat = [msg('开始', true), msg('院子里很安静。')];
+  h.meta.tsxt_director = JSON.stringify({ text: '下一幕把人物带到码头交易。', at: 1 });
+  run(SRC, h); fire(h);
+  check('★★ 导演指令点名触发词 → 本轮激活并注入该条目', v(h).includes('商会'), JSON.stringify(v(h)));
+  check('★★ 导演联动不污染 sjda_hits（下一轮不会凭空粘住）', hitsOf(h).a === undefined, JSON.stringify(hitsOf(h)));
+
+  /* 清掉导演指令 → 立刻停止注入 */
+  delete h.meta.tsxt_director;
+  fire(h);
+  check('★ 清掉导演指令后立刻停止注入', !v(h).includes('商会'), JSON.stringify(v(h)));
+
+  /* 过期导演指令（at 比当前 aiDepth 落后 ≥ 2）→ 不再激活 */
+  h.ctx.chat.push(msg('继续', true), msg('第二轮结束。'), msg('再继续', true), msg('第三轮结束。'));
+  h.meta.tsxt_director = JSON.stringify({ text: '去码头。', at: 1 });
+  fire(h);
+  check('★ 已过期导演指令不再触发条目', !v(h).includes('商会'), JSON.stringify(v(h)));
+}
+
 console.log('\n----------------------------------------');
 console.log(`结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

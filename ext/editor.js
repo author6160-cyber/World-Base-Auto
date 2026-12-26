@@ -922,13 +922,51 @@ export function bootEditor() {
     return { hits, changed };
   }
 
-  // 最近 SCAN_DEPTH 条消息的正文（索引 0 = 最旧那条）
+  /* 3A-1：触发词扫描前先剥离 <world_edit> 区块（只改临时扫描副本，绝不改动 chat[i].mes 原文），
+   * 避免 AI 后台静默建/改未出场条目时把名字留在原始 mes 里导致下一轮自触发。 */
+  const WE_SCAN_FENCE_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n[ \t]*```[ \t]*(?=\n|$)/gi;
+  const WE_SCAN_BLOCK_RE = /(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
+  function stripWorldEditForScan(text) {
+    const raw = String(text == null ? '' : text);
+    if (!raw || !/[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i.test(raw)) return raw;
+    return raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
+  }
+
+  /* 3A-2：只读读取当前生效中的导演指令文本（不写 tsxt_*、没装特殊系统时静默返回空串），
+   * 供 activeBase() 在本轮临时激活被导演指令点名的触发条目（不污染 sjda_hits 粘性记录）。 */
+  function activeDirectorText() {
+    try {
+      const raw = meta().tsxt_director;
+      if (!raw) return '';
+      const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (!o || typeof o !== 'object') return '';
+      const text = String(o.text == null ? '' : o.text).trim();
+      if (!text) return '';
+      const at = Number.isFinite(Number(o.at)) ? Number(o.at) : -1;
+      const now = aiDepth();
+      if (at === now) return text;
+      const arr = ctx().chat;
+      const lastIsAi = Array.isArray(arr) && arr.length > 0 && arr[arr.length - 1] && !arr[arr.length - 1].is_user;
+      if (at === now - 1 && lastIsAi) return text;
+      return '';
+    } catch (e) { return ''; }
+  }
+  function isDirectorHit(it, dirText) {
+    if (!dirText || !it) return false;
+    const tr = Array.isArray(it.trigger) ? it.trigger : [];
+    if (!tr.length) return false;
+    for (const kw of tr) if (kw && dirText.indexOf(kw) >= 0) return true;
+    return false;
+  }
+
+  // 最近 SCAN_DEPTH 条消息的正文（索引 0 = 最旧那条；已剥离 <world_edit> 区块）
   function scanTexts() {
     const arr = ctx().chat;
     const chat = Array.isArray(arr) ? arr : [];
     const out = [];
     for (let i = Math.max(0, chat.length - SCAN_DEPTH); i < chat.length; i++) {
-      out.push(chat[i] && typeof chat[i].mes === 'string' ? chat[i].mes : '');
+      const raw = (chat[i] && typeof chat[i].mes === 'string') ? chat[i].mes : '';
+      out.push(stripWorldEditForScan(raw));
     }
     return out;
   }
@@ -1152,6 +1190,7 @@ export function bootEditor() {
     const base = readBase();
     const hits = refreshHits();
     const len = chatLen();
+    const dirText = activeDirectorText();
     let left = MAX_INJECT_HIT;
     const keep = {};
     const cats = (base.cats || []).map((c) => ({ id: c.id, name: c.name, items: [] }));
@@ -1159,7 +1198,7 @@ export function bootEditor() {
     (base.cats || []).forEach((c, ci) => {
       for (const it of (c.items || [])) {
         if (!it || !isItemOn(it) || it.rel) continue;
-        if (!isEntryActive(it, hits, len)) continue;
+        if (!isEntryActive(it, hits, len) && !isDirectorHit(it, dirText)) continue;
         const tr = Array.isArray(it.trigger) ? it.trigger : [];
         if (tr.length) {
           if (left <= 0) continue;      // 命中太多 → 截断（防把注入撑爆）
@@ -1808,11 +1847,14 @@ export function bootEditor() {
    * ⚠️ 文案刻意只有 3–4 个字：这个徽标只在**触发条目**上出现（常驻根本不渲染），
    *    所以"这是触发条目"由"徽标存在"本身表达，不需要再写「触发」二字。
    *    实测量过：带前缀要 ~100px，会把「删」挤到第二行（每条多占一行）；短文案约 40px，刚好。 */
-  function hitBadge(it, hits, len) {
+  function hitBadge(it, hits, len, dirText) {
     const tr = (it && Array.isArray(it.trigger)) ? it.trigger : [];
     if (!tr.length) return '';
-    const at = (hits && typeof hits[it.id] === 'number') ? hits[it.id] : null;
     const kw = '触发词：' + tr.join('、') + '｜';
+    if (!isEntryActive(it, hits, len) && isDirectorHit(it, dirText)) {
+      return `<span class="sjda-hit sjda-hit-on" title="${esc(kw)}当前生效中的导演指令点到了它 → 本轮会注入">导演命中</span>`;
+    }
+    const at = (hits && typeof hits[it.id] === 'number') ? hits[it.id] : null;
     if (at == null) {
       return `<span class="sjda-hit sjda-hit-no" title="${esc(kw)}最近 ${SCAN_DEPTH} 条消息里没有出现 → 这一条目前不注入">未命中</span>`;
     }
@@ -1835,11 +1877,11 @@ export function bootEditor() {
    *    不搞"按需创建"——那会让所有既有的选择器先失效一轮，收益为零。
    * ⚠️ data-sjda-incat 带着所属分类 id：这张卡现在渲染在**总览页**里，
    *    而删除 / 上下移这些动作都要知道"哪个分类"，不能再依赖 UI.catId（那是编辑页的状态）。 */
-  function itemCardHtml(c, it, arr, hits, len) {
+  function itemCardHtml(c, it, arr, hits, len, dirText) {
     const on = isItemOn(it);
     const open = !!UI.expanded[it.id];
     const hasTrig = Array.isArray(it.trigger) && it.trigger.length;
-    const live = on && (!hasTrig || isEntryActive(it, hits, len));
+    const live = on && (!hasTrig || isEntryActive(it, hits, len) || isDirectorHit(it, dirText));
     const itChars = String(it.title || '').length + String(it.body || '').length;
     const ii = arr.indexOf(it);
     return `
@@ -1850,7 +1892,7 @@ export function bootEditor() {
           ${on ? '' : '<span class="sjda-offbadge">已停用</span>'}
           ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
           ${(on && it.follow === true) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : ''}
-          ${on ? hitBadge(it, hits, len) : ''}
+          ${on ? hitBadge(it, hits, len, dirText) : ''}
           <button class="sjda-mini sjda-more" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起：只留标题与开头' : '看全文与操作'}">${open ? '收起' : '⋯'}</button>
         </div>
         <div class="sjda-itembody">${bodyHtml(it.body || '')}</div>
@@ -1873,7 +1915,8 @@ export function bootEditor() {
     }
     const hits = readHits();     // 命中口径与注入完全一致
     const len = chatLen();
-    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len)).join('')}</div>`;
+    const dirText = activeDirectorText();
+    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len, dirText)).join('')}</div>`;
   }
 
   /* ---------- 7.2 当前设定 · 分类列表（v1.9.0 改成下拉框）----------
@@ -2616,6 +2659,179 @@ export function bootEditor() {
       + '</div>';
   }
 
+  /* 3B：把一条 <world_edit> 原文整理成可读摘要（供 toast 与「最近 AI 设定变更」明细复用）。 */
+  function weFormatOpLabel(raw, fallbackTitle, updated) {
+    const op = weParseLine(raw);
+    if (!op) {
+      const t = String(fallbackTitle || raw || '').trim().slice(0, 32);
+      return { sym: '·', cat: '', title: t, brief: t || '设定变更', body: '' };
+    }
+    const p = op.parts || [];
+    const symShow = (op.sym === '+' && updated) ? '~' : op.sym;
+    if (op.sym === '+' || op.sym === '~' || op.sym === '-') {
+      const cat = String(p[0] || '').trim();
+      const title = String(p[1] || fallbackTitle || '').trim();
+      const bodyRaw = (op.sym === '+')
+        ? String(p[2] || '').trim()
+        : (op.sym === '~' ? String(p[2] || '').replace(/^正文\s*[:：]\s*/, '').trim() : '');
+      const brief = symShow + ' ' + (cat ? (cat + '「' + (title || '无标题') + '」') : (title || '无标题'));
+      return { sym: symShow, cat: cat, title: title, brief: brief, body: bodyRaw };
+    }
+    if (op.sym === '=') {
+      const title = (String(p[0] || '').trim() || '?') + ' ↔ ' + (String(p[1] || '').trim() || '?');
+      return { sym: '=', cat: '', title: title, brief: '= 关系「' + title + '」', body: p.slice(2).join('｜') };
+    }
+    if (op.sym === '!') {
+      const t = String(p[1] || p[0] || fallbackTitle || '').trim();
+      return { sym: '!', cat: '', title: t, brief: '! 达成「' + t.slice(0, 18) + '」', body: '' };
+    }
+    if (op.sym === '?') {
+      const obj = String(p[0] || '').trim();
+      const q = String(p[1] || '').trim();
+      return { sym: '?', cat: '', title: obj || '提问', brief: '? ' + (obj || '提问') + (q ? ('：' + q.slice(0, 18)) : ''), body: q };
+    }
+    if (op.sym === '#') {
+      const t = p.join(' ').trim();
+      return { sym: '#', cat: '', title: t, brief: '# 分类 ' + t, body: '' };
+    }
+    return { sym: op.sym || '·', cat: '', title: String(fallbackTitle || ''), brief: String(raw || '').slice(0, 32), body: '' };
+  }
+
+  function weFindLiveItem(base, catName, title) {
+    const t = String(title || '').trim();
+    if (!t || !base) return null;
+    const cn = String(catName || '').trim();
+    if (cn) {
+      const cat = (base.cats || []).find((c) => c && c.name !== REL_CAT_NAME && String(c.name || '').trim() === cn);
+      if (cat) {
+        const hit = (cat.items || []).find((it) => it && !it.rel && String(it.title || '').trim() === t);
+        if (hit) return hit;
+      }
+    }
+    for (const c of (base.cats || [])) {
+      if (!c || c.name === REL_CAT_NAME) continue;
+      const hit = (c.items || []).find((it) => it && !it.rel && String(it.title || '').trim() === t);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /* 3B：撤销某一楼层的 AI 设定改动（把该楼 patch 置空并标 undone=true → 幂等防重复应用，再重放现存楼层）。 */
+  function weUndoFloor(key) {
+    const k = String(key || '');
+    if (!k) return false;
+    const o = readOps();
+    const p = o.patches && o.patches[k];
+    if (!p || !Array.isArray(p.lines) || !p.lines.length) {
+      toast('warning', '这一楼已没有可撤销的 AI 改动。');
+      return false;
+    }
+    const w = hostWin();
+    if (w && w.confirm && !w.confirm('撤销这一楼 AI 写进设定的全部改动？（不影响聊天正文）')) return false;
+    o.patches[k] = { fp: p.fp || '', lines: [], undone: true, at: Date.now() };
+    if (o.last && o.last.fp && p.fp && o.last.fp === p.fp) o.last.undone = true;
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const st = weRebuild(arr.length, o);
+    if (!st) {
+      toast('warning', '当前没有基线快照，无法自动撤销。');
+      return false;
+    }
+    weCommit(st);
+    writeOps(o);
+    try { inject(); } catch (e) {}
+    rerender();
+    toast('success', '已撤销该楼层的 AI 设定改动。');
+    return true;
+  }
+
+  /* 3B：在变更明细里一键锁定 / 解锁条目（防 AI 后续再改歪或误删）。 */
+  function weToggleLock(itemId) {
+    const base = readBase();
+    const loc = findItemById(base, itemId);
+    if (!loc || !loc.item || loc.item.rel) {
+      toast('warning', '找不到这条设定（可能已被删除）。');
+      return false;
+    }
+    const next = !(loc.item.lock === true);
+    if (next) loc.item.lock = true; else delete loc.item.lock;
+    writeBase(base);
+    rerender();
+    toast('success', next
+      ? ('已锁定「' + (loc.item.title || '无标题') + '」：AI 以后不能改或删')
+      : ('已解锁「' + (loc.item.title || '无标题') + '」'));
+    return true;
+  }
+
+  /* 3B：「最近 AI 设定变更」明细卡（仅展示最近 5 层有生效改动的楼层，绝不挂到聊天每楼层）。 */
+  function weRecentHtml() {
+    const o = readOps();
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const floors = [];
+    for (let i = arr.length - 1; i >= 0 && floors.length < 5; i--) {
+      const msg = arr[i];
+      if (!msg || msg.is_user) continue;
+      const k = weKey(msg);
+      const p = o.patches && o.patches[k];
+      if (!p || p.undone || !Array.isArray(p.lines) || !p.lines.length) continue;
+      floors.push({ floor: i + 1, key: k, at: p.at || 0, lines: p.lines, canUndo: true });
+    }
+    /* 若用户刚手动锁定/修改过条目（推进了基线清空了 patches），仍保留最近一次变更记录供查看与锁定 */
+    if (!floors.length && o.last && !o.last.undone && Array.isArray(o.last.lines) && o.last.lines.length) {
+      floors.push({
+        floor: (Number(o.last.mesId) >= 0 ? Number(o.last.mesId) + 1 : 0),
+        key: '',
+        at: o.last.at || 0,
+        lines: o.last.lines,
+        canUndo: false,
+      });
+    }
+    if (!floors.length) return '';
+    const base = readBase();
+    const symCls = (s) => (s === '+' ? 'add' : (s === '~' ? 'upd' : (s === '-' ? 'del' : (s === '=' ? 'rel' : 'other'))));
+    const blocks = floors.map((fl) => {
+      const seenRaw = new Set();
+      const rows = [];
+      for (const raw of fl.lines) {
+        if (!raw || seenRaw.has(raw)) continue;
+        seenRaw.add(raw);
+        const info = weFormatOpLabel(raw);
+        const live = (info.sym === '+' || info.sym === '~') ? weFindLiveItem(base, info.cat, info.title) : null;
+        const snip = info.body ? info.body.replace(/\s+/g, ' ').slice(0, 54) + (info.body.length > 54 ? '…' : '') : '';
+        const acts = live
+          ? ('<div class="sjda-weacts">'
+            + '<button class="sjda-mini" data-sjda-gotoitem="' + esc(live.id) + '">查看</button>'
+            + '<button class="sjda-mini' + (live.lock ? ' sjda-tgl-on' : '') + '" data-sjda-welock="' + esc(live.id) + '"'
+            + ' title="' + (live.lock ? '已锁定：AI 不能改或删。点一下解锁' : '锁定这一条：AI 以后不能改或删') + '">'
+            + (live.lock ? '🔒 已锁' : '🔒 锁定') + '</button>'
+            + '</div>')
+          : '';
+        rows.push('<div class="sjda-werow">'
+          + '<span class="sjda-wesym sjda-wesym-' + symCls(info.sym) + '">' + esc(info.sym) + '</span>'
+          + '<div class="sjda-wemain">'
+          + '<div class="sjda-wetitle">' + esc(info.cat ? (info.cat + ' · ' + (info.title || '无标题')) : (info.title || info.brief)) + '</div>'
+          + (snip ? '<div class="sjda-wesnip">' + esc(snip) + '</div>' : '')
+          + '</div>'
+          + acts
+          + '</div>');
+      }
+      const headLeft = (fl.floor ? ('第 ' + fl.floor + ' 楼') : '最近一次')
+        + (fl.at ? (' · ' + agoText(fl.at)) : '');
+      const undoBtn = fl.canUndo
+        ? '<button class="sjda-mini sjda-mini-danger" data-sjda-weundo="' + esc(fl.key) + '" title="撤销这一楼 AI 写进设定的全部改动（不影响聊天正文）">撤销本楼</button>'
+        : '<span class="sjda-weflag">已手动更新基线</span>';
+      return '<div class="sjda-wefloor">'
+        + '<div class="sjda-wefhead"><span>' + esc(headLeft) + '</span>' + undoBtn + '</div>'
+        + rows.join('')
+        + '</div>';
+    }).join('');
+    return '<div class="sjda-injblock" data-sjda-werecent="1">'
+      + '<div class="sjda-injhead">最近 AI 设定变更<span class="sjda-injmeta">近 ' + floors.length + ' 轮</span></div>'
+      + '<div class="sjda-injbody">' + blocks + '</div>'
+      + '</div>';
+  }
+
   /* 解析 "cat:id" 这种键。只切第一个冒号 —— id 理论上可能带冒号。 */
   function plotKey(k) {
     const s = String(k == null ? '' : k);
@@ -2753,24 +2969,29 @@ export function bootEditor() {
         + ' —— 点名字直达条目，给它填「触发词」，就能把它从每轮注入里省掉。</div>'
       : '';
 
-    /* 命中记录：与注入同一套口径（readHits 存的就是"第几楼提到"）。 */
+    /* 命中记录：与注入同一套口径（readHits 存的就是"第几楼提到"；同时显示本轮导演指令点名的条目）。 */
     const hits = readHits();
     const len = chatLen();
+    const dirText = activeDirectorText();
     const hitRows = [];
     for (const c of (ab.cats || [])) for (const it of (c.items || [])) {
       const at = (hits && typeof hits[it.id] === 'number') ? hits[it.id] : null;
-      if (at == null) continue;
-      const sticky = (it.sticky != null) ? it.sticky : 1;
-      const left = Math.max(0, sticky - (len - 1 - at));
-      hitRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(it.title || '（无标题）')) + '</span>'
-        + '<span class="sjda-v">第 ' + (at + 1) + ' 楼 · 粘性剩 ' + left + ' 轮'
-        + (it.rel ? ' · 关系' : '') + '</span></div>');
+      if (at != null && isEntryActive(it, hits, len)) {
+        const sticky = (it.sticky != null) ? it.sticky : 1;
+        const left = Math.max(0, sticky - (len - 1 - at));
+        hitRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(it.title || '（无标题）')) + '</span>'
+          + '<span class="sjda-v">第 ' + (at + 1) + ' 楼 · 粘性剩 ' + left + ' 轮'
+          + (it.rel ? ' · 关系' : '') + '</span></div>');
+      } else if (isDirectorHit(it, dirText)) {
+        hitRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(it.title || '（无标题）')) + '</span>'
+          + '<span class="sjda-v">导演指令点名 · 本轮生效</span></div>');
+      }
     }
     const hitHtml = hitRows.length
       ? hitRows.join('')
       : '<div class="sjda-injtip">本轮没有靠触发词命中的条目（常驻条目不需要命中）。</div>';
 
-    return weDiagCardHtml()
+    return weDiagCardHtml() + weRecentHtml()
       + `
       <div class="sjda-injblock">
         <div class="sjda-injhead">注入原文<span class="sjda-injmeta">${nInj} 条 · ${sz.total} 字</span></div>
@@ -3207,6 +3428,21 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-distnum{flex:0 0 auto;font-size:11px;color:var(--sjda-faint);white-space:nowrap;}
 #${PANEL_ID} .sjda-injtip{margin-top:8px;padding:8px 10px;border-radius:9px;background:var(--sjda-subtle);border:1px solid var(--sjda-border-soft);font-size:11.5px;line-height:1.7;color:var(--sjda-muted);}
 #${PANEL_ID} .sjda-injtip-warn{background:var(--sjda-warn-bg);border-color:var(--sjda-warn-bd);color:var(--sjda-warn);}
+#${PANEL_ID} .sjda-wefloor{border:1px solid var(--sjda-border-soft);border-radius:9px;padding:8px 10px;background:var(--sjda-subtle);}
+#${PANEL_ID} .sjda-wefloor+.sjda-wefloor{margin-top:8px;}
+#${PANEL_ID} .sjda-wefhead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:11.5px;font-weight:600;color:var(--sjda-muted);}
+#${PANEL_ID} .sjda-weflag{font-size:10.5px;font-weight:400;color:var(--sjda-faint);}
+#${PANEL_ID} .sjda-werow{display:flex;align-items:flex-start;gap:7px;padding:6px 0;border-top:1px dashed var(--sjda-border-soft);}
+#${PANEL_ID} .sjda-werow:first-of-type{border-top:0;padding-top:2px;}
+#${PANEL_ID} .sjda-wesym{flex:0 0 auto;min-width:20px;height:20px;line-height:18px;text-align:center;border-radius:6px;font-size:11.5px;font-weight:700;border:1px solid var(--sjda-border);background:var(--sjda-bg);color:var(--sjda-muted);}
+#${PANEL_ID} .sjda-wesym-add{color:var(--sjda-accent);background:var(--sjda-accent-bg);border-color:var(--sjda-accent-bd);}
+#${PANEL_ID} .sjda-wesym-upd{color:var(--sjda-info);background:var(--sjda-info-bg);border-color:var(--sjda-info-bd);}
+#${PANEL_ID} .sjda-wesym-del{color:var(--sjda-danger);background:var(--sjda-danger-bg);border-color:var(--sjda-danger-bd);}
+#${PANEL_ID} .sjda-wesym-rel{color:var(--sjda-warn);background:var(--sjda-warn-bg);border-color:var(--sjda-warn-bd);}
+#${PANEL_ID} .sjda-wemain{flex:1 1 auto;min-width:0;}
+#${PANEL_ID} .sjda-wetitle{font-size:12.5px;font-weight:600;color:var(--sjda-text);word-break:break-word;line-height:1.45;}
+#${PANEL_ID} .sjda-wesnip{font-size:11.5px;color:var(--sjda-muted);margin-top:2px;line-height:1.5;word-break:break-word;}
+#${PANEL_ID} .sjda-weacts{display:flex;align-items:center;gap:5px;flex:0 0 auto;flex-wrap:wrap;}
 #${PANEL_ID} .sjda-footnote{margin-top:14px;font-size:11px;color:var(--sjda-faint);line-height:1.8;border-top:1px dashed var(--sjda-border);padding-top:10px;}
 /* ---------- 设置入口 / 最近删除 / 类型库 ---------- */
 #${PANEL_ID} .sjda-setrow{display:flex;align-items:center;gap:8px;padding:11px 0;border-top:1px solid var(--sjda-border-soft);font-size:13px;color:var(--sjda-text);cursor:pointer;}
@@ -5328,6 +5564,8 @@ export function bootEditor() {
         'data-sjda-papply':     (v) => tplUse(v),
         'data-sjda-fbgoto':     (v) => fbGoto(v),
         'data-sjda-gotoitem':   (v) => gotoItem(v),
+        'data-sjda-weundo':     (v) => weUndoFloor(v),
+        'data-sjda-welock':     (v) => weToggleLock(v),
         'data-sjda-fbnew':      (v) => fbNewFrom(v),
         'data-sjda-fbretry':    (v) => fbRetry(v),
         'data-sjda-fbrescan':   () => fbRescanLast(),
@@ -6104,7 +6342,7 @@ export function bootEditor() {
       if (r && r.ok && r.rels && r.rels.length) {
         for (const x of r.rels) pendingRels.push({ a: r.title, b: x.name, ab: x.ab, raw: op.raw });
       }
-      if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: !!r.dup });
+      if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: !!r.dup, updated: !!(r && r.updated) });
       else skip.push({ raw: op.raw, why: (r && r.why) || '未执行' });
     }
     /* 关系：所有条目都建好之后再建（见 pendingRels 的说明）。 */
@@ -6338,6 +6576,7 @@ export function bootEditor() {
     o.last = {
       mesId: idx, fp: weFp(m, idx), snap: '', at: Date.now(),
       n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length,
+      lines: lines,
     };
     writeOps(o);
 
@@ -6347,7 +6586,15 @@ export function bootEditor() {
       log('主 API 写入：设定 ' + r.done.length + ' 条 · 跳过 ' + nSkip
         + (st.used ? '（已重放到本层之前）' : ''));
       if (r.done.length) {
-        toast('success', 'AI 记录了 ' + r.done.length + ' 条设定变化'
+        const seenBrief = new Set();
+        const briefs = [];
+        for (const x of r.done) {
+          const b = weFormatOpLabel(x.raw, x.title, x.updated).brief;
+          if (b && !seenBrief.has(b)) { seenBrief.add(b); briefs.push(b); }
+        }
+        const summary = briefs.slice(0, 3).join('、') + (briefs.length > 3 ? ' 等' : '');
+        toast('success', 'AI 已更新设定（' + r.done.length + ' 条）'
+          + (summary ? ('：' + summary) : '')
           + (r.newCats && r.newCats.length ? ('（新建分类：' + r.newCats.join('、') + '）') : '')
           + (nSkip ? ('，' + nSkip + ' 条没生效（面板「反馈」页可查）') : ''));
       }

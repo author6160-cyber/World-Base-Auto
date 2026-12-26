@@ -2309,6 +2309,90 @@ console.log('\n=== 24c. 纯 UI 增强回归（深浅主题 / 条目状态色条�
   if (P()) click(P().querySelector('[data-sjda-close]'));
 }
 
+console.log('\n=== 24d. 3A 导演命中展示 + 3B 最近 AI 变更明细（查看 / 锁定 / 撤销本楼幂等）===');
+{
+  const fireEv = (ev) => (listeners[ev] || []).forEach((cb) => cb());
+  delete meta.sjda_ops;
+  delete meta.sjda_hits;
+  delete meta.sjda_feedback;
+  meta.sjda_setgoals = JSON.stringify({ v: 4, list: [
+    { id: 'gd1', kind: 'auto', text: '补全码头人物', cat: '人物', need: 0, base: 0, on: true, done: false },
+  ] });
+  meta.sjda_base = JSON.stringify({ v: 1, cats: [{ id: 'c1', name: '人物', items: [
+    { id: 'i1', title: '老陈', body: '看夜的。', trigger: ['老陈'] },
+  ] }] });
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  const aiMes = '夜色很深。\n<world_edit>\n+ 人物｜掌柜｜茶馆老板，消息灵通。\n~ 人物｜老陈｜正文:看夜的，左手有伤。\n</world_edit>';
+  ctx.chat.push({ is_user: false, mes: aiMes, swipe_id: 0 });
+  fireEv('message_received');
+
+  /* 导演指令点名老陈 → 面板应显示「导演命中」和「导演指令点名 · 本轮生效」 */
+  meta.tsxt_director = JSON.stringify({ text: '让老陈露个面。', at: 1 });
+  openCur();
+  if (!P().querySelector('[data-sjda-card="c1"].sjda-catrow-open')) {
+    click(P().querySelector('[data-sjda-opencat="c1"]'));
+  }
+  const cardChen = P().querySelector('[data-sjda-itemcard="i1"]');
+  check('★★ 3A-2 导演点名条目在卡片上显示「导演命中」徽标',
+    !!cardChen && /导演命中/.test(cardChen.textContent), cardChen && cardChen.textContent);
+
+  /* 切到「注入」页检查 3A-2 命中记录 + 3B 最近 AI 设定变更卡 */
+  click(P().querySelector('[data-sjda-tab="inj"]'));
+  check('★★ 3A-2 注入页命中记录显示「导演指令点名 · 本轮生效」',
+    /导演指令点名 · 本轮生效/.test(P().textContent));
+  const rec = P().querySelector('[data-sjda-werecent="1"]');
+  check('★★ 3B 注入页展示「最近 AI 设定变更」明细卡',
+    !!rec && /掌柜/.test(rec.textContent) && /老陈/.test(rec.textContent)
+    && !!rec.querySelector('[data-sjda-weundo]') && !!rec.querySelector('[data-sjda-welock]')
+    && !!rec.querySelector('[data-sjda-gotoitem]'),
+    rec && rec.textContent);
+
+  /* 点「查看」直达条目编辑页 */
+  click(rec.querySelector('[data-sjda-gotoitem]'));
+  check('★ 3B 点「查看」直达对应条目编辑页', !!P().querySelector('[data-sjda-f-title]'));
+  click(P().querySelector('[data-sjda-canceledit]'));
+
+  /* 点「撤销本楼」→ 回滚该楼 AI 改动、不动 chat[1].mes，且再触发 MESSAGE_RECEIVED 也不重复写回 */
+  click(P().querySelector('[data-sjda-tab="inj"]'));
+  const undoBtn = P().querySelector('[data-sjda-weundo]');
+  click(undoBtn);
+  const afterUndo = JSON.parse(meta.sjda_base).cats[0].items;
+  check('★★ 3B 撤销本楼：新增的「掌柜」被回滚、老陈恢复原正文、聊天原文不变',
+    !afterUndo.some((x) => x.title === '掌柜')
+    && afterUndo.find((x) => x.title === '老陈').body === '看夜的。'
+    && ctx.chat[1].mes === aiMes,
+    JSON.stringify(afterUndo));
+  fireEv('message_received');
+  const afterRefire = JSON.parse(meta.sjda_base).cats[0].items;
+  check('★★ 3B 撤销本楼幂等：再次触发 MESSAGE_RECEIVED 不会重新应用已撤销楼层',
+    !afterRefire.some((x) => x.title === '掌柜')
+    && afterRefire.find((x) => x.title === '老陈').body === '看夜的。',
+    JSON.stringify(afterRefire));
+
+  /* 新一轮 AI 写入后点「🔒 锁定」→ 锁定条目且通过 o.last.lines 保留最近变更卡片可继续操作 */
+  ctx.chat.push({ is_user: true, mes: '继续' });
+  ctx.chat.push({ is_user: false, mes: '喝茶。\n<world_edit>\n+ 人物｜阿七｜茶馆伙计。\n</world_edit>', swipe_id: 0 });
+  fireEv('message_received');
+  click(P().querySelector('[data-sjda-tab="cur"]'));
+  click(P().querySelector('[data-sjda-tab="inj"]'));
+  const lockBtn = P().querySelector('[data-sjda-welock]');
+  check('★ 新一轮写入后出现一键锁定按钮', !!lockBtn);
+  click(lockBtn);
+  const lockedItem = JSON.parse(meta.sjda_base).cats[0].items.find((x) => x.title === '阿七');
+  check('★★ 3B 一键锁定生效（item.lock === true）且变更卡片仍保留显示「已手动更新基线」',
+    lockedItem && lockedItem.lock === true
+    && !!P().querySelector('[data-sjda-werecent="1"]')
+    && /已手动更新基线/.test(P().querySelector('[data-sjda-werecent="1"]').textContent),
+    JSON.stringify(lockedItem));
+
+  delete meta.tsxt_director;
+  delete meta.sjda_setgoals;
+  delete meta.sjda_ops;
+  delete meta.sjda_hits;
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  if (P()) click(P().querySelector('[data-sjda-close]'));
+}
+
 console.log('\n----------------------------------------');
 console.log(`结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

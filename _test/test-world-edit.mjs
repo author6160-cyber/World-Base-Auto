@@ -823,6 +823,26 @@ console.log('\n=== 19. 设定方向·自动判断 + 相关条目全文注入（v
     injections['sjda_before'].value.slice(-280));
 }
 
+console.log('\n=== 20. 3B：AI 变更具体摘要 toast + o.last.lines 落盘 ===');
+{
+  resetChat();
+  allowGrow(true);
+  meta.sjda_base = JSON.stringify({ v: 1, cats: [{ id: 'c1', name: '人物', items: [
+    { id: 'i1', title: '老陈', body: '看夜的。' },
+  ] }] });
+  toastLog.length = 0;
+  aiSay('正文。\n<world_edit>\n+ 人物｜掌柜｜茶馆老板。\n~ 人物｜老陈｜正文:看夜的，左手有伤。\n</world_edit>');
+  const lastToast = toastLog.filter((t) => t[0] === 'success').map((t) => t[1]).pop() || '';
+  check('★★ 成功 toast 说出具体变更项（不再只是模糊数字）',
+    /AI 已更新设定（2 条）/.test(lastToast) && /\+ 人物「掌柜」/.test(lastToast) && /~ 人物「老陈」/.test(lastToast),
+    lastToast);
+  const ops = JSON.parse(meta.sjda_ops || '{}');
+  check('★★ o.last.lines 记录本轮成功行（供手动改基线后仍可查看明细）',
+    ops.last && Array.isArray(ops.last.lines) && ops.last.lines.length === 2,
+    JSON.stringify(ops.last));
+  allowGrow(false);
+}
+
 console.log('\n────────────────────────────────────────');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
