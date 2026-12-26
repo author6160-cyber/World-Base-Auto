@@ -2953,6 +2953,7 @@ export function bootEditor() {
         : ((plotEdit && plotEdit.kind === 'modify') ? 'modify' : 'auto'));
     const need = editing ? (editing.need || 0) : 0;
     const cat = editing ? (editing.cat || '') : '';
+    const sub = editing ? (editing.sub || '') : '';
     const target = editing ? (editing.target || '') : '';
     const delKey = 'dirs:' + (editing ? editing.id : '');
 
@@ -2989,9 +2990,19 @@ export function bootEditor() {
       + ' placeholder="如：老陈（<world_auto> 里那条的标题；自动判断类留空由 AI 自己找）">'
       + '</div>'
 
-      + '<div class="sjda-formtitle" style="margin-top:12px">落到分类<span class="sjda-formnote">可留空</span></div>'
-      + '<input class="sjda-input" data-sjda-goalcat value="' + esc(cat) + '"'
-      + ' placeholder="如：人物 / 势力组织（留空由 AI 判断）">'
+      + '<div class="sjda-formtitle" style="margin-top:12px">落到分类<span class="sjda-formnote">可留空（由 AI 判断）</span></div>'
+      + '<select class="sjda-input" data-sjda-goalcat>'
+      + '<option value="">（由 AI 判断）</option>'
+      + CAT_DEFS.map((d) => '<option value="' + esc(d.name) + '"' + (d.name === cat ? ' selected' : '') + '>' + esc(d.name) + '</option>').join('')
+      + '</select>'
+      + '<div data-sjda-goalsubbox>' + (() => {
+        const def = catDef(cat);
+        if (!def || !def.subs) return '';
+        return '<div class="sjda-formtitle" style="margin-top:12px">二级<span class="sjda-formnote">可留空</span></div>'
+          + '<select class="sjda-input" data-sjda-goalsub><option value="">（不限）</option>'
+          + def.subs.map((sv) => '<option value="' + esc(sv) + '"' + (sv === sub ? ' selected' : '') + '>' + esc(sv) + '</option>').join('')
+          + '</select>';
+      })() + '</div>'
 
       + '<div data-sjda-onlybuild style="display:' + (kind === 'build' ? '' : 'none') + '">'
       + '<div class="sjda-formtitle" style="margin-top:12px">要新增几条<span class="sjda-formnote">0 = 不限；原有条目不算进度</span></div>'
@@ -3323,6 +3334,7 @@ export function bootEditor() {
 
     if (cat === 'dirs') {
       const catName = String((root.querySelector('[data-sjda-goalcat]') || {}).value || '').trim().slice(0, 24);
+      const subName = String((root.querySelector('[data-sjda-goalsub]') || {}).value || '').trim().slice(0, 24);
       const need = Math.max(0, Math.min(99,
         parseInt((root.querySelector('[data-sjda-goalneed]') || {}).value, 10) || 0));
       const doneEl = root.querySelector('[data-sjda-goaldone]');
@@ -3348,20 +3360,22 @@ export function bootEditor() {
         if (it) {
           const oldKind = it.kind === 'modify' ? 'modify' : (it.kind === 'auto' ? 'auto' : 'build');
           const oldTarget = String(it.target || '');
-          const dirChanged = (it.text !== txt || String(it.cat || '') !== catName
+          const dirChanged = (it.text !== txt || String(it.cat || '') !== catName || String(it.sub || '') !== subName
             || oldKind !== kind || oldTarget !== (kind !== 'build' ? target : ''));
           it.text = txt; it.cat = catName; it.kind = kind;
+          if (subName) it.sub = subName; else delete it.sub;
           it.target = (kind !== 'build') ? target : '';
           it.need = (kind === 'build') ? need : 0; it.on = on; it.done = done;
           /* v3.1.1：改了方向内容 / 分类 → 计数基线重取当前分类条数（进度重新从 0 开始）；
            * 只改条数 / 启停 → 保留原基线，已有进度不清零。自动判断 / 修改类不需要基线。 */
           if (kind !== 'build') it.base = 0;
-          else if (dirChanged || typeof it.base !== 'number' || it.base < 0) it.base = goalCatCount(catName);
+          else if (dirChanged || typeof it.base !== 'number' || it.base < 0) it.base = goalCatCount(catName, subName);
         }
       } else {
         d.list.push({ id: newId(), kind: kind, target: (kind !== 'build') ? target : '', text: txt, cat: catName,
+          sub: subName || undefined,
           need: (kind === 'build') ? need : 0,
-          base: (kind === 'build') ? goalCatCount(catName) : 0,
+          base: (kind === 'build') ? goalCatCount(catName, subName) : 0,
           on: on, done: done, from: aiDepth() });
       }
       writeGoals(d);
@@ -4475,10 +4489,11 @@ export function bootEditor() {
       const kindRaw = String(x.kind || '');
       const kind = (kindRaw === 'modify') ? 'modify' : (kindRaw === 'auto' ? 'auto' : 'build');
       const cat = String(x.cat == null ? '' : x.cat).trim().slice(0, 24);
+      const sub = String(x.sub == null ? '' : x.sub).trim().slice(0, 24);
       const target = (kind !== 'build')
         ? String(x.target == null ? '' : x.target).trim().slice(0, 24) : '';
       const dupKey = (kind === 'modify') ? ('M|' + cat + '|' + (target || text))
-        : (kind === 'auto') ? ('A|' + cat + '|' + text) : ('B|' + text);
+        : (kind === 'auto') ? ('A|' + cat + '|' + (sub ? sub + '|' : '') + text) : ('B|' + cat + '|' + sub + '|' + text);
       if (list.some((y) => y._dup === dupKey)) continue;
       const item = {
         /* id 只在"改 / 删 / 启停 / 勾完成"时需要。老数据没有 → 用文本派生的稳定 id
@@ -4500,6 +4515,8 @@ export function bootEditor() {
       };
       /* 稀疏存储：target 只服务修改 / 自动判断类（老文件格式不变，build 条目不长这个字段）。 */
       if (kind !== 'build' && target) item.target = target;
+      /* v4.0.0：二级（角色·人物 / 势力组织·宗门帮派…）；稀疏存储，空不写。 */
+      if (sub) item.sub = sub;
       list.push(item);
     }
     /* _dup 只活在归一化内部（去重键），落盘前剥掉 —— 老数据归一化后再写回不会多个字段。 */
@@ -4523,7 +4540,7 @@ export function bootEditor() {
           if (src.base == null || src.base === '') {
             const t = String(src.text == null ? '' : src.text).trim();
             if (!t) continue;
-            src.base = goalCatCount(String(src.cat == null ? '' : src.cat).trim().slice(0, 24));
+            src.base = goalCatCount(String(src.cat == null ? '' : src.cat).trim().slice(0, 24), String(src.sub == null ? '' : src.sub).trim().slice(0, 24));
             dirty = true;
           }
         }
@@ -4544,12 +4561,16 @@ export function bootEditor() {
   }
 
   /* 某分类下的非关系条目数（建设方向的进度基线用）。 */
-  function goalCatCount(catName) {
+  function goalCatCount(catName, subName) {
     const nm = String(catName || '').trim();
     if (!nm) return 0;
     const c = ((readBase().cats) || []).find((x) => String(x.name || '').trim() === nm);
     if (!c) return 0;
-    return (c.items || []).filter((it) => it && !it.rel).length;
+    let items = (c.items || []).filter((it) => it && !it.rel);
+    const sn = String(subName || '').trim();
+    /* 地理环境按整类（含各级子条目）计；其余按 (分类, 二级)。 */
+    if (sn && nm !== '地理环境') items = items.filter((it) => String(it.sub || '') === sn);
+    return items.length;
   }
   /* 目标在某分类下的新增进度（v3.1.1：need 是「这个方向要新增几条」——
    * 原有条目不算进度，避免「原分类已有 1 条 + 选择生成 1 条」被误判已够而什么都不建）。 */
@@ -4557,7 +4578,10 @@ export function bootEditor() {
     if (!g.cat) return null;
     const c = ((readBase().cats) || []).find((x) => String(x.name || '').trim() === String(g.cat).trim());
     if (!c) return { n: 0, base: 0, added: 0, exists: false };
-    const n = (c.items || []).filter((it) => it && !it.rel).length;
+    let items = (c.items || []).filter((it) => it && !it.rel);
+    const sn = String(g.sub || '').trim();
+    if (sn && String(g.cat).trim() !== '地理环境') items = items.filter((it) => String(it.sub || '') === sn);
+    const n = items.length;
     const b = Number(g.base);
     const base = Math.max(0, Math.min(n, Number.isFinite(b) && b >= 0 ? b : 0));
     return { n: n, base: base, added: Math.max(0, n - base), exists: true };
@@ -4578,6 +4602,7 @@ export function bootEditor() {
       if (g.cat && String(c.name || '').trim() !== String(g.cat).trim()) continue;
       for (const it of (c.items || [])) {
         if (!it || it.rel) continue;
+        if (g.sub && String(it.sub || '') !== String(g.sub)) continue;
         if (String(it.title || '').trim() === t) return { cat: String(c.name || ''), item: it };
       }
     }
@@ -4640,6 +4665,11 @@ export function bootEditor() {
    * ⚠️ 刻意**不写"还剩几轮""本轮走一小段"** —— 那是剧情的写法。
    * 设定方向是前瞻性的：它要求的是"把这些东西建出来"，
    * 不要求正文这一轮用它、更不要求剧情围着它转。 */
+  function goalCatLabel(g) {
+    const c = String((g && g.cat) || '').trim();
+    const sb = String((g && g.sub) || '').trim();
+    return c ? (c + (sb ? '·' + sb : '')) : '';
+  }
   function goalLines() {
     const lines = [];
     for (const g of readGoals().list) {
@@ -4650,7 +4680,8 @@ export function bootEditor() {
         /* 自动判断类（v3.2.0）：作者只写要求，AI 自己看 <world_auto> 决定新建还是修改；
          * 做完写 ! 行报达成，脚本自动标记（完成判定归 AI 报告 + 脚本落 done）。 */
         const info = (g.target ? goalTargetInfo(g) : null);
-        let line = '· 自动判断' + (g.cat ? ('「' + g.cat + '」') : '') + '：' + g.text;
+        const gLabel0 = goalCatLabel(g);
+        let line = '· 自动判断' + (gLabel0 ? ('「' + gLabel0 + '」') : '') + '：' + g.text;
         if (g.target) {
           line += '（目标条目「' + g.target + '」'
             + (info ? ('在分类「' + info.cat + '」——全文见下方相关现有条目') : '在设定里还没找到') + '）';
@@ -4658,7 +4689,7 @@ export function bootEditor() {
           line += '（现有条目全文见下方相关现有条目）';
         }
         line += ' —— 先看相关现有条目：有能直接满足它的就用 ~ 改写它，没有就用 + 新建'
-          + '（自己判断该新建还是修改）；改 ~ 是整段替换，要保留原文里仍成立的内容；'
+          + '（自己判断该新建还是修改）；~ 只改写出来的字段（先看全文，其余字段保留）；'
           + '满足后在 <world_edit> 里写一行 `! 设定方向｜' + g.text.replace(/[｜|]/g, ' ') + '｜达成`（脚本自动标记已达成）。';
         lines.push(line);
         continue;
@@ -4667,17 +4698,18 @@ export function bootEditor() {
         /* 修改类：锁定一个已有条目 + 改成什么样。AI 用 ~ 行执行（不占新增额度）；
          * 成功改写目标条目后由脚本自动标记达成（v3.1.1）。 */
         const info = goalTargetInfo(g);
-        const catNow = g.cat || (info ? info.cat : '');
+        const catNow = goalCatLabel(g) || (info ? info.cat : '');
         const cur = info
           ? ('（分类「' + info.cat + '」；该条目全文见下方相关现有条目）')
           : '（设定里还没找到叫「' + (g.target || '?') + '」的条目 —— 找不到就先用 + 新建它，再改）';
         lines.push('· 改' + (catNow ? ('「' + catNow + '」') : '') + '「' + (g.target || '未填目标')
           + '」：' + g.text + '。' + cur
           + ' —— 用 ~ 改写这一条目（~ ' + (catNow || '分类') + '｜' + (g.target || '标题')
-          + '｜正文:改后的完整内容），整段替换：先读全文，保留仍成立的内容不要写丢；不占新增额度；改到位后自动标记已达成。');
+          + '｜字段:新值），只改写出来的字段（先读全文，其余字段保留不要写丢）；不占新增额度；改到位后自动标记已达成。');
         continue;
       }
-      let line = '· ' + (g.cat ? ('分类「' + g.cat + '」：') : '') + g.text;
+      const gLabel = goalCatLabel(g);
+      let line = '· ' + (gLabel ? ('分类「' + gLabel + '」：') : '') + g.text;
       if (g.need) {
         const pr = goalProgress(g);
         line += '（要新增 ' + g.need + ' 条' + (pr
@@ -4721,7 +4753,7 @@ export function bootEditor() {
       + '已有的用 ~ 补全或修正，没有的用 + 新建；标明条数的按「要新增」的条数补（原有条目不算进度）；'
       + '没标条数 / 没分类的按目标含义建到满足为止。标「改」的方向：用 ~ 改写对应条目（不受新增额度限制），改到位为止。'
       + '标「自动判断」的方向：自己看相关现有条目 —— 已有能直接满足它的就 ~ 改写它，没有就 + 新建；满足后**必须**写 ! 行报达成。'
-      + '⚠️ `~` 是**整段替换正文**：改写前先读全文，保留原有内容里仍成立的部分，不要把整条压成一句。',
+      + '⚠️ `~` 只改写出来的字段（其余字段保留）；改写前先读下方相关现有条目，别把整条压成一句。',
       '完成：条数够 / 目标条目已被改写的方向由脚本**自动标记「已达成」**并停止出现；'
       + '「自动判断」类做完请写 `! 设定方向｜方向原文｜达成`（脚本据此自动标记，不用作者手动勾）；'
       + '若你认为其它方向已满足但没被自动识别，也写这一行。',
@@ -5585,6 +5617,20 @@ export function bootEditor() {
     root.addEventListener('change', (e) => {
       const t = e.target;
       if (!t || !t.getAttribute) return;
+      /* 设定方向：落到分类改了 → 只重绘「二级」下拉容器（不动已输入的文本） */
+      if (t.getAttribute('data-sjda-goalcat') != null) {
+        const def = catDef(String(t.value || ''));
+        const form = t.closest ? t.closest('.sjda-form') : null;
+        const box = form && form.querySelector('[data-sjda-goalsubbox]');
+        if (box) {
+          if (def && def.subs) {
+            box.innerHTML = '<div class="sjda-formtitle" style="margin-top:12px">二级<span class="sjda-formnote">可留空</span></div>'
+              + '<select class="sjda-input" data-sjda-goalsub><option value="">（不限）</option>'
+              + def.subs.map((sv) => '<option value="' + sv + '">' + sv + '</option>').join('') + '</select>';
+          } else box.innerHTML = '';
+        }
+        return;
+      }
       /* 二级下拉（角色 / 势力组织）：切换后按新模板重绘字段 */
       if (t.getAttribute('data-sjda-f-sub') != null) {
         const v = String(t.value || '');
@@ -5667,6 +5713,8 @@ export function bootEditor() {
        *    否则点浮层里的按钮会连带把整个面板关掉。 */
       const SHEET_ACTIONS = {
         'data-sjda-sheetclose': () => closeSheet(),
+        'data-sjda-tploldexp':  (v) => tplOldExport(tplLoadLib().lib, v),
+        'data-sjda-itploldexp': (v) => tplOldExport(itplLoadLib().lib, v),
         'data-sjda-trash':      () => { closeSheet(); openTrashSheet(); },
         'data-sjda-sheetok':    () => doImportCommit(false),
         'data-sjda-sheetmerge': () => doImportCommit(true),
@@ -7136,7 +7184,10 @@ export function bootEditor() {
       if (!t || typeof t !== 'object') return null;
       const name = String(t.name == null ? '' : t.name).trim();
       if (!name) return null;
-      const one = { name: name, base: normBase(t.base), updatedAt: String(t.updatedAt == null ? '' : t.updatedAt) };
+      const isV2 = !!(t.base && t.base.v === 2);
+      const one = isV2
+        ? { name: name, schema: 2, base: normBase(t.base), updatedAt: String(t.updatedAt == null ? '' : t.updatedAt) }
+        : { name: name, base: t.base, updatedAt: String(t.updatedAt == null ? '' : t.updatedAt) };
       const ps = tplNormPersona(t.persona);
       if (ps) {
         const keys = [];
@@ -7167,7 +7218,7 @@ export function bootEditor() {
       const o = JSON.parse(String(raw));
       const list = (Array.isArray(o && o.list) ? o.list : []).map((t) => {
         const nm = String(t && t.name != null ? t.name : '').trim();
-        return { name: nm, persona: tplNormPersona(t && t.persona) };
+        return { name: nm, persona: tplNormPersona(t && t.persona), schema: (t && t.base && t.base.v === 2) ? 2 : 0 };
       }).filter((t) => t.name);
       const def = list.some((t) => t.name === (o && o.def)) ? String(o.def) : '';
       return { def: def, list: list };
@@ -7182,7 +7233,7 @@ export function bootEditor() {
   function tplUpsert(lib, name, base, at) {
     const nm = String(name == null ? '' : name).trim();
     if (!nm) return null;
-    const one = { name: nm, base: normBase(JSON.parse(JSON.stringify(base))), updatedAt: String(at == null ? '' : at) };
+    const one = { name: nm, schema: 2, base: normBase(JSON.parse(JSON.stringify(base))), updatedAt: String(at == null ? '' : at) };
     const hit = tplFind(lib, nm);
     if (hit) { hit.base = one.base; hit.updatedAt = one.updatedAt; return hit; }
     lib.list.push(one);
@@ -7262,7 +7313,8 @@ export function bootEditor() {
    * 头像兜底保住的场景：用户把 persona **改名**了 → 名字失配，仍能靠头像认回来。 */
   function tplForPersona(lib, who) {
     const w = who || curPersona();
-    const list = (lib && lib.list) || [];
+    /* v4.0.0：旧格式模板只读，不参与自动绑定 / 自动套用。 */
+    const list = ((lib && lib.list) || []).filter((t) => t && t.schema === 2);
     if (w.name) {
       const hit = list.find((t) => t.persona && t.persona.name && t.persona.name === w.name);
       if (hit) return hit;
@@ -7278,6 +7330,7 @@ export function bootEditor() {
     const w = who || curPersona();
     const t = tplFind(lib, name);
     if (!t) return { ok: false, msg: '找不到这个模板。' };
+    if (t.schema !== 2) return { ok: false, msg: '旧格式模板只读（不可绑定）；请用桌面编辑器迁移。' };
     if (!personaHas(w)) return { ok: false, msg: '取不到当前用户（ST 没给 name1），无法绑定。' };
     let off = '';
     for (const x of lib.list) {
@@ -7382,6 +7435,7 @@ export function bootEditor() {
     let why = t ? ('用户「' + (who.name || '无名') + '」绑定的') : '';
     if (!t && r.lib.def) { t = tplFind(r.lib, r.lib.def); why = '默认的'; }
     if (!t) return false;
+    if (!(t.base && t.base.v === 2)) { log('跳过旧格式模板《' + t.name + '》：只读，不可套用（请用桌面编辑器迁移）'); return false; }
     writeBase(JSON.parse(JSON.stringify(t.base)));   // ① 深拷贝：本聊天拿到的是副本
     tplUsedWrite({ name: t.name, persona: who.name, avatar: who.avatar });   // 只给提示条用
     log('已按' + why + '设定模板《' + t.name + '》初始化本聊天（副本；本聊天的改动不会回写模板）');
@@ -7405,6 +7459,16 @@ export function bootEditor() {
     const base = readBase();
     const who = curPersona();
     const rows = lib.list.map((t) => {
+      if (t.schema !== 2) {
+        return '<div class="sjda-tplrow sjda-tplold">'
+          + '<div class="sjda-tplhead"><span class="sjda-tplname">' + esc(t.name) + '</span>'
+          + '<span class="sjda-tplmeta">旧格式 · 不可修改</span></div>'
+          + '<div class="sjda-tplmeta">版本 1 的模板：只读，不可套用 / 绑定 / 改名；请导出后用桌面编辑器迁移成版本 2。</div>'
+          + '<div class="sjda-tplops">'
+          + '<button class="sjda-mini" data-sjda-tploldexp="' + esc(t.name) + '">导出</button>'
+          + '<button class="sjda-mini sjda-mini-danger" data-sjda-tpldel="' + esc(t.name) + '">删除</button>'
+          + '</div></div>';
+      }
       const isDef = t.name === lib.def;
       /* 绑定状态（v2.1）。三态必须分得清，否则用户不知道点下去会发生什么：
        *   未绑定 → 「绑定到当前用户」；绑的是当前用户 → 「解除绑定」；绑的是别人 → 「改绑到当前用户」。 */
@@ -7431,7 +7495,16 @@ export function bootEditor() {
     }).join('');
     /* 条目模板行（v2.2）：不显示"用户/默认"，因为它两样都不参与 —— 少两行比多两行好读。 */
     const irows = (ri.lib.list || []).map((t) => {
-      const cats = (t.base.cats || []).map((c) => String(c.name || '').trim()).filter(Boolean);
+      if (t.schema !== 2) {
+        return '<div class="sjda-tplrow sjda-tplold">'
+          + '<div class="sjda-tplhead"><span class="sjda-tplname">' + esc(t.name) + '</span>'
+          + '<span class="sjda-tplmeta">旧格式 · 不可修改</span></div>'
+          + '<div class="sjda-tplops">'
+          + '<button class="sjda-mini" data-sjda-itploldexp="' + esc(t.name) + '">导出</button>'
+          + '<button class="sjda-mini sjda-mini-danger" data-sjda-itpldel="' + esc(t.name) + '">删除</button>'
+          + '</div></div>';
+      }
+      const cats = ((t.base && t.base.cats) || []).map((c) => String(c.name || '').trim()).filter(Boolean);
       const catTxt = cats.length ? (cats.slice(0, 3).join('、') + (cats.length > 3 ? '…' : '')) : '';
       return '<div class="sjda-tplrow">'
         + '<div class="sjda-tplhead"><span class="sjda-tplname">' + esc(t.name) + '</span>'
@@ -7504,6 +7577,7 @@ export function bootEditor() {
     const r = tplLoadLib();
     const t = tplFind(r.lib, name);
     if (!t) { toast('warning', '找不到这个模板。'); return; }
+    if (t.schema !== 2) { toast('warning', '这是旧格式模板（只读，不可套用）。请用「模板备份」导出，再用桌面编辑器迁移成版本 2。'); return; }
     const cur = countItems(readBase());
     if (w.confirm && !w.confirm('把模板《' + name + '》（' + countItems(t.base) + ' 条）套用到本聊天？\n'
       + (cur ? '本聊天当前的 ' + cur + ' 条设定会被整体替换（模板本身不受影响）。\n'
@@ -7526,6 +7600,7 @@ export function bootEditor() {
     const r = tplLoadLib();
     const t = tplFind(r.lib, name);
     if (!t) { toast('warning', '找不到这个模板。'); return; }
+    if (t.schema !== 2) { toast('warning', '旧格式模板只读（不可修改）；请用桌面编辑器迁移。'); return; }
     const base = readBase();
     const n = countItems(base);
     if (!n) { toast('warning', '本聊天还没有设定，不能用空的去替换模板。'); return; }
@@ -7539,7 +7614,9 @@ export function bootEditor() {
   }
   function tplToggleDefault(name) {
     const r = tplLoadLib();
-    if (!tplFind(r.lib, name)) return;
+    const tt = tplFind(r.lib, name);
+    if (!tt) return;
+    if (tt.schema !== 2) { toast('warning', '旧格式模板只读（不可设为默认）；请用桌面编辑器迁移。'); return; }
     r.lib.def = (r.lib.def === name) ? '' : name;
     if (!tplSaveLib(r.lib)) { toast('error', '保存失败（全局存储写入被拒绝）。'); return; }
     toast('success', r.lib.def
@@ -7552,6 +7629,7 @@ export function bootEditor() {
     const r = tplLoadLib();
     const t = tplFind(r.lib, name);
     if (!t) return;
+    if (t.schema !== 2) { toast('warning', '旧格式模板只读（不可改名）；请用桌面编辑器迁移。'); return; }
     const to = w.prompt ? w.prompt('把模板改成：', name) : null;
     if (to == null) return;
     const nm = String(to).trim();
@@ -7611,10 +7689,16 @@ export function bootEditor() {
       if (!t || typeof t !== 'object') continue;
       const name = String(t.name == null ? '' : t.name).trim();
       if (!name || seen.has(name)) continue;
-      const base = normBase(t.base);
-      if (!countItems(base)) continue;      // 0 条的片段没有意义，读的时候就不留
-      seen.add(name);
-      list.push({ name: name, base: base, updatedAt: String(t.updatedAt == null ? '' : t.updatedAt) });
+      const isV2 = !!(t.base && t.base.v === 2);
+      if (isV2) {
+        const base = normBase(t.base);
+        if (!countItems(base)) continue;      // 0 条的片段没有意义，读的时候就不留
+        seen.add(name);
+        list.push({ name: name, schema: 2, base: base, updatedAt: String(t.updatedAt == null ? '' : t.updatedAt) });
+      } else {
+        seen.add(name);
+        list.push({ name: name, base: t.base, updatedAt: String(t.updatedAt == null ? '' : t.updatedAt) });   // 旧格式：只读保留
+      }
     }
     return { v: ITPL_VER, list: list };
   }
@@ -7650,6 +7734,46 @@ export function bootEditor() {
    * 为什么不复用 exportText：它在 test-drift 的 SHARED 名单里、必须与桌面端逐字相同，
    * 给它加参数会牵动那条守卫；而这里只需要"结构相同、但更窄"的一套映射，单独写清楚更安全。 */
   function tplPortableOf(base) {
+    const p = portableOfBase(normBase(JSON.parse(JSON.stringify(base || {}))));
+    return { 分类: p.分类, 关系: p.关系 };
+  }
+  /* 旧版（版本 1）便携格式 → 内部 v1 结构（旧模板只读保留 / 导出用） */
+  function legacyBaseFromPortable(p) {
+    const cats = [];
+    for (const c of (Array.isArray(p && p.分类) ? p.分类 : [])) {
+      const name = String((c && (c.名称 != null ? c.名称 : c.name)) || '').trim();
+      if (!name) continue;
+      const items = [];
+      for (const it of (Array.isArray(c && c.条目) ? c.条目 : [])) {
+        const title = String((it && (it.标题 != null ? it.标题 : it.title)) || '');
+        const body = String((it && (it.内容 != null ? it.内容 : it.body)) || '');
+        if (!title && !body) continue;
+        const o = { id: newId(), title: title, body: body };
+        if (it.停用 === true) o.on = false;
+        if (it.触发词 != null) { const tr = normTriggerList(it.触发词); if (tr.length) o.trigger = tr; }
+        if (it.粘性 != null && it.粘性 !== '') { const st = Math.floor(Number(it.粘性)); if (Number.isFinite(st) && st >= 0) o.sticky = Math.min(st, 9); }
+        if (it.跟随 === true) o.follow = true;
+        items.push(o);
+      }
+      cats.push({ id: newId(), name: name, items: items });
+    }
+    return { v: 1, cats: cats };
+  }
+  /* 导出单个旧模板（版本 1 便携格式） */
+  function tplOldExport(lib, name) {
+    const t = tplFind(lib, name);
+    if (!t) return;
+    const text = exportTextLegacy(t.base);
+    copyText(text);
+    openSheet({
+      title: '导出旧模板（版本 1）',
+      body: '<div class="sjda-sheetnote">旧格式模板的原始数据（版本 1）。请用桌面编辑器迁移成版本 2 后再导入。</div>'
+        + '<textarea class="sjda-sheetarea" data-sjda-exporttext="1" readonly>' + esc(text) + '</textarea>',
+      foot: '<button class="sjda-btn" data-sjda-sheetcopy="1">再复制一次</button>'
+        + '<button class="sjda-btn" data-sjda-sheetclose="1">关闭</button>',
+    });
+  }
+  function _OLD_TPL_PORTABLE_ANCHOR() {
     return {
       版本: 1,
       分类: (base.cats || []).map((c) => ({
@@ -7688,15 +7812,21 @@ export function bootEditor() {
       return o;
     };
     const keep = (key) => (!only || only.has(key));
+    const isV2 = (x) => !!(x && x.schema === 2);
+    const oldOne = (x, kind) => ({ 类别: kind, 名称: x.name, 原对象: x.base, 更新时间: x.updatedAt || '' });
     const tl = (((t.lib && t.lib.list) || []));
     const il = (((i.lib && i.lib.list) || []));
+    const pickT = tl.map((x, k) => ({ x: x, k: 't:' + k })).filter((r) => keep(r.k));
+    const pickI = il.map((x, k) => ({ x: x, k: 'i:' + k })).filter((r) => keep(r.k));
     return {
       格式: TPL_BK_FMT,
-      版本: 1,
+      版本: 2,
       导出时间: stamp(),
       默认模板: keep('def') ? ((t.lib && t.lib.def) || '') : '',
-      基础模板: tl.map((x, k) => ({ x: x, k: 't:' + k })).filter((r) => keep(r.k)).map((r) => one(r.x, true)),
-      条目模板: il.map((x, k) => ({ x: x, k: 'i:' + k })).filter((r) => keep(r.k)).map((r) => one(r.x, false)),
+      基础模板: pickT.filter((r) => isV2(r.x)).map((r) => one(r.x, true)),
+      条目模板: pickI.filter((r) => isV2(r.x)).map((r) => one(r.x, false)),
+      旧模板备份: pickT.filter((r) => !isV2(r.x)).map((r) => oldOne(r.x, '基础模板'))
+        .concat(pickI.filter((r) => !isV2(r.x)).map((r) => oldOne(r.x, '条目模板'))),
     };
   }
   function tplBackupText(only) { return JSON.stringify(tplBackupObj(only), null, 2); }
@@ -7714,28 +7844,51 @@ export function bootEditor() {
     if (raw.格式 !== TPL_BK_FMT && !Array.isArray(raw.基础模板) && !Array.isArray(raw.条目模板)) {
       return { ok: false, error: '这不像模板备份 —— 里面既没有「基础模板」也没有「条目模板」。\n（如果你拿的是某个聊天的设定导出，请到「当前设定 → 导入」里用）' };
     }
+    const ver = (raw.版本 != null) ? Number(raw.版本) : 1;
     const pick = (arr, withPersona) => {
       const list = [], bad = [];
       for (const x of (Array.isArray(arr) ? arr : [])) {
         const nm = String((x && (x.名称 != null ? x.名称 : x.name)) || '').trim();
         if (!nm) continue;
         const set = (x && x.设定 != null) ? x.设定 : (x && x.base);
-        const r = parseImportEx(typeof set === 'string' ? set : JSON.stringify(set == null ? {} : set));
-        if (!r.ok) { bad.push(nm); continue; }
-        list.push({
-          name: nm,
-          base: r.base,
-          updatedAt: String((x && (x.更新时间 || x.updatedAt)) || ''),
-          persona: withPersona ? tplNormPersona(x && (x.绑定用户 || x.persona)) : null,
-        });
+        let obj = set;
+        if (typeof obj === 'string') { try { obj = JSON.parse(obj); } catch (e) { obj = null; } }
+        if (!obj || typeof obj !== 'object') { bad.push(nm); continue; }
+        if (ver === 2) {
+          /* 版本 2：内层「设定」可以没有 版本 键（桌面编辑器产物），补上再走同一套校验。 */
+          const wrapped = (obj.版本 === 2 || obj.v === 2) ? obj : Object.assign({ 版本: 2 }, obj);
+          const r = parseImportEx(JSON.stringify(wrapped));
+          if (!r.ok) { bad.push(nm); continue; }
+          list.push({
+            name: nm, schema: 2, base: r.base,
+            updatedAt: String((x && (x.更新时间 || x.updatedAt)) || ''),
+            persona: withPersona ? tplNormPersona(x && (x.绑定用户 || x.persona)) : null,
+          });
+        } else {
+          /* 版本 1 / 无版本：旧格式模板原样收成只读（不自动迁移） */
+          const base = (obj.v === 1 && Array.isArray(obj.cats)) ? obj : legacyBaseFromPortable(obj);
+          list.push({
+            name: nm, base: base,
+            updatedAt: String((x && (x.更新时间 || x.updatedAt)) || ''),
+            persona: withPersona ? tplNormPersona(x && (x.绑定用户 || x.persona)) : null,
+          });
+        }
       }
       return { list: list, bad: bad };
     };
+    const old = [];
+    for (const x of (Array.isArray(raw.旧模板备份) ? raw.旧模板备份 : [])) {
+      const nm = String((x && x.名称) || '').trim();
+      const base = x && x.原对象;
+      if (!nm || !base || typeof base !== 'object') continue;
+      old.push({ kind: String((x && x.类别) || '基础模板'), name: nm, base: base, updatedAt: String((x && x.更新时间) || '') });
+    }
     return {
       ok: true,
       def: String(raw.默认模板 || ''),
       t: pick(raw.基础模板, true),
       i: pick(raw.条目模板, false),
+      old: old,
     };
   }
 
@@ -7797,12 +7950,30 @@ export function bootEditor() {
       const r = putI(x);
       if (r === 'add') addI++; else if (r === 'skip') skipI++; else overI++;
     }
+    /* 旧模板备份（只读保留）：同名按 skip / overwrite 规则；不进绑定。 */
+    let addOld = 0;
+    for (const o of (p.old || [])) {
+      if (!o || !o.name || !o.base) continue;
+      const isT = (o.kind === '基础模板');
+      const lib2 = isT ? libT : libI;
+      const hit = tplFind(lib2, o.name);
+      if (hit) {
+        if (!over) { if (isT) skipT++; else skipI++; continue; }
+        const at = lib2.list.indexOf(hit);
+        lib2.list[at] = { name: o.name, base: o.base, updatedAt: o.updatedAt || '' };
+        if (isT) overT++; else overI++;
+      } else {
+        lib2.list.push({ name: o.name, base: o.base, updatedAt: o.updatedAt || '' });
+        if (isT) addT++; else addI++;
+        addOld++;
+      }
+    }
     /* 默认模板：只有原来没有、且备份里那套确实在库里时才设 —— 不抢你现在的默认 */
-    if (!libT.def && p.def && tplFind(libT, p.def)) libT.def = p.def;
+    if (!libT.def && p.def) { const dt = tplFind(libT, p.def); if (dt && dt.schema === 2) libT.def = p.def; }
     tplSaveLib(libT);
     itplSaveLib(libI);
     return { ok: true, addT: addT, skipT: skipT, overT: overT, addI: addI, skipI: skipI, overI: overI,
-      bound: bound, bad: (p.t.bad || []).concat(p.i.bad || []) };
+      old: addOld, bound: bound, bad: (p.t.bad || []).concat(p.i.bad || []) };
   }
 
   /* ---------- 模板备份的浮层 ---------- */
@@ -7973,10 +8144,12 @@ export function bootEditor() {
       .filter((g) => g.items.length);
   }
   function itplPickRow(catId, it) {
+    const cname = ((readBase().cats || []).find((x) => x.id === catId) || {}).name || '';
+    const snip0 = fieldsText(it, cname, it.sub).replace(/\s+/g, ' ').slice(0, 24);
     return '<label class="sjda-itplrow">'
       + '<input type="checkbox" data-sjda-itplpick="' + esc(catId) + '|' + esc(String(it.id || '')) + '">'
       + '<span class="sjda-itpltitle">' + esc(String(it.title || '（无标题）')) + '</span>'
-      + '<span class="sjda-itplsnip">' + esc(String(it.body || '').replace(/\s+/g, ' ').slice(0, 24)) + '</span>'
+      + '<span class="sjda-itplsnip">' + esc(snip0) + '</span>'
       + '</label>';
   }
   function itplSyncCount() {
@@ -8041,7 +8214,7 @@ export function bootEditor() {
       .map((el) => String(el.getAttribute('data-sjda-itplpick') || '')));
     if (!picked.size) { toast('warning', '一条都没勾，没什么可存的。'); return; }
     const base = readBase();
-    const out = { v: 1, cats: [] };
+    const out = { v: 2, cats: [] };
     const pickedIds = new Set();
     for (const c of (base.cats || [])) {
       const cid = String(c.id || '');
@@ -8122,48 +8295,38 @@ export function bootEditor() {
     const r = itplLoadLib();
     const t = itplFind(r.lib, name);
     if (!t) { toast('warning', '找不到这个条目模板。'); return; }
+    if (t.schema !== 2) { toast('warning', '这是旧格式（版本 1）的条目模板，只读不可套用。请用桌面编辑器迁移后再导入。'); return; }
     const picked = new Set(Array.from(root.querySelectorAll('[data-sjda-itplpick]:checked'))
       .map((el) => String(el.getAttribute('data-sjda-itplpick') || '')));
     if (!picked.size) { toast('warning', '一条都没勾。'); return; }
-    const dst = readBase();
-    dst.cats = dst.cats || [];
-    let added = 0, skipped = 0, newCats = 0, full = 0;
-    for (const c of (t.base.cats || [])) {
-      const cid = String(c.id || '');
-      const items = (c.items || []).filter((x) => x && picked.has(cid + '|' + String(x.id || '')));
-      if (!items.length) continue;
-      const cname = String(c.name || '').trim();
-      /* 无名分类不导入：建出来会是一个没有名字的筐，之后连"往哪类找"都说不清。 */
-      if (!cname) continue;
-      let dc = dst.cats.find((x) => String(x.name || '').trim() === cname);
-      if (!dc) { dc = { id: newId(), name: cname, items: [] }; dst.cats.push(dc); newCats++; }
-      dc.items = dc.items || [];
-      for (const it of items) {
-        /* v2.2.1：和手写条目**同一个上限**。否则导入成了绕过 MAX_ITEMS 的后门，
-         * 分类能膨胀到界面卡死（手写那条路是拦着的，这里不拦就不一致）。 */
-        if (dc.items.length >= MAX_ITEMS) { full++; continue; }
-        const title = String(it.title || '').trim();
-        /* 同名判定按**标题**（分类已经对齐了）—— 设定条目的身份就是"这一条讲什么"。
-         * 标题为空的不参与判重：本来就没有可比较的身份。 */
-        if (title && dc.items.some((x) => String(x.title || '').trim() === title)) { skipped++; continue; }
-        const copy = JSON.parse(JSON.stringify(it));
-        copy.id = newId();        // 换新 id：源 id 只在模板内部有效，带过来会和其它聊天撞
-        delete copy.rel;          // 关系指向本设定内的 id，搬过来就是"对方已删除"
-        dc.items.push(copy);
-        added++;
-      }
+    /* 只取选中条目；两端都被选中的关系一并带上（v2：走 mergeBase 重绑 id / parent） */
+    const srcBase = normBase(JSON.parse(JSON.stringify(t.base)));
+    const pickedIds = new Set();
+    const sub = { v: 2, cats: [] };
+    for (const c of srcBase.cats) {
+      if (c.name === REL_CAT_NAME) continue;
+      const keep = (c.items || []).filter((it) => picked.has(String(c.id || '') + '|' + String(it.id || '')));
+      for (const k of keep) pickedIds.add(String(k.id));
+      if (keep.length) sub.cats.push({ name: c.name, items: JSON.parse(JSON.stringify(keep)) });
     }
-    if (!added) {
-      if (full) toast('warning', '没导入：目标分类已达上限 ' + MAX_ITEMS + ' 条。');
-      else if (skipped) toast('warning', '没导入：这 ' + skipped + ' 条本聊天都已经有了（同名跳过，未改动）。');
-      else toast('warning', '没有可导入的条目。');
+    const rcats = srcBase.cats.find((c) => c.name === REL_CAT_NAME);
+    if (rcats) {
+      const rels = (rcats.items || []).filter((e) => e && e.rel && pickedIds.has(String(e.rel.a)) && pickedIds.has(String(e.rel.b)));
+      if (rels.length) sub.cats.push({ name: REL_CAT_NAME, items: JSON.parse(JSON.stringify(rels)) });
+    }
+    const mg = mergeBase(readBase(), sub);
+    const rep = mg.report;
+    if (!rep.addedItems && !rep.addedRels) {
+      toast('warning', rep.conflicts.length
+        ? '同名条目本聊天已经有了（字段不同，未改动现有条目）。'
+        : '没有可导入的条目（本聊天都已经有了，同名跳过、未改动）。');
       return;
     }
-    writeBase(dst); inject();
+    writeBase(mg.base); inject();
     closeSheet(); rerender();
-    toast('success', '已导入 ' + added + ' 条' + (newCats ? '（新建 ' + newCats + ' 个分类）' : '')
-      + (skipped ? '；跳过 ' + skipped + ' 条同名（本聊天已有，未改动）' : '')
-      + (full ? '；' + full + ' 条因分类已满（' + MAX_ITEMS + ' 条）未导入' : '') + '。');
+    toast('success', '已导入 ' + rep.addedItems + ' 条' + (rep.addedRels ? '、' + rep.addedRels + ' 条关系' : '')
+      + (rep.skipped.length ? '；跳过 ' + rep.skipped.length + ' 条重复' : '')
+      + (rep.conflicts.length ? '；' + rep.conflicts.length + ' 条同名但字段不同（都保留了，请核对）' : '') + '。');
   }
   function itplRename(name) {
     const w = hostWin();
