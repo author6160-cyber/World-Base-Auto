@@ -1,9 +1,12 @@
 # 世界基底（自动）
 
-> **当前版本（2026-12-25）：`main` 始终跟随最新版（当前为 `v3.2.0` 纯安装壳原生扩展，ST 1.14+ 纯内存内置规则世界书）；稳定版统一通过 Git tag 留档，`v4` 与 `v5` 已完整封存。**
+> **当前版本（2026-12-26）：`main` 始终跟随最新版（当前为 `v3.2.0` 纯安装壳原生扩展，ST 1.14+ 纯内存内置规则世界书 + 三层 `<world_edit>` 隐藏，已真机实测稳定可用，保存为稳定版 tag `v3.2.0-builtin-wi`）；`v4` 与 `v5` 已完整封存。**
 > - **单主线发布与稳定版 tag**：
 >   - `main`（**默认最新版**）：酒馆直接点击「更新」即可拉取最新修复与改进；
->   - 稳定快照 tag：`v3.2.0-wb-sync`（`2acebcd`，自动同步真实全局世界书版）、`v3.2.0-worldbook`（`bbddee8`，未转原生扩展前的纯世界书 + 酒馆助手脚本快照）；
+>   - 稳定快照 tag：
+>     - **`v3.2.0-builtin-wi`**（**当前推荐稳定版**，代码基线 `dbeb166`：ST 1.14+ 纯内存内置规则世界书 + `<world_edit>` 三层隐藏，已真机验证可用）；
+>     - `v3.2.0-wb-sync`（`2acebcd`，自动同步真实全局世界书版）；
+>     - `v3.2.0-worldbook`（`bbddee8`，未转原生扩展前的纯世界书 + 酒馆助手脚本快照）；
 >   - 封存分支与标签：`v4` → `archive/v4` / `v4.4.6`（`36c2a14`）；`v5` → `archive/v5` / `v5.0.2`（`ca83ed0`）。
 > - **纯安装壳设计**：`ext/editor.js` 与 `ext/special.js` 零改动沿用原版 `v3.2.0` 的存储键、面板与注入槽；5 条常驻规则彻底退出 `setExtensionPrompt`，改走 SillyTavern 原生世界书引擎（`01`/`04` 进 `Before Char`，`02`/`03`/`05` 进 `customDepthWI_1_0`）。
 > - **零配置使用**：不依赖酒馆助手，无需手动导入世界书、脚本或正则。
@@ -28,6 +31,15 @@
 - **从旧版工具卡/酒馆助手迁移**：老聊天的 `sjda_*` / `tsxt_*` 设定与全局模板 **100% 无缝继承**；装完原生扩展后请**停用旧的酒馆助手脚本与旧 `<world_edit>` 全局正则**，如仍勾选了独立旧书 `【特殊系统】` 或 `世界基底-自动-世界书` 请取消勾选。
 
 > 注：历史工具卡（PNG/JSON）、桌面编辑器离线 HTML 与独立单脚本分发产物已从仓库清理，如确需回溯可查 Git 历史。
+
+## 原生扩展纯安装壳稳定版（v3.2.0-builtin-wi，2026-12-26 实测定版）
+
+| # | 改动 | 说明 |
+|---|---|---|
+| 1 | **纯安装壳原生扩展** | 零改动沿用原版 `ext/editor.js`（`3.2.0`）与 `ext/special.js`（`2.3.0`）的数据键、面板与注入槽；彻底退出 `setExtensionPrompt` 规则注入并清空旧 `*_rule_*` 槽位 |
+| 2 | **纯内存内置规则世界书 + 旧版回退** | ST `>= 1.14.0` 走官方 `WORLDINFO_ENTRIES_LOADED` 注入 `data.globalLore`（零磁盘世界书文件、不占下拉框，自动取消勾选未改动旧托管书、保护手改同名书并避重）；ST `< 1.14.0` 自动回退同步真实全局世界书 `【世界基底（自动）】` |
+| 3 | **`<world_edit>` 三层无损隐藏** | 提示词层 `generate_interceptor` 浅克隆去块（不改原始 `chat[i].mes`）+ ST 1.15+/1.18+ `ctx.messageFormatter`（`BEFORE_REGEX` 同步去块，零闪烁）+ DOM 双指纹与 DOMPurify 脱标签设定行探针 + `makeLast` / 延迟复核兜底（修复每轮生成后设定行露出，且保留第三方记忆卡片） |
+| 4 | **单主线发布 + 稳定快照 tag** | `main` 始终跟随最新供酒馆直接更新；稳定版统一打 tag 留档（当前稳定版 `v3.2.0-builtin-wi`，代码基线 `dbeb166`） |
 
 ## 编辑器 v3.2.0 + 特殊系统脚本 v2.3.0 改了什么（2026-12-22 / 12-23）
 
@@ -220,14 +232,14 @@ AI 在每轮回复**最后**输出一个区块（被正则隐藏，不进显示�
 
 | 模块 / 产物 | 内容 |
 |---|---|
-| `manifest.json` / `index.js` / `style.css` | ST 原生扩展入口、热启停设置抽屉、提示词层拦截器 `worldBaseAutoInterceptor`、显示与流式隐藏 |
-| `ext/rules.js`（源：`books/frag/*.md` + `books/skeleton.json`） | **5 条常驻规则**（遵守法则 / 最高铁律 / 写入协议 + 遵守法则·特殊系统 / 子块语义；2417 字）—— 内置自动注入 |
+| `manifest.json` / `index.js` / `style.css` | ST 原生扩展入口、热启停设置抽屉、`WORLDINFO_ENTRIES_LOADED` 纯内存内置规则（`<1.14` 回退全局世界书）、提示词层拦截器 `worldBaseAutoInterceptor`、`<world_edit>` 三层隐藏（`messageFormatter` + 双指纹/行探针 + `makeLast`/延迟复核） |
+| `ext/rules.js`（源：`books/frag/*.md` + `books/skeleton.json`） | **5 条常驻规则**（遵守法则 / 最高铁律 / 写入协议 + 遵守法则·特殊系统 / 子块语义；2417 字）—— 由 `index.js` 走 ST 原生世界书引擎加载（ST 1.14+ 纯内存，旧版回退全局世界书） |
 | `ext/editor.js`（源：`script/编辑器.src.js`） | 世界基底（自动）编辑器模块（`bootEditor`，VERSION 3.2.0） |
 | `ext/special.js`（源：`script/特殊系统.src.js`） | 特殊系统面板模块（`bootSpecial`，VERSION 2.3.0） |
 
 ## 七、合并后的结构（v3.2.0）
 
-- **1 套原生扩展**（`世界基底（自动）`）：内置 5 条常驻规则（2417 字）+ 双层 `<world_edit>` 隐藏 + 2 个零耦合面板模块。
+- **1 套原生扩展**（`世界基底（自动）`）：内置 5 条常驻规则（2417 字，走 ST 原生世界书引擎）+ 三层 `<world_edit>` 隐藏 + 2 个零耦合面板模块。
 - **2 个独立模块**（互不依赖；各用各的存储 / 注入槽 / 面板）：
   - `世界基底（自动）编辑器`（魔棒项「编辑世界基底（自动）」）：设定 / 设定方向（建设 / 修改 / 自动判断）/ 反馈 / 注入；
   - `特殊系统`（魔棒项「编辑特殊系统」）：导演指令（一次性注入，不分模式 / 不代发消息）+ 上帝模式。
@@ -243,7 +255,7 @@ World-Base-Auto/
 ├── ext/                    原生扩展唯一构建器 build-ext.mjs 与生成模块（rules.js / editor.js / special.js）
 ├── books/                  内置 5 条常驻规则源（skeleton.json / entries.json / frag/*.md）
 ├── script/                 两个面板模块真源（编辑器.src.js / 特殊系统.src.js）
-├── _test/                  全部测试与校验工具（24 支 test-*.mjs + audit-injection / verify-bug / check-world 等）
+├── _test/                  全部测试与校验工具（25 支 test-*.mjs + audit-injection / verify-bug / check-world 等）
 ├── _docs/                  文档（生成协议、特殊系统说明、剥离功能总结、样例）
 ├── agent/                  AI 世界观生成器作业区（构建期）
 ├── 经验库/                 ST 实战通用经验库（9 篇模块化文档）
@@ -271,7 +283,7 @@ node _test/check-world.mjs _docs/样例-东北纺织厂1998.json --quiet
 1. 内置 5 条常驻规则合计 2417 字；注入里 `<world_edit_rule>` 只有三行（可用分类清单 / 本轮新增额度 / 触发要求）。
 2. 写入依赖 `MESSAGE_RECEIVED` 事件；当前 ST 不支持时启动日志会明确报出来。
 3. 能回退到哪由基线决定：面板手动改过、套过模板、导入过之后，当时状态成为新基线，更早楼层的自动记录不再参与重放。
-4. 若你之前装过旧版全局世界书 `【世界基底（自动）】` / `【特殊系统】`，请在世界书面板取消勾选，否则会与内置规则重复注入（扩展抽屉也会弹窗提醒）。
+4. ST `>= 1.14.0` 从 `v3.2.0-wb-sync` 升级时会自动取消勾选未改动的托管版 `【世界基底（自动）】`；若你手动改过同名书，或仍勾选着旧版 `【特殊系统】` / `世界基底-自动-世界书`，请在世界书面板取消勾选，否则会与内置规则重复注入（扩展抽屉也会提醒）。
 5. 旧聊天元数据里的已删功能键（`sjda_god` / `sjda_hypno` / `sjda_director` / `sjda_attitude` / `sjda_reality` / `sjda_quest` / `sjda_sys_*` / `sjda_choices` / `sjda_choice_sw` / `sjda_hearts` / `sjda_plot_prefs`，以及特殊系统已删模块的 `tsxt_rewrite` / `tsxt_truth` / `tsxt_empathy` / `tsxt_strip`）不再读取，残留无害。
 6. 旧剧情方向（`sjda_plot_dirs`）不迁移；旧特殊系统待移交条目不自动迁移，请改用设定方向（自动判断 / 修改）。
 7. `<setting_goal>` 的「相关现有条目全文」有 6000 字上限：分类条目特别多时多出的条目会列出「还有 N 条未列出」；建议给方向填分类或目标条目以缩小范围。

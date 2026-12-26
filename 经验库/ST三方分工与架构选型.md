@@ -196,10 +196,11 @@
 当需要给用户「贴 GitHub 链接一键安装 + 零手工配置」体验时，可将三件套收拢为标准 ST 原生扩展（根目录 `manifest.json` + `index.js` + `style.css`）：
 
 1. **避免脆弱相对导入**：第三方扩展在不同安装模式（单用户 `data/<user>/extensions` vs 全局 `/scripts/extensions/third-party`）下目录深度可能不同，入口应直接用 `SillyTavern.getContext()` 与基于 `import.meta.url` 的纯 ASCII 相对模块（如 `./ext/rules.js`）。
-2. **规则内置自动注入**：由构建脚本将 `books/frag/*.md` 编译为 ESM 模块，扩展通过 `setExtensionPrompt` 按原位置注入（持久区 `IN_PROMPT` / 贴身区 `IN_CHAT d1`），彻底告别漏点 `Import Card Lore` 与世界书 `tokenBudget` 静默丢弃；同时检测旧世界书是否仍被勾选并提醒防重复。
-3. **区块内置双层隐藏（零全局正则）**：
+2. **规则内置走 ST 原生世界书引擎（严禁用 `setExtensionPrompt` 替代原世界书常驻规则，详见 [废案.md](./废案.md) §16，已实测）**：由构建脚本将 `books/frag/*.md` 编译为 ESM 数据模块；ST `>= 1.14.0` 通过官方 `WORLDINFO_ENTRIES_LOADED` 向 `data.globalLore` 纯内存注入（零磁盘文件、不占下拉框，精准保留 `worldInfoBefore` + `customDepthWI_1_0` 合并原位，且同时设 `ignoreBudget: true` 与 `extensions.ignore_budget: true`）；ST `< 1.14.0` 自动回退调用 World Info API 同步真实全局世界书；同时自动取消勾选未改动旧托管书并提醒冲突旧书防重复。
+3. **区块内置三层隐藏（零全局正则，已实测）**：
    - **提示词层**：在 `manifest.json` 注册 `generate_interceptor`。⚠️ **官方硬约束**：`chat` 数组里的消息对象是可变的，**绝不能原地改 `chat[i].mes`**，必须浅克隆替换 `chat[i] = { ...m, mes: cleaned }`，确保磁盘/内存中的原始 `ctx().chat` 完好无损供脚本消费与重放。
-   - **显示层**：监听 `CHARACTER_MESSAGE_RENDERED` / `MESSAGE_UPDATED` / `MESSAGE_EDITED` / `MESSAGE_SWIPED` / `CHAT_CHANGED` / `MORE_MESSAGES_LOADED` / `STREAM_TOKEN_RECEIVED`（流式传参 `streamedText` 优先，并隐藏未闭合尾部正则 `/(^[ \t]*|\n[ \t]*|<\/tableEdit>[ \t]*)<world_edit>[\s\S]*$/i`），调用 `ctx().messageFormatting(cleanMes, ...)` 重绘 `.mes_text`，辅以 CSS `world_edit, custom-world_edit { display: none !important; }` 防首帧闪烁。
+   - **显示层优先通道（ST 1.15+/1.18+）**：注册官方 `ctx().messageFormatter.addHook(fn, { stage: BEFORE_REGEX, order: EARLIEST })`，在 Showdown / `DOMPurify` 之前同步去块（零闪烁零竞态，不改 `chat[i].mes`；因无 `removeHook`，须按实例防重复注册并在回调内检查扩展激活/开关及 `!isUser && !isReasoning`）。
+   - **显示层 DOM 兜底**：由于 `DOMPurify` 会剥离未知 `<world_edit>` 标签却保留内部纯文本设定行，DOM 判重绝不可只查 `!WE_OPEN_RE.test(el.textContent)`；必须维护**双指纹（源码哈希 + 渲染 DOM 哈希）+ 内部设定行探针**，配合 `eventSource.makeLast`（`CHARACTER_MESSAGE_RENDERED` / `MESSAGE_UPDATED`）与流式/生成结束延迟复核，并在未泄露时避免覆盖第三方记忆卡片等 DOM 节点（保留未闭合流式尾正则 `/(^[ \t]*|\n[ \t]*|<\/[A-Za-z0-9_-]+>[ \t]*)<world_edit>[\s\S]*$/i` 与 CSS `world_edit, custom-world_edit { display: none !important; }` 兜底）。
 4. **生命周期清理**：在 `manifest.json` 声明 `hooks`（`activate` / `enable` / `disable` / `delete`）并兼容无 hook 自动启动（幂等守卫）；热停用时清掉所有注入槽、魔棒菜单、设置抽屉、定时器与 `window`/`document` 事件监听。
 5. **私有仓库安装**：ST 扩展安装本质是后台 `git clone`；私有仓库可通过仅限该仓 `Contents: Read-only` 的 Fine-grained PAT URL 自用安装，或手动 `git clone` 至 `data/<user>/extensions/third-party/<name>`。
 6. **复用 ST 连接配置与主预设的官方接口（已验证（静态），核对 ST `st-context.js` / `preset-manager.js`）**：

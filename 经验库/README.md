@@ -1,6 +1,6 @@
 # 经验库 · 索引与速查
 
-> **当前仓库状态（2026-12-25）**：`main` 已回退至纯 `v3.2.0`（用于对照测试「世界书 vs 插件 `setExtensionPrompt` 是否导致注意力过度集中」）；`v4` 封存于分支 `archive/v4`（标签 `v4.4.6`），`v5` 封存于分支 `archive/v5`（标签 `v5.0.2`），未转插件前快照见标签 `v3.2.0-worldbook`。本目录完整保留截至 v5.0.2 的实战经验沉淀。
+> **当前仓库状态（2026-12-26）**：`main` 已稳定于 `v3.2.0` 纯安装壳原生扩展（ST 1.14+ 纯内存 `WORLDINFO_ENTRIES_LOADED` + 三层 `<world_edit>` 隐藏，已真机实测可用并保存稳定标签 **`v3.2.0-builtin-wi`**）；历史快照见 `v3.2.0-wb-sync` / `v3.2.0-worldbook`，`v4` 封存于分支 `archive/v4`（标签 `v4.4.6`），`v5` 封存于分支 `archive/v5`（标签 `v5.0.2`）。本目录完整保留截至当前的实战经验沉淀。
 >
 > ST（SillyTavern）+ 酒馆助手（JS-Slash-Runner）实战沉淀的可复用经验库，覆盖**架构选型、状态与协议、提示词与世界书、UI 与移动端、零依赖测试、重构维护、废案与待定**。
 > 本目录位于本仓库独立子目录 `经验库/` 下，随仓库版本化，内容与单个项目实现解耦；提及历史项目（「天地权能」「剧情指令」「防外审」「世界基底」等）仅作为经验来源说明，不含失效跨目录链接。
@@ -17,7 +17,7 @@
 | [酒馆助手可视化方案库.md](./酒馆助手可视化方案库.md) | 给脚本做展示/编辑 UI 或排查移动端交互与软键盘 | 官方能力边界 + 自建面板 + 跨 document + 移动端软键盘（跟随 `#sheld`）+ 多视图防反人类清单（滚动/草稿保活、去黑话、分视角图谱） |
 | [ST脚本零依赖测试方法论.md](./ST脚本零依赖测试方法论.md) | 写完脚本要本地回归、防漂移或做双视口真浏览器验证 | 可移植 `jsdom` + 双 document 沙箱 + 反证 + 防漂移 + XSS 审计 + 持久化/防抖 + Playwright 双视口全链路 E2E |
 | [工程维护与重构手册.md](./工程维护与重构手册.md) | 删功能、跨端同步重构、批量改 JS 或大版本重构 | 删功能四步法 + 跨端六面 + 契约型死代码 + Python 写 JS 避坑 + 架构收敛判据 + 大版本重构防退化五守则 |
-| [废案.md](./废案.md) | 想提新功能或重做旧功能前先查一眼 | 14 条已论证否决或被替代的方案与否决理由（含日常强制副 API 异步提取与前置 AI 精筛、心气、cross-script 移交、55vh 打字视图、旧版迁移弹窗、自由建类、纯粘贴预设 JSON、过度暴露后台开关、固定低值/无上限 `max_tokens`） |
+| [废案.md](./废案.md) | 想提新功能或重做旧功能前先查一眼 | 16 条已论证否决或被替代的方案与否决理由（含日常强制副 API 异步提取与前置 AI 精筛、v4/v5 路线封存、将世界书常驻规则迁入 `setExtensionPrompt`、心气、cross-script 移交、55vh 打字视图、旧版迁移弹窗、自由建类、纯粘贴预设 JSON、过度暴露后台开关、固定低值/无上限 `max_tokens`） |
 | [待定.md](./待定.md) | 规划下一阶段优化时看 | 当前条件未成熟、暂缓但成立的想法（及已失效待定项的经验归档） |
 
 **新扩展推荐阅读顺序**：
@@ -48,8 +48,8 @@
 | `getPresetManager('openai')` | 暴露 `getSelectedPresetName()`、`getPresetList('openai')`（`preset_names` 兼容数组或对象）、`getCompletionPresetByName(name)`，兜底内存 `chatCompletionSettings`（**已验证（静态）**） |
 | `ConnectionManagerRequestService` | 后台结构化提取调用 `sendRequest(...)` 须传 `{ includePreset: false }`，防文风/CoT 污染 JSON（**已验证（静态）**） |
 | `World Info API`（`st-context.js` / `world-info.js`） | `loadWorldInfo` / `saveWorldInfo(name, freshObj, true)`（直接缓存不深拷贝）/ `updateWorldInfoList` / `getWorldInfoNames`；`selected_world_info` 是模块私有 `let`（**不在 `extensionSettings`**，真源在 `#world_info` 与顶层 `globalSelect`）；调 `SlashCommandParser.commands.world.callback` 时 **`silent` 必须传字符串 `'true'`**（`isTrueBoolean` 对布尔抛 `TypeError`），且 `initWorldInfo()` 晚于扩展 `activate()`（**已核 ST 上游源码**） |
-| `WORLDINFO_ENTRIES_LOADED`（ST v1.14.0+，`world-info.js:4869`） | 每次 `checkWorldInfo()` → `getSortedEntries()` 必触发（零全局世界书勾选也触发），向 `data.globalLore` push `{ uid, world, ... }` 即可纯内存走 ST 原生 `worldInfoBefore` + `customDepthWI_1_0` 管线（**已核 ST 上游源码**） |
-| `ctx.messageFormatter`（ST 1.15+/1.18+，`message-formatter.js`） | 在 `BEFORE_REGEX`（`order: EARLIEST`）同步去块，跑在 Showdown / `DOMPurify` / `applyStreamFadeIn` 之前（零闪烁零竞态，不改 `chat[i].mes`）；**注意** `DOMPurify` 会剥掉未知 `<world_edit>` 标签却保留内部文本，DOM 判重绝不可只查 `!WE_OPEN_RE.test(el.textContent)`，必须用双指纹 + 内部设定行探针（**已核 ST 上游源码**） |
+| `WORLDINFO_ENTRIES_LOADED`（ST v1.14.0+，`world-info.js:4869`） | 每次 `checkWorldInfo()` → `getSortedEntries()` 必触发（零全局世界书勾选也触发），向 `data.globalLore` push `{ uid, world, ... }` 即可纯内存走 ST 原生 `worldInfoBefore` + `customDepthWI_1_0` 管线（**已核 ST 上游源码，已实测**） |
+| `ctx.messageFormatter`（ST 1.15+/1.18+，`message-formatter.js`） | 在 `BEFORE_REGEX`（`order: EARLIEST`）同步去块，跑在 Showdown / `DOMPurify` / `applyStreamFadeIn` 之前（零闪烁零竞态，不改 `chat[i].mes`）；**注意** `DOMPurify` 会剥掉未知 `<world_edit>` 标签却保留内部文本，DOM 判重绝不可只查 `!WE_OPEN_RE.test(el.textContent)`，必须用双指纹 + 内部设定行探针（**已核 ST 上游源码，已实测**） |
 
 > 注：`getContext()` 未暴露 `extension_prompt_types`，脚本内需硬编码兜底 `IN_CHAT = 1`；世界书忽略预算运行时读的是 **`extensions.ignore_budget`**，只写顶层 `ignoreBudget` 不生效；`/api/worldinfo/get` 遇缺文件会打后端报错日志并返回 `{ entries: {} }`，创建前应先查 `getWorldInfoNames()`。
 
@@ -104,3 +104,4 @@
 - **2026-12-25（v5.0.0）**：沉淀回归主 API `<world_edit>` 日常维护 + v4 结构化底座收敛架构（淘汰日常每轮盲副 API 与前置精筛器，见 [废案.md](./废案.md) §14）、双模式设定工坊（主 API `generateRaw` 默认 + `workshopMainApiBusy` 防重入锁 / 可选独立副 API）、`store.js` 白名单字段防丢失与 `floorKey`/`floorIndex` 透传教训、`MESSAGE_SWIPED`/`MESSAGE_EDITED` 重解析重放，以及性格/情绪矫枉过正（纸片人木头人）四联修法。
 - **2026-12-25（v3.2.0 纯安装壳原生扩展）**：封存 `v4`/`v5` 后在 `v3.2.0` 基线上移除 `setExtensionPrompt` 规则注入，改用 SillyTavern World Info API 自动维护并勾选真实全局世界书 `【世界基底（自动）】`（恢复 `Before Char` + 合并 `@D depth 1` 原位），沉淀 `saveWorldInfo` 缓存不深拷贝、`selected_world_info` 非 `extensionSettings` 真源、`/world` 命令 `silent: 'true'` 字符串陷阱及 `initWorldInfo()` 启动时序坑。
 - **2026-12-25（合回单 `main` 最新版 + 三层隐藏修复）**：纯内存 `WORLDINFO_ENTRIES_LOADED` 方案合并回 `main`（稳定快照留 tag `v3.2.0-wb-sync`，清理 `beta` 分支，确保酒馆正常更新）；修复每轮对话后 `<world_edit>` 露出的根因——`DOMPurify` 剥除未知标签留下纯文本设定行导致旧单指纹 `!WE_OPEN_RE.test(el.textContent)` 误判已隐藏，改为 `ctx.messageFormatter`（`BEFORE_REGEX`）+ 双指纹/行探针 + `makeLast`/延迟复核三层隐藏。
+- **2026-12-26（`v3.2.0-builtin-wi` 稳定定版）**：经真实 SillyTavern 验证当前纯内存内置规则世界书 + 三层 `<world_edit>` 隐藏方案可用且无异常，打稳定版标签 `v3.2.0-builtin-wi`（代码基线 `dbeb166`），同步更新主 README 与经验库实测口径。
