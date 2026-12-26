@@ -43,6 +43,22 @@ function getDirtyStatus() {
   return git(['status', '--porcelain']).stdout;
 }
 
+function ensureAllBranchesFetchRefspec() {
+  if (!git(['remote', 'get-url', 'origin'], { allowFail: true }).ok) {
+    return;
+  }
+  const refspecRes = git(['config', '--get-all', 'remote.origin.fetch'], { allowFail: true });
+  const targetRefspec = '+refs/heads/*:refs/remotes/origin/*';
+  const lines = (refspecRes.stdout || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!lines.includes(targetRefspec)) {
+    git(['config', '--replace-all', 'remote.origin.fetch', targetRefspec], { allowFail: true });
+    console.log('[同步修复] 检测到单分支克隆，已自动放开 origin 全分支 fetch 配置。');
+  }
+}
+
 function formatTimestamp() {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
@@ -73,6 +89,8 @@ function printHelp() {
 function cmdStatus() {
   console.log(`仓库根目录: ${REPO_ROOT}`);
 
+  ensureAllBranchesFetchRefspec();
+
   const fetchRes = git(['fetch', 'origin', '--prune'], { allowFail: true });
   if (!fetchRes.ok) {
     console.warn(`[警告] git fetch origin --prune 失败，以下为本地缓存状态：${fetchRes.stderr || fetchRes.stdout}`);
@@ -96,6 +114,10 @@ function cmdStatus() {
   if (branch) {
     const remoteRef = `refs/remotes/origin/${branch}`;
     if (refExists(remoteRef)) {
+      const hasUpstream = git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], { allowFail: true }).ok;
+      if (!hasUpstream) {
+        git(['branch', '--set-upstream-to', `origin/${branch}`, branch], { allowFail: true });
+      }
       const counts = git(['rev-list', '--left-right', '--count', `origin/${branch}...HEAD`]).stdout.trim();
       const [behindStr, aheadStr] = counts.split(/\s+/);
       const behind = Number(behindStr ?? 0);
@@ -163,6 +185,8 @@ function cmdStart(branchName) {
     console.error(dirty);
     process.exit(1);
   }
+
+  ensureAllBranchesFetchRefspec();
 
   const fetchRes = git(['fetch', 'origin', '--prune'], { allowFail: true });
   if (!fetchRes.ok) {
@@ -236,6 +260,7 @@ function cmdCheckpoint(rawArgs) {
     console.log('工作区无新改动，跳过 commit，直接尝试推送现有提交...');
   }
 
+  ensureAllBranchesFetchRefspec();
   git(['push', '-u', 'origin', 'HEAD'], { inheritStdio: true });
   const shortHash = git(['rev-parse', '--short', 'HEAD']).stdout.trim();
   console.log(`\n已推送：${branch} @ ${shortHash}`);
