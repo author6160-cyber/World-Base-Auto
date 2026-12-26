@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /* 与 桌面编辑器.html / 手机端脚本 同一套默认分类（名字必须一致） */
-const DEFAULT_CATS = ['世界规则', '地理环境', '势力组织', '人物', '器物', '历史', '其他'];
+const CAT_NAMES = ['世界规则', '力量体系', '地理环境', '律法制度', '势力组织', '角色', '器物', '历史'];
 const REL_CAT = '人物关系';
 
 /* 预算与阈值（见 _docs/生成协议-世界观.md §7） */
@@ -271,7 +271,7 @@ function check(model) {
 
   /* 缺分类：只对"没有它这套就不成立"的报警告，其余记一行信息。
    * 生成器产出六七个分类是常态，逐个报会淹掉真正要看的警告。 */
-  const missing = DEFAULT_CATS.filter((n) => !cats.some((c) => c.name === n));
+  const missing = CAT_NAMES.filter((n) => !cats.some((c) => c.name === n));
   if (!cats.some((c) => c.name === '人物')) {
     W('结构', '没有「人物」分类', '关系与心气都按「人物」分类找人，缺了会全线对不上');
   }
@@ -282,7 +282,7 @@ function check(model) {
     I(`未使用的默认分类：${missing.join('、')}（不是错误，编辑器里有「补齐默认分类」）`);
   }
   for (const c of cats) {
-    if (c.name && !DEFAULT_CATS.includes(c.name) && c.name !== REL_CAT) {
+    if (c.name && !CAT_NAMES.includes(c.name) && c.name !== REL_CAT) {
       W('结构', `分类「${c.name}」不在默认分类里`, '确认这是故意的；否则条目该归到 7 个默认分类之一');
     }
   }

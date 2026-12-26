@@ -40,7 +40,7 @@ export function bootEditor() {
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '3.2.0';
+  const VERSION    = '4.0.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -108,7 +108,117 @@ export function bootEditor() {
    * 现在规则体量由 `_test/test-worldbook.mjs` 直接统计世界书 JSON 来守。 */
 
   const MAX_ITEMS  = 400;              // 条目上限（超出时提示，不静默丢弃）
-  const DEFAULT_CATS = ['世界规则', '地理环境', '势力组织', '人物', '器物', '历史', '其他'];
+  /* ---------- 单一真源 Schema（v4.0.0 设定页大改）----------
+   * 固定 8 类 × 二级 × 字段（顺序 / 必填 / 类型）× 固定关系定义。
+   * 面板表单、写入解析、注入渲染、导入导出、体量统计全部由它派生 ——
+   * 改 Schema 即可，不要在任何别处硬编码分类名 / 字段名 / 二级枚举。
+   * 字段：k 键 / req 必填 / t 类型（line 单行 | text 多行 | rel 关系型；预留 number/boolean/enum）
+   * 预留：hint（提示）、order（排序）、maxLen（长度上限）——本轮不启用。 */
+  const SCHEMA_VER = 2;
+  const CAT_DEFS = [
+    { name: '世界规则', fields: [ { k: '适用范围', req: true, t: 'line' }, { k: '规则内容', req: true, t: 'text' } ] },
+    { name: '力量体系', fields: [ { k: '体系内容', req: true, t: 'text' }, { k: '适用范围', req: true, t: 'line' } ] },
+    { name: '地理环境', tree: true, fields: [ { k: '位置', req: true, t: 'line' }, { k: '介绍', req: true, t: 'text' } ] },
+    { name: '律法制度', fields: [ { k: '内容', req: true, t: 'text' }, { k: '适用范围', req: true, t: 'line' } ] },
+    { name: '势力组织', subs: ['国家', '协会', '宗门帮派', '教会', '公司', '其他'], defaultSub: '其他', fields: [
+      { k: '介绍', req: true, t: 'text' }, { k: '主要成员', t: 'rel', rel: 'member', agg: true } ] },
+    { name: '角色', subs: ['人物', '动物'], defaultSub: '人物', subFields: {
+      '人物': [
+        { k: '性别', req: true, t: 'line' }, { k: '年龄', req: true, t: 'line' }, { k: '性格', req: true, t: 'line' },
+        { k: '种族', req: true, t: 'line' }, { k: '外貌', req: true, t: 'text' },
+        { k: '所属势力组织', t: 'rel', rel: 'affil' }, { k: '器物', t: 'rel', rel: 'own', agg: true },
+        { k: '爱好', t: 'line' }, { k: '宠物', t: 'rel', rel: 'pet', agg: true } ],
+      '动物': [
+        { k: '性别', req: true, t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' },
+        { k: '种族', req: true, t: 'line' }, { k: '主人', t: 'rel', rel: 'master' } ] } },
+    { name: '器物', fields: [ { k: '介绍', req: true, t: 'text' }, { k: '特殊功能', t: 'text' }, { k: '属于', t: 'rel', rel: 'owner' } ] },
+    { name: '历史', fields: [
+      { k: '历史内容', req: true, t: 'text' },
+      { k: '关联人物', t: 'rel', rel: 'aboutRole' }, { k: '关联势力', t: 'rel', rel: 'aboutOrg' },
+      { k: '关联地理环境', t: 'rel', rel: 'aboutGeo' } ] },
+  ];
+  const CAT_NAMES = CAT_DEFS.map((c) => c.name);
+  function catDef(name) {
+    const n = String(name == null ? '' : name).trim();
+    return CAT_DEFS.find((c) => c.name === n) || null;
+  }
+  function subsOf(cat) { const d = catDef(cat); return (d && Array.isArray(d.subs)) ? d.subs.slice() : []; }
+  function defaultSub(cat) { const d = catDef(cat); return (d && d.defaultSub) ? d.defaultSub : ''; }
+  function fieldsOf(cat, sub) {
+    const d = catDef(cat);
+    if (!d) return [];
+    if (d.subFields) {
+      const s = String(sub == null ? '' : sub).trim() || d.defaultSub || '';
+      return (d.subFields[s] || d.subFields[d.defaultSub] || []).slice();
+    }
+    return (d.fields || []).slice();
+  }
+  function requiredOf(cat, sub) { return fieldsOf(cat, sub).filter((f) => f.req).map((f) => f.k); }
+  /* 分类同义词（AI 常写偏；先归一，对不上就挡下 —— 绝不自动建类）。
+   * 注意：**没有**「人类 → 人物」这条 —— 避免与字段 `种族:人类` 相撞。 */
+  const CAT_ALIAS = {
+    '人物': ['角色', '人物'], '动物': ['角色', '动物'], '宠物': ['角色', '动物'], '重要动物': ['角色', '动物'],
+    '物品': ['器物'], '道具': ['器物'], '装备': ['器物'], '法宝': ['器物'],
+    '法律': ['律法制度'], '法规': ['律法制度'], '法令': ['律法制度'], '律法': ['律法制度'],
+    '势力': ['势力组织'], '组织': ['势力组织'],
+    '帮派': ['势力组织', '宗门帮派'], '宗门': ['势力组织', '宗门帮派'], '教会': ['势力组织', '教会'],
+    '国家': ['势力组织', '国家'], '协会': ['势力组织', '协会'], '公司': ['势力组织', '公司'],
+    '规则': ['世界规则'], '法则': ['世界规则'],
+    '修炼': ['力量体系'], '魔法': ['力量体系'], '异能': ['力量体系'],
+    '旧事': ['历史'], '背景': ['历史'], '地理': ['地理环境'], '地点': ['地理环境'],
+  };
+  /* 二级同义词（`类型/类别/二级` 的值） */
+  const SUB_ALIAS = {
+    '宗门': '宗门帮派', '帮派': '宗门帮派', '门派': '宗门帮派', '宗门帮派': '宗门帮派',
+    '教团': '教会', '教会': '教会', '企业': '公司', '公司': '公司', '学会': '协会', '协会': '协会',
+    '国家': '国家', '国': '国家', '其他': '其他', '其它': '其他',
+    '兽': '动物', '宠物': '动物', '重要动物': '动物', '动物': '动物', '人物': '人物',
+  };
+  /* 字段别名（AI 常截断）：统一归一到 Schema 键后按模板键落库。 */
+  const FIELD_ALIAS = {
+    '所属势力': '所属势力组织', '所属势力组织': '所属势力组织', '所属组织': '所属势力组织',
+    '关联地理': '关联地理环境', '关联地点': '关联地理环境', '关联地理环境': '关联地理环境',
+    '特殊能力': '特殊功能', '功能': '特殊功能', '特殊功能': '特殊功能',
+  };
+  function normFieldKey(cat, sub, rawKey) {
+    const key = String(rawKey == null ? '' : rawKey).trim();
+    if (!key) return '';
+    const fs = fieldsOf(cat, sub);
+    if (fs.some((f) => f.k === key)) return key;
+    let cand = FIELD_ALIAS[key] || key;
+    if (cat === '历史' && (cand === '内容' || cand === '历史' || cand === '历史内容')) cand = '历史内容';
+    if (cat === '世界规则' && (cand === '规则' || cand === '规则内容')) cand = '规则内容';
+    if (cat === '力量体系' && (cand === '体系' || cand === '规则内容' || cand === '体系内容')) cand = '体系内容';
+    if (cat === '律法制度' && (cand === '法律内容' || cand === '内容')) cand = '内容';
+    if (cat === '器物' && cand === '介绍') cand = '介绍';
+    return fs.some((f) => f.k === cand) ? cand : '';
+  }
+  /* ---------- 固定关系定义（R1–R7）----------
+   * 规范名 = 导出 `类型` = 内部 kind 展示名。
+   * ends: [主语端, 宾语端]；限定 = { cat, sub? } 或 { anyOf:[…] }（按 (分类, 二级) 校验）。 */
+  const REL_DEFS = {
+    role:   { kind: 'role',   label: '角色关系', ends: [{ cat: '角色', sub: '人物' }, { cat: '角色', sub: '人物' }], labelMode: 'ab/ba', multi: true },
+    addr:   { kind: 'addr',   label: '常住地址', ends: [{ cat: '角色', sub: '人物' }, { cat: '地理环境' }], labelMode: 'none', perA: 1 },
+    own:    { kind: 'own',    label: '归属',     ends: [{ cat: '器物' }, { cat: '角色', sub: '人物' }], labelMode: 'none', perA: 1 },
+    affil:  { kind: 'affil',  label: '隶属',     ends: [{ cat: '角色', sub: '人物' }, { cat: '势力组织' }], labelMode: 'a', perPair: 1 },
+    orgrel: { kind: 'orgrel', label: '势力关系', ends: [{ cat: '势力组织' }, { cat: '势力组织' }], labelMode: 'ab/ba', multi: true },
+    master: { kind: 'master', label: '主人',     ends: [{ cat: '角色', sub: '动物' }, { cat: '角色', sub: '人物' }], labelMode: 'none', perA: 1 },
+    about:  { kind: 'about',  label: '关联',     ends: [{ cat: '历史' }, { anyOf: [{ cat: '地理环境' }, { cat: '角色', sub: '人物' }, { cat: '势力组织' }] }], labelMode: 'none', multi: true },
+  };
+  const REL_KINDS = Object.keys(REL_DEFS);
+  const REL_LABEL_TO_KIND = { '角色关系': 'role', '常住地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '势力关系': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
+  /* 关系型字段 → 关系映射：[kind, 端点('a'|'b'), 可选按目标分类过滤] */
+  const FIELD_REL = {
+    member:  { kind: 'affil', end: 'b', agg: true },
+    affil:   { kind: 'affil', end: 'a' },
+    own:     { kind: 'own',   end: 'b', agg: true },
+    owner:   { kind: 'own',   end: 'a' },
+    pet:     { kind: 'master', end: 'b', agg: true },
+    master:  { kind: 'master', end: 'a' },
+    aboutRole: { kind: 'about', end: 'a', cat: '角色' },
+    aboutOrg:  { kind: 'about', end: 'a', cat: '势力组织' },
+    aboutGeo:  { kind: 'about', end: 'a', cat: '地理环境' },
+  };
   const AUTOSAVE_DELAY = 1500;         // 改动后多久自动落盘（毫秒）
 
   /* ---------- 触发分流（2026-10-14 新增） ----------
@@ -220,66 +330,83 @@ export function bootEditor() {
     return 'i' + (Date.now().toString(36)) + (uidSeq++).toString(36);
   };
 
-  function emptyBase() { return { v: 1, cats: [] }; }
+  function emptyBase() {
+    return { v: 2, cats: CAT_DEFS.map((c) => ({ id: newId('cat|' + c.name), name: c.name, items: [] })) };
+  }
 
   /* ---------- v1.9.0：名词库与 [[ ]] 引用一起下线 ----------
    * 理由：AI 本来就不写引用，<user> 也很少自己改；留着它只换来"改条目名 vs 改名词"两套概念，
    * 以及一堆永远用不上的界面。
-   * 老数据里残留的 `[[名字]]` 在**读取时原地剥成纯文字**：不丢内容，只是不再联动。
-   * 为什么写在 normBase 里而不是单独写迁移脚本 —— 读入口只有这一处，写在这里就等于
-   * "任何路径读进来的旧数据都会被洗净"，不用记着跑迁移；而且剥过一次就没有 `[[ ]]`，
-   * 重复执行天然安全。 */
+   * 老数据里残留的 `[[名字]]` 在**读取时原地剥成纯文字**：不丢内容，只是不再联动。 */
   function stripRefs(s) {
     return String(s == null ? '' : s).replace(/\[\[([^\[\]]{1,200})\]\]/g, '$1');
   }
 
-
-  function normItem(it) {
-    if (!it || typeof it !== 'object') return null;
-    const title = stripRefs(it.title);
-    const body  = stripRefs(it.body);
-    if (!title.trim() && !body.trim()) return null;   // 全空条目丢弃
-    const out = { id: it.id || newId(), title, body };
-    // 「停用」开关：**只有停用的才写这个字段**。
-    // 为什么稀疏写：① 老数据（没有该字段）保存后逐字不变，不给用户添无谓的改动；
-    // ② 导出的 diff 干净；③ 缺字段 == 启用，向后兼容。
-    if (it.on === false) out.on = false;
-    // 「触发词」：**空数组同样不写字段**（缺字段 == 常驻 == 老数据的行为）。
-    // 数组、或逗号/顿号分隔的字符串都收；trim + 去重 + 去空。
-    const rawTr = Array.isArray(it.trigger) ? it.trigger
-                : (typeof it.trigger === 'string' ? it.trigger.split(/[,，、]/) : []);
+  function normTriggerList(v) {
+    const rawTr = Array.isArray(v) ? v : (typeof v === 'string' ? v.split(/[,，、]/) : []);
     const tr = [];
     for (const x of rawTr) {
       const t = String(x == null ? '' : x).trim();
       if (t && tr.indexOf(t) < 0) tr.push(t);
     }
+    return tr;
+  }
+
+  /* 关系条目（隐藏分类 人物关系）：{ id, title, rel:{ kind, a, b, ab?, ba? } }。
+   * 端点是否还在由使用方（渲染 / 索引）判断 —— 读时不删存储字段。 */
+  function normRelItem(it) {
+    if (!it || typeof it !== 'object') return null;
+    const r = it.rel;
+    if (!r || typeof r !== 'object') return null;
+    const kind = String(r.kind || '').trim();
+    const a = String(r.a == null ? '' : r.a).trim();
+    const b = String(r.b == null ? '' : r.b).trim();
+    if (!a || !b || a === b) return null;
+    const out = { id: it.id || newId(), title: stripRefs(it.title), rel: { kind: REL_DEFS[kind] ? kind : 'role', a, b } };
+    const ab = String(r.ab == null ? '' : r.ab).trim();
+    const ba = String(r.ba == null ? '' : r.ba).trim();
+    if (ab) out.rel.ab = ab;
+    if (ba) out.rel.ba = ba;
+    if (it.on === false) out.on = false;
+    return out;
+  }
+
+  /* 条目归一（v2，非破坏性）：只做结构归一 —— 字符串化、二级缺省补齐、
+   * 字段只保留模板键。**绝不因 parent 失效 / 关系端点缺失而删存储字段**
+   * （渲染与索引层忽略悬空即可；否则「先恢复子条目再恢复父条目」会被读时清空）。 */
+  function normItem(it, catName) {
+    if (!it || typeof it !== 'object') return null;
+    const cat = catName || (it._cat || '');
+    const def = catDef(cat);
+    if (!def) return null;
+    if (it.rel && typeof it.rel === 'object') return normRelItem(it);
+    const title = stripRefs(it.title);
+    if (!title.trim()) return null;                   // v2 硬性要求：任何条目必有标题
+    const out = { id: it.id || newId(), title };
+    if (def.subs) {
+      let sub = String(it.sub == null ? '' : it.sub).trim();
+      if (!sub || def.subs.indexOf(sub) < 0) sub = def.defaultSub || def.subs[0];
+      out.sub = sub;
+    }
+    const fs = fieldsOf(cat, out.sub);
+    const fields = {};
+    const src = (it.fields && typeof it.fields === 'object') ? it.fields : {};
+    for (const f of fs) {
+      if (f.t === 'rel') continue;
+      const v = src[f.k];
+      if (v == null || v === '') continue;
+      fields[f.k] = stripRefs(v);
+    }
+    out.fields = fields;
+    if (def.tree && it.parent != null && String(it.parent).trim() !== '') out.parent = String(it.parent).trim();
+    const tr = normTriggerList(it.trigger);
     if (tr.length) out.trigger = tr;
-    // 「粘性」：命中后继续注入的轮数。缺字段 = 用默认值；显式 0 = 只本轮。
-    // 空字符串/非法值一律视作「没设」→ 不写字段（保持老数据和干净 diff）。
     const stRaw = it.sticky;
     const st = Math.floor(Number(stRaw));
     if (stRaw != null && stRaw !== '' && Number.isFinite(st) && st >= 0) out.sticky = Math.min(st, 9);
-    /* v2.31：「跟随关系」—— 与它有关系的人在场时，这条也跟着注入。
-     * 用户场景：家庭 / 家族 / 组织这类"整体条目"没有自然的触发词（没人会说"林家"），
-     * 常驻又太占体量。勾上这个，它就跟着成员走。
-     * **必须显式勾选**（不能对所有关系自动生效）—— 否则"白鹭在场"会把不在场的同学也拉进来，
-     * 那是静默扩大注入，没人能预期。 */
     if (it.follow === true) out.follow = true;
-    /* 「锁定」（2026-12-02）：AI 的 <world_edit> 不能改 / 不能删这一条。
-     * 同样稀疏写 —— 缺字段 = 不锁，老数据保存后逐字不变。 */
     if (it.lock === true) out.lock = true;
-    /* 「关系」标记（v1.11）：两端条目 id。
-     * ⚠️ 不校验 id 是否存在 —— 读取时另一端可能已被删除，而这个标记正是**发现**它被删的依据
-     *    （界面据此显示"对方已删除"）。校验掉就等于把线索一起丢了。 */
-    if (it.rel && typeof it.rel === 'object') {
-      const ra = String(it.rel.a == null ? '' : it.rel.a).trim();
-      const rb = String(it.rel.b == null ? '' : it.rel.b).trim();
-      /* v1.12：称谓也存进来。没有 ab/ba 的（旧格式 / 手改坏的）**不写 rel** ——
-       * 它已经退化成一条普通设定，保留 rel 只会让注入端拿它没法判断。 */
-      const ab = String(it.rel.ab == null ? '' : it.rel.ab).trim();
-      const ba = String(it.rel.ba == null ? '' : it.rel.ba).trim();
-      if (ra && rb && ra !== rb && (ab || ba)) out.rel = { a: ra, b: rb, ab: ab, ba: ba };
-    }
+    if (it.on === false) out.on = false;
     return out;
   }
   // 条目是否参与注入（缺字段视为启用）
@@ -289,27 +416,33 @@ export function bootEditor() {
     return ((base && base.cats) || []).reduce(
       (n, c) => n + ((c.items || []).filter((it) => it && it.on === false).length), 0);
   }
-  function normCat(c) {
-    if (!c || typeof c !== 'object') return null;
-    const name = String(c.name == null ? '' : c.name).trim();
-    if (!name) return null;
-    const items = Array.isArray(c.items) ? c.items.map(normItem).filter(Boolean) : [];
-    return { id: c.id || newId(), name, items };
-  }
-  /* v1.9.0：名词库 / seedNounsFromRefs / nounSet 一并删除。
-   * 旧数据里的 nouns 字段会被**静默丢弃**（下一次落盘就没了）—— 它已经没有任何消费者。
-   * 正文里的 `[[名字]]` 已在 normItem 里被 stripRefs 剥成纯文字，不丢内容。 */
+  /* v2 归一：无论输入如何，输出恒为「固定 8 类（CAT_DEFS 顺序）+ 可选的隐藏关系分类」。
+   * 非 8 类的分类在 v2 里不应存在（旧结构走 legacy 只读通道，不经过这里）。 */
   function normBase(o) {
-    if (!o || typeof o !== "object" || !Array.isArray(o.cats)) return emptyBase();
-    const cats = o.cats.map(normCat).filter(Boolean);
-    return { v: 1, cats };
+    if (!o || typeof o !== 'object' || !Array.isArray(o.cats)) return emptyBase();
+    const byName = {};
+    for (const c of o.cats) {
+      if (!c || typeof c !== 'object') continue;
+      const nm = String(c.name == null ? '' : c.name).trim();
+      if (nm) byName[nm] = c;
+    }
+    const cats = CAT_DEFS.map((def) => {
+      const src = byName[def.name];
+      const items = (src && Array.isArray(src.items)) ? src.items.map((it) => normItem(it, def.name)).filter(Boolean) : [];
+      return { id: newId('cat|' + def.name), name: def.name, items };
+    });
+    const relSrc = byName[REL_CAT_NAME];
+    if (relSrc && Array.isArray(relSrc.items)) {
+      const rels = relSrc.items.map(normRelItem).filter(Boolean);
+      if (rels.length) cats.push({ id: newId('cat|' + REL_CAT_NAME), name: REL_CAT_NAME, items: rels });
+    }
+    return { v: 2, cats };
   }
 
-  // 缺哪几个默认分类（只按"名字"算，不碰任何已有数据）。
-  // 与桌面编辑器共用同一份实现 —— 两边必须给出同一个答案（_test/test-drift.mjs 守着）。
+  // 缺哪几个固定分类（只按"名字"算，不碰任何已有数据）。
   function missingDefaultCats(base) {
     const existing = new Set(((base && base.cats) || []).map((c) => c.name));
-    return DEFAULT_CATS.filter((n) => !existing.has(n));
+    return CAT_NAMES.filter((n) => !existing.has(n));
   }
 
   /* ---------- 命名引用（v1.9.0 已下线）----------
@@ -321,150 +454,160 @@ export function bootEditor() {
   function resolveRefs(text) { return stripRefs(text); }
   function bodyHtml(text) { return esc(String(text == null ? '' : text)); }
 
+  /* 地理祖先链（从根到父；坏链 / 环 → 截断，不抛异常）。 */
+  function geoAncestors(base, it) {
+    const out = [];
+    const seen = {};
+    let cur = it;
+    while (cur && cur.parent && !seen[cur.id]) {
+      seen[cur.id] = 1;
+      const p = findItemById(base, cur.parent);
+      if (!p || !p.item || p.cat !== '地理环境') break;
+      out.unshift(p.item);
+      cur = p.item;
+    }
+    return out;
+  }
+  function geoPathTitles(base, it) {
+    return geoAncestors(base, it).map((x) => String(x.title || '').trim()).concat([String(it.title || '').trim()]);
+  }
+  /* 合并 / 模板判重键：地理按路径（中国/北京/海淀区），其余按 (分类, 二级, 标题)。 */
+  function itemMatchKey(base, cat, it) {
+    if (cat === '地理环境') return 'geo|' + geoPathTitles(base, it).join('/');
+    const def = catDef(cat);
+    return 'it|' + cat + '|' + (def && def.subs ? String(it.sub || '') : '') + '|' + String(it.title || '').trim();
+  }
+  function fieldsSig(it) {
+    const f = (it && it.fields) || {};
+    const keys = Object.keys(f).sort();
+    return keys.map((k) => k + '=' + f[k]).join('\u0001');
+  }
+
   /* 合并导入：把 src 并进 dst。**不修改 dst**，返回新对象 { base, report }。
-   * 只认一条判重原则：**正文一字不差的，就是同一段设定**（留着两份 = 每轮注入都发两遍，
-   * 既费位置又反复强化同一句）。于是：
-   *   ③ 同分类 · 同标题 · 同正文      → 跳过（纯重复）
-   *   ① 不同分类 · 同标题 · 同正文    → 跳过（同一段设定挂在两个分类下）
-   *   ④ 同分类 · 标题不同 · 同正文    → 跳过，但在 report 里说明"原有的是哪条"
-   *   ② 同分类 · 同标题 · 正文不同    → **两条都留**（这是同一条设定的两个版本，不替用户选）
-   * 其余一律追加：新分类排最后，新条目排所属分类末尾。已有条目的 id / 顺序 / 内容一字不动。
-   * 与桌面编辑器共用同一份实现（_test/test-drift.mjs 逐条比对）。 */
+   * v2 判重：同 (分类, 二级, 地理路径, 标题) 且字段完全一样 → 跳过；
+   * 同键但字段不同 → 两条都留（记为冲突）；关系边按「两端都映射成功 + 完全同边」去重。
+   * 已有条目的 id / 顺序 / 内容一字不动；新增条目重映射 id 并重绑 parent / 关系端点。 */
   function mergeBase(dst, src) {
-    const d = (dst && Array.isArray(dst.cats)) ? dst : emptyBase();
-    // 条目上的「开关类字段」原样带走（停用 / 触发词 / 粘性）。
-    // 以前这里只拷 id/title/body —— 合并或套模板后这些标记会**静默丢失**（停用的条目变回启用），
-    // 属于隐性数据损失，顺手修掉。用箭头函数而不写成具名函数声明，是为了不触发
-    // test-drift 的「漏登记」守卫（它按行首的函数声明自动发现「两端共享」的函数）。
-    const carryFlags = (o, from) => {
-      if (from.on === false) o.on = false;
-      if (Array.isArray(from.trigger) && from.trigger.length) o.trigger = from.trigger.slice();
-      if (from.sticky != null && from.sticky !== '') o.sticky = from.sticky;
-      if (from.follow === true) o.follow = true;      // v2.31：跟随关系，合并/套模板不能丢
-      // v1.12：关系标记也要带走，否则"合并/套模板"会把关系降级成普通条目
-      if (from.rel && typeof from.rel === 'object') {
-        const r = normItem({ title: 'x', body: 'y', rel: from.rel });
-        if (r && r.rel) o.rel = r.rel;
-      }
-      return o;
-    };
-    const out = { v: 1, cats: (d.cats || []).map((c) => ({
-      id: c.id || newId(), name: c.name,
-      items: (c.items || []).map((it) => carryFlags({ id: it.id || newId(), title: it.title, body: it.body }, it)),
-    })) };
-    const add = normBase(src);
-    const report = { addedCats: [], addedItems: 0, skipped: [], conflicts: [] };
-    const byName = new Map();
-    for (const c of out.cats) byName.set(String(c.name).trim(), c);
-    // 全库正文索引 —— 跨分类也判重（同一段正文不该在注入里出现两遍）
-    const bodyIdx = new Map();
-    for (const c of out.cats) for (const it of (c.items || [])) {
-      const b = String(it.body == null ? '' : it.body).trim();
-      if (b) bodyIdx.set(b, { title: String(it.title == null ? '' : it.title), cat: String(c.name) });
+    const out = normBase(JSON.parse(JSON.stringify((dst && Array.isArray(dst.cats)) ? dst : emptyBase())));
+    const add = normBase(JSON.parse(JSON.stringify(src || {})));
+    const report = { addedCats: [], addedItems: 0, addedRels: 0, skipped: [], conflicts: [] };
+    const idMap = {};
+    const pendingParent = [];
+    const dstIndex = new Map();
+    for (const c of out.cats) {
+      if (c.name === REL_CAT_NAME) continue;
+      for (const it of (c.items || [])) dstIndex.set(itemMatchKey(out, c.name, it), it);
     }
     for (const sc of add.cats) {
-      let tgt = byName.get(sc.name);
-      // 分类**按需新建**：只有当真有条目落进来时才建。否则"整个分类都是重复条目"会留下一个空壳分类
-      const ensureCat = () => {
-        if (tgt) return;
-        tgt = { id: newId(), name: sc.name, items: [] };
-        out.cats.push(tgt); byName.set(sc.name, tgt);
-        report.addedCats.push(sc.name);
-      };
-      for (const it of (sc.items || [])) {
-        const title = String(it.title == null ? '' : it.title);
-        const body = String(it.body == null ? '' : it.body);
-        const tt = title.trim(), bt = body.trim();
-        if (!tt && !bt) continue;                       // 全空条目，丢掉
-        // 同分类内所有同名条目（空标题不参与"同名"判定，避免把所有无标题的都算成同一条）
-        const same = tt ? ((tgt ? tgt.items : []) || []).filter((x) => String(x.title == null ? '' : x.title).trim() === tt) : [];
-        if (same.length) {
-          // 只要其中**任一条**正文和它一字不差，就算重复（否则"同名不同正文"的条目
-          // 每合并一次就会再长出一份 —— 同一个文件合并两次必须幂等）
-          if (same.some((x) => String(x.body == null ? '' : x.body).trim() === bt)) {
-            report.skipped.push({ kind: 'identical', cat: sc.name, title });
-            continue;                                    // ③ 完全一样 → 跳过
-          }
-          ensureCat();
-          tgt.items.push(carryFlags({ id: newId(), title, body }, it));   // ② 同名但正文都不同 → 两条都留
-          if (bt) bodyIdx.set(bt, { title, cat: sc.name });
-          report.conflicts.push({ cat: sc.name, title });
-          report.addedItems++;
+      if (sc.name === REL_CAT_NAME) continue;
+      const tgt = out.cats.find((c) => c.name === sc.name);
+      if (!tgt) continue;
+      for (const sit of (sc.items || [])) {
+        const key = itemMatchKey(add, sc.name, sit);
+        const hit = dstIndex.get(key);
+        if (hit && fieldsSig(hit) === fieldsSig(sit)) {
+          idMap[sit.id] = hit.id;
+          report.skipped.push({ kind: 'identical', cat: sc.name, title: sit.title });
           continue;
         }
-        if (bt && bodyIdx.has(bt)) {
-          const hit = bodyIdx.get(bt);
-          report.skipped.push({ kind: 'body', cat: sc.name, title, dupTitle: hit.title, dupCat: hit.cat });
-          continue;                                      // ① / ④ 正文重复 → 跳过
-        }
-        ensureCat();
-        tgt.items.push(carryFlags({ id: newId(), title, body }, it));
-        if (bt) bodyIdx.set(bt, { title, cat: sc.name });
+        const copy = JSON.parse(JSON.stringify(sit));
+        copy.id = newId();
+        const srcParent = copy.parent || '';
+        delete copy.parent;
+        tgt.items.push(copy);
+        idMap[sit.id] = copy.id;
+        if (srcParent) pendingParent.push([copy, srcParent]);
+        if (hit) report.conflicts.push({ cat: sc.name, title: sit.title });
         report.addedItems++;
+      }
+    }
+    for (const [copy, srcParent] of pendingParent) {
+      const pid = idMap[srcParent];
+      if (pid) copy.parent = pid;
+    }
+    let relCat = out.cats.find((c) => c.name === REL_CAT_NAME);
+    const srcRelCat = add.cats.find((c) => c.name === REL_CAT_NAME);
+    if (srcRelCat) {
+      for (const r of (srcRelCat.items || [])) {
+        const a = idMap[r.rel.a], b = idMap[r.rel.b];
+        if (!a || !b) continue;
+        const sig = r.rel.kind + '|' + a + '|' + b + '|' + (r.rel.ab || '') + '|' + (r.rel.ba || '');
+        const dup = relCat && relCat.items.some((x) => (x.rel.kind + '|' + x.rel.a + '|' + x.rel.b + '|' + (x.rel.ab || '') + '|' + (x.rel.ba || '')) === sig);
+        if (dup) { report.skipped.push({ kind: 'rel', cat: REL_CAT_NAME, title: r.title }); continue; }
+        if (!relCat) {
+          relCat = { id: newId('cat|' + REL_CAT_NAME), name: REL_CAT_NAME, items: [] };
+          out.cats.push(relCat);
+        }
+        relCat.items.push({ id: newId(), title: r.title, rel: Object.assign({}, r.rel, { a, b }) });
+        report.addedRels++;
       }
     }
     return { base: out, report };
   }
 
-  function readBase() {
+  /* 读设定（v2 单一入口）：
+   *   { legacy, empty, base, raw } —— legacy=true 表示当前聊天是旧结构（v1）或解析失败，
+   *   旧结构**只读、不注入、不解析、不写**（全入口门挡）。 */
+  function readBaseInfo() {
     try {
       const raw = meta()[KEY];
-      if (typeof raw !== 'string' || !raw) return emptyBase();
-      const obj = JSON.parse(raw);
-      /* v1.12：旧格式关系（一段描述、没有 ab/ba）在读取时清掉，**每个聊天各做一次**。
-       * ⚠️ 必须在 normBase **之前**做：normItem 会把"没有称谓的 rel"直接丢掉字段，
-       *    那之后就没法区分"旧格式关系"和"普通条目"了（踩过：分类里留下一句孤儿描述）。 */
-      let cid = '';
-      try {
-        const c = ctx();
-        cid = String((typeof c.getCurrentChatId === 'function' && c.getCurrentChatId()) || c.chatId || '');
-      } catch (e) { cid = ''; }
-      let dropped = 0;
-      if (relMigratedChat !== cid && obj && Array.isArray(obj.cats)) {
-        relMigratedChat = cid;
-        dropped = migrateOldRels(obj);
+      if (raw == null || raw === '') return { legacy: false, empty: true, base: emptyBase(), raw: null };
+      const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (obj && typeof obj === 'object' && obj.v === SCHEMA_VER && Array.isArray(obj.cats)) {
+        return { legacy: false, empty: false, base: normBase(obj), raw: obj };
       }
-      const base = normBase(obj);
-      if (dropped) { writeBase(base); relDropNotice += dropped; }
-      return base;
-    } catch (e) { warn('解析设定失败（保留原文，不覆盖）', e); return emptyBase(); }
+      return { legacy: true, empty: false, base: emptyBase(), raw: obj };
+    } catch (e) {
+      let text = '';
+      try { const r = meta()[KEY]; text = typeof r === 'string' ? r : ''; } catch (e2) {}
+      return { legacy: true, empty: false, base: emptyBase(), raw: null, rawText: text, broken: true };
+    }
+  }
+  function isLegacyChat() { return readBaseInfo().legacy; }
+  function readBase() {
+    const info = readBaseInfo();
+    return info.legacy ? emptyBase() : info.base;
+  }
+  /* 旧结构原文（旧版导出 / 快照 / 导入替换前备份用）—— 绝不归一、绝不覆盖 */
+  function readRawLegacy() {
+    const info = readBaseInfo();
+    if (!info.legacy) return null;
+    if (info.raw != null) return info.raw;
+    if (info.rawText) return { v: 1, cats: [], _raw: String(info.rawText).slice(0, 20000), _broken: true };
+    return null;
   }
 
-  // 预置分类：一种**只补不覆盖**的修复。
-  //   - 该聊天没有任何设定 → 预置完整一套默认分类；
-  //   - 已有设定但缺少某些默认分类名 → **补回缺的那几个**（不动已有内容和顺序）；
-  //   - 用户自己命名的分类、用户删掉的默认分类，只要不在 DEFAULT_CATS 名单里就不碰。
-  // 为什么要"补"：世界书要求世界基底（自动）是**世界的本来面貌**，默认分类是骨架。
-  //   用户若因清空/迁移丢掉了骨架，世界就缺了支撑面 → 这里自动补回，减少手工劳动。
+  // 预置分类：一种**只补不覆盖**的修复（v2：只补缺失的固定分类；旧结构不补、不写）。
   function seedIfEmpty() {
-    /* ⚠️ v2.2.1：chat 还没载入时绝不写。CHAT_CHANGED 有可能早于聊天数据落位，
-     * 那一刻写进去的空骨架随后会被 ST 的加载覆盖，用户看到的是「设定凭空出现又消失」。 */
+    /* ⚠️ chat 还没载入时绝不写。CHAT_CHANGED 有可能早于聊天数据落位。 */
     if (!chatReady()) return false;
-    const raw = meta()[KEY];
-    const base = (typeof raw === 'string' && raw) ? readBase() : emptyBase();
+    const info = readBaseInfo();
+    if (info.legacy) return false;
+    if (info.empty) { writeBase(emptyBase()); return true; }
+    const base = info.base;
     const missing = missingDefaultCats(base);
     if (!missing.length) return false;
-    for (const name of missing) base.cats.push({ id: newId(), name, items: [] });
+    for (const name of missing) base.cats.push({ id: newId('cat|' + name), name, items: [] });
     writeBase(base);
-    log('已补齐 ' + missing.length + ' 个默认分类：' + missing.join('、'));
+    log('已补齐 ' + missing.length + ' 个固定分类：' + missing.join('、'));
     return true;
   }
-  /* 回退机制的两个开关（v1.9.0）。
-   *
-   * WE_AI_WRITING：AI 通过 <world_edit> 写入时置位。此时 writeBase **不推进基线** ——
-   *   否则每写一条就把可回退的补丁清空，"能回退"就成了空话。
-   * WE_BASIS_READY：opsSlot 尚未定义（脚本启动早期）时为 false。
-   *   writeBase 在启动阶段会被 seedIfEmpty / 模板套用调用，那时引用 opsSlot 会撞 TDZ，
-   *   所以在就绪前一律跳过基线推进；就绪后再写就会正常登记。 */
+  /* 回退机制的两个开关（v1.9.0）。WE_AI_WRITING：AI 写入时置位，writeBase 不推进基线；
+   * WE_BASIS_READY：opsSlot 尚未定义时为 false（避免 TDZ）。 */
   let WE_AI_WRITING = false;
   let WE_BASIS_READY = false;
 
-  function writeBase(base) {
+  function writeBase(base, opts) {
     try {
+      if (!(opts && opts.replaceLegacy) && isLegacyChat()) {
+        warn('旧结构只读：已拒绝写入（请用桌面编辑器迁移后导入）');
+        return false;
+      }
       meta()[KEY] = JSON.stringify(normBase(base));
       if (!WE_AI_WRITING && WE_BASIS_READY) weMarkBasis();
-      schedulePersist();     // 改动即排队自动落盘（1.5s 防抖），不需要用户记得点按钮
-    } catch (e) { warn('写设定失败', e); }
+      schedulePersist();     // 改动即排队自动落盘（1.5s 防抖）
+      return true;
+    } catch (e) { warn('写设定失败', e); return false; }
   }
 
   /* ---------- 1.5 误删恢复：最近删除的暂存（2026-10-20 · v1.6.0；v1.6.6 加入整体快照） ----------
@@ -508,19 +651,32 @@ export function bootEditor() {
   }
   function writeTrash(list) {
     const m = meta();
-    // 两类**分开计数**（越靠前越新，所以溢出时丢的是最旧的）：
-    // 局部记录最多 MAX_TRASH 条，整体快照最多 MAX_TRASH_ALL 份。
+    /* 两类**分开计数**（越靠前越新，所以溢出时丢的是最旧的）：
+     * 局部记录最多 MAX_TRASH 条 —— **按组计**（同一 group 的多条回收记录只占 1 个槽，
+     * 地理子树被整棵删掉时不会因为 MAX_TRASH=5 把半棵树挤掉）；整体快照最多 MAX_TRASH_ALL 份。 */
     const l = [];
     let nAll = 0, nPart = 0;
+    const seenGroup = {};
     for (const r of (Array.isArray(list) ? list : [])) {
       if (!r) continue;
       if (r.kind === 'all') {
         if (nAll >= MAX_TRASH_ALL) continue;
         nAll++;
-      } else {
-        if (nPart >= MAX_TRASH) continue;
-        nPart++;
+        l.push(r);
+        continue;
       }
+      const g = r.group ? String(r.group) : '';
+      if (g) {
+        if (!seenGroup[g]) {
+          if (nPart >= MAX_TRASH) continue;
+          nPart++;
+          seenGroup[g] = 1;
+        }
+        l.push(r);
+        continue;
+      }
+      if (nPart >= MAX_TRASH) continue;
+      nPart++;
       l.push(r);
     }
     if (!l.length) { delete m[TRASH_KEY]; schedulePersist(); return; }
@@ -538,8 +694,16 @@ export function bootEditor() {
    * 这里在写盘前把当前 base 存一份进回收站（kind='all'）。
    * 返回 true 表示真的存了（空设定没什么可救 → 不占额度，也不要在文案里承诺"已留存"）。 */
   function pushSnapshot(reason) {
-    const cur = readBase();
-    if (!countItems(cur) && !(cur.cats || []).length) return false;
+    const info = readBaseInfo();
+    if (info.legacy) {
+      /* 旧结构：存原始 v1 快照（只用于备份 / 导出，不参与恢复 —— 恢复时会被拒）。 */
+      const raw = readRawLegacy();
+      if (!raw) return false;
+      pushTrash({ at: Date.now(), kind: 'all', reason: String(reason || '整体覆盖前'), base: raw, legacy: true });
+      return true;
+    }
+    const cur = info.base;
+    if (!countItems(cur)) return false;      // 空设定没什么可救 → 不占额度
     pushTrash({
       at: Date.now(),
       kind: 'all',
@@ -561,17 +725,29 @@ export function bootEditor() {
   function clearTrash() {
     writeTrash([]);
   }
-  /* 恢复一条。返回 { ok, msg }（msg 是人话结论，toast 与测试都用它）。
+  /* 旧结构（v1）的回收站记录：v2 聊天里不恢复（只展示 / 可清空）。 */
+  function isV1TrashRec(rec) {
+    if (!rec) return false;
+    if (rec.kind === 'cat') return true;
+    if (rec.kind === 'item' && rec.item) {
+      if (Object.prototype.hasOwnProperty.call(rec.item, 'body')) return true;
+      if (rec.item.rel && !rec.item.rel.kind) return true;
+    }
+    if (rec.kind === 'all' && rec.base && rec.base.v !== 2) return true;
+    return false;
+  }
+  /* 恢复一条（组记录 = 恢复整组）。返回 { ok, msg }（msg 是人话结论，toast 与测试都用它）。
    * 同 id 已在目标位置 → 不重复插入（防止"恢复两次变成两条"）。 */
   function restoreTrash(i) {
+    if (isLegacyChat()) return { ok: false, msg: '旧结构为只读：回收站记录请先迁移或导出。' };
     const list = readTrash();
     const rec = list[Number(i)];
     if (!rec) return { ok: false, msg: '没有这条删除记录。' };
+    if (isV1TrashRec(rec)) return { ok: false, msg: '这是旧结构（v1）的记录，不支持恢复到新结构。' };
     const base = readBase();
     let msg = '';
 
-    /* 整体快照（v1.6.6）：把当前设定整个换成这一份。
-     * ⚠️ 恢复快照本身也是一次覆盖 → **先把当前这份留一份**，否则"换回来"不可逆。 */
+    /* 整体快照：把当前设定整个换成这一份；换之前先把当前这份也留一份。 */
     if (rec.kind === 'all') {
       if (!Array.isArray(rec.base.cats)) return { ok: false, msg: '这份快照已损坏，无法恢复。' };
       const snap = normBase(JSON.parse(JSON.stringify(rec.base)));
@@ -585,9 +761,9 @@ export function bootEditor() {
         });
       }
       writeTrash(list);
-      UI.catId = null; UI.itemId = null; UI.mode = 'read';   // 分类可能整批不同 → 退回总览
+      UI.catId = null; UI.itemId = null; UI.mode = 'read';
       writeBase(snap);
-      tplUsedWrite(null);      // 换回的是另一份设定，模板血统同样失效（v2.2.1）
+      tplUsedWrite(null);
       inject(); rerender();
       return {
         ok: true,
@@ -597,38 +773,61 @@ export function bootEditor() {
       };
     }
 
-    if (rec.kind === 'cat') {
-      const cat = normCat(rec.cat);                 // 过一遍归一，脏数据也不会污染 base
-      if (!cat) return { ok: false, msg: '这条记录已损坏，无法恢复。' };
-      const same = (base.cats || []).find((x) => x.name === cat.name);
-      if (same) {
-        // 同名分类已在 → 把条目并回去（绝不新建第二个同名分类）
-        same.items = same.items || [];
-        const have = new Set(same.items.map((x) => x && x.id));
-        let add = 0;
-        for (const it of (cat.items || [])) if (it && !have.has(it.id)) { same.items.push(it); add++; }
-        msg = '已把「' + cat.name + '」的 ' + add + ' 条并回同名分类（不新建重复分类）。';
-      } else {
-        const at = Math.max(0, Math.min(Number(rec.idx) || 0, (base.cats || []).length));
-        base.cats.splice(at, 0, cat);
-        msg = '已恢复分类「' + cat.name + '」及其 ' + (cat.items || []).length + ' 条。';
+    if (rec.kind === 'item' && rec.group) {
+      /* 组恢复：先父后子 / 先端点后关系 —— 插入顺序按原 idx 升序（parent 的 idx 通常在前）；
+       * parent 与 rel.a/b 指向的都是 id，同组条目都在一次恢复里重建，天然重绑。 */
+      const gid = rec.group;
+      const group = list.filter((x) => x && x.group === gid)
+        .slice().sort((a, b) => (Number(a.idx) || 0) - (Number(b.idx) || 0));
+      const rest = list.filter((x) => !(x && x.group === gid));
+      let added = 0, rels = 0;
+      for (const g of group) {
+        const it = g.item;
+        if (!it) continue;
+        let c;
+        if (it.rel) {
+          c = ensureRelCat(base);
+        } else {
+          c = findCat(base, g.catId) || (base.cats || []).find((x) => x.name === String(g.catName || '').trim());
+          if (!c) continue;
+        }
+        c.items = c.items || [];
+        if (c.items.some((x) => x && x.id === it.id)) continue;
+        const at = Math.max(0, Math.min(Number(g.idx) || 0, c.items.length));
+        c.items.splice(at, 0, JSON.parse(JSON.stringify(it)));
+        if (it.rel) rels++; else added++;
       }
-    } else {
-      const it = normItem(rec.item);
+      writeTrash(rest);
+      if (!added && !rels) return { ok: false, msg: '这些条目已经在设定里了，无需恢复。' };
+      writeBase(base);
+      inject(); rerender();
+      return { ok: true, msg: '已恢复这一组共 ' + (added + rels) + ' 条' + (rels ? '（其中关系 ' + rels + ' 条）' : '') + '。' };
+    }
+
+    if (rec.kind === 'item') {
+      if (rec.item && rec.item.rel) {
+        const rit = normRelItem(rec.item);
+        if (!rit) return { ok: false, msg: '这条记录已损坏，无法恢复。' };
+        const rc = ensureRelCat(base);
+        if (!rc.items.some((x) => x && x.id === rit.id)) rc.items.push(rit);
+        writeBase(base);
+        list.splice(Number(i), 1);
+        writeTrash(list);
+        inject(); rerender();
+        return { ok: true, msg: '已恢复 1 条关系。' };
+      }
+      const it = normItem(rec.item, String(rec.catName || '').trim());
       if (!it) return { ok: false, msg: '这条记录已损坏，无法恢复。' };
       let c = findCat(base, rec.catId) ||
               (base.cats || []).find((x) => x.name === String(rec.catName || '').trim());
-      if (!c) {
-        c = { id: newId(), name: String(rec.catName || '').trim() || '已删除的分类', items: [] };
-        base.cats.push(c);
-        msg = '原分类已不在 → 已新建「' + c.name + '」并放回 1 条。';
-      } else {
-        msg = '已恢复「' + c.name + '」里的 1 条。';
-      }
+      if (!c) return { ok: false, msg: '原分类已不在（分类固定为 8 类），无法恢复。' };
       c.items = c.items || [];
       if (c.items.some((x) => x && x.id === it.id)) return { ok: false, msg: '这一条已经在分类里了，无需恢复。' };
       const at = Math.max(0, Math.min(Number(rec.idx) || 0, c.items.length));
       c.items.splice(at, 0, it);
+      msg = '已恢复「' + c.name + '」里的 1 条。';
+    } else {
+      return { ok: false, msg: '不认识的删除记录。' };
     }
 
     writeBase(base);
@@ -740,133 +939,250 @@ export function bootEditor() {
     }
   }
 
-  /* ---------- 2. 把设定渲染成注入文本 ---------- */
+  /* ---------- 2. 把设定渲染成注入文本（v2：字段模板 + 地理树 + 固定关系） ---------- */
   function countItems(base) {
     return (base.cats || []).reduce((n, c) => n + (c.items ? c.items.length : 0), 0);
   }
-  // 生成给模型看的清单：分类 → 条目。
-  // 只输出【用户写的内容】：分类名（用户自己起的组织标签）+ 条目标题/内容。
-  // 不含任何脚本自造的说明文字、不含面板 UI 文案 → 零冗余。
-  /* 格式（2026-10-09 改）：
-   *   内容只有一行 → 保持 `- 标题：内容`（不增加行数，短条目照旧）
-   *   内容含换行   → **标题独占一行并以「：」收尾，正文每行缩进两格**
-   * 为什么必须改：以前把标题和正文第一行粘在一起、续行又顶到第一列，
-   * 于是「代表成员：」这种续行长得多像"新的一条" —— 人和 AI 都分不清条目边界。
-   * 无标题的多行条目：首行跟在 `- ` 后面，其余行缩进。 */
-  /* extra：{ 条目id: ['关系：老陈（父亲）', …] }。
-   * 关系**不再单独成块**，而是折进端点条目的块里（v1.14）：
-   *   - 小明：16 岁，学生。
-   *     关系：老陈（父亲）
-   * 这样 AI 读到的是"这个人的一条属性"，而不是另一段需要对照的说明。 */
-  function renderText(base, extra) {
-    const blocks = [];
-    for (const c of (base.cats || [])) {
-      if (!c.items || !c.items.length) continue;   // 空分类不注入
-      const lines = [];
-      for (const it of c.items) {
-        if (!isItemOn(it)) continue;            // 停用的条目：不注入（数据留着，随时可开回来）
-        if (it.rel) continue;                   // 关系折进端点条目，不单独占一行
-        // 标题也解析命名引用（标题里写 [[名词]] 同样有效）
-        const t = resolveRefs(String(it.title || '')).trim();
-        // 先解析命名引用（[[名字]] → 名字），再统一换行符（用户可能粘进带 \r\n 的文本）
-        const b = resolveRefs(String(it.body == null ? '' : it.body)).replace(/\r\n?/g, '\n').trim();
-        let rels = ((extra && extra[it.id]) || []).slice();
-        if (!t && !b && !rels.length) continue;   // 全空条目跳过
-        const tail = (t && b && !(t.endsWith('：') || t.endsWith(':'))) ? '：' : '';
-        /* 单行正文 + 关系行：保持 `- 标题：内容`，关系挂在下面缩进两格。
-         * 只有**正文自己多行**时才让标题独占一行 —— 关系行不值得把条目撑成三行。 */
-        if (b.indexOf('\n') < 0) {
-          if (b) lines.push((t ? '- ' + t + tail : '- ') + b);
-          else if (t) lines.push('- ' + t);
-          else if (rels.length) lines.push('- ' + rels.shift());
-          for (const rl of rels) lines.push('  ' + rl);
-          continue;
-        }
-        const parts = b.split('\n');
-        if (t) {
-          lines.push('- ' + t + tail);                       // 标题独占一行
-          for (const ln of parts) lines.push(ln ? '  ' + ln : '');
-        } else {
-          lines.push('- ' + parts[0]);                       // 无标题：首行跟着 `- `
-          for (let i = 1; i < parts.length; i++) lines.push(parts[i] ? '  ' + parts[i] : '');
-        }
-        for (const rl of rels) lines.push('  ' + rl);
-      }
-      if (!lines.length) continue;
-      blocks.push('【' + c.name + '】\n' + lines.join('\n'));
+  function titleOf(base, id) {
+    const loc = findItemById(base, id);
+    if (!loc || !loc.item) return null;
+    return String(loc.item.title || '').trim() || '（未命名条目）';
+  }
+  function relEndMatches(def, loc) {
+    if (!def || !loc) return false;
+    if (Array.isArray(def.anyOf)) return def.anyOf.some((x) => relEndMatches(x, loc));
+    if (def.cat !== loc.cat) return false;
+    if (def.sub) {
+      const sub = String(loc.item.sub || defaultSub(loc.cat));
+      if (sub !== def.sub) return false;
     }
-    // 分类之间空一行；整体首尾不留空白（避免连续空行与尾部空行）
-    return blocks.join('\n\n');
+    return true;
+  }
+  function relEndsOk(kind, la, lb) {
+    const d = REL_DEFS[kind];
+    if (!d) return false;
+    return relEndMatches(d.ends[0], la) && relEndMatches(d.ends[1], lb);
   }
 
-  /* 关系 → 端点条目要带的「关系：XX（称谓）」行（v1.14）。
-   * 规则：
-   *   ① 只认**端点条目**是否在本轮注入里（关系自己的触发词/粘性已废弃）；
-   *   ② 两端都在 → **只挂一次**，挂到文档顺序靠前的那个（可预测、不重复）；
-   *   ③ 只在一端 → 挂到这一端，把对方的名字带出来；
-   *   ④ 称谓取「对方相对本条目的叫法」：本条是 A 用 ba，是 B 用 ab。
-   * 纯函数，只依赖 isItemOn —— 手机端与桌面端共用同一份（test-drift 守着）。 */
-  function relationLines(base, nameBase) {
+  /* 一次遍历建关系索引（渲染 / 表单 / 连带注入共用）。
+   * 悬空端点（条目被删）与端点类型不符的边**直接忽略**，但不删存储 —— 读时非破坏。
+   * 端点若被停用（on=false）也视为不在场。 */
+  function relIndex(base) {
+    const R = { role: [], orgrel: [], addrBy: {}, ownerOf: {}, ownBy: {}, affilBy: {}, membersOf: {}, masterOf: {}, petsOf: {}, aboutOf: {}, linkedBy: {} };
+    const loc = {};
+    for (const c of ((base && base.cats) || [])) {
+      if (c.name === REL_CAT_NAME) continue;
+      for (const it of (c.items || [])) if (it && it.id) loc[it.id] = { cat: c.name, item: it };
+    }
+    const nameOf = (id) => {
+      const l = loc[id];
+      if (!l) return null;
+      return String(l.item.title || '').trim() || '（未命名条目）';
+    };
+    R.nameMap = {};
+    for (const id of Object.keys(loc)) if (isItemOn(loc[id].item)) R.nameMap[id] = nameOf(id);
+    const relCat = ((base && base.cats) || []).find((c) => c.name === REL_CAT_NAME);
+    for (const r of ((relCat && relCat.items) || [])) {
+      if (!r || !r.rel || !isItemOn(r)) continue;
+      const kind = String(r.rel.kind || '');
+      const a = String(r.rel.a || ''), b = String(r.rel.b || '');
+      const la = loc[a], lb = loc[b];
+      if (!la || !lb) continue;
+      if (!isItemOn(la.item) || !isItemOn(lb.item)) continue;
+      if (!relEndsOk(kind, la, lb)) continue;
+      const ab = String(r.rel.ab || '').trim();
+      const ba = String(r.rel.ba || '').trim();
+      const na = nameOf(a), nb = nameOf(b);
+      if (kind === 'role') R.role.push({ id: r.id, a, b, ab, ba, na, nb });
+      else if (kind === 'orgrel') R.orgrel.push({ id: r.id, a, b, ab, ba, na, nb });
+      else if (kind === 'addr') R.addrBy[a] = { id: b, name: nb };
+      else if (kind === 'own') {
+        R.ownerOf[a] = { id: b, name: nb };
+        (R.ownBy[b] = R.ownBy[b] || []).push({ id: a, name: na });
+      } else if (kind === 'affil') {
+        (R.affilBy[a] = R.affilBy[a] || []).push({ id: b, name: nb, label: ab });
+        (R.membersOf[b] = R.membersOf[b] || []).push({ id: a, name: na, label: ab });
+      } else if (kind === 'master') {
+        R.masterOf[a] = { id: b, name: nb };
+        (R.petsOf[b] = R.petsOf[b] || []).push({ id: a, name: na });
+      } else if (kind === 'about') {
+        (R.aboutOf[a] = R.aboutOf[a] || []).push({ id: b, name: nb, cat: lb.cat });
+        (R.linkedBy[b] = R.linkedBy[b] || []).push({ id: a, name: na });
+      }
+    }
+    return R;
+  }
+  /* 渲染上下文：关系索引只建一次（renderText / sizeReport / 面板共用）。 */
+  function renderCtx(base) {
+    const full = base || emptyBase();
+    return { full, rel: relIndex(full) };
+  }
+
+  /* 关系型字段的汇总串（t:'rel' 的字段在注入里输出什么）。 */
+  function relFieldValue(it, f, ctx) {
+    const R = (ctx && ctx.rel) || {};
+    const fm = FIELD_REL[f.rel];
+    if (!fm || !it) return '';
+    const withLabel = (x) => x.name + (x.label ? '（' + x.label + '）' : '');
+    if (f.rel === 'affil') return (R.affilBy[it.id] || []).map(withLabel).join('、');
+    if (f.rel === 'member') return (R.membersOf[it.id] || []).map(withLabel).join('、');
+    if (f.rel === 'own') return (R.ownBy[it.id] || []).map((x) => x.name).join('、');
+    if (f.rel === 'pet') return (R.petsOf[it.id] || []).map((x) => x.name).join('、');
+    if (f.rel === 'master') { const b = R.masterOf[it.id]; return b ? b.name : ''; }
+    if (f.rel === 'owner') { const b = R.ownerOf[it.id]; return b ? b.name : ''; }
+    if (f.rel === 'aboutRole' || f.rel === 'aboutOrg' || f.rel === 'aboutGeo') {
+      const want = fm.cat;
+      return (R.aboutOf[it.id] || []).filter((x) => x.cat === want).map((x) => x.name).join('、');
+    }
+    return '';
+  }
+
+  /* R1 / R5 的单边挂聚合行 + R2 常住地址行（v2）。
+   *   · 只认**本轮注入里**的端点；两端都在 → 挂到文档顺序靠前的一端（单边挂，可预测、不重复）；
+   *   · 同 (host, other) 的多条关系聚合为一行 `关系：沈砚（同学、恋人）`；
+   *   · R2 只挂角色端：`常住地址：北京`。 */
+  function relHangLines(base, full, R) {
     const out = {};
-    const pos = {}, name = {};
+    const pos = {};
     let n = 0;
-    /* 名字从**完整设定**里取（nameBase）：手机端传进来的是分流后的 base，
-     * 对方条目很可能不在里面 —— 但「关系：XX」仍然要把名字写出来。 */
-    for (const c of (((nameBase || base) && (nameBase || base).cats) || [])) {
-      for (const it of (c.items || [])) {
-        if (!it || it.rel) continue;
-        name[it.id] = String(it.title == null ? '' : it.title).trim();
-      }
-    }
     for (const c of ((base && base.cats) || [])) {
-      for (const it of (c.items || [])) {
-        if (!it || it.rel) continue;
-        if (!isItemOn(it)) continue;
-        pos[it.id] = n++;
-      }
+      if (c.name === REL_CAT_NAME) continue;
+      for (const it of (c.items || [])) if (it && isItemOn(it)) pos[it.id] = n++;
     }
-    /* v2.6.2：**同一个人对同一个人可以有多条关系**（同学 + 恋人）→ 按 (host, other) 聚合，
-     * 称谓用「、」并进同一行：`关系：沈砚（同学、恋人）`。
-     * 不合并就会输出两行同名关系 —— 模型容易读成"两个沈砚"，也白占体量。
-     *
-     * v2.6.9：**回到"单边挂"**（v2.6.8 曾改成两端都挂，已回退）。
-     * 用户明确说「单边挂其实没事」—— 他要修的是「两端都不挂」，那是配额分配的问题
-     * （见 activeBase：以前按全局上限一刀切，排在后面的人整片被砍掉）。
-     * 单边挂到"这一轮被注入的、文档顺序靠前"的那一端就够了：模型读到一次即可。
-     * 另一边被注入时会重新算一次，那一次就挂到它名下。 */
     const rows = {}, at = {};
-    for (const c of ((base && base.cats) || [])) {
-      for (const it of (c.items || [])) {
-        if (!it || !it.rel || !isItemOn(it)) continue;
-        const a = String(it.rel.a == null ? '' : it.rel.a);
-        const b = String(it.rel.b == null ? '' : it.rel.b);
-        const aOn = Object.prototype.hasOwnProperty.call(pos, a);
-        const bOn = Object.prototype.hasOwnProperty.call(pos, b);
-        if (!aOn && !bOn) continue;
-        const host = (!aOn) ? b : (!bOn) ? a : (pos[a] <= pos[b] ? a : b);
-        const other = (host === a) ? b : a;
-        const role = (host === a)
-          ? String(it.rel.ba == null ? '' : it.rel.ba).trim()
-          : String(it.rel.ab == null ? '' : it.rel.ab).trim();
-        /* v2.6.9：对方**条目不存在**（被删了）→ 不注入，这是对的；
-         * 但"条目在、标题为空"以前也走同一条 `continue`，整条关系就静默消失了 ——
-         * 用户报的"两端都不挂"里可能就有这一种。给个占位名，至少看得见。 */
-        if (!Object.prototype.hasOwnProperty.call(name, other)) continue;
-        const nm = name[other] || '（未命名条目）';
-        const key = host + '\u0001' + other;
-        if (at[key] == null) {
-          at[key] = (rows[host] = rows[host] || []).length;
-          rows[host].push({ nm: nm, roles: [] });
-        }
-        const row = rows[host][at[key]];
-        if (role && row.roles.indexOf(role) < 0) row.roles.push(role);
+    const push = (host, otherId, role) => {
+      if (!Object.prototype.hasOwnProperty.call(pos, host)) return;
+      const nm = (R && R.nameMap && R.nameMap[otherId]) || null;
+      const key = host + '\u0001' + otherId;
+      if (at[key] == null) {
+        at[key] = (rows[host] = rows[host] || []).length;
+        rows[host].push({ id: otherId, roles: [] });
       }
+      const row = rows[host][at[key]];
+      if (role && row.roles.indexOf(role) < 0) row.roles.push(role);
+    };
+    const edges = [].concat((R && R.role) || [], (R && R.orgrel) || []);
+    for (const e of edges) {
+      const aOn = Object.prototype.hasOwnProperty.call(pos, e.a);
+      const bOn = Object.prototype.hasOwnProperty.call(pos, e.b);
+      if (!aOn && !bOn) continue;
+      let host = '';
+      if (!aOn) host = e.b;
+      else if (!bOn) host = e.a;
+      else {
+        /* 只有单向称谓时挂到**称谓说得通的那一端**（甲称:X = 甲是乙的X → 挂在乙条目下：关系：甲（X））；
+         * 两端都有称谓才按文档顺序单边挂。 */
+        const hasAb = !!(e.ab || ''), hasBa = !!(e.ba || '');
+        if (hasAb && !hasBa) host = e.b;
+        else if (hasBa && !hasAb) host = e.a;
+        else host = (pos[e.a] <= pos[e.b] ? e.a : e.b);
+      }
+      const other = host === e.a ? e.b : e.a;
+      const role = host === e.a ? (e.ba || '') : (e.ab || '');
+      push(host, other, role);
     }
     for (const hid of Object.keys(rows)) {
-      out[hid] = rows[hid].map((x) => '关系：' + x.nm
+      out[hid] = rows[hid].map((x) => '关系：' + ((R && R.nameMap && R.nameMap[x.id]) || '（未命名条目）')
         + (x.roles.length ? '（' + x.roles.join('、') + '）' : ''));
     }
+    for (const aid of Object.keys((R && R.addrBy) || {})) {
+      if (!Object.prototype.hasOwnProperty.call(pos, aid)) continue;
+      const geo = R.addrBy[aid];
+      if (!geo) continue;
+      const nm = (R && R.nameMap && R.nameMap[geo.id]) || geo.name || '';
+      out[aid] = ['常住地址：' + nm].concat(out[aid] || []);
+    }
     return out;
+  }
+
+  /* 单条的注入行（缩进由 depth 决定；地理树按层递归）。 */
+  function itemRenderLines(it, cat, sub, full, R, hang, depth) {
+    if (!it || !isItemOn(it)) return [];
+    const ind = '  '.repeat(depth || 0);
+    const cont = ind + '  ';
+    const title = String(it.title || '').trim() || '（未命名条目）';
+    let head = '- ' + title;
+    if (cat === '地理环境') {
+      const anc = geoAncestors(full, it);
+      if (anc.length) head += '（所在：' + anc.map((x) => String(x.title || '').trim()).join(' > ') + '）';
+    }
+    const lines = [ind + head];
+    const fs = fieldsOf(cat, sub);
+    for (const f of fs) {
+      let val = f.t === 'rel' ? relFieldValue(it, f, { rel: R }) : String((it.fields || {})[f.k] == null ? '' : it.fields[f.k]);
+      val = val.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+      if (!val) continue;                  // 空字段（可空）整行省略
+      const parts = val.split('\n');
+      lines.push(cont + f.k + '：' + parts[0]);
+      for (let i = 1; i < parts.length; i++) lines.push(cont + '  ' + parts[i]);
+    }
+    for (const ln of ((hang && hang[it.id]) || [])) lines.push(cont + ln);
+    return lines;
+  }
+
+  /* 地理环境：按父子关系缩进输出（祖先链由 activeBase 补齐，所以命中节点一定能在场）。 */
+  function renderGeoLines(c, full, R, hang) {
+    const items = (c.items || []).filter(isItemOn);
+    const byId = {};
+    for (const it of items) byId[it.id] = it;
+    const children = {};
+    const roots = [];
+    for (const it of items) {
+      const p = (it.parent && byId[it.parent] && it.parent !== it.id) ? it.parent : null;
+      if (p) (children[p] = children[p] || []).push(it);
+      else roots.push(it);
+    }
+    const out = [];
+    const seen = {};
+    const walk = (it, depth) => {
+      if (seen[it.id]) return;
+      seen[it.id] = 1;
+      out.push(...itemRenderLines(it, '地理环境', '', full, R, hang, Math.min(depth, 6)));
+      for (const ch of (children[it.id] || [])) walk(ch, depth + 1);
+    };
+    for (const r of roots) walk(r, 0);
+    for (const it of items) if (!seen[it.id]) walk(it, 0);
+    return out;
+  }
+
+  /* 注入正文（v2）：按 CAT_DEFS 顺序；有二级的按「分类 · 二级」分组；每条必带标题名。 */
+  function renderText(base, ctx) {
+    const full = (ctx && ctx.full) || base;
+    const R = (ctx && ctx.rel) || relIndex(full);
+    if (!R.nameMap) {
+      R.nameMap = {};
+      for (const c of (full.cats || [])) {
+        if (c.name === REL_CAT_NAME) continue;
+        for (const it of (c.items || [])) if (it && it.id) R.nameMap[it.id] = String(it.title || '').trim() || '（未命名条目）';
+      }
+    }
+    const hang = relHangLines(base, full, R);
+    const blocks = [];
+    for (const def of CAT_DEFS) {
+      const c = (base.cats || []).find((x) => x.name === def.name);
+      if (!c || !c.items || !c.items.length) continue;
+      if (def.tree) {
+        const lines = renderGeoLines(c, full, R, hang);
+        if (lines.length) blocks.push('【' + def.name + '】\n' + lines.join('\n'));
+        continue;
+      }
+      if (def.subs) {
+        for (const sub of def.subs) {
+          const lines = [];
+          for (const it of c.items) {
+            const isub = String(it.sub || def.defaultSub || def.subs[0]);
+            if (isub !== sub) continue;
+            lines.push(...itemRenderLines(it, def.name, sub, full, R, hang, 0));
+          }
+          if (lines.length) blocks.push('【' + def.name + ' · ' + sub + '】\n' + lines.join('\n'));
+        }
+        continue;
+      }
+      const lines = [];
+      for (const it of c.items) lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0));
+      if (lines.length) blocks.push('【' + def.name + '】\n' + lines.join('\n'));
+    }
+    return blocks.join('\n\n');
   }
 
   /* ---------- 3. 注入 ---------- */
@@ -1055,112 +1371,23 @@ export function bootEditor() {
   /* 分流后的 base：常驻全留，触发条目按 isEntryActive 取舍。
    * ⚠️ 面板 / 导出 / 桌面编辑器仍然用**全部**设定（readBase），只有注入走这里 ——
    *    否则用户会发现"我刚写的条目在面板里不见了"。 */
-  /* ---------- 人物关系（v1.12）----------
-   * 数据形态：**普通条目 + `rel:{a,b,ab,ba}` 标记**（不是另一套数据结构）。
-   *   ab = 「A 是 B 的 ___」，ba = 「B 是 A 的 ___」；ab === ba 即对称关系（只写一句）。
-   * 称谓从**关系类型库**里选（全局、用户可加可隐藏），所以不需要用户写经历。
-   *
-   * 为什么仍然做成条目：注入 / 导出 / 导入 / 模板 / 快照 / 回收站全部零改动 ——
-   * 关系就是"一条看得见、改得动、能停用的设定"，不会变成藏在别处的第二份真相。
-   * 它只是**不在「当前设定」的分类列表里显示**（v1.12）：列表里出现"A ↔ B"这种不成句的
-   * 标题只会碍事，关系的编辑全在「关系」浮层里。 */
+  /* ---------- 固定关系 R1–R7（v4.0.0：边存隐藏分类「人物关系」，关系定义见 REL_DEFS） ----------
+   * 关系条目：{ id, title, rel:{ kind, a, b, ab?, ba? } }（隐藏分类，不进 8 类列表、不单独注入）。
+   * 称谓全部自由填写（不再有关系类型库）。 */
 
-  /* 内置类型表：**只当骨架**。用户的增删存在全局 `sjda_reltypes`，升级不会覆盖。
-   * v1.13：按实际用法砍到 14 类 / 3 组 —— 表越长，选起来越慢；
-   * 「舅父 / 外甥」这类细分不值得占一个位置，需要就自己往类型库里加。
-   * 对称型（同学 / 朋友 / 同事 / 夫妻 / 恋人 / 仇人）只写一句「A 与 B 是 X」。 */
-  const REL_TYPES_BUILTIN = [
-    { g: '亲属', a: '父母', b: '子女' },
-    { g: '亲属', a: '爷爷奶奶', b: '孙子' },
-    { g: '亲属', a: '夫妻', b: '夫妻', sym: true },
-
-    { g: '社会', a: '老师', b: '学生' },
-    { g: '社会', a: '同学', b: '同学', sym: true },
-    { g: '社会', a: '朋友', b: '朋友', sym: true },
-    { g: '社会', a: '老板', b: '员工' },
-    { g: '社会', a: '上级领导', b: '员工' },
-    { g: '社会', a: '雇主', b: '雇员' },
-    { g: '社会', a: '同事', b: '同事', sym: true },
-    { g: '社会', a: '恋人', b: '恋人', sym: true },
-    { g: '社会', a: '仇人', b: '仇人', sym: true },
-    { g: '社会', a: '房东', b: '租客' },
-
-    { g: '组织', a: '成员', b: '所属组织' },
-  ];
-
-  function relTypeKey(t) { return String(t.a) + '|' + String(t.b); }
-  function relTypeVal(t) { return t.sym ? (t.a + '|' + t.a) : (t.a + '/' + t.b); }
-  function relTypeNorm(t) {
-    if (!t || typeof t !== 'object') return null;
-    const a = String(t.a == null ? '' : t.a).trim();
-    const b = String(t.b == null ? '' : t.b).trim();
-    if (!a || !b) return null;
-    return { g: String(t.g == null ? '' : t.g).trim() || '自定义', a: a, b: b, sym: !!t.sym };
+  function relCatOf(base) {
+    return ((base && base.cats) || []).find((c) => String(c.name || '') === REL_CAT_NAME) || null;
   }
-  function relTypesRead() {
-    const gs = globalStore();
-    const out = { custom: [], hidden: [] };
-    if (!gs) return out;
-    try {
-      const raw = gs.get(REL_TYPES_KEY);
-      const o = raw ? JSON.parse(raw) : null;
-      if (!o || typeof o !== 'object') return out;
-      out.custom = (Array.isArray(o.custom) ? o.custom : []).map(relTypeNorm).filter(Boolean);
-      out.hidden = (Array.isArray(o.hidden) ? o.hidden : []).map((x) => String(x)).filter(Boolean);
-      return out;
-    } catch (e) { return out; }
-  }
-  function relTypesWrite(o) {
-    const gs = globalStore();
-    if (!gs) return false;
-    try { return gs.set(REL_TYPES_KEY, JSON.stringify({ v: 1, custom: o.custom || [], hidden: o.hidden || [] })); }
-    catch (e) { return false; }
-  }
-  /* 有效表 = 内置 − 隐藏 + 自加（同键以内置优先，避免重复项） */
-  function relTypesActive() {
-    const lib = relTypesRead();
-    const hid = {};
-    for (const k of lib.hidden) hid[k] = 1;
-    const out = REL_TYPES_BUILTIN.filter((t) => !hid[relTypeKey(t)]);
-    const seen = {};
-    for (const t of out) seen[relTypeKey(t)] = 1;
-    for (const t of lib.custom) {
-      const k = relTypeKey(t);
-      if (seen[k]) continue;
-      seen[k] = 1; out.push(t);
+  function ensureRelCat(base) {
+    let c = relCatOf(base);
+    if (!c) {
+      c = { id: newId('cat|' + REL_CAT_NAME), name: REL_CAT_NAME, items: [] };
+      base.cats.push(c);
     }
-    return out;
+    if (!Array.isArray(c.items)) c.items = [];
+    return c;
   }
-  function relTypeFind(val) {
-    const list = relTypesActive();
-    for (const t of list) if (relTypeVal(t) === val) return t;
-    return null;
-  }
-  /* 加一条自建类型。同键视为覆盖（用户改过之后再存一次）。 */
-  function relTypeAdd(t) {
-    const one = relTypeNorm(t);
-    if (!one) return false;
-    const lib = relTypesRead();
-    lib.custom = lib.custom.filter((x) => relTypeKey(x) !== relTypeKey(one));
-    lib.custom.push(one);
-    lib.hidden = lib.hidden.filter((k) => k !== relTypeKey(one));
-    return relTypesWrite(lib);
-  }
-  /* 隐藏内置 / 删除自建（一个入口两种语义，按钮文案由调用方决定） */
-  function relTypeHide(key) {
-    const lib = relTypesRead();
-    const isCustom = lib.custom.some((x) => relTypeKey(x) === key);
-    if (isCustom) lib.custom = lib.custom.filter((x) => relTypeKey(x) !== key);
-    else if (lib.hidden.indexOf(key) < 0) lib.hidden.push(key);
-    return relTypesWrite(lib);
-  }
-  function relTypeReset() {
-    const lib = relTypesRead();
-    lib.hidden = [];
-    return relTypesWrite(lib);
-  }
-
-  // 所有带 rel 标记的条目（含所属分类）—— 关系浮层用它列清单
+  // 所有带 rel 的条目（含所属分类）—— 面板关系清单用它列清单
   function relItems(base) {
     const out = [];
     for (const c of ((base && base.cats) || [])) for (const it of (c.items || [])) {
@@ -1168,24 +1395,182 @@ export function bootEditor() {
     }
     return out;
   }
-
   /* 本轮真正会被渲染的条目数（关系折进端点，不算独立条目）。 */
   function countRenderItems(base) {
     let n = 0;
     for (const c of ((base && base.cats) || [])) {
+      if (c.name === REL_CAT_NAME) continue;
       for (const it of (c.items || [])) if (it && !it.rel) n++;
     }
     return n;
   }
 
-  /* 本轮注入的 base（v1.14）：
-   *   普通条目照旧按「常驻 / 触发词 / 粘性」筛选，并受 MAX_INJECT_HIT 截断；
-   *   关系**不再看自己的触发词**，只跟着端点走：
-   *     任一端点在本轮 → 关系进入 base（供 relationLines 使用，renderText 不会把它渲染成块）；
-   *     两端都在 → 仍然只算一条（relationLines 只挂一次）；
-   *     都不在 → 不进入。
-   * v2.9.0：**不再有配额**。关系天然有界（只跟着在场的人），而截断的代价是
-   * 「某个人整片关系消失、且看不出来」—— 那个坑踩过两次（v2.6.8 / v2.6.9），索性去掉。 */
+  /* 关系条目的标题：跟着两端名字 + 称谓走（只用于面板清单与回收站辨认）。 */
+  function relTitle(na, nb, ab, ba) {
+    const x = String(ab == null ? '' : ab).trim();
+    const y = String(ba == null ? '' : ba).trim();
+    const label = (x && y && x !== y) ? (x + '/' + y) : (x || y);
+    return String(na || '?') + ' ↔ ' + String(nb || '?') + (label ? '（' + label + '）' : '');
+  }
+
+  /* 打开面板时同步一次关系标题（改名是低频事件；有一端不存在则不动）。
+   * v2：关系条目没有 body/trigger/sticky，不再清理旧字段。 */
+  function syncRels(base) {
+    let changed = false;
+    for (const c of ((base && base.cats) || [])) {
+      if (c.name !== REL_CAT_NAME) continue;
+      for (const it of (c.items || [])) {
+        if (!it || !it.rel) continue;
+        const na = titleOf(base, it.rel.a), nb = titleOf(base, it.rel.b);
+        if (na && nb) {
+          const want = relTitle(na, nb, it.rel.ab, it.rel.ba);
+          if (String(it.title || '') !== want) { it.title = want; changed = true; }
+        }
+      }
+    }
+    if (changed) writeBase(base);
+    return changed;
+  }
+
+  /* 建 / 更新一条固定关系。返回 { ok, id?, why?, created?, updated?, existed? }。
+   * opts: { dry, noFx, id }（dry/noFx 时不写回收站、不进反馈） */
+  function relUpsert(base, kind, aId, bId, ab, ba, opts) {
+    opts = opts || {};
+    const def = REL_DEFS[kind];
+    if (!def) return { ok: false, why: '未知的关系类型' };
+    if (!aId || !bId) return { ok: false, why: '关系两端必须都存在' };
+    if (aId === bId) return { ok: false, why: '不能与自己建立关系' };
+    const la = findItemById(base, aId), lb = findItemById(base, bId);
+    if (!la || !lb) return { ok: false, why: '关系端点条目不存在' };
+    if (!relEndsOk(kind, la, lb)) {
+      return { ok: false, why: '「' + String(la.item.title || '') + '」与「' + String(lb.item.title || '') + '」之间不允许「' + def.label + '」关系（可用：' + relAllowedHint(la, lb) + '）' };
+    }
+    let x = String(ab == null ? '' : ab).trim();
+    let y = String(ba == null ? '' : ba).trim();
+    if (def.labelMode === 'none') { x = ''; y = ''; }
+    else if (def.labelMode === 'a') { y = ''; if (!x) return { ok: false, why: '身份/职位必填，如 甲称:学生' }; }
+    else if (!x && !y) return { ok: false, why: '称谓必填：写 甲称:称谓（甲是乙的X）' };
+    const relCat = ensureRelCat(base);
+    const items = relCat.items;
+    const na = titleOf(base, aId), nb = titleOf(base, bId);
+    const setLabels = (e) => {
+      if (e.rel.a === aId) {
+        if (x) e.rel.ab = x; else delete e.rel.ab;
+        if (y) e.rel.ba = y; else delete e.rel.ba;
+      } else {
+        if (y) e.rel.ab = y; else delete e.rel.ab;
+        if (x) e.rel.ba = x; else delete e.rel.ba;
+      }
+      e.rel.b = e.rel.a === aId ? bId : e.rel.a;   // perA 替换时 b 可能变了
+      e.title = relTitle(titleOf(base, aId), titleOf(base, bId), e.rel.ab, e.rel.ba);
+    };
+    if (def.perA) {
+      const ex = items.find((e) => e && e.rel && e.rel.kind === kind && e.rel.a === aId);
+      if (ex) { ex.rel.b = bId; setLabels(ex); return { ok: true, id: ex.id, updated: true }; }
+    }
+    if (def.perPair) {
+      const ex = items.find((e) => e && e.rel && e.rel.kind === kind
+        && ((e.rel.a === aId && e.rel.b === bId) || (e.rel.a === bId && e.rel.b === aId)));
+      if (ex) { setLabels(ex); return { ok: true, id: ex.id, updated: true }; }
+    }
+    if (def.multi) {
+      const dup = items.find((e) => {
+        if (!e || !e.rel || e.rel.kind !== kind) return false;
+        const same = (e.rel.a === aId && e.rel.b === bId) || (e.rel.a === bId && e.rel.b === aId);
+        if (!same) return false;
+        if (kind === 'role' || kind === 'orgrel') {
+          const eab = e.rel.ab || '', eba = e.rel.ba || '';
+          return (e.rel.a === aId) ? (eab === x && eba === y) : (eab === y && eba === x);
+        }
+        return true;      // about：同对去重
+      });
+      if (dup) return { ok: true, id: dup.id, existed: true };
+    }
+    const id = opts.id || newId();
+    const rec = { id, title: relTitle(na, nb, x, y), rel: { kind, a: aId, b: bId } };
+    if (x) rec.rel.ab = x;
+    if (y) rec.rel.ba = y;
+    items.push(rec);
+    return { ok: true, id, created: true };
+  }
+
+  /* 给非法组合的反馈提示：按两端分类给出可用关系。 */
+  function relAllowedHint(la, lb) {
+    const out = [];
+    for (const kind of REL_KINDS) {
+      if (relEndsOk(kind, la, lb)) out.push(REL_DEFS[kind].label);
+    }
+    return out.length ? out.join('、') : '这两类条目之间不能建立关系';
+  }
+
+  /* 删一条关系（无向匹配：a/b 顺序互换也命中）。
+   * role/orgrel 省略称谓（ab/ba 都空）→ 删该对全部；给了称谓 → 只删匹配的那条。
+   * 未命中返回 { ok:false, why:'没有这条关系' }。 */
+  function relDelete(base, kind, aId, bId, ab, ba, opts) {
+    opts = opts || {};
+    const relCat = relCatOf(base);
+    if (!relCat || !relCat.items || !relCat.items.length) return { ok: false, why: '没有这条关系' };
+    const x = String(ab == null ? '' : ab).trim();
+    const y = String(ba == null ? '' : ba).trim();
+    const labelSensitive = (kind === 'role' || kind === 'orgrel') && (x || y);
+    const hits = [];
+    for (const e of relCat.items) {
+      if (!e || !e.rel || e.rel.kind !== kind) continue;
+      const same = (e.rel.a === aId && e.rel.b === bId) || (e.rel.a === bId && e.rel.b === aId);
+      if (!same) continue;
+      if (labelSensitive) {
+        const eab = e.rel.ab || '', eba = e.rel.ba || '';
+        const fwd = (e.rel.a === aId) ? (eab === x && eba === y) : (eab === y && eba === x);
+        if (!fwd) continue;
+      }
+      hits.push(e);
+    }
+    if (!hits.length) return { ok: false, why: '没有这条关系' };
+    relCat.items = relCat.items.filter((e) => hits.indexOf(e) < 0);
+    if (!relCat.items.length) base.cats = base.cats.filter((c) => c !== relCat);
+    if (!(opts.dry || opts.noFx)) {
+      let i = 0;
+      for (const e of hits) {
+        const rec = { at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: i++, item: JSON.parse(JSON.stringify(e)) };
+        if (opts.group) rec.group = opts.group;
+        pushTrash(rec);
+      }
+    }
+    return { ok: true, count: hits.length, ids: hits.map((e) => e.id) };
+  }
+
+  /* 删除条目后清理挂在它上面的全部关系（连带进回收站；dry/noFx 时不写）。 */
+  function dropRelsFor(base, deadIds, opts) {
+    if (!deadIds || !deadIds.size) return 0;
+    const rc = relCatOf(base);
+    if (!rc || !(rc.items || []).length) return 0;
+    const dry = !!(opts && (opts.dry || opts.noFx));
+    const keep = [];
+    let n = 0;
+    for (const it of rc.items) {
+      if (it && it.rel && (deadIds.has(String(it.rel.a || '')) || deadIds.has(String(it.rel.b || '')))) {
+        if (!dry) {
+          const rec = { at: Date.now(), kind: 'item', catId: rc.id, catName: rc.name, idx: n, item: JSON.parse(JSON.stringify(it)) };
+          if (opts && opts.group) rec.group = opts.group;
+          pushTrash(rec);
+        }
+        n++;
+        continue;
+      }
+      keep.push(it);
+    }
+    if (!n) return 0;
+    rc.items = keep;
+    if (!keep.length) base.cats = base.cats.filter((c) => c !== rc);
+    return n;
+  }
+
+  /* 本轮注入的 base（v2）：
+   *   · 普通条目按 常驻 / 触发词 / 粘性 / 导演指令 筛选，触发条目受 MAX_INJECT_HIT 截断；
+   *   · 「跟随关系」唤醒（沿用）；
+   *   · 地理祖先链补齐（只带祖先、不占配额）；
+   *   · 历史连带：被注入的历史 → 关联目标（只一跳、不占配额；目标为地理再补祖先）；
+   *   · 关系条目本身不输出（渲染时按 full 建索引）。 */
   function activeBase() {
     const base = readBase();
     const hits = refreshHits();
@@ -1194,10 +1579,12 @@ export function bootEditor() {
     let left = MAX_INJECT_HIT;
     const keep = {};
     const cats = (base.cats || []).map((c) => ({ id: c.id, name: c.name, items: [] }));
+    const ciOf = (item) => (base.cats || []).findIndex((c) => (c.items || []).indexOf(item) >= 0);
 
     (base.cats || []).forEach((c, ci) => {
+      if (c.name === REL_CAT_NAME) return;
       for (const it of (c.items || [])) {
-        if (!it || !isItemOn(it) || it.rel) continue;
+        if (!it || !isItemOn(it)) continue;
         if (!isEntryActive(it, hits, len) && !isDirectorHit(it, dirText)) continue;
         const tr = Array.isArray(it.trigger) ? it.trigger : [];
         if (tr.length) {
@@ -1209,143 +1596,78 @@ export function bootEditor() {
       }
     });
 
-    /* v2.31：**关系唤醒**（用户 11-22 提的家庭条目问题）
-     * 场景：写完各个人物，还要专门写一条「林家」讲家族整体。
-     *   常驻 → 太占体量；触发词填「林家」→ 对话里根本不会出现这个词，等于死条目。
-     * 规则：**勾了「跟随关系」且有触发词的条目，若与本轮已激活的条目有关系，就跟着进来。**
-     * 三条限制（缺一条就会出问题）：
-     *   ① 只唤醒**勾了 follow、且有触发词**的条目 —— 无触发的本来常驻；没勾的保持原行为
-     *      （否则「白鹭在场」会把不在场的同学也拉进来，属于静默扩大注入）；
-     *   ② **只一跳、不级联** —— 用基础 keep 判断，唤醒来的条目不再当种子，
-     *      否则一个大家族会把整张关系网拉进来；
-     *   ③ **一次最多 3 条**（WOKE_MAX），且受同一个 MAX_INJECT_HIT 预算约束 ——
-     *      「提到家族就带出全员」虽然合乎逻辑，但会把注入撑爆。
-     * 注意：关系是双向的，所以「提到成员带出家族」和「提到家族带出成员」都会发生 ——
-     *   这是对称规则的必然结果。不想反向带出，就别给每个成员都连关系（或连完观察注入页）。 */
+    /* 跟随关系唤醒：勾了「跟随关系」且有触发词的条目，若与本轮已激活的条目有关系，就跟着进来。
+     * 只一跳、最多 3 条、受同一 MAX_INJECT_HIT 预算约束（沿用 v2.31 的三条限制）。 */
     const WOKE_MAX = 3;
     let wokeLeft = WOKE_MAX;
     const woke = [];
-    (base.cats || []).forEach((c) => {
-      for (const it of (c.items || [])) {
-        if (!it || !it.rel || !isItemOn(it)) continue;
-        const a = String(it.rel.a || ''), b = String(it.rel.b || '');
-        const aOn = !!keep[a], bOn = !!keep[b];
-        if (!aOn && !bOn) continue;
-        const other = aOn ? b : a;
-        if (!other || keep[other]) continue;
-        const oi = findItemById(base, other);
-        if (!oi || !isItemOn(oi.item) || oi.item.rel) continue;
-        if (oi.item.follow !== true) continue;    // 没勾「跟随关系」→ 不唤醒（默认行为不变）
-        const tr = Array.isArray(oi.item.trigger) ? oi.item.trigger : [];
-        if (!tr.length) continue;                 // 常驻的不需要唤醒
-        if (woke.indexOf(other) < 0) woke.push(other);
-      }
-    });
+    const relCat = (base.cats || []).find((c) => c.name === REL_CAT_NAME);
+    for (const r of ((relCat && relCat.items) || [])) {
+      if (!r || !r.rel || !isItemOn(r)) continue;
+      const a = String(r.rel.a || ''), b = String(r.rel.b || '');
+      const aOn = !!keep[a], bOn = !!keep[b];
+      if (!aOn && !bOn) continue;
+      const other = aOn ? b : a;
+      if (!other || keep[other]) continue;
+      const oi = findItemById(base, other);
+      if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
+      if (oi.item.follow !== true) continue;    // 没勾「跟随关系」→ 不唤醒
+      const tr = Array.isArray(oi.item.trigger) ? oi.item.trigger : [];
+      if (!tr.length) continue;                 // 常驻的不需要唤醒
+      if (woke.indexOf(other) < 0) woke.push(other);
+    }
     for (const id of woke) {
       if (wokeLeft <= 0 || left <= 0) break;
       if (keep[id]) continue;
       const oi = findItemById(base, id);
       if (!oi) continue;
-      let ci = -1;
-      for (let k = 0; k < (base.cats || []).length; k++) {
-        if ((base.cats[k].items || []).indexOf(oi.item) >= 0) { ci = k; break; }
-      }
+      const ci = ciOf(oi.item);
       if (ci < 0) continue;
       cats[ci].items.push(oi.item);
-      keep[id] = 1;
-      left--;
-      wokeLeft--;
+      keep[id] = 1; left--; wokeLeft--;
     }
 
-    /* 关系（v2.9.0 起**没有上限**）：任一端点在 base 里 → 这条关系就进来。
-     * 两端都在也只算一条（relationLines 会合并）。 */
-    (base.cats || []).forEach((c, ci) => {
-      for (const it of (c.items || [])) {
-        if (!it || !it.rel || !isItemOn(it)) continue;
-        if (!keep[it.rel.a] && !keep[it.rel.b]) continue;
-        cats[ci].items.push(it);
-      }
+    const addItem = (it) => {
+      if (!it || keep[it.id] || !isItemOn(it)) return;
+      const ci = ciOf(it);
+      if (ci < 0) return;
+      cats[ci].items.push(it);
+      keep[it.id] = 1;
+    };
+    const addGeoAncestors = (it) => {
+      for (const p of geoAncestors(base, it)) addItem(p);
+    };
+
+    /* 地理祖先链：任一地理条目在场 → 其全部祖先一并注入（不占触发配额）。 */
+    (base.cats || []).forEach((c) => {
+      if (c.name !== '地理环境') return;
+      for (const it of (c.items || [])) if (it && keep[it.id]) addGeoAncestors(it);
     });
 
-    return { v: base.v, cats };
-  }
-
-  /* 关系条目的标题 / 触发词 / 正文都是**自动生成**的，跟着两端条目的当前名字走。
-   * 什么时候跑：打开面板时一次（改名是低频事件，放进渲染路径会变成"每轮都可能写盘"）。
-   * ⚠️ 有一端不存在时**不动**（保留原样）—— 界面据此显示"对方已删除"，由用户决定清理。 */
-  /* 关系条目的**标题**跟着两端名字走；其余字段在 v1.14 全部清掉：
-   * trigger / sticky 是旧激活机制的残留（关系不再自己触发），
-   * body 是旧的两句称谓（注入改成「关系：XX（称谓）」后没有消费者）。
-   * 留着只会让人以为它们还有用（也会被导出）。 */
-  /* 关系条目的标题：**带上称谓**（v2.6.2）。
-   * 为什么必须带：同一个人对同一个人可以有多条关系（同学 + 恋人），
-   * 标题只写「白鹭 ↔ 沈砚」的话，列表里两行长得一模一样，改/删时极容易点错。
-   * 对称关系（ab === ba）只写一个；非对称写成「甲称/乙称」。 */
-  function relTitle(na, nb, ab, ba) {
-    const x = String(ab == null ? '' : ab).trim();
-    const y = String(ba == null ? '' : ba).trim();
-    const label = (x && y && x !== y) ? (x + '/' + y) : (x || y);
-    return na + ' ↔ ' + nb + (label ? '（' + label + '）' : '');
-  }
-
-  function syncRels(base) {
-    let changed = false;
-    const nameOf = (id) => {
-      const loc = findItemById(base, id);
-      return loc ? String(loc.item.title || '').trim() : '';
-    };
-    for (const c of ((base && base.cats) || [])) for (const it of (c.items || [])) {
-      if (!it || !it.rel) continue;
-      const na = nameOf(it.rel.a), nb = nameOf(it.rel.b);
-      if (na && nb) {
-        const wantTitle = relTitle(na, nb, it.rel.ab, it.rel.ba);
-        if (String(it.title || '') !== wantTitle) { it.title = wantTitle; changed = true; }
+    /* 历史连带注入：历史在场 → 关联目标（只一跳、不占配额）；目标为地理再补祖先。 */
+    const R = relIndex(base);
+    for (const c of (base.cats || [])) {
+      if (c.name !== '历史') continue;
+      for (const it of (c.items || [])) {
+        if (!it || !keep[it.id]) continue;
+        for (const t of (R.aboutOf[it.id] || [])) {
+          const loc = findItemById(base, t.id);
+          if (!loc || !isItemOn(loc.item)) continue;
+          addItem(loc.item);
+          if (loc.cat === '地理环境') addGeoAncestors(loc.item);
+        }
       }
-      if (it.trigger != null) { delete it.trigger; changed = true; }
-      if (it.sticky != null) { delete it.sticky; changed = true; }
-      if (it.body) { it.body = ''; changed = true; }
     }
-    if (changed) writeBase(base);
-    return changed;
-  }
 
-  /* 旧格式关系（只有一段描述、没有 ab/ba）→ 直接丢弃。
-   * 用户 2026-11-04 明确说"还没正式用，留不留无所谓"，所以不做兼容转换。 */
-  /* 按**聊天**记迁移标记：换聊天后旧格式关系还要再清一次（只做一次是全局的会漏） */
-  let relMigratedChat = null;
-  let relDropNotice = 0;
-  function migrateOldRels(base) {
-    let dropped = 0;
-    for (const c of ((base && base.cats) || [])) {
-      const arr = Array.isArray(c.items) ? c.items : [];
-      const keep = [];
-      for (const it of arr) {
-        if (!it || !it.rel) { keep.push(it); continue; }
-        const r = it.rel;
-        const ab = String((r && r.ab) || '').trim();
-        const ba = String((r && r.ba) || '').trim();
-        if (!r || !r.a || !r.b || (!ab && !ba)) { dropped++; continue; }
-        keep.push(it);
-      }
-      c.items = keep;
-    }
-    if (dropped) {
-      base.cats = (base.cats || []).filter((c) => !(c.name === REL_CAT_NAME && !(c.items || []).length));
-    }
-    return dropped;
+    return { v: 2, cats };
   }
 
   // 真正会注入的完整文本（预览与注入共用，保证所见即所得）
-  //
-  // 为什么**不加**任何自造的说明行：
-  //   「这是什么、该怎么对待」已由世界书 <world_auto_rule>（常驻）讲清楚；
-  //   注入里再写一遍属于**每轮重复的冗余**，只会稀释真正有用的设定内容。
-  //   所以这里只包一层最小标签，内容**完全来自用户**。
-  // baseOverride：传入"分流后的 base"就注入分流结果；不传则用全部设定（桌面编辑器预览用）。
   function injectBody(baseOverride) {
     const full = readBase();
+    if (!full || !(full.cats || []).length) return '';
     const base = baseOverride || full;
-    const text = renderText(base, relationLines(base, full));
+    const text = renderText(base, renderCtx(full));
     if (!text) return '';                 // 空设定 → 注入空串，不污染上下文
     return BEGIN + '\n' + text + '\n' + END;
   }
@@ -1420,6 +1742,7 @@ export function bootEditor() {
   /* 真正走 IN_CHAT 的那一段（设定 + 写入规则）。
    * **只此一处拼** —— 注入与预览都调它，免得两处各拼一次、慢慢漂走（预览=产出同源）。 */
   function injectCore(v) {
+    if (isLegacyChat()) return '';      // 旧结构只读 + 不注入
     const base = (v && v.base) || emptyBase();
     const body = injectBody(base);
     /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
@@ -1431,6 +1754,7 @@ export function bootEditor() {
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
   /* BEFORE_PROMPT 单槽内容：只剩「设定方向」一段；空段剔除，全空返回 ''（= 不占位）。 */
   function beforeBlock() {
+    if (isLegacyChat()) return '';      // 旧结构只读 + 不注入
     return [goalBlock()].filter(Boolean).join('\n\n');
   }
   function injectFullText(v) {
@@ -1444,6 +1768,13 @@ export function bootEditor() {
     if (typeof c.setExtensionPrompt !== 'function') return;
     const posChat = (PT.IN_CHAT != null) ? PT.IN_CHAT : 1;   // 硬编码兜底：IN_CHAT = 1
     try {
+      if (isLegacyChat()) {
+        /* 旧结构聊天：一律注入空串（只读 + 不注入；也不刷新命中记录等副作用）。 */
+        c.setExtensionPrompt(TAG_INJECT, '', posChat, INJECT_DEPTH, false);
+        const posBefore = (PT.BEFORE_PROMPT != null) ? PT.BEFORE_PROMPT : 2;
+        c.setExtensionPrompt(TAG_BEFORE, '', posBefore, 0, false);
+        return;
+      }
       /* 设定：IN_CHAT depth 1 —— 2026-10-11 实测出来的位置（再远就压不住聊天历史惯性）。 */
       const v = injectView();
       c.setExtensionPrompt(TAG_INJECT, injectCore(v), posChat, INJECT_DEPTH, false);
@@ -2289,7 +2620,7 @@ export function bootEditor() {
       if (op) ops.push(op);
     }
     if (!ops.length) { toast('warning', '区块里没有可识别的行。'); return; }
-    const r = weApply(ops, { allowAdd: goalActive(), manual: true });
+    const r = weApply(ops, { allowAdd: goalActive(), manual: true, layerKey: weKey(arr[idx]) });
     /* 重扫过了 → 旧的「挡」记录全部结案（它们描述的就是这一批）。
      * 仍然失败的项会在下面被重新写进来（skip 会走 consumeWorldEdit 那条路？不会 ——
      * 这里不经过 consumeWorldEdit，所以手动补一次）。 */
@@ -2322,7 +2653,7 @@ export function bootEditor() {
     if (!it.raw) { toast('warning', '这一条没存原文，只能点「新建条目」手动落。'); return; }
     const op = weParseLine(it.raw);
     if (!op) { toast('warning', '这一行还是解析不出来（不是 + ~ - = & # ? 开头）。'); return; }
-    const r = weApply([op], { allowAdd: goalActive(), manual: true });
+    const r = weApply([op], { allowAdd: goalActive(), manual: true, layerKey: weLastKey() });
     if (r.done.length) {
       it.state = 'done';
       writeFb(o);
@@ -2720,6 +3051,7 @@ export function bootEditor() {
   function weUndoFloor(key) {
     const k = String(key || '');
     if (!k) return false;
+    if (isLegacyChat()) { toast('warning', '旧结构为只读，请先迁移后再操作。'); return false; }
     const o = readOps();
     const p = o.patches && o.patches[k];
     if (!p || !Array.isArray(p.lines) || !p.lines.length) {
@@ -4181,46 +4513,106 @@ export function bootEditor() {
     writeBase(base); inject(); rerender();
   }
 
-  /* --- 导出 / 导入 ---
-   * 导出：吐一份「可移植」的 JSON（不带本地 id，便于手改与跨聊天搬运）。
-   * 导入：接受上述格式，也兼容内部格式（带 id）与纯数组，一律走 normBase 清洗。
-   */
-  function exportText() {
-    const base = readBase();
-    const portable = {
-      版本: 1,
-      分类: (base.cats || []).map((c) => ({
+  /* --- 导出 / 导入（v2 便携格式）---
+   * 导出：{ 版本:2, 分类:[{名称, 条目:[{标题, 二级?, 上级?, 字段{…}, 触发词?, 粘性?, 跟随?, 停用?, 锁定?}]}], 关系:[…] }
+   * 导入：只收 版本 2（v1 → 报错并指路桌面编辑器）；全有或全无（任一错误拒收并列出全部错误）。 */
+  function portableOfBase(base) {
+    const cats = (base.cats || []).filter((c) => c.name !== REL_CAT_NAME).map((c) => {
+      const def = catDef(c.name);
+      return {
         名称: c.name,
         条目: (c.items || []).map((it) => {
-          const o = { 标题: it.title, 内容: it.body };
-          if (it.on === false) o.停用 = true;      // 只给停用的加标记，导出文件保持干净
-          // 只给"设过的"加字段：常驻条目（无触发词）在老文件里也长这样 → diff 保持干净
+          const o = { 标题: it.title };
+          if (def && def.subs) o.二级 = String(it.sub || def.defaultSub || '');
+          if (def && def.tree) {
+            const anc = geoAncestors(base, it);
+            if (it.parent && anc.length) o.上级 = anc.map((x) => String(x.title || '').trim()).join('/');
+          }
+          const f = {};
+          for (const fd of fieldsOf(c.name, it.sub)) {
+            if (fd.t === 'rel') continue;
+            const v = (it.fields || {})[fd.k];
+            if (v != null && String(v) !== '') f[fd.k] = String(v);
+          }
+          if (Object.keys(f).length) o.字段 = f;
+          if (it.on === false) o.停用 = true;
           if (Array.isArray(it.trigger) && it.trigger.length) o.触发词 = it.trigger.slice();
           if (it.sticky != null && it.sticky !== '') o.粘性 = it.sticky;
-          /* v2.31：跟随关系（家庭 / 组织这类整体条目靠关系唤醒） */
           if (it.follow === true) o.跟随 = true;
-          /* v1.12：关系必须跟着导出走 —— 便携格式不带 id，所以记「分类 + 标题」，
-           * 导入时按这两样回填两端 id。不加这段，导出再导入会把关系降级成普通条目。 */
-          if (it.rel) {
-            const A = findItemById(base, it.rel.a), B = findItemById(base, it.rel.b);
-            const na = A ? String(A.item.title || '').trim() : '';
-            const nb = B ? String(B.item.title || '').trim() : '';
-            if (na && nb) {
-              o.关系 = { 甲: na, 甲分类: A.cat, 乙: nb, 乙分类: B.cat,
-                甲称: String(it.rel.ab || ''), 乙称: String(it.rel.ba || '') };
-            }
-          }
+          if (it.lock === true) o.锁定 = true;
           return o;
+        }),
+      };
+    });
+    const R = relIndex(base);
+    const nm = (id) => titleOf(base, id) || '';
+    const rels = [];
+    for (const r of (R.role || [])) {
+      const o = { 类型: '角色关系', 甲: nm(r.a), 乙: nm(r.b) };
+      if (r.ab) o.甲称 = r.ab;
+      if (r.ba) o.乙称 = r.ba;
+      rels.push(o);
+    }
+    for (const aId of Object.keys(R.addrBy || {})) {
+      const e = R.addrBy[aId];
+      if (e) rels.push({ 类型: '常住地址', 角色: nm(aId), 地点: nm(e.id) });
+    }
+    for (const aId of Object.keys(R.ownerOf || {})) {
+      const e = R.ownerOf[aId];
+      if (e) rels.push({ 类型: '归属', 角色: nm(e.id), 器物: nm(aId) });
+    }
+    for (const aId of Object.keys(R.affilBy || {})) {
+      for (const e of (R.affilBy[aId] || [])) rels.push({ 类型: '隶属', 角色: nm(aId), 势力: nm(e.id), 称谓: e.label || '' });
+    }
+    for (const r of (R.orgrel || [])) {
+      const o = { 类型: '势力关系', 甲: nm(r.a), 乙: nm(r.b) };
+      if (r.ab) o.甲称 = r.ab;
+      if (r.ba) o.乙称 = r.ba;
+      rels.push(o);
+    }
+    for (const aId of Object.keys(R.masterOf || {})) {
+      const e = R.masterOf[aId];
+      if (e) rels.push({ 类型: '主人', 角色: nm(e.id), 动物: nm(aId) });
+    }
+    for (const aId of Object.keys(R.aboutOf || {})) {
+      for (const e of (R.aboutOf[aId] || [])) rels.push({ 类型: '关联', 历史: nm(aId), 对象: nm(e.id) });
+    }
+    return { 版本: 2, 分类: cats, 关系: rels };
+  }
+  function exportText() {
+    return JSON.stringify(portableOfBase(readBase()), null, 2);
+  }
+  /* 旧结构（v1）原文导出（版本 1）—— 给桌面编辑器迁移用；绝不改写旧数据。 */
+  function exportTextLegacy(raw) {
+    const o = raw || readRawLegacy() || { v: 1, cats: [] };
+    const cats = Array.isArray(o.cats) ? o.cats : [];
+    const find = (id) => {
+      for (const cc of cats) for (const x of (cc.items || [])) if (x && x.id === id) return { cat: cc.name, title: x.title };
+      return null;
+    };
+    const portable = {
+      版本: 1,
+      分类: cats.map((c) => ({
+        名称: c.name,
+        条目: (c.items || []).map((it) => {
+          const out = { 标题: it.title, 内容: it.body };
+          if (it.on === false) out.停用 = true;
+          if (Array.isArray(it.trigger) && it.trigger.length) out.触发词 = it.trigger.slice();
+          if (it.sticky != null && it.sticky !== '') out.粘性 = it.sticky;
+          if (it.follow === true) out.跟随 = true;
+          if (it.rel && (String(it.rel.ab || '') || String(it.rel.ba || ''))) {
+            const A = find(it.rel.a), B = find(it.rel.b);
+            if (A && B) out.关系 = { 甲: A.title, 甲分类: A.cat, 乙: B.title, 乙分类: B.cat, 甲称: String(it.rel.ab || ''), 乙称: String(it.rel.ba || '') };
+          }
+          return out;
         }),
       })),
     };
     return JSON.stringify(portable, null, 2);
   }
 
-  /* 带人话报错的解析。返回 {ok:true, base} 或 {ok:false, error}。
-   * 版本号要**真的被尊重**，不能静默吃下不认识的版本 —— 否则将来改了格式，
-   * 旧脚本会把手改过的新文件清洗成残缺数据，用户还以为导入成功了。 */
-  const FMT_VER = 1;
+  /* 带人话报错的解析（只收版本 2）。返回 {ok:true, base, report} 或 {ok:false, error}。 */
+  const FMT_VER = 2;
   function parseImportEx(text) {
     const s = String(text == null ? '' : text).trim();
     if (!s) return { ok: false, error: '内容为空。先把导出的 JSON 粘贴进来。' };
@@ -4230,77 +4622,178 @@ export function bootEditor() {
       const m = String(e && e.message || e);
       return { ok: false, error: '不是合法的 JSON：' + m + '\n（常见原因：粘贴时被截断、或混进了说明文字。请完整复制导出的全部内容）' };
     }
-
-    // 纯数组 → 当作分类数组（无版本号，属向后兼容的老写法）
-    if (Array.isArray(raw)) return { ok: true, base: normBase({ cats: raw }) };
+    if (Array.isArray(raw)) return { ok: false, error: '这是旧格式（纯数组，版本 1）：不能直接导入。\n旧数据请用桌面编辑器迁移成版本 2 后再导入。' };
     if (!raw || typeof raw !== 'object') {
       return { ok: false, error: '顶层既不是对象也不是数组（拿到的是 ' + (raw === null ? 'null' : typeof raw) + '）。' };
     }
-
-    // 版本校验：只认 FMT_VER；缺版本号的老文件仍放行（向后兼容）
-    const rawVer = (raw.版本 != null) ? raw.版本 : ((raw.v != null) ? raw.v : null);
-    if (rawVer != null && rawVer !== FMT_VER) {
-      return { ok: false, error: '格式版本不认识：文件是「' + rawVer + '」，本工具只支持「' + FMT_VER + '」。\n请用导出它的那个版本的工具打开，或手动把 版本 改成 ' + FMT_VER + ' 并核对结构。' };
-    }
-
-    /* v2.32：**模板备份**被当成设定塞进来时，给指路而不是「没有分类」。
-     * 真实场景：桌面编辑器存完模板，用户拿着那份 json 找"导入"，很容易点进「当前设定 → 导入」。
-     * 老提示是「顶层没有分类数组」—— 用户读不出"我拿错了文件"。 */
     if (Array.isArray(raw.基础模板) || Array.isArray(raw.条目模板)) {
       return { ok: false, error: '这是一份**模板备份**（里面有「基础模板 / 条目模板」），不是单份设定。\n请到「设置 → 模板备份」里导入它。' };
     }
-
-    // 可移植格式：{分类:[{名称,条目:[{标题,内容}]}], 名词:[...]}
-    if (Array.isArray(raw.分类)) {
-      const relSpecs = [];
-      const cats = raw.分类.map((c) => {
-        const cname = c && (c.名称 != null ? c.名称 : c.name);
-        return {
-          name: cname,
-          items: Array.isArray(c && c.条目) ? c.条目.map((it) => {
-            const o = {
-              id: it && it.id,                       // 内部格式（保存出来的文件）带 id，优先沿用
-              title: it && (it.标题 != null ? it.标题 : it.title),
-              body:  it && (it.内容 != null ? it.内容 : it.body),
-              // 停用标记：认得导出的「停用: true」，也认得内部格式的 on:false；其余情况不写字段（=启用）
-              on: (it && (it.停用 === true || it.停用 === 'true' || it.on === false)) ? false : undefined,
-              // 触发词 / 粘性：中文导出名与内部字段名都认；非法值交给 normItem 归一丢弃
-              trigger: it ? (it.触发词 != null ? it.触发词 : it.trigger) : undefined,
-              sticky:  it ? (it.粘性   != null ? it.粘性   : it.sticky)  : undefined,
-              /* v2.31：跟随关系 —— 中文导出名「跟随」与内部字段 follow 都认 */
-              follow:  it ? ((it.跟随 === true || it.跟随 === 'true' || it.follow === true) ? true : undefined) : undefined,
-            };
-            if (it && it.关系 && typeof it.关系 === 'object') {
-              relSpecs.push({ cat: cname, title: String(o.title || ''), spec: it.关系 });
-            }
-            return o;
-          }) : [],
-        };
-      });
-      const base = normBase({ cats });
-      /* 关系回填：便携格式不带 id → 按「分类 + 标题」找两端（标题重复时取第一个未被占用的）。 */
-      for (const sp of relSpecs) {
-        const cat = (base.cats || []).find((c) => c.name === sp.cat);
-        const host = cat && (cat.items || []).find((x) => String(x.title || '') === sp.title);
-        if (!host || host.rel) continue;
-        const pick = (nm, cn) => {
-          for (const c of (base.cats || [])) {
-            if (cn && c.name !== cn) continue;
-            const hit = (c.items || []).find((x) => String(x.title || '') === String(nm == null ? '' : nm) && !x.rel);
-            if (hit) return hit;
-          }
-          return null;
-        };
-        const A = pick(sp.spec.甲, sp.spec.甲分类), B = pick(sp.spec.乙, sp.spec.乙分类);
-        const ab = String(sp.spec.甲称 == null ? '' : sp.spec.甲称).trim();
-        const ba = String(sp.spec.乙称 == null ? '' : sp.spec.乙称).trim();
-        if (A && B && A !== B && (ab || ba)) host.rel = { a: A.id, b: B.id, ab: ab, ba: ba };
-      }
-      return { ok: true, base: base };
+    const rawVer = (raw.版本 != null) ? raw.版本 : ((raw.v != null) ? raw.v : null);
+    if (rawVer == null) {
+      return { ok: false, error: '缺少版本号：导入只收「版本: 2」的设定文件。\n旧版（版本 1）请先在插件里导出旧数据，用桌面编辑器迁移成版本 2 后再导入。' };
     }
-    // 内部格式：{v,cats:[...]}
-    if (Array.isArray(raw.cats)) return { ok: true, base: normBase(raw) };
-    return { ok: false, error: '结构不对：既没有「分类」数组，也没有「cats」数组。\n期望形如 {"版本":1,"分类":[{"名称":"…","条目":[{"标题":"…","内容":"…"}]}]}' };
+    if (Number(rawVer) !== FMT_VER) {
+      return { ok: false, error: '这个文件是版本 ' + rawVer + '，不能直接导入（本版本只收版本 2）。\n请用桌面编辑器把旧数据迁移成版本 2 后再导入。' };
+    }
+    let port = raw;
+    if (Array.isArray(raw.cats) && !Array.isArray(raw.分类)) {
+      try { port = portableOfBase(normBase(raw)); } catch (e) { return { ok: false, error: '内部结构解析失败：' + e.message }; }
+    }
+    if (!Array.isArray(port.分类)) {
+      return { ok: false, error: '结构不对：缺少「分类」数组。\n期望形如 {"版本":2,"分类":[{"名称":"…","条目":[{"标题":"…","字段":{…}}]}],"关系":[…]}' };
+    }
+    const errors = [];
+    const base = emptyBase();
+    const seenCat = {};
+    const geoPending = [];
+    const geoItems = [];
+    for (const c of port.分类) {
+      const cname = String(c && c.名称 != null ? c.名称 : '').trim();
+      if (!catDef(cname)) { errors.push('分类「' + (cname || '(空)') + '」不在固定 8 类里（' + CAT_NAMES.join(' / ') + '）'); continue; }
+      if (seenCat[cname]) { errors.push('分类「' + cname + '」出现多次'); continue; }
+      seenCat[cname] = 1;
+      const def = catDef(cname);
+      const target = base.cats.find((x) => x.name === cname);
+      const items = Array.isArray(c && c.条目) ? c.条目 : [];
+      for (const it of items) {
+        const title = String(it && it.标题 != null ? it.标题 : '').trim();
+        const where = cname + ' › ' + (title || '(无标题)');
+        if (!title) { errors.push('[' + cname + '] 有条目缺「标题」'); continue; }
+        let sub = def.subs ? (def.defaultSub || def.subs[0]) : '';
+        if (def.subs && it.二级 != null && String(it.二级).trim() !== '') {
+          const cand = SUB_ALIAS[String(it.二级).trim()] || String(it.二级).trim();
+          if (def.subs.indexOf(cand) < 0) { errors.push('[' + where + '] 二级「' + it.二级 + '」不合法（只能是：' + def.subs.join(' / ') + '）'); continue; }
+          sub = cand;
+        }
+        const fieldsIn = (it.字段 && typeof it.字段 === 'object') ? it.字段 : {};
+        const fields = {};
+        let badField = false;
+        for (const k of Object.keys(fieldsIn)) {
+          const fk = normFieldKey(cname, sub, k);
+          if (!fk) { errors.push('[' + where + '] 字段「' + k + '」不在模板里（' + weFieldListHint(cname, sub) + '）'); badField = true; continue; }
+          const fd = fieldsOf(cname, sub).find((f) => f.k === fk);
+          if (fd && fd.t === 'rel') { errors.push('[' + where + '] 「' + fk + '」是关系型字段，请写在「关系」数组里'); badField = true; continue; }
+          const v = fieldsIn[k];
+          if (v != null && String(v) !== '') fields[fk] = String(v);
+        }
+        if (badField) continue;
+        const miss = weCheckRequired(cname, sub, fields);
+        if (miss.length) { errors.push('[' + where + '] 缺必填字段：' + miss.join('、')); continue; }
+        const item = { id: newId(), title: title, fields: fields };
+        if (def.subs) item.sub = sub;
+        if (it.触发词 != null) { const tr = normTriggerList(it.触发词); if (tr.length) item.trigger = tr; }
+        if (it.粘性 != null && it.粘性 !== '') { const st = Math.floor(Number(it.粘性)); if (Number.isFinite(st) && st >= 0) item.sticky = Math.min(st, 9); }
+        if (it.跟随 === true) item.follow = true;
+        if (it.锁定 === true) item.lock = true;
+        if (it.停用 === true) item.on = false;
+        if (def.tree) {
+          geoItems.push(item);
+          if (it.上级 != null && String(it.上级).trim() !== '') {
+            const pp = String(it.上级).trim();
+            if (weGeoPathSegs(pp).some((x) => !x)) { errors.push('[' + where + '] 上级路径有空段：' + pp); continue; }
+            geoPending.push({ item: item, parentPath: pp, where: where });
+          }
+        }
+        target.items.push(item);
+      }
+    }
+    /* 上级解析：多轮扫描（条目顺序任意）→ 剩下的报错 */
+    let guard = 0, pending = geoPending.slice();
+    while (pending.length && guard++ <= geoItems.length + 1) {
+      const next = [];
+      for (const gp of pending) {
+        const h = weFindGeoByPath(base, weGeoPathSegs(gp.parentPath));
+        if (h.ok) gp.item.parent = h.item.id;
+        else next.push(gp);
+      }
+      if (next.length === pending.length) break;
+      pending = next;
+    }
+    for (const gp of pending) errors.push('[' + gp.where + '] 上级「' + gp.parentPath + '」不存在（或同级重名，请写全路径）');
+    /* 环检测 */
+    {
+      const gcat = base.cats.find((x) => x.name === '地理环境');
+      const byId = {};
+      for (const it of (gcat ? gcat.items : [])) byId[it.id] = it;
+      for (const it of geoItems) {
+        let cur = it, n = 0, bad = false;
+        while (cur && cur.parent && n++ <= geoItems.length) {
+          if (cur.parent === it.id) { bad = true; break; }
+          cur = byId[cur.parent];
+        }
+        if (bad || n > geoItems.length) errors.push('[地理环境 › ' + it.title + '] 上级成环');
+      }
+    }
+    /* 重名检测（按判重键） */
+    for (const c of base.cats) {
+      if (c.name === REL_CAT_NAME) continue;
+      const def = catDef(c.name);
+      const see = {};
+      for (const it of (c.items || [])) {
+        const key = def.tree
+          ? String(it.parent || '') + '\u0001' + String(it.title || '').trim()
+          : (def.subs ? String(it.sub || '') : '') + '\u0001' + String(it.title || '').trim();
+        if (see[key]) errors.push('[' + c.name + ' › ' + it.title + '] 同名条目重复（同一级 / 同一二级下标题只能有一个；地理不同上级下可同名）');
+        see[key] = 1;
+      }
+    }
+    /* 关系：按名字解析两端；组合 / 数目 / 必填称谓全部走 relUpsert 校验 */
+    const rels = Array.isArray(port.关系) ? port.关系 : [];
+    const findOne = (name, where) => {
+      const n0 = String(name == null ? '' : name).trim();
+      if (!n0) { errors.push('[' + where + '] 缺条目名'); return null; }
+      if (/[\/／>＞›]/.test(n0)) {
+        const h = weFindGeoByPath(base, weGeoPathSegs(n0));
+        if (h.ok) return { cat: '地理环境', item: h.item };
+        errors.push('[' + where + '] 找不到地理路径「' + n0 + '」');
+        return null;
+      }
+      const hits = [];
+      for (const c of base.cats) {
+        if (c.name === REL_CAT_NAME) continue;
+        for (const it of (c.items || [])) if (!it.rel && String(it.title || '').trim() === n0) hits.push({ cat: c.name, item: it });
+      }
+      if (hits.length === 1) return hits[0];
+      if (!hits.length) errors.push('[' + where + '] 找不到「' + n0 + '」');
+      else errors.push('[' + where + '] 「' + n0 + '」重名（' + hits.map((x) => x.cat + (x.item.sub ? '·' + x.item.sub : '')).join('、') + '），无法按名字绑定');
+      return null;
+    };
+    for (let ri = 0; ri < rels.length; ri++) {
+      const r = rels[ri];
+      const where = '关系#' + (ri + 1);
+      if (!r || typeof r !== 'object') { errors.push('[' + where + '] 不是对象'); continue; }
+      const tw = String(r.类型 || r.type || '').trim();
+      const kindMap = { '角色关系': 'role', '常住地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '势力关系': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
+      const kind = kindMap[tw];
+      if (!kind) { errors.push('[' + where + '] 不认的关系类型「' + (tw || '(空)') + '」（可用：角色关系 / 常住地址 / 归属 / 隶属 / 势力关系 / 主人 / 关联）'); continue; }
+      let aName = '', bName = '', ab = '', ba = '';
+      if (kind === 'role' || kind === 'orgrel') { aName = r.甲; bName = r.乙; ab = String(r.甲称 || '').trim(); ba = String(r.乙称 || '').trim(); }
+      else if (kind === 'addr') { aName = r.角色; bName = (r.地点 != null ? r.地点 : r.目标); }
+      else if (kind === 'own') { aName = r.器物; bName = r.角色; }
+      else if (kind === 'affil') { aName = r.角色; bName = r.势力; ab = String(r.称谓 != null ? r.称谓 : (r.甲称 || '')).trim(); }
+      else if (kind === 'master') { aName = r.动物; bName = r.角色; }
+      else if (kind === 'about') { aName = r.历史; }
+      const A = findOne(aName, where);
+      if (!A) continue;
+      let targets = [];
+      if (kind === 'about') {
+        targets = Array.isArray(r.对象) ? r.对象 : (r.对象 != null ? [r.对象] : (r.目标 != null ? [r.目标] : []));
+        if (!targets.length) { errors.push('[' + where + '] 关联缺「对象」'); continue; }
+      } else targets = [bName];
+      for (const t of targets) {
+        const B = findOne(t, where);
+        if (!B) continue;
+        if (A.item.id === B.item.id) { errors.push('[' + where + '] 关系两端不能是同一条'); continue; }
+        const up = relUpsert(base, kind, A.item.id, B.item.id, ab, ba);
+        if (!up.ok) errors.push('[' + where + '] ' + up.why);
+      }
+    }
+    if (errors.length) {
+      const head = '导入校验未通过（' + errors.length + ' 处）：\n';
+      return { ok: false, error: head + errors.slice(0, 30).map((x, i) => (i + 1) + '. ' + x).join('\n') + (errors.length > 30 ? '\n…还有 ' + (errors.length - 30) + ' 处' : '') };
+    }
+    return { ok: true, base: normBase(base), report: { addedItems: countItems(base), addedCats: [], skipped: [], conflicts: [], errors: [] } };
   }
 
   // UTF-8 字节数（用于导出体积显示）
@@ -4994,16 +5487,29 @@ export function bootEditor() {
   }
 
   function doExport() {
-    const base = readBase();
-    const n = countItems(base);
-    if (!n) { toast('warning', '还没有任何设定，无需导出。'); return exportText(); }
-    const text = exportText();
-    const cats = (base.cats || []).length;
+    const info = readBaseInfo();
+    let text = '', n = 0, cats = 0, legacy = false;
+    if (info.legacy) {
+      legacy = true;
+      text = exportTextLegacy(info.raw || readRawLegacy());
+      try {
+        const o = JSON.parse(text);
+        cats = (o.分类 || []).length;
+        n = (o.分类 || []).reduce((a, c) => a + ((c.条目 || []).length), 0);
+      } catch (e) {}
+    } else {
+      const base = readBase();
+      n = countItems(base);
+      if (!n) { toast('warning', '还没有任何设定，无需导出。'); return exportText(); }
+      text = exportText();
+      cats = (base.cats || []).filter((c) => c.name !== REL_CAT_NAME).length;
+    }
     const bytes = byteLen(text);
     const copied = copyText(text);          // 仍先自动复制一次（老习惯，最省事）
     openSheet({
-      title: '导出设定',
-      body: '<div class="sjda-stat"><span>分类 <b>' + cats + '</b></span><span>条目 <b>' + n + '</b></span><span>体积 <b>' + bytes + '</b> 字节</span></div>'
+      title: legacy ? '导出旧结构（版本 1）' : '导出设定（版本 2）',
+      body: (legacy ? '<div class="sjda-sheetnote">当前是旧结构（只读）。请导出后用<b>桌面编辑器</b>迁移成版本 2，再导入新结构。</div>' : '')
+        + '<div class="sjda-stat"><span>分类 <b>' + cats + '</b></span><span>条目 <b>' + n + '</b></span><span>体积 <b>' + bytes + '</b> 字节</span></div>'
         + '<div class="sjda-sheetnote ' + (copied ? 'sjda-sheetok">✓ 已复制到剪贴板，可直接去目标聊天粘贴' : 'sjda-sheetbad">✗ 复制到剪贴板失败 —— 请点下面的文本框全选后手动复制') + '</div>'
         + '<textarea class="sjda-sheetarea" data-sjda-exporttext="1" readonly>' + esc(text) + '</textarea>',
       foot: '<button class="sjda-btn" data-sjda-sheetcopy="1">再复制一次</button>'
@@ -5013,18 +5519,6 @@ export function bootEditor() {
     return text;
   }
 
-  /* ---------- 8.8 「选择文件」导入 ----------
-   * 目标：桌面端导出的 .json，传到手机后能**直接选**，不必先复制成文本。
-   *
-   * ⚠️ 三条硬约束（都是本项目的既有教训）：
-   *   ① input 必须挂**宿主 document**（脚本跑在 iframe 里）——用 hostDoc() 建、hostDoc().body 挂。
-   *   ② 不能依赖下载/上传回调一定存在：安卓内嵌 WebView 里 `input.click()` 有可能**什么都不发生**。
-   *      所以粘贴框始终保留，选文件只是"更方便的那条路"，失败了仍能粘贴。
-   *   ③ 读进来**不直接提交**，只填进文本框，让用户先核对（导入是整体替换，要留后悔的余地）。
-   *
-   * 读取优先 File.text()（现代内核），退回 FileReader（老 WebView）。 */
-
-  // 清掉上一次遗留的临时 input（用户点开文件框又取消时 change 不触发，只能靠这里收）
   function removePickInput() {
     if (!pickInputEl) return;
     try { if (pickInputEl.remove) pickInputEl.remove(); } catch (e) {}
@@ -5134,17 +5628,17 @@ export function bootEditor() {
 
   function doImport() {
     openSheet({
-      title: '导入设定',
+      title: '导入设定（版本 2）',
       body: '<div>点「选择文件」选一个 <b>.json</b>，或把 JSON 粘到下面 / 拖进来；核对后再选一种导入方式：</div>'
         + '<div class="sjda-modepick">'
-        +   '<div><b>合并导入</b><span>并进当前设定：正文一字不差不重复加；同分类里<b>同名但正文不同</b>的，两条都留并提醒你核对。</span></div>'
-        +   '<div><b>导入并替换</b><span>整体换掉当前聊天的全部设定（原来的会没有，建议先「导出」留一份）。</span></div>'
+        +   '<div><b>合并导入</b><span>并进当前设定：同分类 / 二级 / 地理路径 / 标题且字段完全一样的跳过；同名但字段不同的，两条都留并提醒你核对。</span></div>'
+        +   '<div><b>导入并替换</b><span>整体换掉当前聊天的全部设定（原来的会没有，建议先「导出」留一份）。旧结构聊天只能用这个方式迁移。</span></div>'
         + '</div>'
         + '<div class="sjda-pickrow">'
         +   '<button class="sjda-btn" data-sjda-pickfile="1">选择 .json 文件…</button>'
-        +   '<span class="sjda-pickhint">也可以把文件直接拖进来。</span>'
+        +   '<span class="sjda-pickhint">也可以把文件直接拖进来。只收「版本: 2」的文件；旧版请用桌面编辑器迁移。</span>'
         + '</div>'
-        + '<textarea class="sjda-sheetarea" data-sjda-importtext="1" placeholder="{&quot;版本&quot;:1,&quot;分类&quot;:[…]}"></textarea>'
+        + '<textarea class="sjda-sheetarea" data-sjda-importtext="1" placeholder="{&quot;版本&quot;:2,&quot;分类&quot;:[…],&quot;关系&quot;:[…]}"></textarea>'
         + '<div class="sjda-sheeterr"></div>',
       foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>'
         + '<button class="sjda-btn" data-sjda-sheetmerge="1">合并导入</button>'
@@ -5159,8 +5653,10 @@ export function bootEditor() {
 
   /* v1.9.0：名词库 / 「转为引用」/ 正文纯文字扫描 一并删除（[[ ]] 机制整体下线）。 */
 
-  /* 提交导入。merge=true → 合并（正文重复才跳过，同名不同正文两条都留）；
-   *              merge=false → 整体替换（原来的全没）。两种都会先给预览/确认。 */
+  /* v1.9.0：名词库 / 「转为引用」/ 正文纯文字扫描 一并删除（[[ ]] 机制整体下线）。 */
+
+  /* 提交导入（v2）。merge=true → 合并（同键且字段全同才跳过；同名不同字段两条都留）；
+   * merge=false → 整体替换（原来的全没，先存快照）。旧结构聊天只能用替换方式迁移。 */
   function doImportCommit(merge) {
     const s = sheetEl();
     const ta = (s && s.querySelector) ? s.querySelector('[data-sjda-importtext]') : null;
@@ -5169,23 +5665,28 @@ export function bootEditor() {
     const r = parseImportEx(ta.value);
     if (!r.ok) { sheetErr(r.error); return; }        // 不清空输入，方便改
     const w = hostWin();
-    const cats = (r.base.cats || []).length;
     const n = countItems(r.base);
+    const legacy = isLegacyChat();
+
+    if (merge && legacy) {
+      sheetErr('当前聊天是旧结构（只读）：不能合并导入。\n请用「导入并替换」—— 旧数据会先存进回收站快照，再换成这份新结构。');
+      return;
+    }
 
     if (!merge) {
-      const curB = readBase();                            // 只读一次（readBase 有归一开销）
-      const willSnap = countItems(curB) > 0 || (curB.cats || []).length > 0;
-      if (w.confirm && !w.confirm('将替换为 ' + cats + ' 个分类 / ' + n + ' 条设定。\n'
-        + (willSnap ? '当前的设定会先存一份到「最近删除」，之后可以整体换回来。\n' : '')
+      const curB = readBase();
+      const willSnap = legacy ? true : countItems(curB) > 0;
+      if (w.confirm && !w.confirm('将替换为 ' + n + ' 条设定（版本 2）。\n'
+        + (willSnap ? '当前的设定会先存一份到「最近删除」，之后可以换回来。\n' : '')
         + '继续？')) return;
       UI.catId = null; UI.itemId = null; UI.mode = 'read';
-      const snapped = pushSnapshot('导入替换前的设定');   // ← 必须在 writeBase 之前
-      writeBase(r.base);
-      /* v2.2.1：整份都换了 → "本聊天由哪套模板起"不再成立。
-       * 不清的话，之后切 persona 的提示条会拿一份早已不存在的血统来比较。 */
+      const snapped = pushSnapshot(legacy ? '迁移导入替换前的旧结构' : '导入替换前的设定');   // ← 必须在 writeBase 之前
+      writeBase(r.base, { replaceLegacy: true });
+      /* 导入即新基线：旧楼层回退历史不延续（basis 重置、补丁清空）。 */
+      try { weMarkBasis(); } catch (e) {}
       tplUsedWrite(null);
       inject(); closeSheet(); rerender();
-      toast('success', '已导入 ' + cats + ' 个分类 / ' + n + ' 条设定。'
+      toast('success', '已导入 ' + n + ' 条设定（版本 2）。'
         + (snapped ? '原来的设定已存进「最近删除」，可以换回来。' : ''));
       return;
     }
@@ -5193,30 +5694,23 @@ export function bootEditor() {
     // ---- 合并 ----
     const mg = mergeBase(readBase(), r.base);
     const rep = mg.report;
-    if (!rep.addedItems && !rep.addedCats.length) {
+    if (!rep.addedItems && !rep.addedRels) {
       toast('info', '没有新内容 —— 文件里的条目当前都已经有了（' + rep.skipped.length + ' 条重复被跳过）。');
       log('合并导入：无新增', JSON.stringify(rep));
       return;                                        // 浮层不关，让用户看清提示
     }
-    const dupBody = rep.skipped.filter((x) => x.kind === 'body');
     const preview = '合并预览：\n'
-      + '· 新增 ' + rep.addedItems + ' 条'
-      + (rep.addedCats.length ? '（含新建分类 ' + rep.addedCats.length + ' 个：' + rep.addedCats.join('、') + '）' : '')
-      + '\n· 跳过 ' + rep.skipped.length + ' 条重复（正文一字不差）'
-      + (rep.conflicts.length ? '\n· ' + rep.conflicts.length + ' 条与现有条目同名但正文不同 → 两条都会保留，稍后请自己核对' : '')
+      + '· 新增 ' + rep.addedItems + ' 条设定' + (rep.addedRels ? '、' + rep.addedRels + ' 条关系' : '')
+      + '\n· 跳过 ' + rep.skipped.filter((x) => x.kind !== 'rel').length + ' 条重复（字段完全一样）'
+      + (rep.conflicts.length ? '\n· ' + rep.conflicts.length + ' 条同名但字段不同 → 两条都会保留，稍后请自己核对' : '')
       + '\n\n现有设定的 id / 顺序 / 内容不会被动。继续？';
     if (w.confirm && !w.confirm(preview)) return;
 
     UI.catId = null; UI.itemId = null; UI.mode = 'read';
     writeBase(mg.base); inject(); closeSheet(); rerender();
-    toast('success', '已合并：新增 ' + rep.addedItems + ' 条 / 跳过 ' + rep.skipped.length + ' 条重复。');
-    if (dupBody.length) {
-      toast('info', '正文重复，已跳过：' + dupBody.slice(0, 3)
-        .map((x) => '「' + (x.title || '(无标题)') + '」＝已有「' + (x.dupTitle || '(无标题)') + '」')
-        .join('、') + (dupBody.length > 3 ? ' 等 ' + dupBody.length + ' 条' : ''));
-    }
+    toast('success', '已合并：新增 ' + rep.addedItems + ' 条设定' + (rep.addedRels ? '、' + rep.addedRels + ' 条关系' : '') + ' / 跳过 ' + rep.skipped.length + ' 条重复。');
     if (rep.conflicts.length) {
-      toast('warning', '同名但正文不同、两条都保留了：' + rep.conflicts.slice(0, 3)
+      toast('warning', '同名但字段不同、两条都保留了：' + rep.conflicts.slice(0, 3)
         .map((x) => '「' + (x.title || '(无标题)') + '」')
         .join('、') + (rep.conflicts.length > 3 ? ' 等 ' + rep.conflicts.length + ' 条' : '') + ' —— 请自己核对哪条要删。');
     }
@@ -5819,12 +6313,6 @@ export function bootEditor() {
   /* 一行拆成 { sym, parts }。全角符号一起收 —— 手机上中文输入法打出来就是全角。 */
   /* 首字段归一（2026-12-04）。
    * 真机上模型会写 `+ [人物] 林知夏｜17 岁…` —— 分类用方括号包着、标题紧跟其后。
-   * 于是 parts[0] = "[人物] 林知夏"：分类找不到，标题也被吃掉，整条被挡。
-   *
-   * 这不是它"不听话"：注入里给目标行加了 `[人物]` 前缀做视觉分组，
-   * 它把这个前缀照抄进了操作行。两头都要治 —— 这里先做宽容解析，
-   * 注入端再把 `[分类]` 换成 `分类「X」`（见 goalLines）。
-   *
    * 处理三种写法：
    *   `[人物] 林知夏｜正文`   → ['人物', '林知夏', '正文']
    *   `[人物]｜林知夏｜正文`  → ['人物', '林知夏', '正文']
@@ -5846,58 +6334,17 @@ export function bootEditor() {
     return out;
   }
 
-  /* 从「关系：林知夏（同班好友）、沈清澜（学生会搭档）」里解析出关系对（2026-12-04）。
-   *
-   * 模型不会老老实实写 `= 甲｜乙｜甲称:称谓` —— 它会在人物条目末尾顺手带一句
-   * 「关系：林知夏（同班好友）」。那句既不是正文，也不该留在标题里，
-   * 得抽出来单独建关系条目（用户截图里三条人物都是这么写的）。
-   *
-   * 认两种写法：`名字（称谓）` / `名字：称谓`；多个用 、，,；; 分隔。
-   */
-  function weParseRelText(s) {
-    const out = [];
-    const t = String(s == null ? '' : s).trim();
-    if (!t) return out;
-    for (const seg of t.split(/[、,，;；]/)) {
-      const one = String(seg || '').replace(/[。.]+$/, '').trim();
-      if (!one) continue;
-      const m = one.match(/^(.+?)\s*[（(]\s*([^）)]*?)\s*[）)]$/)
-        || one.match(/^(.+?)\s*[:：]\s*(.+)$/);
-      if (m) {
-        const name = String(m[1] || '').trim();
-        const ab = String(m[2] || '').trim();
-        if (name) out.push({ name: name, ab: ab });
-      } else {
-        out.push({ name: one, ab: '' });
-      }
-    }
-    return out;
-  }
-
   /* 没有竖线时的回退切分：从「标题 + 描述」里切出标题（2026-12-04）。
-   *
-   * 真机上模型会把分隔符省掉，直接写 `+ [人物] 林知夏 17 岁，清华附中…`。
-   * 这一整段如果当成标题，条目就成了"标题=全部内容、正文为空"——
-   * 用户看到的正是这个（三条人物全变成超长标题）。
-   *
-   * 判据：标题短、不含句读。所以按「第一个冒号」→「第一个空格或句读」切。
-   * 切不出来就原样返回（宁可留着，也不要把标题切碎）。
-   */
+   * 判据：标题短、不含句读。按「第一个冒号」→「第一个空格或句读」切；切不出来就原样返回。 */
   function weSplitTitleBody(s) {
     const t = String(s == null ? '' : s).trim();
     if (!t) return ['', ''];
-    /* 冒号优先：`林知夏：17 岁` 这种标题里几乎不会有冒号。
-     * ⚠️ 但"关系：…"里也有冒号 —— 不加限制的话
-     *   `周语桐 17 岁，同班。性格活泼。关系：林知夏（同班好友）`
-     * 会被切在"关系"后面，标题变成一整句（真机上就是这么错的）。
-     * 所以只认**靠前的、不含句读的**冒号。 */
     const i = t.search(/[：:]/);
     if (i > 0 && i <= 12 && !/[，。；、]/.test(t.slice(0, i))) {
       const a = t.slice(0, i).trim();
       const b = t.slice(i + 1).trim();
       if (a && b) return [a, b];
     }
-    /* 空格 / 句读：标题 1~12 字，切点之后必须还有内容。 */
     const m = t.match(/^(.{1,12}?)(?:\s+|[，。；、])([\s\S]+)$/);
     if (m) {
       const a = String(m[1] || '').trim();
@@ -5907,32 +6354,35 @@ export function bootEditor() {
     return [t, ''];
   }
 
+  /* 解析一行操作（v2）。
+   * 新增：`- = 甲｜乙｜…` 识别为关系删除（sym 仍为 '='，带 del:true）。 */
   function weParseLine(raw) {
     const line = String(raw == null ? '' : raw).trim();
     if (!line) return null;
-    /* v3.1.1：新增 `!`（设定方向达成行：! 设定方向｜方向原文｜达成）。 */
     const m = line.match(/^([+\-~＝=＃#？?！!＋－～])\s*(.*)$/);
     if (!m) return null;
     const sym = m[1].replace(/[＋]/g, '+').replace(/[－]/g, '-').replace(/[～]/g, '~')
       .replace(/[＝]/g, '=').replace(/[＃]/g, '#').replace(/[？]/g, '?').replace(/[！]/g, '!');
-    /* 竖线家族全认：`｜`(全角) `|` `丨`(竖笔画) `∣` `¦` `│` `‖` ——
-     * 模型换用哪一个都不该让整行报废。空格分隔**不认**（正文里全是空格）。 */
+    /* 竖线家族全认：`｜`(全角) `|` `丨`(竖笔画) `∣` `¦` `│` `‖`。空格分隔不认。 */
     let parts = String(m[2] || '').split(/\s*[｜|丨∣¦│‖]\s*/).map((x) => String(x || '').trim());
     parts = parts.filter((x, i) => i === 0 || x !== '');
+    /* 关系删除：`- = 甲｜乙｜类型` → 归成 `= 甲｜乙｜类型` + del:true */
+    if (sym === '-' && parts.length && /^[=＝]\s*/.test(parts[0])) {
+      parts[0] = parts[0].replace(/^[=＝]\s*/, '').trim();
+      if (!parts[0]) parts.shift();
+      return { sym: '=', del: true, parts: parts, raw: line };
+    }
     /* 只有"首字段是分类"的三种符号需要归一；# 的首字段是子符号，动它会拆坏。 */
     if (sym === '+' || sym === '~' || sym === '-') parts = weNormCatField(parts);
 
-    /* 回退：模型省掉分隔符时，整块会挤在第二个字段里。
-     *   `+ 人物｜林知夏 17 岁，清华…` → ['人物', '林知夏 17 岁，清华…']
-     * 这时候按「短标题 + 描述」再切一刀，不然标题会变成一整段。
-     * ⚠️ 只在**两段**时动手：三段以上说明分隔符是好的，别去拆正常数据。 */
+    /* 回退：模型省掉分隔符时，整块会挤在第二个字段里。只在两段时动手。 */
     if (sym === '+' && parts.length === 2) {
       const sp = weSplitTitleBody(parts[1]);
       if (sp[0] && sp[1]) parts = [parts[0], sp[0], sp[1]];
     }
-    /* 修改行同理：`~ 人物｜林知夏 正文:…` 要在字段名之前断开。 */
+    /* 修改行同理：`~ 人物｜林知夏 性别:女` 要在字段名之前断开。 */
     if (sym === '~' && parts.length === 2) {
-      const k = parts[1].search(/(?:正文|标题|触发|粘性|跟随)\s*[:：]/);
+      const k = parts[1].search(/(?:所属势力组织|所属势力|关联地理环境|关联地理|关联人物|关联势力|适用范围|规则内容|体系内容|历史内容|特殊功能|主要成员|触发词|类别|二级|类型|上级|标题|名称|触发|粘性|跟随|锁定|停用|性别|年龄|性格|种族|外貌|爱好|宠物|主人|介绍|位置|内容|器物|属于)\s*[:：]/);
       if (k > 0) {
         const a = parts[1].slice(0, k).trim();
         const b = parts[1].slice(k).trim();
@@ -5942,7 +6392,7 @@ export function bootEditor() {
     return { sym: sym, parts: parts, raw: line };
   }
 
-  /* `正文:xxx` / `触发:a,b` —— 中英文冒号都收。没有冒号 → null。 */
+  /* `字段:xxx` —— 中英文冒号都收。没有冒号/冒号在开头 → null。 */
   function weKV(s) {
     const t = String(s == null ? '' : s).trim();
     const i = t.search(/[:：]/);
@@ -5950,280 +6400,586 @@ export function bootEditor() {
     return { k: t.slice(0, i).trim(), v: t.slice(i + 1).trim() };
   }
 
-  function weFindCat(base, name) {
-    const n = String(name == null ? '' : name).trim();
-    if (!n) return null;
-    return (base.cats || []).find((c) => String(c.name || '').trim() === n) || null;
-  }
-  /* 条目定位：分类内、非关系、标题精确。重名取第一条（并让调用方记一条警告）。 */
-  function weFindItem(cat, title) {
-    const t = String(title == null ? '' : title).trim();
-    if (!t || !cat) return null;
-    const hit = (cat.items || []).filter((x) => x && !x.rel && String(x.title || '').trim() === t);
-    return hit.length ? { item: hit[0], dup: hit.length > 1 } : null;
-  }
+  /* 控制键（不是模板字段）：触发/粘性/跟随/锁定/停用/二级/上级/标题/关系/正文 */
+  const WE_CTRL_KEYS = /^(触发|触发词|粘性|跟随|跟随关系|锁定|停用|类型|类别|二级|上级|标题|名称|关系|正文)$/;
+  /* 全部模板字段键 + 别名（用于字段扫描器判定"这一段是不是新字段"） */
+  const WE_ALL_FIELD_KEYS = (() => {
+    const s = new Set(['关系', '正文']);
+    for (const d of CAT_DEFS) {
+      for (const f of (d.fields || [])) s.add(f.k);
+      for (const sub of Object.keys(d.subFields || {})) for (const f of d.subFields[sub]) s.add(f.k);
+    }
+    for (const k of Object.keys(FIELD_ALIAS)) s.add(k);
+    for (const k of Object.values(FIELD_ALIAS)) s.add(k);
+    return s;
+  })();
 
-  /* 新增条目。返回 { ok, why }。 */
-  function weAdd(base, parts) {
-    const catName = parts[0] || '';
-    const title = String(parts[1] || '').trim();
-    let body = String(parts[2] || '');
-    if (!catName || !title) return { ok: false, why: '新增至少要「分类｜标题」' };
-
-    /* 「关系：…」不是正文，抽出来单独建关系条目（2026-12-04）。
-     * 模型常在人物条目末尾带一句「关系：林知夏（同班好友）」——
-     * 留在正文里等于把关系降级成一句自由文本，关系网/注入/导出全都用不上。 */
-    const rels = [];
-    body = body
-      .replace(/(?:^|[。；;]\s*)关系\s*[:：]\s*([^。\n]+)/g, (all, g1) => {
-        for (const r of weParseRelText(g1)) rels.push(r);
-        return '';
-      })
-      .replace(/^[。；;\s]+/, '')
-      .trim();
-    let cat = weFindCat(base, catName);
-    let newCat = false;
-    if (!cat) {
-      /* 分类不存在就**自动建**（2026-12-04）。
-       * 之前是直接挡下 —— 真机上模型写 `+ 规则｜…`，用户从没建过「规则」，
-       * 整条设定就丢了，还得手动去补分类再重扫。
-       * 分类是脚手架，不该成为丢数据的理由；建错了在面板里改名/合并都行。 */
-      const nm = String(catName).trim().slice(0, 24);
-      if (!nm) return { ok: false, why: '新增至少要「分类｜标题」' };
-      if ((base.cats || []).length >= 40) {
-        return { ok: false, why: '分类已经有 40 个了 —— 先在面板里合并一些，再让它新建' };
-      }
-      cat = { id: newId('cat|' + nm), name: nm, items: [] };
-      base.cats = base.cats || [];
-      base.cats.push(cat);
-      newCat = true;
-    }
-    /* v3.0.1：+ 撞上同分类同名条目 = 模型其实在改写它 → **自动按修改处理**（upsert）。
-     * 真机反馈（2026-12-21）：AI 习惯用 + 整段重写已有条目（如「李宸」），
-     * 旧逻辑一律挡下并丢进反馈页，用户看到的是"修改条目失败"（要手点重试/新建）。
-     * 同分类同名就是同一条（weFindItem 按标题精确匹配），没有"再建一条同名"的正当场景；
-     * 锁定条目仍挡（weUpd / 下面对 lock 的检查会报锁定）。不改「导入 / 模板合并」的跳过规则 —— 那只管合并导入。 */
-    const dupHit = weFindItem(cat, title);
-    if (dupHit) {
-      const r = weUpd(base, parts);
-      if (dupHit.item.lock === true) return { ok: false, why: '「' + title + '」已锁定，AI 不可修改' };
-      if (!r.ok) {
-        /* 只有正文、没有可解析字段时，weUpd 会报「没有可识别的字段」—— 这正是 + 的整段重写。 */
-        if (!body) return r;
-        dupHit.item.body = body;
-      } else if (body) {
-        /* + 给的是这一条的完整新正文（weUpd 对单个未知字段只会追加，这里对齐「整段重写」的直觉）。 */
-        dupHit.item.body = body;
-      }
-      return { ok: true, title: title, cat: catName, updated: true, dup: dupHit.dup,
-        rels: rels, newCat: newCat ? catName : '' };
-    }
-    /* 事故现场修复（2026-12-04）：解析器曾把「标题+正文」整段塞进标题，
-     * 留下"标题超长 + 正文为空"的条目。重扫/重试时若发现同分类里有这样一条、
-     * 且标题以本次的标题开头 —— 它就是同一对象的错误版本，就地改正。
-     * 不这么做的话，用户重扫之后会得到"一条错的 + 一条对的"，还得手动删。 */
-    const broken = (cat.items || []).find((it) => it && !it.rel
-      && String(it.body || '').trim() === ''
-      && String(it.title || '').length > 20
-      && String(it.title || '').indexOf(title) === 0);
-    if (broken) {
-      broken.title = title;
-      broken.body = body;
-      return { ok: true, title: title, cat: catName, fixed: true, rels: rels, newCat: newCat ? catName : '' };
-    }
-    const it = { id: newId('item|' + catName + '|' + title), title: title, body: body };
-    for (let i = 3; i < parts.length; i++) {
-      const kv = weKV(parts[i]);
-      if (!kv) continue;
-      const k = kv.k.replace(/\s+/g, '');
-      if (k === '触发' || k === '触发词') {
-        const arr = kv.v.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean);
-        if (arr.length) it.trigger = arr;
-      } else if (k === '粘性') {
-        const n = parseInt(kv.v, 10);
-        if (Number.isFinite(n) && n >= 0) it.sticky = Math.min(n, 9);
-      } else if (k === '跟随' || k === '跟随关系') {
-        if (/^(是|true|1|y|yes)$/i.test(kv.v)) it.follow = true;
-      } else if (k === '关系') {
-        for (const r of weParseRelText(kv.v)) rels.push(r);
-      }
-    }
-    cat.items = cat.items || [];
-    cat.items.push(normItem(it) || it);
-    return { ok: true, title: title, cat: catName, rels: rels, newCat: newCat ? catName : '' };
-  }
-
-  /* 修改条目：只改**写出来的**字段，其余原样保留。
-   * 这是刻意的：整段替换会让模型顺手删掉它认为不重要的原句（静默丢设定）。 */
-  function weUpd(base, parts) {
-    const catName = parts[0] || '';
-    const title = parts[1] || '';
-    const cat = weFindCat(base, catName);
-    if (!cat) return { ok: false, why: '分类「' + catName + '」不存在' };
-    const hit = weFindItem(cat, title);
-    if (!hit) return { ok: false, why: '「' + catName + '」里找不到「' + title + '」' };
-    const it = hit.item;
-    if (it.lock === true) return { ok: false, why: '「' + title + '」已锁定，AI 不可修改' };
-    let touched = 0;
-    let bodySet = null;     // 显式 `正文:…`
-    const extra = [];       // 不认识的字段名 —— 当正文素材
-    /* 先按「；后面跟着 k:」拆段（2026-12-04）。
-     * 模型会把一整张人物卡塞进一段：`性别: 男；年龄: 26；性格: …`，
-     * 不拆的话 weKV 只认到第一个字段，后面全被当成"性别"的值。 */
+  /* 字段扫描器（v2）：先按 `｜` 切成段，从第 3 段起只认「已知字段键 / 控制键 + 冒号」为新段；
+   * 其它段一律用 `｜` 拼回上一字段的值（字段值里带 `｜` 不会被切坏）。不按 `；` 拆字段。 */
+  function weScanKV(parts, startIdx) {
     const segs = [];
-    for (let i = 2; i < parts.length; i++) {
-      for (const one of String(parts[i] || '').split(/[；;]\s*(?=[^；;:：]{1,14}[:：])/)) {
-        const t = String(one || '').trim();
-        if (t) segs.push({ t: t, first: i === 2 });
+    for (let i = startIdx; i < parts.length; i++) {
+      const raw = String(parts[i] == null ? '' : parts[i]).trim();
+      const kv = weKV(raw);
+      let isNew = false;
+      if (kv) {
+        const k0 = kv.k.replace(/\s+/g, '');
+        if (WE_CTRL_KEYS.test(k0) || WE_ALL_FIELD_KEYS.has(k0)) isNew = true;
+      }
+      if (isNew) segs.push({ k: kv.k.replace(/\s+/g, ''), v: kv.v });
+      else if (segs.length) segs[segs.length - 1].v = segs[segs.length - 1].v + '｜' + raw;
+      else segs.push({ k: '', v: raw });
+    }
+    return segs;
+  }
+
+  /* 分类归一：`[分类]` 括号、`分类/二级`、`分类·二级`、同义词表；对不上 → null。 */
+  function weResolveCat(raw) {
+    let s = String(raw == null ? '' : raw).trim();
+    if (!s) return null;
+    s = s.replace(/^[\[【（(]+/g, '').replace(/[\]】）)]+$/g, '').trim();
+    let catTok = s, subTok = '';
+    const m = s.match(/^(.+?)\s*[\/／·•]\s*(.+)$/);
+    if (m) { catTok = m[1].trim(); subTok = m[2].trim(); }
+    let cat = '';
+    if (catDef(catTok)) cat = catTok;
+    else if (CAT_ALIAS[catTok]) { cat = CAT_ALIAS[catTok][0]; if (!subTok) subTok = CAT_ALIAS[catTok][1] || ''; }
+    if (!cat) return null;
+    const def = catDef(cat);
+    if (def.subs) {
+      if (subTok) {
+        const cand = SUB_ALIAS[subTok] || subTok;
+        if (def.subs.indexOf(cand) < 0) return { cat, sub: def.defaultSub || def.subs[0], badSub: subTok };
+        return { cat, sub: cand };
+      }
+      return { cat, sub: def.defaultSub || def.subs[0] };
+    }
+    return { cat, sub: '' };
+  }
+
+  function weFieldListHint(cat, sub) {
+    const fs = fieldsOf(cat, sub);
+    const plain = fs.filter((f) => f.t !== 'rel');
+    const req = plain.filter((f) => f.req).map((f) => f.k);
+    const opt = plain.filter((f) => !f.req).map((f) => f.k);
+    const rels = fs.filter((f) => f.t === 'rel').map((f) => f.k);
+    let s = '';
+    if (req.length) s += '必填：' + req.join('、');
+    if (opt.length) s += (s ? '；' : '') + '可选：' + opt.join('、');
+    if (rels.length) s += (s ? '；' : '') + '关系型（走 = 行）：' + rels.join('、');
+    return s || '无字段';
+  }
+  function weRelSampleHint(cat, sub, fd) {
+    if (!fd) return '请改用 = 行：= 甲｜乙｜关系类型';
+    switch (fd.rel) {
+      case 'affil': return '请用 = 行：= 角色名｜势力名｜甲称:学生';
+      case 'own': case 'owner': return '请用 = 行：= 器物名｜角色名｜归属';
+      case 'pet': case 'master': return '请用 = 行：= 动物名｜角色名｜主人';
+      case 'member': return '请用 = 行：= 角色名｜势力名｜甲称:学生';
+      case 'aboutRole': case 'aboutOrg': case 'aboutGeo': return '请用 = 行：= 历史名｜目标名｜关联';
+      default: return '请改用 = 行：= 甲｜乙｜关系类型';
+    }
+  }
+  function weCheckRequired(cat, sub, fields) {
+    const miss = [];
+    for (const k of requiredOf(cat, sub)) {
+      const v = fields && fields[k];
+      if (v == null || String(v).trim() === '') miss.push(k);
+    }
+    return miss;
+  }
+
+  /* 地理路径切段（`/ ／ > ＞ ›`）；单段返回 [title]。 */
+  function weGeoPathSegs(s) {
+    const raw = String(s == null ? '' : s).trim();
+    if (!raw) return [];
+    return raw.split(/\s*[\/／>＞›]\s*/).map((x) => String(x || '').trim());
+  }
+  /* 按路径从根往下找地理条目（精确匹配、每层唯一）。 */
+  function weFindGeoByPath(base, segs) {
+    const c = (base.cats || []).find((x) => x.name === '地理环境');
+    const items = (c && c.items) || [];
+    let cur = null;
+    for (let i = 0; i < segs.length; i++) {
+      if (!segs[i]) return { ok: false, at: i };
+      const cand = items.filter((x) => x && !x.rel && String(x.title || '').trim() === segs[i]
+        && (i === 0 ? !x.parent : (cur && x.parent === cur.id)));
+      if (!cand.length) return { ok: false, at: i };
+      if (cand.length > 1) return { ok: false, at: i, dup: true };
+      cur = cand[0];
+    }
+    return { ok: true, item: cur };
+  }
+  /* 按名字 / 路径找地理条目（`上级:` 的值）：唯一命中才返回。 */
+  function weFindGeoRef(base, token) {
+    const segs = weGeoPathSegs(token);
+    if (!segs.length || segs.some((x) => !x)) return { ok: false };
+    if (segs.length > 1) return weFindGeoByPath(base, segs);
+    const c = (base.cats || []).find((x) => x.name === '地理环境');
+    const cand = ((c && c.items) || []).filter((x) => x && !x.rel && String(x.title || '').trim() === segs[0]);
+    if (cand.length === 1) return { ok: true, item: cand[0] };
+    return { ok: false, dup: cand.length > 1 };
+  }
+
+  /* 条目定位（v2）：地理按路径 / 唯一标题；其余按标题（`二级:标题` / `分类:标题` 消歧）。 */
+  function weLocateItem(base, cat, token, subHint) {
+    const c = (base.cats || []).find((x) => x.name === cat);
+    if (!c) return { ok: false, why: '分类「' + cat + '」不存在' };
+    const raw = String(token == null ? '' : token).trim();
+    if (!raw) return { ok: false, why: '要写条目名' };
+    const items = (c.items || []).filter((x) => x && !x.rel);
+    const def = catDef(cat);
+    if (def && def.tree) {
+      const segs = weGeoPathSegs(raw);
+      if (segs.some((x) => !x)) return { ok: false, why: '地理路径有空段：' + raw };
+      if (segs.length > 1) {
+        const h = weFindGeoByPath(base, segs);
+        if (!h.ok) return { ok: false, why: '找不到地理路径「' + segs.join('/') + '」（第 ' + ((h.at || 0) + 1) + ' 段「' + String(segs[h.at || 0] || '') + '」对不上' + (h.dup ? '：仍有多条同名，请写全路径' : '') + '）' };
+        return { ok: true, item: h.item };
+      }
+      const hit = items.filter((x) => String(x.title || '').trim() === raw);
+      if (!hit.length) return { ok: false, why: '「地理环境」里找不到「' + raw + '」' };
+      if (hit.length > 1) return { ok: false, why: '有多个同名地理条目「' + raw + '」，请写路径（如 中国/' + raw + '）' };
+      return { ok: true, item: hit[0] };
+    }
+    let subFilter = subHint || '';
+    let title = raw;
+    const mm = raw.match(/^([^:：]{1,10})[:：]\s*(.+)$/);
+    if (mm) {
+      const p1 = mm[1].trim();
+      let cand = '';
+      if (def && def.subs && def.subs.indexOf(p1) >= 0) cand = p1;
+      else if (def && def.subs && SUB_ALIAS[p1] && def.subs.indexOf(SUB_ALIAS[p1]) >= 0) cand = SUB_ALIAS[p1];
+      if (cand) { subFilter = cand; title = mm[2].trim(); }
+    }
+    const hit = items.filter((x) => String(x.title || '').trim() === title
+      && (!subFilter || !def || !def.subs || String(x.sub || def.defaultSub || '') === subFilter));
+    if (!hit.length) return { ok: false, why: '「' + cat + (subFilter ? '·' + subFilter : '') + '」里找不到「' + title + '」' };
+    if (hit.length > 1) {
+      const desc = hit.map((x) => (x.sub || '') || '?').join('、');
+      return { ok: false, why: '「' + cat + '」里有多个同名「' + title + '」（' + desc + '），请写 二级:标题（如 人物:' + title + '）' };
+    }
+    return { ok: true, item: hit[0] };
+  }
+
+  /* 关系端点解析（`=` 行）：全分类按标题找；支持 `二级:标题` / `分类:标题` / 地理路径；不唯一 → 报歧义。 */
+  function weRelResolve(base, token) {
+    const raw = String(token == null ? '' : token).trim();
+    if (!raw) return { ok: false, why: '缺条目名' };
+    if (/[\/／>＞›]/.test(raw)) {
+      const h = weFindGeoByPath(base, weGeoPathSegs(raw));
+      if (h.ok) return { ok: true, item: h.item, cat: '地理环境' };
+      return { ok: false, why: '找不到地理路径「' + raw + '」' };
+    }
+    let catFilter = '', subFilter = '', title = raw;
+    const mm = raw.match(/^([^:：]{1,10})[:：]\s*(.+)$/);
+    if (mm) {
+      const p1 = mm[1].trim();
+      if (catDef(p1)) catFilter = p1;
+      else if (CAT_ALIAS[p1]) { catFilter = CAT_ALIAS[p1][0]; subFilter = CAT_ALIAS[p1][1] || ''; }
+      else {
+        const ss = SUB_ALIAS[p1] || p1;
+        if (CAT_DEFS.some((d) => (d.subs || []).indexOf(ss) >= 0)) subFilter = ss;
+      }
+      if (catFilter || subFilter) title = mm[2].trim();
+    }
+    const hits = [];
+    for (const c of (base.cats || [])) {
+      if (c.name === REL_CAT_NAME) continue;
+      if (catFilter && c.name !== catFilter) continue;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel) continue;
+        if (String(it.title || '').trim() !== title) continue;
+        if (subFilter && String(it.sub || '') !== subFilter) continue;
+        hits.push({ cat: c.name, item: it });
       }
     }
-    /* 第 3 段起：能解析成 kv 的按字段改；解析不出来的当正文（容错写法）。 */
-    for (let i = 0; i < segs.length; i++) {
-      const raw = segs[i].t;
-      const kv = weKV(raw);
-      if (!kv) {
-        if (i === 0 && raw) { it.body = raw; touched++; }
+    if (!hits.length) return { ok: false, why: '找不到「' + raw + '」这条设定（关系两端必须是已有条目）' };
+    if (hits.length > 1) {
+      const desc = hits.slice(0, 4).map((x) => (x.cat + (x.item.sub ? '·' + x.item.sub : ''))).join('、');
+      return { ok: false, why: '「' + raw + '」有多条同名（' + desc + '），请写 二级:标题 或 地理路径' };
+    }
+    return { ok: true, item: hits[0].item, cat: hits[0].cat };
+  }
+
+  /* 新增（v2）：`+ 分类｜标题｜字段:值…｜控制键:值…`
+   * 先合并同名（写出的字段覆盖、其余保留）→ 合并后整条校验必填；新条目直接校验必填。 */
+  function weAddV2(base, parts, ctx) {
+    ctx = ctx || {};
+    const rc = weResolveCat(parts[0]);
+    if (!rc) return { ok: false, why: '分类固定为 8 类（' + CAT_NAMES.join(' / ') + '），不认「' + String(parts[0] || '') + '」' };
+    if (rc.badSub) return { ok: false, why: '「' + rc.cat + '」的二级只能是：' + subsOf(rc.cat).join(' / ') + '（你写的是「' + rc.badSub + '」）' };
+    const cat = rc.cat;
+    const def = catDef(cat);
+    const rawTitle = String(parts[1] == null ? '' : parts[1]).trim();
+    if (!rawTitle) return { ok: false, why: '新增必须带标题：+ 分类｜标题｜字段:值…' };
+    let title = rawTitle, parentPath = null;
+    if (def.tree) {
+      const ps = weGeoPathSegs(rawTitle);
+      if (ps.some((x) => !x)) return { ok: false, why: '地理路径有空段：' + rawTitle };
+      if (ps.length > 1) { title = ps[ps.length - 1]; parentPath = ps.slice(0, -1); }
+    }
+    const segs = weScanKV(parts, 2);
+    let sub = rc.sub || (def.subs ? (def.defaultSub || def.subs[0]) : '');
+    for (const s of segs) {
+      if (!s.k || !/^(类型|类别|二级)$/.test(s.k)) continue;
+      if (!def.subs) return { ok: false, why: '「' + cat + '」没有二级（不能写「' + s.k + '」）' };
+      const cand = SUB_ALIAS[s.v.trim()] || s.v.trim();
+      if (def.subs.indexOf(cand) < 0) return { ok: false, why: '「' + cat + '」的二级只能是：' + def.subs.join(' / ') + '（你写的是「' + s.v + '」）' };
+      sub = cand;
+    }
+    const fields = {};
+    let trigger = null, sticky = null, follow = null, lock = null, off = null, parentTok = null, hasTriggerCtrl = false;
+    for (const s of segs) {
+      if (!s.k) {
+        if (s.v) {
+          const kv0 = weKV(s.v);
+          if (kv0 && /^[\u4e00-\u9fa5A-Za-z0-9_]{1,12}$/.test(kv0.k)) {
+            return { ok: false, why: '字段「' + kv0.k + '」不在「' + cat + (def.subs ? '·' + sub : '') + '」的模板里；可用字段：' + weFieldListHint(cat, sub) };
+          }
+          return { ok: false, why: '字段要写成「字段名:值」（如 介绍:…）。本类可用字段：' + weFieldListHint(cat, sub) };
+        }
         continue;
       }
-      const k = kv.k.replace(/\s+/g, '');
-      if (k === '正文') { bodySet = kv.v; touched++; }
-      else if (k === '标题' || k === '名称') {
-        const nt = kv.v.trim();
-        if (nt && !weFindItem(cat, nt)) { it.title = nt; touched++; }
-      } else if (k === '触发' || k === '触发词') {
-        const arr = kv.v.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean);
-        if (arr.length) it.trigger = arr; else delete it.trigger;
-        touched++;
-      } else if (k === '粘性') {
-        const n = parseInt(kv.v, 10);
-        if (Number.isFinite(n) && n >= 0) it.sticky = Math.min(n, 9); else delete it.sticky;
-        touched++;
-      } else if (k === '停用') {
-        if (/^(是|true|1|y|yes)$/i.test(kv.v)) it.on = false; else delete it.on;
-        touched++;
-      } else if (k === '跟随' || k === '跟随关系') {
-        if (/^(是|true|1|y|yes)$/i.test(kv.v)) it.follow = true; else delete it.follow;
-        touched++;
-      } else {
-        /* 不认识的字段名不是错误 —— 模型是在用「性别: 男；年龄: 26」描述这条的内容。
-         * 当成正文素材收起来，最后拼成新正文。 */
-        extra.push(String(kv.k || '').trim() + '：' + String(kv.v || '').trim());
-      }
+      const k = s.k, v = s.v;
+      if (k === '触发' || k === '触发词') { hasTriggerCtrl = true; trigger = v.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean); continue; }
+      if (k === '粘性') { const n = parseInt(v, 10); if (Number.isFinite(n) && n >= 0) sticky = Math.min(n, 9); continue; }
+      if (k === '跟随' || k === '跟随关系') { follow = /^(是|true|1|y|yes)$/i.test(v); continue; }
+      if (k === '锁定') { lock = /^(是|true|1|y|yes)$/i.test(v); continue; }
+      if (k === '停用') { off = /^(是|true|1|y|yes)$/i.test(v); continue; }
+      if (k === '类型' || k === '类别' || k === '二级') continue;
+      if (k === '上级') { if (!def.tree) return { ok: false, why: '只有地理环境能写「上级」' }; parentTok = v.trim(); continue; }
+      if (k === '标题' || k === '名称') continue;
+      if (k === '关系') return { ok: false, why: '关系不写在 + 行：请改用 = 行，例如 = 林知夏｜青龙会｜甲称:学生' };
+      if (k === '正文') return { ok: false, why: '此分类没有自由正文；可用字段：' + weFieldListHint(cat, sub) };
+      const fk = normFieldKey(cat, sub, k);
+      if (!fk) return { ok: false, why: '字段「' + k + '」不在「' + cat + (def.subs ? '·' + sub : '') + '」的模板里；可用字段：' + weFieldListHint(cat, sub) };
+      const fd = fieldsOf(cat, sub).find((f) => f.k === fk);
+      if (fd && fd.t === 'rel') return { ok: false, why: '「' + fk + '」是关系型字段，不写在 + 行：' + weRelSampleHint(cat, sub, fd) };
+      fields[fk] = String(v == null ? '' : v);
     }
-    if (bodySet != null) {
-      it.body = bodySet;
-    } else if (extra.length) {
-      const txt = extra.join('；');
-      /* 多个字段 = 它在整段重写（人物卡就是这样）；只有一个字段才追加，
-       * 免得"改一个属性"把整条正文冲掉。 */
-      if (extra.length >= 2 || !String(it.body || '').trim()) it.body = txt;
-      else it.body = String(it.body || '').trim() + '\n' + txt;
-      touched++;
-    }
-    if (!touched) return { ok: false, why: '没有可识别的字段（写成 正文:… / 触发:… 这样的形式）' };
-    return { ok: true, title: it.title, cat: catName, dup: hit.dup, rewritten: !!bodySet || extra.length >= 2 };
-  }
-
-  /* 删除：进回收站（可原位恢复），并级联关系。 */
-  function weDel(base, parts, deadIds, opts) {
-    const catName = parts[0] || '';
-    const title = parts[1] || '';
-    const cat = weFindCat(base, catName);
-    if (!cat) return { ok: false, why: '分类「' + catName + '」不存在' };
-    const hit = weFindItem(cat, title);
-    if (!hit) return { ok: false, why: '「' + catName + '」里找不到「' + title + '」' };
-    const it = hit.item;
-    if (it.lock === true) return { ok: false, why: '「' + title + '」已锁定，AI 不可删除' };
-    const idx = (cat.items || []).findIndex((x) => x && x.id === it.id);
-    if (idx < 0) return { ok: false, why: '定位失败' };
-    /* 重放（dry）不能再往回收站塞一份同样的删除记录。 */
-    if (!(opts && opts.dry)) {
-      pushTrash({ at: Date.now(), kind: 'item', catId: cat.id, catName: cat.name, idx: idx,
-        item: JSON.parse(JSON.stringify(it)) });
-    }
-    cat.items.splice(idx, 1);
-    deadIds.add(String(it.id));
-    return { ok: true, title: title, cat: catName };
-  }
-
-  function weRel(base, parts, deadIds) {
-    const na = String(parts[0] || '').trim();
-    const nb = String(parts[1] || '').trim();
-    if (!na || !nb) return { ok: false, why: '关系要写「甲｜乙｜甲称:称谓」' };
-    const findByName = (t) => {
-      const hits = [];
-      for (const c of (base.cats || [])) {
-        for (const it of (c.items || [])) {
-          if (it && !it.rel && String(it.title || '').trim() === t) hits.push({ cat: c, item: it });
+    /* 地理上级：`上级:` 优先；否则路径里找最深的已存在前缀；缺层不进反馈、不挡。 */
+    let parentId = '';
+    let wantParent = '';
+    if (def.tree) {
+      if (parentTok) {
+        const h = weFindGeoRef(base, parentTok);
+        if (h.ok) parentId = h.item.id; else wantParent = parentTok;
+      } else if (parentPath && parentPath.length) {
+        /* 缺层容错：从最靠近标题的祖先往前找（江苏/南京/鼓楼区 而 江苏 还没建 → 挂到 南京）。 */
+        for (let i = 0; i < parentPath.length; i++) {
+          const h = weFindGeoByPath(base, parentPath.slice(i));
+          if (h.ok) { parentId = h.item.id; break; }
         }
       }
-      return hits;
-    };
-    const A = findByName(na), B = findByName(nb);
-    if (!A.length) return { ok: false, why: '找不到「' + na + '」这条设定（关系两端必须是已有条目）' };
-    if (!B.length) return { ok: false, why: '找不到「' + nb + '」这条设定' };
-    const a = A[0].item, b = B[0].item;
-    if (a.id === b.id) return { ok: false, why: '关系两端不能是同一条' };
-    const kvAb = weKV(parts[2] || '');
-    const kvBa = weKV(parts[3] || '');
-    const ab = kvAb ? kvAb.v : '';
-    const ba = kvBa ? kvBa.v : '';
-    if (!ab && !ba) return { ok: false, why: '要写称谓（甲称:债主）' };
-    const cat = ensureRelCat(base);
-    const dup = (cat.items || []).some((x) => {
-      if (!x || !x.rel) return false;
-      const ra = String(x.rel.a || ''), rb = String(x.rel.b || '');
-      const rx = String(x.rel.ab || '').trim(), ry = String(x.rel.ba || '').trim();
-      return (ra === a.id && rb === b.id && rx === ab && ry === ba)
-        || (ra === b.id && rb === a.id && rx === ba && ry === ab);
-    });
-    if (dup) return { ok: false, why: '这对之间已经有相同的关系了' };
-    cat.items.push({ id: newId('rel|' + na + '|' + nb + '|' + ab + '|' + ba),
-      title: relTitle(na, nb, ab, ba), rel: { a: a.id, b: b.id, ab: ab, ba: ba } });
-    return { ok: true, title: na + ' ↔ ' + nb };
+    }
+    const c = (base.cats || []).find((x) => x.name === cat);
+    if (!c) return { ok: false, why: '分类「' + cat + '」不存在' };
+    const items = c.items || (c.items = []);
+    let hit = null;
+    if (def.tree) {
+      hit = items.find((x) => x && !x.rel && String(x.title || '').trim() === title && String(x.parent || '') === String(parentId || '')) || null;
+    } else {
+      hit = items.find((x) => x && !x.rel && String(x.title || '').trim() === title
+        && String(x.sub || def.defaultSub || '') === String(def.subs ? sub : '')) || null;
+      if (!hit) {
+        const other = items.find((x) => x && !x.rel && String(x.title || '').trim() === title);
+        if (other && def.subs) {
+          return { ok: false, why: '同名条目「' + title + '」在另一二级（' + String(other.sub || '') + '）；要改二级请用 ~ 改类别，或换个标题' };
+        }
+      }
+    }
+    if (hit) {
+      if (hit.lock === true) return { ok: false, why: '「' + title + '」已锁定，AI 不可修改' };
+      const draft = JSON.parse(JSON.stringify(hit));
+      draft.fields = Object.assign({}, draft.fields || {}, fields);
+      if (def.subs) draft.sub = sub;
+      if (def.tree) { if (parentId) draft.parent = parentId; else if (parentTok === '') delete draft.parent; }
+      if (trigger !== null) { if (trigger.length) draft.trigger = trigger; else delete draft.trigger; }
+      if (sticky != null) draft.sticky = sticky;
+      if (follow === true) draft.follow = true; else if (follow === false) delete draft.follow;
+      if (lock === true) draft.lock = true;
+      if (off === true) draft.on = false; else if (off === false) delete draft.on;
+      const miss = weCheckRequired(cat, draft.sub || sub, draft.fields);
+      if (miss.length) return { ok: false, why: '合并后仍缺必填字段：' + miss.join('、') + '（拿不准写「不详」）' };
+      for (const k of Object.keys(hit)) delete hit[k];
+      Object.assign(hit, draft);
+      return { ok: true, title: title, cat: cat, id: hit.id, updated: true, wantParent: wantParent };
+    }
+    const miss = weCheckRequired(cat, sub, fields);
+    if (miss.length) return { ok: false, why: '缺必填字段：' + miss.join('、') + '（拿不准写「不详」）' };
+    if (items.filter((x) => x && !x.rel).length >= MAX_ITEMS) return { ok: false, why: '「' + cat + '」条目已达上限 ' + MAX_ITEMS + ' 条' };
+    if (ctx.canAdd === false) {
+      return { ok: false, quota: true, why: '超过本轮新增上限 ' + (ctx.maxNew || 1) + ' 条' + (ctx.allowAdd ? '' : '（加一条「设定方向」可放宽到 ' + WE_MAX_NEW + ' 条）') };
+    }
+    const seed = ['item', ctx.layerKey || 'x', String(ctx.opIdx == null ? 0 : ctx.opIdx), cat, sub || '', title].join('|');
+    const it = { id: newId(seed), title: title };
+    if (def.subs) it.sub = sub;
+    if (def.tree && parentId) it.parent = parentId;
+    it.fields = fields;
+    if (trigger !== null) { if (trigger.length) it.trigger = trigger; }
+    else if (def.tree && parentId) it.trigger = [title];     // 地理子条目默认触发词 = 地名（G2）
+    if (sticky != null) it.sticky = sticky;
+    if (follow === true) it.follow = true;
+    if (lock === true) it.lock = true;
+    if (off === true) it.on = false;
+    items.push(it);
+    return { ok: true, title: title, cat: cat, id: it.id, newItem: true, wantParent: wantParent };
   }
 
-  function weCat(base, parts, deadIds) {
-    /* `# + 势力组织` 会被按「｜」切成一段（+ 与名字之间只有空格），
-     * 所以先把子符号从第 0 段里摘出来。 */
-    let sub = String(parts[0] || '').trim();
-    let rest = parts.slice(1);
-    const m2 = sub.match(/^([+\-~])\s*(.*)$/);
-    if (m2) { sub = m2[1]; rest = [m2[2]].concat(rest); }
-    if (sub === '+') {
-      const name = String(rest[0] || '').trim();
-      if (!name) return { ok: false, why: '新建分类要写「# + 分类名」' };
-      if (weFindCat(base, name)) return { ok: false, why: '分类「' + name + '」已存在' };
-      base.cats = base.cats || [];
-      base.cats.push({ id: newId(), name: name, items: [] });
-      return { ok: true, title: '分类 ' + name };
+  /* 修改（v2）：只改写出来的字段 / 控制键，其余保留；先在副本上改，全部校验通过才落回。 */
+  function weUpdV2(base, parts) {
+    const rc = weResolveCat(parts[0]);
+    if (!rc) return { ok: false, why: '分类固定为 8 类（' + CAT_NAMES.join(' / ') + '），不认「' + String(parts[0] || '') + '」' };
+    if (rc.badSub) return { ok: false, why: '「' + rc.cat + '」的二级只能是：' + subsOf(rc.cat).join(' / ') + '（你写的是「' + rc.badSub + '」）' };
+    const cat = rc.cat;
+    const def = catDef(cat);
+    const loc = weLocateItem(base, cat, parts[1], rc.sub);
+    if (!loc.ok) return loc;
+    const it = loc.item;
+    if (it.lock === true) return { ok: false, why: '「' + it.title + '」已锁定，AI 不可修改' };
+    const segs = weScanKV(parts, 2);
+    const oldSub = def.subs ? String(it.sub || def.defaultSub || '') : '';
+    let sub = oldSub, subChanged = false;
+    for (const s of segs) {
+      if (!s.k || !/^(类型|类别|二级)$/.test(s.k)) continue;
+      if (!def.subs) return { ok: false, why: '「' + cat + '」没有二级（不能写「' + s.k + '」）' };
+      const cand = SUB_ALIAS[s.v.trim()] || s.v.trim();
+      if (def.subs.indexOf(cand) < 0) return { ok: false, why: '「' + cat + '」的二级只能是：' + def.subs.join(' / ') };
+      if (cand !== oldSub) { sub = cand; subChanged = true; }
     }
-    if (sub === '~') {
-      const oldName = String(rest[0] || '').trim();
-      const newName = String(rest[1] || '').trim();
-      const c = weFindCat(base, oldName);
-      if (!c) return { ok: false, why: '分类「' + oldName + '」不存在' };
-      if (!newName) return { ok: false, why: '改写「# ~ 旧名｜新名」' };
-      if (weFindCat(base, newName)) return { ok: false, why: '分类「' + newName + '」已存在' };
-      c.name = newName;
-      return { ok: true, title: '分类改名 ' + oldName + ' → ' + newName };
+    const draft = JSON.parse(JSON.stringify(it));
+    draft.fields = draft.fields || {};
+    if (def.subs) draft.sub = sub;
+    if (subChanged) {
+      /* 切换二级 → 按新模板归一（非新模板字段丢弃） */
+      const nf = {};
+      for (const k of Object.keys(draft.fields)) {
+        const nk = normFieldKey(cat, sub, k);
+        if (nk) nf[nk] = draft.fields[k];
+      }
+      draft.fields = nf;
     }
-    if (sub === '-') {
-      const name = String(rest[0] || '').trim();
-      const c = weFindCat(base, name);
-      if (!c) return { ok: false, why: '分类「' + name + '」不存在' };
-      if ((c.items || []).length) return { ok: false, why: '分类「' + name + '」里还有条目，不能删' };
-      base.cats = (base.cats || []).filter((x) => x !== c);
-      return { ok: true, title: '删除空分类 ' + name };
+    let touched = subChanged ? 1 : 0;
+    const pending = [];
+    for (const s of segs) {
+      if (!s.k) {
+        if (s.v) {
+          const kv0 = weKV(s.v);
+          if (kv0 && /^[\u4e00-\u9fa5A-Za-z0-9_]{1,12}$/.test(kv0.k)) {
+            return { ok: false, why: '字段「' + kv0.k + '」不在「' + cat + (def.subs ? '·' + sub : '') + '」的模板里；可用字段：' + weFieldListHint(cat, sub) };
+          }
+          return { ok: false, why: '字段要写成「字段名:值」（如 上级:北京 / 性格:沉静）' };
+        }
+        continue;
+      }
+      const k = s.k, v = s.v;
+      if (/^(类型|类别|二级)$/.test(k)) continue;
+      if (k === '标题' || k === '名称') {
+        const nt = v.trim();
+        if (!nt) return { ok: false, why: '标题不能为空' };
+        draft.title = nt; touched++; continue;
+      }
+      if (k === '上级') {
+        if (!def.tree) return { ok: false, why: '只有地理环境能写「上级」' };
+        pending.push(v.trim()); continue;
+      }
+      if (k === '触发' || k === '触发词') { const arr = v.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean); if (arr.length) draft.trigger = arr; else delete draft.trigger; touched++; continue; }
+      if (k === '粘性') { const n = parseInt(v, 10); if (Number.isFinite(n) && n >= 0) draft.sticky = Math.min(n, 9); else delete draft.sticky; touched++; continue; }
+      if (k === '跟随' || k === '跟随关系') { if (/^(是|true|1|y|yes)$/i.test(v)) draft.follow = true; else delete draft.follow; touched++; continue; }
+      if (k === '锁定') { if (/^(是|true|1|y|yes)$/i.test(v)) draft.lock = true; else delete draft.lock; touched++; continue; }
+      if (k === '停用') { if (/^(是|true|1|y|yes)$/i.test(v)) draft.on = false; else delete draft.on; touched++; continue; }
+      if (k === '关系') return { ok: false, why: '关系不写在 ~ 行：建用 = 行，删用 - = 行' };
+      if (k === '正文') return { ok: false, why: '此分类没有自由正文；可用字段：' + weFieldListHint(cat, sub) };
+      const fk = normFieldKey(cat, sub, k);
+      if (!fk) return { ok: false, why: '字段「' + k + '」不在「' + cat + (def.subs ? '·' + sub : '') + '」的模板里；可用字段：' + weFieldListHint(cat, sub) };
+      const fd = fieldsOf(cat, sub).find((f) => f.k === fk);
+      if (fd && fd.t === 'rel') return { ok: false, why: '「' + fk + '」是关系型字段，不能手填：' + weRelSampleHint(cat, sub, fd) };
+      if (v === '') {
+        if (fd && fd.req) return { ok: false, why: '必填字段「' + fk + '」不能清空' };
+        delete draft.fields[fk]; touched++;
+      } else { draft.fields[fk] = String(v); touched++; }
     }
-    return { ok: false, why: '分类操作只认 +# / ~# / -#' };
+    if (pending.length) {
+      for (const tok of pending) {
+        if (!tok) { delete draft.parent; touched++; continue; }
+        const h = weFindGeoRef(base, tok);
+        if (!h.ok) return { ok: false, why: h.dup ? '「' + tok + '」有多条同名地理条目，请写路径' : '找不到上级「' + tok + '」（先建上级，或用路径/唯一标题）' };
+        if (h.item.id === it.id) return { ok: false, why: '不能把条目挂到自己下面' };
+        /* 成环检查：目标不能是当前条目的后代 */
+        let cur = h.item, guard = 0, cyc = false;
+        while (cur && guard++ < 64) {
+          if (cur.id === it.id) { cyc = true; break; }
+          cur = cur.parent ? (categoryOf(base, '地理环境').items || []).find((x) => x && x.id === cur.parent) : null;
+        }
+        if (cyc) return { ok: false, why: '不能移到自己的下级「' + tok + '」下面（会成环）' };
+        draft.parent = h.item.id; touched++;
+      }
+    }
+    if (!touched) return { ok: false, why: '没有可识别的字段（写成 字段:新值 / 上级:… / 触发:…）' };
+    if (draft.title !== it.title) {
+      const c = (base.cats || []).find((x) => x.name === cat);
+      const dup = (c.items || []).some((x) => x && x.id !== it.id && !x.rel
+        && String(x.title || '').trim() === String(draft.title || '').trim()
+        && (def.tree ? String(x.parent || '') === String(draft.parent || '') : String(x.sub || '') === String(draft.sub || '')));
+      if (dup) return { ok: false, why: '同层已有同名「' + draft.title + '」' };
+    }
+    const miss = weCheckRequired(cat, def.subs ? sub : '', draft.fields);
+    if (miss.length) return { ok: false, why: '缺必填字段：' + miss.join('、') };
+    for (const k of Object.keys(it)) delete it[k];
+    Object.assign(it, draft);
+    return { ok: true, title: draft.title, cat: cat, updated: true };
+  }
+
+  function categoryOf(base, name) {
+    return (base.cats || []).find((x) => x.name === name) || { items: [] };
+  }
+
+  /* 删除（v2）：地理连带整棵子树；全部先查锁定；同批进回收站（group 组恢复）。 */
+  function weDelV2(base, parts, deadIds, ctx) {
+    ctx = ctx || {};
+    const rc = weResolveCat(parts[0]);
+    if (!rc || rc.badSub) return { ok: false, why: '分类固定为 8 类（' + CAT_NAMES.join(' / ') + '），不认「' + String(parts[0] || '') + '」' };
+    const cat = rc.cat;
+    const loc = weLocateItem(base, cat, parts[1], rc.sub);
+    if (!loc.ok) return loc;
+    const it = loc.item;
+    const c = (base.cats || []).find((x) => x.name === cat);
+    const kill = [it];
+    if (cat === '地理环境') {
+      const queue = [it];
+      while (queue.length) {
+        const cur = queue.shift();
+        for (const x of (c.items || [])) if (x && x.parent === cur.id && kill.indexOf(x) < 0) { kill.push(x); queue.push(x); }
+      }
+    }
+    for (const k of kill) if (k.lock === true) return { ok: false, why: '「' + k.title + '」已锁定，AI 不可删除' };
+    const dry = !!ctx.dry;
+    const gid = 'g' + Date.now().toString(36) + '_' + String(ctx.opIdx == null ? 0 : ctx.opIdx) + '_' + (ctx.layerKey || 'x').replace(/[^a-z0-9]/gi, '').slice(0, 8);
+    for (const k of kill) {
+      const idx = (c.items || []).findIndex((x) => x && x.id === k.id);
+      if (idx < 0) continue;
+      if (!dry) {
+        pushTrash({ at: Date.now(), kind: 'item', catId: c.id, catName: c.name, idx: idx,
+          item: JSON.parse(JSON.stringify(k)), group: gid, gsize: kill.length });
+      }
+      c.items.splice(idx, 1);
+      deadIds.add(String(k.id));
+    }
+    return { ok: true, title: it.title, cat: cat, removed: kill.length, group: dry ? '' : gid };
+  }
+
+  /* 关系类型词判定：返回 { kind, swap? } 或 { why }。 */
+  function weRelKindFor(locA, locB, typeWord) {
+    const tw = String(typeWord || '').trim();
+    const na = String(locA.item.title || ''), nb = String(locB.item.title || '');
+    const both = function () { return '「' + na + '」与「' + nb + '」'; };
+    if (!tw) {
+      if (relEndsOk('role', locA, locB)) return { kind: 'role' };
+      if (relEndsOk('orgrel', locA, locB)) return { kind: 'orgrel' };
+      if (relEndsOk('affil', locA, locB)) return { kind: 'affil' };
+      if (relEndsOk('affil', locB, locA)) return { why: both() + '之间方向反了：甲称:X 表示甲是乙的X（如 = 林知夏｜青龙会｜甲称:学生）' };
+      return { why: '要写关系类型：常住地址 / 归属 / 隶属 / 主人 / 关联（如 = 林知夏｜北京｜常住地址）' };
+    }
+    const map = { '角色关系': 'role', '角色': 'role', '常住地址': 'addr', '地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '势力关系': 'orgrel', '势力': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
+    const kind = map[tw] || '';
+    if (!kind) return { why: '不认的关系类型「' + tw + '」；可用：' + REL_KINDS.map((k) => REL_DEFS[k].label).join(' / ') };
+    if (relEndsOk(kind, locA, locB)) return { kind: kind };
+    if (kind === 'own' && relEndsOk('affil', locA, locB)) return { kind: 'affil' };
+    if (kind === 'affil' && relEndsOk('own', locA, locB)) return { kind: 'own' };
+    if ((kind === 'addr' || kind === 'own' || kind === 'master' || kind === 'about') && relEndsOk(kind, locB, locA)) return { kind: kind, swap: true };
+    if (relEndsOk(kind, locB, locA)) {
+      return { why: both() + '之间「' + tw + '」方向反了：把「甲」写在前面（甲称:X 表示甲是乙的X；如 = 角色｜势力｜甲称:学生）' };
+    }
+    return { why: both() + '之间不允许「' + tw + '」关系；可用：' + relAllowedHint(locA, locB) };
+  }
+
+  /* `=` 行：建固定关系（多目标仅「关联」支持逗号分隔）。 */
+  function weRelV2(base, parts, ctx) {
+    ctx = ctx || {};
+    const aTok = String(parts[0] || '').trim();
+    const bTok = String(parts[1] || '').trim();
+    if (!aTok || !bTok) return { ok: false, why: '关系要写「= 甲｜乙｜关系类型」（如 = 林知夏｜北京｜常住地址）' };
+    const rest = parts.slice(2).map((x) => String(x == null ? '' : x).trim()).filter(Boolean);
+    let typeWord = '', ab = '', ba = '';
+    for (const seg of rest) {
+      const kv = weKV(seg);
+      if (kv && /^(甲称|乙称|称谓)$/.test(kv.k)) { if (kv.k === '乙称') ba = kv.v; else ab = kv.v; continue; }
+      if (kv && /^(类型|关系)$/.test(kv.k)) { typeWord = kv.v; continue; }
+      if (!typeWord) typeWord = seg;
+      else if (kv) { if (kv.k === '甲称') ab = kv.v; else if (kv.k === '乙称') ba = kv.v; }
+    }
+    const A = weRelResolve(base, aTok);
+    if (!A.ok) return A;
+    const la0 = { cat: A.cat, item: A.item };
+    const bToks = /[,，、]/.test(bTok) ? bTok.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) : [bTok];
+    if (bToks.length > 1) {
+      /* 多目标只在「关联」上合法；先探测第一目标确定 kind */
+      const B0 = weRelResolve(base, bToks[0]);
+      if (!B0.ok) return B0;
+      const k0 = weRelKindFor(la0, { cat: B0.cat, item: B0.item }, typeWord || '关联');
+      if (k0.kind !== 'about') return { ok: false, why: '只有「关联」（历史 → 目标）可以在第二段写多个目标（逗号分隔）' };
+    }
+    let created = 0, updated = 0, existed = 0, lastId = '';
+    for (const bt of bToks) {
+      const B = weRelResolve(base, bt);
+      if (!B.ok) return B;
+      const lb0 = { cat: B.cat, item: B.item };
+      if (A.item.id === B.item.id) return { ok: false, why: '关系两端不能是同一条' };
+      const kd = weRelKindFor(la0, lb0, typeWord);
+      if (!kd.kind) return { ok: false, why: kd.why };
+      let aId = A.item.id, bId = B.item.id;
+      if (kd.swap) { aId = B.item.id; bId = A.item.id; }
+      const seed = ['rel', ctx.layerKey || 'x', String(ctx.opIdx == null ? 0 : ctx.opIdx), kd.kind, aId, bId, ab + '|' + ba].join('|');
+      const r = relUpsert(base, kd.kind, aId, bId, ab, ba, { dry: !!ctx.dry, id: newId(seed) });
+      if (!r.ok) return r;
+      if (r.created) created++; else if (r.updated) updated++; else existed++;
+      lastId = r.id || lastId;
+    }
+    return { ok: true, title: A.item.title + ' ↔ ' + (bToks.length > 1 ? bToks.join('、') : bToks[0]).slice(0, 30), created: created, updated: updated, existed: existed, id: lastId };
+  }
+
+  /* `- =` 行：解除固定关系（无向匹配；R1/R5 省略称谓删该对全部）。 */
+  function weRelDelV2(base, parts, ctx) {
+    ctx = ctx || {};
+    const aTok = String(parts[0] || '').trim();
+    const bTok = String(parts[1] || '').trim();
+    if (!aTok || !bTok) return { ok: false, why: '解除关系要写「- = 甲｜乙｜关系类型」' };
+    const rest = parts.slice(2).map((x) => String(x == null ? '' : x).trim()).filter(Boolean);
+    let typeWord = '', ab = '', ba = '';
+    for (const seg of rest) {
+      const kv = weKV(seg);
+      if (kv && /^(甲称|乙称|称谓)$/.test(kv.k)) { if (kv.k === '乙称') ba = kv.v; else ab = kv.v; continue; }
+      if (kv && /^(类型|关系)$/.test(kv.k)) { typeWord = kv.v; continue; }
+      if (!typeWord) typeWord = seg;
+    }
+    const A = weRelResolve(base, aTok);
+    if (!A.ok) return A;
+    const bToks = /[,，、]/.test(bTok) ? bTok.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) : [bTok];
+    let count = 0;
+    for (const bt of bToks) {
+      const B = weRelResolve(base, bt);
+      if (!B.ok) return B;
+      const kd = weRelKindFor({ cat: A.cat, item: A.item }, { cat: B.cat, item: B.item }, typeWord);
+      if (!kd.kind) return { ok: false, why: kd.why };
+      let aId = A.item.id, bId = B.item.id;
+      if (kd.swap) { aId = B.item.id; bId = A.item.id; }
+      const r = relDelete(base, kd.kind, aId, bId, ab, ba, { dry: !!ctx.dry });
+      if (!r.ok) return r;
+      count += r.count || 1;
+    }
+    return { ok: true, title: '解除关系 ' + A.item.title + ' ↔ ' + bTok, count: count };
+  }
+
+  /* `#` 分类操作：v2 起分类固定 8 类 —— 一律拒绝并给出原因。 */
+  function weCat() {
+    return { ok: false, why: '分类固定为 8 类（' + CAT_NAMES.join(' / ') + '），不能增删改分类' };
   }
 
   /* v3.1.1：`! 设定方向｜方向原文｜达成` —— AI 报某条设定方向已满足（没被自动判定时兜底）。 */
   function weGoalDone(parts, opts) {
     const clean = (parts || []).map((p) => String(p == null ? '' : p).trim()).filter(Boolean);
     if (!clean.length) return { ok: false, why: '方向达成行写「! 设定方向｜方向原文｜达成」' };
-    /* 重放 / 静默模式不能改作者的目标状态（与反馈箱 / 回收站同原则）。 */
     if (opts && (opts.noFx || opts.silent)) return { ok: true, title: '设定方向' };
     const statusRe = /^(达成|完成|已达成|done|ok)$/i;
     const head = clean[0];
@@ -6251,8 +7007,9 @@ export function bootEditor() {
     try { log('设定方向已达成（AI 报 !）：' + String(hit.text || hit.target || '').slice(0, 40)); } catch (e) {}
     return { ok: true, title: String(hit.text || hit.target || '设定方向').slice(0, 40) };
   }
-  /* v3.1.1：修改类方向 —— AI 成功 `~` 改写（或 `+` 更新）了目标条目 → 自动标记达成。 */
-  function goalMarkModifyDone(catName, title) {
+  /* v3.1.1：修改类方向 —— AI 成功 `~` 改写（或 `+` 更新）了目标条目 → 自动标记达成。
+   * v4.0.0：catName 用归一后的分类名（角色 / 势力组织…），sub 用归一后的二级。 */
+  function goalMarkModifyDone(catName, title, sub) {
     const ct = String(catName || '').trim();
     const tt = String(title || '').trim();
     if (!tt) return false;
@@ -6261,7 +7018,8 @@ export function bootEditor() {
     for (const g of d.list) {
       if (!g || g.kind === 'build' || g.on === false || g.done === true) continue;
       if (String(g.target || '').trim() !== tt) continue;
-      if (g.cat && String(g.cat).trim() && String(g.cat).trim() !== ct) continue;
+      const gc = String(g.cat || '').trim();
+      if (gc && gc !== ct && gc !== (ct + (sub ? '·' + sub : ''))) continue;
       g.done = true;
       hit = true;
     }
@@ -6272,62 +7030,43 @@ export function bootEditor() {
     return hit;
   }
 
-  /* 应用一批操作。返回 { done, skip, changed }。
+  /* 应用一批操作（v2）。返回 { done, skip, changed }。
    * allowAdd：本轮是否有「设定方向」在跟踪 —— 有 = 新增额度 3 条；没有 = 1 条。
-   *   改 / 删 / 关系不受此限：它们属于"纠正"与"既有事实变化"，
-   *   跟"新长出一块设定"不是一回事。 */
+   * manual：手动重试 / 重扫不受「本轮额度」限制。
+   * dry：重放中间态（只改传入的 base，不落盘）；noFx：不写回收站 / 不写反馈箱；
+   * layerKey + opIdx：新建 id 的确定性种子（与标题 / 路径无关，重放稳定）。 */
   function weApply(ops, opts) {
-    const allowAdd = !!(opts && opts.allowAdd);
-    /* 新增上限：有方向 3 条，没方向也给 1 条 —— 给 0 会让模型整块放弃（2026-12-04 实测）。
-     * manual = 用户在反馈页手动重试/重扫：那是"补救"，不是 AI 自发刷条目，
-     * 不该被每轮额度卡住（真机一次写了三条，重扫时只过一条就很难解释）。 */
-    const manual = !!(opts && opts.manual);
+    opts = opts || {};
+    const allowAdd = !!opts.allowAdd;
+    const manual = !!opts.manual;
     const maxNew = manual ? WE_MAX_OPS : (allowAdd ? WE_MAX_NEW : 1);
-    /* v1.9.0：dry / base / silent 三个开关，供"重放"复用同一套规则。
-     * 重放必须走**和当初完全相同的解析与校验**，否则重放出来的设定和当时看到的不一致；
-     * 但重放不能产生副作用（不进回收站、不写反馈箱、不落盘），所以用 dry 拦掉写回。
-     * base 由调用方传入，是"重放到这一层的中间状态"，不能从 meta 读 —— meta 里是最终状态。 */
-    const dry = !!(opts && opts.dry);
-    /* noFx = 只重放、不产生副作用（回收站 / 提问箱）。与 dry 分开：
-     * 首次应用也要"先试算再提交"，但**回收站和提问箱必须照常写**，
-     * 否则 AI 删掉的条目恢复不了、被挡的原因也不会进反馈页。 */
-    const noFx = !!(opts && opts.noFx);
-    const silent = !!(opts && opts.silent);
-    const base = (opts && opts.base) ? opts.base : readBase();
+    const dry = !!opts.dry;
+    const noFx = !!opts.noFx;
+    const silent = !!opts.silent;
+    const base = opts.base ? opts.base : readBase();
+    const layerKey = opts.layerKey || 'x';
     const done = [], skip = [];
-    /* 从 `+` 行里抽出来的关系先排队 —— 同一批里"乙"可能还没建出来，
-     * 当场建会一半成功一半报"找不到"（三条人物互认是常见写法）。 */
-    const pendingRels = [];
-    const newCats = [];
     const deadIds = new Set();
+    const pendingGeos = [];
+    const relOps = [];
     let newCount = 0;
+    let opIdx = 0;
     for (const op of ops) {
+      if (op.sym === '=') { relOps.push({ op: op, opIdx: opIdx++ }); continue; }
       if (done.length + skip.length >= WE_MAX_OPS) { skip.push({ raw: op.raw, why: '超过每轮 ' + WE_MAX_OPS + ' 行上限' }); continue; }
       let r;
+      const ctx = { layerKey: layerKey, opIdx: opIdx++, dry: noFx, canAdd: newCount < maxNew, maxNew: maxNew, allowAdd: allowAdd };
       try {
         if (op.sym === '+') {
-          /* v3.0.1：+ 撞上已有同名 = 更新 → 不占新增额度（所以要先判"是否已存在"，再判额度）。 */
-          const _c0 = weFindCat(base, op.parts[0] || '');
-          const _ex0 = _c0 ? weFindItem(_c0, String(op.parts[1] || '').trim()) : null;
-          if (!_ex0 && newCount >= maxNew) {
-            skip.push({ raw: op.raw, why: '超过本轮新增上限 ' + maxNew + ' 条'
-              + (allowAdd ? '' : '（加一条「设定方向」可放宽到 ' + WE_MAX_NEW + ' 条）') });
-            continue;
-          }
-          r = weAdd(base, op.parts);
-          if (r && r.ok && !r.updated) newCount++;
-        } else if (op.sym === '~') r = weUpd(base, op.parts);
-        else if (op.sym === '-') r = weDel(base, op.parts, deadIds, { dry: noFx });
-        else if (op.sym === '=') r = weRel(base, op.parts, deadIds);
-        else if (op.sym === '#') {
-          /* 建分类不再受方向限制：它是"能新增"的必要配套，卡住只会让 + 无处落脚。 */
-          r = weCat(base, op.parts, deadIds);
-        }
+          r = weAddV2(base, op.parts, ctx);
+          if (r && r.ok && r.newItem) newCount++;
+        } else if (op.sym === '~') r = weUpdV2(base, op.parts);
+        else if (op.sym === '-') r = weDelV2(base, op.parts, deadIds, ctx);
+        else if (op.sym === '#') r = weCat();
         else if (op.sym === '?') {
           const obj = String(op.parts[0] || '').trim();
           const q = String(op.parts[1] || '').trim();
           if (!q) { skip.push({ raw: op.raw, why: '提问要写「【对象】｜问题」' }); continue; }
-          /* 重放时不能再写一次反馈箱：那条提问当初就已经进过一次，重放只恢复设定。 */
           if (noFx || silent) { r = { ok: true, title: '提问：' + (obj || '（未指明）') }; }
           else {
             const fb = readFb();
@@ -6342,39 +7081,70 @@ export function bootEditor() {
       } catch (e) {
         r = { ok: false, why: '应用出错：' + ((e && e.message) || e) };
       }
-      if (r && r.ok && r.newCat) newCats.push(r.newCat);
+      if (r && r.ok && r.wantParent && r.id) pendingGeos.push({ itemId: r.id, token: r.wantParent });
       if (r && r.ok && !noFx && !silent && (op.sym === '~' || (op.sym === '+' && r.updated))) {
-        try { goalMarkModifyDone(op.parts && op.parts[0], r.title || (op.parts && op.parts[1])); } catch (e) {}
+        try { goalMarkModifyDone(r.cat || (op.parts && op.parts[0]), r.title || (op.parts && op.parts[1])); } catch (e) {}
       }
-      if (r && r.ok && r.rels && r.rels.length) {
-        for (const x of r.rels) pendingRels.push({ a: r.title, b: x.name, ab: x.ab, raw: op.raw });
-      }
-      if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: !!r.dup, updated: !!(r && r.updated) });
+      if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: false, updated: !!r.updated });
       else skip.push({ raw: op.raw, why: (r && r.why) || '未执行' });
     }
-    /* 关系：所有条目都建好之后再建（见 pendingRels 的说明）。 */
-    for (const pr of pendingRels) {
-      if (!pr.ab) {
-        skip.push({ raw: pr.raw, why: '关系「' + pr.b + '」没写称谓 —— 写成「关系：名字（称谓）」' });
-        continue;
-      }
-      const rr = weRel(base, [pr.a, pr.b, '甲称:' + pr.ab], deadIds);
-      if (rr.ok) done.push({ raw: pr.raw, title: rr.title });
-      else skip.push({ raw: pr.raw, why: rr.why });
+    /* `=` 关系行后置：同一块里 `+` 新建的条目可能先被 `=` 引用（顺序写反也能成）。 */
+    for (const it0 of relOps) {
+      const op = it0.op;
+      if (done.length + skip.length >= WE_MAX_OPS) { skip.push({ raw: op.raw, why: '超过每轮 ' + WE_MAX_OPS + ' 行上限' }); continue; }
+      let r = null;
+      try {
+        r = op.del ? weRelDelV2(base, op.parts, { dry: noFx, layerKey: layerKey, opIdx: it0.opIdx })
+                   : weRelV2(base, op.parts, { dry: noFx, layerKey: layerKey, opIdx: it0.opIdx });
+      } catch (e) { r = { ok: false, why: '应用出错：' + ((e && e.message) || e) }; }
+      if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: false, updated: false });
+      else skip.push({ raw: op.raw, why: (r && r.why) || '未执行' });
     }
-
+    /* 后置重挂（v2）：本轮 `+` 缺上级（`上级:北京` 尚未存在）→ ops 全部跑完后按唯一命中挂上。
+     * 不进反馈；同名多条视为无法解析（保持顶级）。dry 与实写一致。 */
+    if (pendingGeos.length) reparentPass(base, pendingGeos);
     if (done.length) {
-      /* 删除会留下孤儿的关联关系（另一端还在）→ 一次性清掉，与手删同一原则。 */
       if (deadIds.size) {
-        try { dropRelsFor(base, deadIds); } catch (e) {}
+        try { dropRelsFor(base, deadIds, { dry: noFx }); } catch (e) {}
       }
-      /* dry = 重放中间态，只改传进来的 base，不落盘、不推进基线。 */
       if (!dry) {
         WE_AI_WRITING = true;
         try { writeBase(base); } finally { WE_AI_WRITING = false; }
       }
     }
-    return { done: done, skip: skip, changed: done.length > 0, newCats: newCats };
+    return { done: done, skip: skip, changed: done.length > 0, newCats: [] };
+  }
+
+  /* 后置重挂：给本轮新建 / 改写的地理条目补上级（只认唯一命中，绝不猜）。 */
+  function reparentPass(base, pending) {
+    if (!pending || !pending.length) return 0;
+    const c = (base.cats || []).find((x) => x.name === '地理环境');
+    if (!c || !(c.items || []).length) return 0;
+    let n = 0;
+    for (const p of pending) {
+      const item = (c.items || []).find((x) => x && x.id === p.itemId);
+      if (!item || item.parent) continue;
+      const segs = weGeoPathSegs(p.token);
+      if (!segs.length || segs.some((x) => !x)) continue;
+      let hit = null;
+      if (segs.length > 1) {
+        const h = weFindGeoByPath(base, segs);
+        if (h.ok) hit = h.item;
+      } else {
+        const cands = (c.items || []).filter((x) => x && String(x.title || '').trim() === segs[0] && x.id !== item.id);
+        if (cands.length === 1) hit = cands[0];
+      }
+      if (!hit || hit.id === item.id) continue;
+      let cur = hit, guard = 0, bad = false;
+      while (cur && guard++ < 64) {
+        if (cur.id === item.id) { bad = true; break; }
+        cur = cur.parent ? (c.items || []).find((x) => x && x.id === cur.parent) : null;
+      }
+      if (bad) continue;
+      item.parent = hit.id;
+      n++;
+    }
+    return n;
   }
 
   function weSnapshot() {
@@ -6408,6 +7178,13 @@ export function bootEditor() {
     let h = 0;
     for (let i = 0; i < s.length; i++) h = ((h * 31) + s.charCodeAt(i)) | 0;
     return String(h) + '|' + String((m && m.swipe_id != null) ? m.swipe_id : 0) + '|' + s.length;
+  }
+  function weLastKey() {
+    try {
+      const arr = ctx().chat || [];
+      for (let i = arr.length - 1; i >= 0; i--) if (arr[i] && !arr[i].is_user) return weKey(arr[i]);
+    } catch (e) {}
+    return '';
   }
 
   /* 基线登记：任何**非 AI** 的写入（面板改条目 / 套模板 / 导入 / 补默认分类）都会走到这里。
@@ -6450,13 +7227,13 @@ export function bootEditor() {
         if (list.length) {
           /* 走与当初完全相同的解析与校验；manual 让它不受"本轮额度"影响（重放不是新生效），
            * dry 拦住落盘/回收站/反馈箱这些副作用。 */
-          weApply(list, { manual: true, base: base, dry: true, noFx: true, silent: true });
+          weApply(list, { manual: true, base: base, dry: true, noFx: true, silent: true, layerKey: weKey(msg) });
           layerUsed = true;
         }
       }
       if (layerUsed) used++;
     }
-    return { base: base, used: used };
+    return { base: normBase(base), used: used };
   }
 
   /* 键序无关的序列化：只用来比较两份设定是否**语义相同**。
@@ -6508,6 +7285,7 @@ export function bootEditor() {
    * 顺手清掉失效 patch，免得聊天文件里长期躺着一堆用不上的键。 */
   function rebuildFromChat() {
     try {
+      if (isLegacyChat()) return false;      // 旧结构只读：不重放、不写
       const o = readOps();
       if (!o.basis) return false;
       let arr = [];
@@ -6534,6 +7312,7 @@ export function bootEditor() {
     const idx = arr.length - 1;
     const m = arr[idx];
     if (!m || m.is_user) return;
+    if (isLegacyChat()) return;             // 旧结构只读：不解析、不反馈、不改数据
 
     const body = weExtract(m.mes);
     const o = readOps();
@@ -6565,7 +7344,7 @@ export function bootEditor() {
       if (one) ops.push(one);
     }
     const r = ops.length
-      ? weApply(ops, { allowAdd: goalActive(), base: st.base, dry: true })
+      ? weApply(ops, { allowAdd: goalActive(), base: st.base, dry: true, layerKey: key })
       : { done: [], skip: [], changed: false };
     const nDone = r.done.length;
     const nSkip = r.skip.length;

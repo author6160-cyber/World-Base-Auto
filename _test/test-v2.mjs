@@ -1,0 +1,408 @@
+/* ============================================================
+ * 世界基底（自动） · v4.0.0 核心引擎回归（v2 数据模型 / 渲染 / 写入协议 / 固定关系 / 地理树 / 旧结构门）
+ * 跑法： node _test/test-v2.mjs
+ * ============================================================ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { v2Seed, roleSpec, animalSpec, geoSpec, orgSpec } from './_fixtures.mjs';
+
+const SRC = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'script', '编辑器.src.js'), 'utf8');
+
+let pass = 0, fail = 0;
+function check(name, cond, extra) {
+  if (cond) { pass++; console.log('  PASS  ' + name); }
+  else { fail++; console.log('  FAIL  ' + name + (extra ? '  >> ' + extra : '')); }
+}
+
+function makeHarness() {
+  const listeners = {}, injections = {}, meta = {};
+  const ctx = {
+    chatMetadata: meta,
+    chatId: 'fake-chat-id',
+    getCurrentChatId: () => 'fake-chat-id',
+    chat: [{ is_user: true, mes: '开始' }],
+    event_types: {
+      MESSAGE_RECEIVED: 'message_received', MESSAGE_DELETED: 'message_deleted', MESSAGE_EDITED: 'message_edited',
+      MESSAGE_SWIPED: 'message_swiped', CHAT_CHANGED: 'chat_id_changed', CHAT_LOADED: 'chat_loaded',
+      GENERATION_AFTER_COMMANDS: 'GENERATION_AFTER_COMMANDS',
+    },
+    extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+    eventSource: {
+      on(ev, cb) { (listeners[ev] = listeners[ev] || []).push(cb); },
+      removeListener(ev, cb) { if (listeners[ev]) listeners[ev] = listeners[ev].filter((x) => x !== cb); },
+    },
+    setExtensionPrompt(key, value, pos, depth, scan) { injections[key] = { value, pos, depth, scan }; },
+    saveMetadata() {},
+  };
+  return { ctx, listeners, injections, meta };
+}
+function run(h) {
+  const sandbox = { SillyTavern: { getContext: () => h.ctx }, console };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox; sandbox.addEventListener = () => {};
+  const fn = new Function('globalThis', 'window', 'document', 'navigator', 'SillyTavern', 'console', SRC);
+  fn(sandbox, sandbox, undefined, undefined, sandbox.SillyTavern, console);
+}
+const fire = (h, ev) => (h.listeners[ev] || []).forEach((cb) => { try { cb(); } catch (e) { console.log('   (事件回抛 ' + ev + ': ' + e.message + ')'); } });
+const baseOf = (h) => { try { return JSON.parse(h.meta.sjda_base || '{"v":2,"cats":[]}'); } catch (e) { return { v: 2, cats: [] }; } };
+const injBase = (h) => (h.injections['sjda_base'] || {}).value || '';
+const catOf = (h, name) => (baseOf(h).cats || []).find((c) => c.name === name) || { items: [] };
+const itemOf = (h, cat, title) => (catOf(h, cat).items || []).find((x) => x && x.title === title) || null;
+const fbItems = (h) => { try { return (JSON.parse(h.meta.sjda_feedback || '{"items":[]}').items || []); } catch (e) { return []; } };
+const openBlocks = (h) => fbItems(h).filter((x) => x && x.state === 'open' && x.kind === '挡');
+function aiWrite(h, lines) {
+  h.ctx.chat.push({ is_user: false, mes: '正文。\n<world_edit>\n' + lines.join('\n') + '\n</world_edit>' });
+  fire(h, 'message_received');
+}
+function goalOn(h) {
+  h.meta.sjda_setgoals = JSON.stringify({ v: 4, list: [{ id: 'g1', kind: 'build', text: '搭一套测试设定', cat: '', need: 9, on: true, done: false, from: 0, base: 0 }] });
+}
+
+console.log('\n=== 1. Schema / 渲染：字段行 + 标题必带 + 二级分组 + 律法两行 ===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '世界规则', items: [{ title: '宵禁', fields: { '适用范围': '全城', '规则内容': '入夜后不得上街。' }, id: 'w1' }] },
+    { name: '律法制度', items: [{ title: '禁火令', fields: { '内容': '禁止在城内燃火。', '适用范围': '全城' }, id: 'l1' }] },
+    { name: '角色', items: [roleSpec('林知夏', { '性格': '沉静' }, { id: 'r1' }), animalSpec('旺财', {}, { id: 'a1' })] },
+  ]);
+  run(h);
+  const v = injBase(h);
+  check('【世界规则】分类头', v.includes('【世界规则】'));
+  check('条目行 - 宵禁', v.includes('- 宵禁'));
+  check('字段行 适用范围：全城', v.includes('  适用范围：全城'));
+  check('字段行 规则内容：…', v.includes('  规则内容：入夜后不得上街。'));
+  const lawBlock = v.includes('【律法制度】') ? v.slice(v.indexOf('【律法制度】')) : '';
+  check('【律法制度】两行模板（内容 在 适用范围 前）', lawBlock.includes('  内容：禁止在城内燃火。') && lawBlock.indexOf('  内容：') < lawBlock.indexOf('  适用范围：全城'), lawBlock);
+  check('【角色 · 人物】分组', v.includes('【角色 · 人物】'));
+  check('【角色 · 动物】分组', v.includes('【角色 · 动物】'));
+  check('人物 9 栏字段按模板顺序逐行', /- 林知夏\n  性别：女\n  年龄：18\n  性格：沉静\n  种族：人类\n  外貌：黑发/.test(v), v);
+  check('动物 5 栏（无 主人 时省略该行）', v.includes('- 旺财\n  性别：雄\n  年龄：2\n  性格：温顺\n  种族：犬'));
+}
+
+console.log('\n=== 2. 地理树：祖先链补齐 / 只带祖先 / 嵌套缩进 / 父条目不列子级 ===');
+{
+  const mk = () => v2Seed([
+    { name: '地理环境', items: [
+      geoSpec('中国', { '位置': '亚洲东部', '介绍': '东方大国' }, { id: 'g_cn', trigger: ['华夏'] }),
+      geoSpec('北京', { '位置': '华北', '介绍': '首府' }, { id: 'g_bj', parent: 'g_cn', trigger: ['燕京'] }),
+      geoSpec('海淀区', { '位置': '北京西北部', '介绍': '科教区' }, { id: 'g_hd', parent: 'g_bj', trigger: ['海淀'] }),
+      geoSpec('上海', { '位置': '华东', '介绍': '港口' }, { id: 'g_sh', parent: 'g_cn', trigger: ['魔都'] }),
+    ] },
+  ]);
+  const h = makeHarness();
+  h.meta.sjda_base = mk();
+  h.ctx.chat.push({ is_user: true, mes: '我们明天去海淀。' });
+  run(h);
+  fire(h, 'GENERATION_AFTER_COMMANDS');
+  const v = injBase(h);
+  check('命中子条目 海淀区 出现', v.includes('- 海淀区'));
+  check('祖先 北京 出现（带 所在：中国）', v.includes('- 北京（所在：中国）'), v);
+  check('祖先 中国 出现', v.includes('- 中国'));
+  check('兄弟 上海 不出现', !v.includes('上海'));
+  check('树形嵌套缩进（北京 2 空格 / 海淀区 4 空格）', v.includes('  - 北京（所在：中国）') && v.includes('    - 海淀区（所在：中国 > 北京）'), v);
+  check('字段缩进随层（海淀区字段 6 空格）', v.includes('      位置：北京西北部'));
+
+  const h2 = makeHarness();
+  h2.meta.sjda_base = mk();
+  h2.ctx.chat.push({ is_user: true, mes: '华夏的历史很久。' });
+  run(h2); fire(h2, 'GENERATION_AFTER_COMMANDS');
+  const v2 = injBase(h2);
+  check('父条目命中（华夏）→ 中国 在', v2.includes('- 中国'));
+  check('父条目命中不带出子级（无 北京 / 海淀区 / 上海）', !v2.includes('北京') && !v2.includes('海淀区') && !v2.includes('上海'));
+}
+
+console.log('\n=== 3. 写入协议 v2：新增 / 同义词 / 字段扫描器 / 合并 / 挡下原因 ===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([]);
+  run(h);
+  aiWrite(h, ['+ 世界规则｜宵禁｜适用范围:全城｜规则内容:入夜后不得上街。']);
+  const it = itemOf(h, '世界规则', '宵禁');
+  check('+ 世界规则 新建成功（字段落库）', !!it && it.fields['规则内容'] === '入夜后不得上街。' && it.fields['适用范围'] === '全城', JSON.stringify(it));
+  check('新建后注入即为字段两行', injBase(h).includes('- 宵禁\n  适用范围：全城\n  规则内容：入夜后不得上街。'));
+
+  aiWrite(h, ['+ 世界规则｜夜禁｜适用范围:全城']);
+  check('缺必填 → 挡下进反馈（写明缺 规则内容）', openBlocks(h).some((x) => /规则内容/.test(x.problem)), JSON.stringify(openBlocks(h).map((x) => x.problem)));
+  check('缺必填的条目未落库', !itemOf(h, '世界规则', '夜禁'));
+  check('反馈里带原文可重试', openBlocks(h).some((x) => /夜禁/.test(x.raw || '')));
+
+  aiWrite(h, ['+ 人物｜林知夏｜性别:女｜年龄:17｜性格:沉静｜种族:人类｜外貌:短发']);
+  const r = itemOf(h, '角色', '林知夏');
+  check('分类同义词 人物 → 角色·人物', !!r && r.sub === '人物');
+  check('角色条目渲染在【角色 · 人物】分组', injBase(h).includes('- 林知夏\n  性别：女'));
+
+  aiWrite(h, ['+ 地理环境｜雾港｜位置:海边｜介绍:一座港口｜终年有雾｜多雾。']);
+  const g = itemOf(h, '地理环境', '雾港');
+  check('字段扫描器：值里的「｜」不被切坏', !!g && g.fields['介绍'] === '一座港口｜终年有雾｜多雾。', JSON.stringify(g && g.fields));
+
+  aiWrite(h, ['+ 角色｜林知夏｜外貌:长发']);
+  const r2 = itemOf(h, '角色', '林知夏');
+  check('+ 撞同名 → 按字段合并（写出的覆盖、其余保留）', r2 && r2.fields['外貌'] === '长发' && r2.fields['年龄'] === '17' && r2.fields['性格'] === '沉静', JSON.stringify(r2 && r2.fields));
+  check('合并保留同一 id', r2 && r && r2.id === r.id);
+
+  goalOn(h);
+  const nBefore = (catOf(h, '力量体系').items || []).length;
+  aiWrite(h, ['+ 角色｜林知夏｜外貌:齐肩', '+ 力量体系｜炼气｜体系内容:引气入体｜适用范围:全境']);
+  check('同块里「合并更新」不占新增额度（更新 + 1 条新增都成功）', itemOf(h, '角色', '林知夏').fields['外貌'] === '齐肩' && (catOf(h, '力量体系').items || []).length === nBefore + 1);
+
+  const fbN0 = openBlocks(h).length;
+  aiWrite(h, ['+ 角色｜林知夏｜称呼:小林']);
+  check('未知字段 → 挡下并列出可用字段', openBlocks(h).length > fbN0 && /称呼/.test(openBlocks(h).slice(-1)[0].problem) && /可用字段/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0] && openBlocks(h).slice(-1)[0].problem);
+
+  aiWrite(h, ['+ 角色｜林知夏｜所属势力组织:某']);
+  check('+ 里写关系型字段 → 挡下并提示用 = 行', /关系型字段/.test(openBlocks(h).slice(-1)[0].problem) && /甲称:学生/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0].problem);
+
+  aiWrite(h, ['+ 势力组织｜青龙会｜性质:秘密｜介绍:一个宗门']);
+  check('未知字段（首段）→ 挡下并列出可用字段', /性质/.test(openBlocks(h).slice(-1)[0].problem) && /可用字段/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0].problem);
+
+  aiWrite(h, ['+ 角色｜林知夏｜关系:沈砚（同学）']);
+  check('+ 里写「关系:」→ 挡下并给出 = 行示例', /= 林知夏｜青龙会｜甲称:学生|= /.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0].problem);
+
+  aiWrite(h, ['+ 服装｜斗篷｜介绍:一件斗篷']);
+  check('未知分类 → 挡下（不自动建类）', /分类固定为 8 类/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0].problem);
+
+  aiWrite(h, ['# + 新分类']);
+  check('# 分类操作 → 拒绝（分类锁死）', /不能增删改分类/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0].problem);
+
+  aiWrite(h, ['~ 角色｜林知夏｜正文:整段重写']);
+  check('~ 写「正文」→ 挡下（v2 无自由正文）', /没有自由正文/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0].problem);
+
+  aiWrite(h, ['~ 世界规则｜宵禁｜规则内容:']);
+  check('~ 清空必填 → 挡下', /不能清空/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0].problem);
+
+  aiWrite(h, ['~ 角色｜林知夏｜性格:开朗']);
+  check('~ 字段级：只改写出来的字段', itemOf(h, '角色', '林知夏').fields['性格'] === '开朗' && itemOf(h, '角色', '林知夏').fields['外貌'] === '齐肩' && itemOf(h, '角色', '林知夏').fields['年龄'] === '17');
+
+  aiWrite(h, ['~ 角色｜林知夏｜性别:男']);
+  check('~ 把性别改回…（合法字段）', itemOf(h, '角色', '林知夏').fields['性别'] === '男');
+}
+
+console.log('\n=== 4. 地理：上级 / 缺上级不进反馈 / 同轮乱序后置重挂 / 移动与成环 ===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([]);
+  goalOn(h);
+  run(h);
+  aiWrite(h, ['+ 地理环境｜北京｜位置:华北｜介绍:首府']);
+  aim: {
+    aiWrite(h, ['+ 地理环境｜海淀区｜位置:北京西北部｜介绍:科教区｜上级:北京']);
+    const bj = itemOf(h, '地理环境', '北京'), hd = itemOf(h, '地理环境', '海淀区');
+    check('+ 地理 上级:北京 → parent 指向北京', !!bj && !!hd && hd.parent === bj.id, JSON.stringify(hd));
+    check('地理子条目默认触发词 = 标题', !!hd && Array.isArray(hd.trigger) && hd.trigger.indexOf('海淀区') >= 0, JSON.stringify(hd && hd.trigger));
+
+    const fb0 = openBlocks(h).length;
+    aiWrite(h, ['+ 地理环境｜鼓楼区｜位置:宁城中部｜介绍:老城｜上级:不存在市']);
+    const gl = itemOf(h, '地理环境', '鼓楼区');
+    check('上级暂缺：条目不丢（先建为顶级），且不进反馈', !!gl && !gl.parent && openBlocks(h).length === fb0, JSON.stringify(gl) + ' fb=' + JSON.stringify(openBlocks(h).map((x) => x.problem)));
+
+    aiWrite(h, ['~ 地理环境｜鼓楼区｜上级:北京']);
+    const gl2 = itemOf(h, '地理环境', '鼓楼区');
+    check('~ 地理 上级:北京 → 移入（子树随动，暂无子）', gl2 && gl2.parent === itemOf(h, '地理环境', '北京').id);
+
+    const fb1 = openBlocks(h).length;
+    aiWrite(h, ['~ 地理环境｜北京｜上级:海淀区']);
+    check('移动到自己的下级 → 挡下（成环）', openBlocks(h).length === fb1 + 1 && /成环|下级/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0] && openBlocks(h).slice(-1)[0].problem);
+
+    aiWrite(h, ['~ 地理环境｜鼓楼区｜上级:']);
+    check('~ 上级 留空 → 移回顶级', !itemOf(h, '地理环境', '鼓楼区').parent);
+  }
+  /* 同轮乱序：先子后父 → 后置重挂 */
+  const h3 = makeHarness();
+  h3.meta.sjda_base = v2Seed([]);
+  goalOn(h3);
+  run(h3);
+  aiWrite(h3, ['+ 地理环境｜玄武区｜位置:南京北部｜介绍:城区｜上级:南京', '+ 地理环境｜南京｜位置:华东｜介绍:古都']);
+  const nj = itemOf(h3, '地理环境', '南京'), xw = itemOf(h3, '地理环境', '玄武区');
+  check('同轮乱序（先子后父）→ 后置重挂上', !!nj && !!xw && xw.parent === nj.id, JSON.stringify(xw));
+  check('同轮乱序不写反馈', openBlocks(h3).filter((x) => x.state === 'open').length === 0, JSON.stringify(openBlocks(h3).map((x) => x.problem)));
+  /* 路径写法：缺中间层 → 挂到最近的已存在祖先 */
+  aiWrite(h3, ['+ 地理环境｜江苏/南京/鼓楼区｜位置:南京中部｜介绍:老城']);
+  const gulou = itemOf(h3, '地理环境', '鼓楼区');
+  check('路径写法：中间层缺 → 挂到最近的已存在祖先（南京）', !!gulou && gulou.parent === nj.id, JSON.stringify(gulou));
+  check('路径写法：标题取末段', !!gulou && gulou.title === '鼓楼区');
+}
+
+console.log('\n=== 5. 固定关系 R1–R7：写入 / 校验 / 两端显示 / 解除 / 删端点清理 ===');
+{
+  const ID = { shen: 'r_shen', lin: 'r_lin', wang: 'a_wang', jian: 'k_jian', dao: 'k_dao', qing: 'o_qing', chi: 'o_chi', bj: 'g_bj', sh: 'g_sh', fire: 'h_fire' };
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '角色', items: [roleSpec('沈砚', {}, { id: ID.shen }), roleSpec('林知夏', {}, { id: ID.lin }), animalSpec('旺财', {}, { id: ID.wang })] },
+    { name: '器物', items: [{ id: ID.jian, title: '青锋剑', fields: { '介绍': '一柄剑' } }, { id: ID.dao, title: '断水刀', fields: { '介绍': '一把刀' } }] },
+    { name: '势力组织', items: [orgSpec('青龙会', '宗门帮派', {}, { id: ID.qing }), orgSpec('赤焰教', '教会', {}, { id: ID.chi })] },
+    { name: '地理环境', items: [geoSpec('北京', {}, { id: ID.bj }), geoSpec('上海', {}, { id: ID.sh })] },
+    { name: '历史', items: [{ id: ID.fire, title: '三年前的大火', fields: { '历史内容': '烧了半座城' } }] },
+  ]);
+  run(h);
+  const relItems = () => ((baseOf(h).cats || []).find((c) => c.name === '人物关系') || { items: [] }).items || [];
+
+  aiWrite(h, ['= 沈砚｜林知夏｜甲称:同学']);
+  let e = relItems().find((x) => x.rel.kind === 'role');
+  check('R1 = 沈砚｜林知夏｜甲称:同学 → 建角色关系边', !!e && e.rel.a === ID.shen && e.rel.b === ID.lin && e.rel.ab === '同学', JSON.stringify(e));
+  let v = injBase(h);
+  check('R1 单边挂 + 称谓说得通的一端：关系：沈砚（同学）', v.includes('  关系：沈砚（同学）') && (v.match(/关系：沈砚（同学）/g) || []).length === 1, v);
+
+  aiWrite(h, ['= 林知夏｜北京｜常住地址']);
+  v = injBase(h);
+  check('R2 常住地址挂角色端：常住地址：北京', v.includes('  常住地址：北京'));
+  check('R2 地理端无居民字段（常住地址 只出现 1 次）', (v.match(/常住地址：/g) || []).length === 1);
+  aiWrite(h, ['= 林知夏｜上海｜常住地址']);
+  v = injBase(h);
+  check('R2 每角色限 1 个 → 覆盖旧地址（变成上海）', v.includes('  常住地址：上海') && !v.includes('常住地址：北京'));
+
+  aiWrite(h, ['= 青锋剑｜林知夏｜归属']);
+  v = injBase(h);
+  check('R3 器物端：属于：林知夏', v.includes('  属于：林知夏'));
+  check('R3 角色端：器物：青锋剑（两端都显示）', v.includes('  器物：青锋剑'));
+
+  aiWrite(h, ['= 林知夏｜青龙会｜甲称:学生']);
+  v = injBase(h);
+  check('R4 角色端：所属势力组织：青龙会（学生）', v.includes('  所属势力组织：青龙会（学生）'), v);
+  check('R4 势力端：主要成员：林知夏（学生）', v.includes('  主要成员：林知夏（学生）'), v);
+  const fb0 = openBlocks(h).length;
+  aiWrite(h, ['= 林知夏｜青龙会｜隶属']);
+  check('R4 缺身份/职位 → 挡下（明确写身份/职位必填）', openBlocks(h).length === fb0 + 1 && /身份\/职位必填/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0].problem);
+
+  aiWrite(h, ['= 青龙会｜赤焰教｜甲称:盟友']);
+  v = injBase(h);
+  check('R5 势力关系：单边挂 关系：青龙会（盟友）', v.includes('  关系：青龙会（盟友）'), v);
+
+  aiWrite(h, ['= 旺财｜林知夏｜主人']);
+  v = injBase(h);
+  check('R6 动物端：主人：林知夏', v.includes('  主人：林知夏'));
+  check('R6 人物端：宠物：旺财', v.includes('  宠物：旺财'));
+
+  aiWrite(h, ['= 三年前的大火｜林知夏,北京｜关联']);
+  v = injBase(h);
+  check('R7 历史端两个关联字段都输出', v.includes('  关联人物：林知夏') && v.includes('  关联地理环境：北京'), v);
+
+  /* 非法组合 */
+  const nEdge = relItems().length;
+  aiWrite(h, ['= 青锋剑｜断水刀｜归属']);
+  check('器物 ↔ 器物 → 挡下', relItems().length === nEdge && /不允许/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0].problem);
+  aiWrite(h, ['= 青锋剑｜林知夏｜主人']);
+  check('器物 → 人物 用「主人」→ 挡下（组合不合法）', relItems().length === nEdge && /不允许/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0].problem);
+  aiWrite(h, ['= 林知夏｜北京｜老师']);
+  check('不认的关系类型 → 挡下', relItems().length === nEdge && /不认的关系类型/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0].problem);
+  aiWrite(h, ['= 青龙会｜林知夏｜甲称:学生']);
+  check('方向反了（势力在前）→ 挡下并提示把「甲」写前面', /方向反了/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0].problem);
+
+  /* 无向 + 自动换向 */
+  aiWrite(h, ['= 上海｜林知夏｜常住地址']);
+  v = injBase(h);
+  check('R2 写反顺序自动换向（= 上海｜林知夏｜常住地址 仍生效）', v.includes('  常住地址：上海'));
+
+  /* 解除 */
+  aiWrite(h, ['- = 上海｜林知夏｜常住地址']);
+  v = injBase(h);
+  check('- = 解除 R2（无向匹配）', !v.includes('常住地址：'));
+  const fb1 = openBlocks(h).length;
+  aiWrite(h, ['- = 林知夏｜北京｜常住地址']);
+  check('- = 未命中 → 挡下「没有这条关系」', openBlocks(h).length === fb1 + 1 && /没有这条关系/.test(openBlocks(h).slice(-1)[0].problem), openBlocks(h).slice(-1)[0].problem);
+  aiWrite(h, ['- = 沈砚｜林知夏｜甲称:不存在']);
+  check('- = R1 称谓对不上 → 未命中挡下', /没有这条关系/.test(openBlocks(h).slice(-1)[0].problem));
+  aiWrite(h, ['- = 沈砚｜林知夏｜角色关系']);
+  check('- = R1 省略称谓 → 删该对全部', !relItems().some((x) => x.rel.kind === 'role'));
+
+  /* 删端点清理关系 */
+  aiWrite(h, ['- 角色｜林知夏']);
+  const remain = relItems().filter((x) => x.rel.a === ID.lin || x.rel.b === ID.lin);
+  check('删除端点 → 关联关系一并清理', remain.length === 0 && !itemOf(h, '角色', '林知夏'));
+  check('关系清理进了回收站', (JSON.parse(h.meta.sjda_trash || '{"list":[]}').list || []).length > 0);
+}
+
+console.log('\n=== 6. 地理删除级联 + 组记录 + 渲染去悬空 ===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '地理环境', items: [
+      geoSpec('中国', {}, { id: 'g1' }),
+      geoSpec('北京', {}, { id: 'g2', parent: 'g1' }),
+      geoSpec('海淀区', {}, { id: 'g3', parent: 'g2' }),
+      geoSpec('上海', {}, { id: 'g4', parent: 'g1' }),
+    ] },
+  ]);
+  run(h);
+  aiWrite(h, ['- 地理环境｜北京']);
+  const left = (catOf(h, '地理环境').items || []).map((x) => x.title).sort();
+  check('删父节点 → 整棵子树一起删（北京 + 海淀区），中国 / 上海保留', JSON.stringify(left) === JSON.stringify(['上海', '中国']), JSON.stringify(left));
+  const trash = (JSON.parse(h.meta.sjda_trash || '{"list":[]}').list || []);
+  const grp = trash.filter((x) => x.group);
+  check('子树同批进回收站且共用 group（2 条同组）', grp.length === 2 && grp[0].group === grp[1].group, JSON.stringify(grp.map((x) => [x.item.title, x.group])));
+  check('注入不再出现已删节点', !injBase(h).includes('北京') && !injBase(h).includes('海淀区'));
+}
+
+console.log('\n=== 7. 历史连带注入（只一跳 / 不占配额 / 目标为地理补祖先）===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '历史', items: [{ id: 'h1', title: '三年前的大火', fields: { '历史内容': '烧了半座城' }, trigger: ['大火'] }] },
+    { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] }), roleSpec('沈砚', {}, { id: 'r2', trigger: ['沈砚'] })] },
+    { name: '地理环境', items: [geoSpec('中国', {}, { id: 'g1', trigger: ['华夏'] }), geoSpec('北京', {}, { id: 'g2', parent: 'g1', trigger: ['燕京'] })] },
+    { name: '人物关系', items: [
+      { rel: { kind: 'about', a: 'h1', b: 'r1' } },
+      { rel: { kind: 'about', a: 'h1', b: 'g2' } },
+    ] },
+  ]);
+  h.ctx.chat.push({ is_user: true, mes: '你还记得那场大火吗' });
+  run(h);
+  const v = injBase(h);
+  check('历史命中（触发词 大火）', v.includes('三年前的大火'));
+  check('历史连带注入 关联人物 林知夏（没提名字也在场）', v.includes('- 林知夏'));
+  check('历史连带注入 关联地理 北京 并补齐祖先 中国', v.includes('北京（所在：中国）') && v.includes('- 中国'));
+  check('未关联的 沈砚 不被带出', !v.includes('沈砚'));
+}
+
+console.log('\n=== 8. 旧结构（v1）只读 + 不注入 + 不解析 ===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = JSON.stringify({ v: 1, cats: [{ id: 'c1', name: '世界规则', items: [{ id: 'i1', title: '魔法', body: '人人可学' }] }] });
+  run(h);
+  check('旧结构：注入为空串', (h.injections['sjda_base'] || {}).value === '', JSON.stringify((h.injections['sjda_base'] || {}).value));
+  h.ctx.chat.push({ is_user: false, mes: '正文<world_edit>\n+ 世界规则｜新规｜适用范围:全城｜规则内容:x\n</world_edit>' });
+  fire(h, 'message_received');
+  const raw = JSON.parse(h.meta.sjda_base);
+  check('旧结构：不接受 AI 写入（原样保留 v1）', raw.v === 1 && raw.cats[0].items.length === 1, JSON.stringify(raw));
+  check('旧结构：不写反馈', fbItems(h).length === 0);
+  check('旧结构：不写回收站', !h.meta.sjda_trash);
+}
+
+console.log('\n=== 9. 重放幂等与外部写入守卫（写入 → 删楼回退 → 守卫不误判）===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([]);
+  goalOn(h);
+  run(h);
+  const base0 = h.meta.sjda_base;
+  aiWrite(h, ['+ 世界规则｜宵禁｜适用范围:全城｜规则内容:入夜后不得上街。']);
+  check('写入后设定有 1 条', !!itemOf(h, '世界规则', '宵禁'));
+  check('AI 写入不重置基线（basis 保留旧 base、patches 有 1 层）', (() => {
+    const o = JSON.parse(h.meta.sjda_ops || '{}');
+    return o.basis && Object.keys(o.patches || {}).length === 1;
+  })(), h.meta.sjda_ops && h.meta.sjda_ops.slice(0, 200));
+  /* 删掉最后一条 AI 消息 → 重放回基线（删楼回退） */
+  h.ctx.chat.pop();
+  fire(h, 'message_deleted');
+  check('删楼 → 重放回基线（条目消失）', !itemOf(h, '世界规则', '宵禁'));
+  check('重放后与基线同构（无外部改写误判）', (() => {
+    const o = JSON.parse(h.meta.sjda_ops || '{}');
+    return o.basis && Object.keys(o.patches || {}).length === 0;
+  })());
+  /* 再写一次同样内容 → id 稳定（layerKey 派生） */
+  aiWrite(h, ['+ 世界规则｜宵禁｜适用范围:全城｜规则内容:入夜后不得上街。']);
+  const id1 = itemOf(h, '世界规则', '宵禁').id;
+  h.ctx.chat.pop();
+  fire(h, 'message_deleted');
+  h.ctx.chat.push({ is_user: true, mes: '重来' });
+  fire(h, 'message_received'); // 无区块
+  // 同一层内容再次写入（同消息文本 → 同 layerKey → 同 id）
+  aiWrite(h, ['+ 世界规则｜宵禁｜适用范围:全城｜规则内容:入夜后不得上街。']);
+  const id2 = itemOf(h, '世界规则', '宵禁').id;
+  check('相同消息重放：新建 id 稳定不变', id1 === id2, id1 + ' vs ' + id2);
+  check('重复重放不增长回收站', !h.meta.sjda_trash, h.meta.sjda_trash);
+}
+
+console.log('\n----------------------------------------');
+console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
+process.exit(fail ? 1 : 0);

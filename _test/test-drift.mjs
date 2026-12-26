@@ -76,16 +76,24 @@ console.log('\n=== 3. 源码合法性与无废弃残留 ===');
       !src.includes('【世界基底 · 当前设定】'));
   }
 
-  const pickCats = (src, label) => {
-    const m = src.match(/const\s+DEFAULT_CATS\s*=\s*(\[[^\]]*\])\s*;/);
-    if (!m) throw new Error(label + ' 找不到 DEFAULT_CATS');
+  const pickEditorCats = (src) => {
+    const m = src.match(/const\s+CAT_DEFS\s*=\s*(\[[\s\S]*?\n  \]);\s*\n\s*const\s+CAT_NAMES/);
+    if (!m) throw new Error('编辑器找不到 CAT_DEFS');
+    return new Function('return ' + m[1])().map((d) => d.name);
+  };
+  const pickCheckCats = (src) => {
+    const m = src.match(/const\s+CAT_NAMES\s*=\s*(\[[^\]]*\])\s*;/);
+    if (!m) throw new Error('check-world 找不到 CAT_NAMES');
     return new Function('return ' + m[1])();
   };
-  const catsEditor = pickCats(editorSrc, '编辑器');
-  const catsCheck = pickCats(checkWorldSrc, 'check-world');
-  check('★★ DEFAULT_CATS 在编辑器源码与 check-world.mjs 中完全一致',
+  const catsEditor = pickEditorCats(editorSrc);
+  const catsCheck = pickCheckCats(checkWorldSrc);
+  check('★★ 固定 8 类（CAT_DEFS 派生）在编辑器源码与 check-world.mjs 中完全一致',
     JSON.stringify(catsEditor) === JSON.stringify(catsCheck),
     JSON.stringify(catsEditor) + ' vs ' + JSON.stringify(catsCheck));
+  check('★★ 固定 8 类恰好 8 个且顺序锁死',
+    JSON.stringify(catsEditor) === JSON.stringify(['世界规则', '力量体系', '地理环境', '律法制度', '势力组织', '角色', '器物', '历史']),
+    JSON.stringify(catsEditor));
 }
 
 console.log('\n=== 4. 已退役旧根产物不再回潮 ===');
