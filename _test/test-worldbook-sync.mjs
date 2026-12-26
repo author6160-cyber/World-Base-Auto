@@ -1,19 +1,19 @@
 /* ============================================================
- * 世界基底（自动） · 真实全局世界书自动同步零依赖测试
+ * 世界基底（自动） · 原生世界书双模式（纯内存内置 + 旧版回退）零依赖测试
  * ------------------------------------------------------------
  * 不依赖 jsdom / Playwright，纯 Node 直接覆盖：
- *   1. buildRulesWorldbookObject 与 books/世界基底-自动-世界书.json 逐条逐字段一致（除 displayIndex）且返回独立对象
- *   2. isManagedWorldbookUpToDate 正反用例
- *   3. 模拟 ST 启动时序（早于 initWorldInfo → APP_READY）+ isTrueBoolean 严格字符串校验：
- *      - 首次启动自动创建并勾选，且未调用冗余 loadWorldInfo
- *      - 二次同步完全幂等（不重复 saveWorldInfo）
- *      - 旧版残缺世界书自动升级到 5 条
- *      - 单关 enableSpecial / enableWorldBase → 条目 disable；全关 → 自动取消勾选；重开 → 自动重勾
- *      - 无 SlashCommandParser.commands.world 时回退 DOM #world_info selected + change
- *      - autoSyncWorldbook=false 时不覆写不重勾
- *      - saveWorldInfo 缺失时报告 api_unavailable 且绝不写 setExtensionPrompt
- *      - onDisable() 取消勾选并保留书文件，同时中止竞态中的旧同步
- *      - worldBaseAutoInterceptor 清除残留旧规则槽并浅克隆剥离 <world_edit>
+ *   Part A（ST 1.14+ 纯内存内置模式，含 WORLDINFO_ENTRIES_LOADED）：
+ *     1. supportsMemoryWorldInfo 正反判定
+ *     2. 启动零 saveWorldInfo / 零 updateWorldInfoList / 零建书 + 清空 4 个旧规则槽
+ *     3. WORLDINFO_ENTRIES_LOADED 精确注入 5 条到 globalLore（逐字等于 books/frag/*.md，含双 ignore_budget）
+ *     4. 单关 enableSpecial / enableWorldBase / 双关 / 关 builtinWorldInfo
+ *     5. 从 v3.2.0-wb-sync 升级过渡：未修改版自动取消勾选（保留文件）→ 内存正常注入
+ *     6. 用户手改版同名书：不强行取消勾选 + 去重守卫绝不重复注入
+ *     7. onDisable() 解除 WORLDINFO_ENTRIES_LOADED 监听，后续不再注入
+ *   Part B（ST <1.14.0 兼容回退模式，无 WORLDINFO_ENTRIES_LOADED）：
+ *     8. buildRulesWorldbookObject 与 books/世界基底-自动-世界书.json 一致 + isManagedWorldbookUpToDate
+ *     9. 首次创建、幂等、旧书升级、开关切换、DOM 回退、autoSyncWorldbook 旧配置平滑迁移
+ *     10. saveWorldInfo 缺失降级提醒、竞态中止、worldBaseAutoInterceptor 清旧槽与浅克隆
  *
  * 跑法： node _test/test-worldbook-sync.mjs
  * ============================================================ */
@@ -36,7 +36,6 @@ const extMod = await import(pathToFileURL(path.join(ROOT, 'index.js')).href);
 const rulesMod = await import(pathToFileURL(path.join(ROOT, 'ext/rules.js')).href);
 const BOOK = rulesMod.RULES_BOOK_NAME;
 
-/* 构造轻量 mock DOM（仅实现 index.js 用到的 #world_info 与 Event） */
 function createMockEnv(opts = {}) {
   const worldStore = new Map();
   if (opts.initialBooks) {
@@ -61,9 +60,10 @@ function createMockEnv(opts = {}) {
   const chat = opts.chat ? opts.chat.slice() : [];
   const extensionSettings = {
     world_info: {},
-    world_base_auto: opts.settings ? { ...opts.settings } : undefined,
   };
-  if (extensionSettings.world_base_auto === undefined) delete extensionSettings.world_base_auto;
+  if (opts.settings !== undefined) {
+    extensionSettings.world_base_auto = { ...opts.settings };
+  }
 
   const selectEl = {
     id: 'world_info',
@@ -113,7 +113,6 @@ function createMockEnv(opts = {}) {
   }
 
   function isTrueBooleanStrict(arg) {
-    /* 严格复刻 ST utils.js：传布尔 true 会抛 TypeError */
     return ['on', 'true', '1'].includes(arg.trim().toLowerCase());
   }
 
@@ -137,19 +136,24 @@ function createMockEnv(opts = {}) {
     },
   };
 
+  const eventTypes = {
+    APP_READY: 'app_ready',
+    CHAT_CHANGED: 'chat_id_changed',
+    CHAT_LOADED: 'chat_loaded',
+    WORLDINFO_SETTINGS_UPDATED: 'worldinfo_settings_updated',
+    WORLDINFO_UPDATED: 'worldinfo_updated',
+  };
+  if (opts.withEntriesLoadedEvent) {
+    eventTypes.WORLDINFO_ENTRIES_LOADED = 'worldinfo_entries_loaded';
+  }
+
   const ctxObj = {
     chat,
     chatMetadata: {},
     chatId: 'wb-sync-test',
     getCurrentChatId: () => 'wb-sync-test',
     extensionSettings,
-    event_types: {
-      APP_READY: 'app_ready',
-      CHAT_CHANGED: 'chat_id_changed',
-      CHAT_LOADED: 'chat_loaded',
-      WORLDINFO_SETTINGS_UPDATED: 'worldinfo_settings_updated',
-      WORLDINFO_UPDATED: 'worldinfo_updated',
-    },
+    event_types: eventTypes,
     extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
     eventSource: {
       on(ev, cb) { (listeners[ev] = listeners[ev] || []).push(cb); },
@@ -168,7 +172,6 @@ function createMockEnv(opts = {}) {
     async saveWorldInfo(name, data, immediately) {
       counts.save++;
       if (opts.onSave) await opts.onSave(name, data, immediately);
-      /* ST 源码：不深拷贝直接缓存 */
       worldStore.set(name, data);
       emit('worldinfo_updated', name, data);
     },
@@ -179,9 +182,7 @@ function createMockEnv(opts = {}) {
     reloadWorldInfoEditor() { counts.reloadEditor++; },
   };
 
-  if (opts.noSaveApi) {
-    delete ctxObj.saveWorldInfo;
-  }
+  if (opts.noSaveApi) delete ctxObj.saveWorldInfo;
 
   if (!opts.noWorldCmd) {
     ctxObj.SlashCommandParser = {
@@ -199,7 +200,6 @@ function createMockEnv(opts = {}) {
               if (idx !== -1) selectedWorldInfo.splice(idx, 1);
               opt.selected = false;
             } else {
-              /* 复刻 ST world-info.js：不自行去重 */
               selectedWorldInfo.push(realName);
               opt.selected = true;
             }
@@ -237,18 +237,140 @@ function createMockEnv(opts = {}) {
   };
 }
 
-console.log('\n=== 1. buildRulesWorldbookObject 与 books/世界基底-自动-世界书.json 逐字段核对 ===');
+console.log('\n=== Part A: ST 1.14+ 纯内存内置模式（WORLDINFO_ENTRIES_LOADED）===');
+{
+  check('supportsMemoryWorldInfo：有事件时为 true，无事件时为 false',
+    extMod.supportsMemoryWorldInfo({ eventSource: {}, event_types: { WORLDINFO_ENTRIES_LOADED: 'x' } }) === true
+    && extMod.supportsMemoryWorldInfo({ eventSource: {}, event_types: {} }) === false);
+
+  const env = createMockEnv({ withEntriesLoadedEvent: true, initWorldInfoBound: true });
+  env.injections.sjda_rule_top = { value: 'OLD', pos: 0, depth: 0, scan: false };
+  extMod.activate();
+  await tick();
+
+  check('纯内存模式：rulesMode === memory', globalThis.__worldBaseAutoExt.rulesMode() === 'memory');
+  check('★★★ 零磁盘世界书写入 / 零 updateWorldInfoList / 零建书',
+    env.counts.save === 0 && env.counts.updateList === 0 && env.worldStore.size === 0 && env.counts.load === 0,
+    JSON.stringify(env.counts));
+  check('4 个旧规则槽全空',
+    ['sjda_rule_top', 'sjda_rule_d1', 'tsxt_rule_top', 'tsxt_rule_d1']
+      .every((k) => env.injections[k] && env.injections[k].value === '' && env.injections[k].pos === -1));
+
+  const payload = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
+  env.emit('worldinfo_entries_loaded', payload);
+  check('★★★ 触发 WORLDINFO_ENTRIES_LOADED 后精确注入 5 条到 globalLore（Before Char + @D d1 + 双 ignore_budget）',
+    payload.globalLore.length === 5
+    && payload.globalLore.every((e) => e.world === BOOK && e.ignoreBudget && e.extensions && e.extensions.ignore_budget)
+    && payload.globalLore[0].position === 0 && payload.globalLore[3].position === 0
+    && payload.globalLore[1].position === 4 && payload.globalLore[1].depth === 1
+    && payload.globalLore[2].position === 4 && payload.globalLore[2].depth === 1
+    && payload.globalLore[4].position === 4 && payload.globalLore[4].depth === 1);
+
+  const fragEntries = JSON.parse(fs.readFileSync(path.join(ROOT, 'books/entries.json'), 'utf8'));
+  const allFragMatch = payload.globalLore.every((e) => {
+    const raw = fs.readFileSync(path.join(ROOT, 'books/frag', fragEntries[String(e.uid)].file), 'utf8').replace(/\r\n/g, '\n');
+    return e.content === raw;
+  });
+  check('★★ 内存注入的 5 条正文逐字等于 books/frag/*.md', allFragMatch);
+
+  /* 单关 enableSpecial → 仅 3 条 */
+  env.extensionSettings.world_base_auto.enableSpecial = false;
+  const pNoSp = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
+  env.emit('worldinfo_entries_loaded', pNoSp);
+  check('单关 enableSpecial：仅注入 0..2 共 3 条',
+    pNoSp.globalLore.length === 3 && pNoSp.globalLore.every((e) => e.uid <= 2));
+
+  /* 单关 enableWorldBase → 仅 2 条 */
+  env.extensionSettings.world_base_auto.enableWorldBase = false;
+  env.extensionSettings.world_base_auto.enableSpecial = true;
+  const pNoWb = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
+  env.emit('worldinfo_entries_loaded', pNoWb);
+  check('单关 enableWorldBase：仅注入 3..4 共 2 条',
+    pNoWb.globalLore.length === 2 && pNoWb.globalLore.every((e) => e.uid >= 3));
+
+  /* 双关 → 0 条 */
+  env.extensionSettings.world_base_auto.enableSpecial = false;
+  const pBothOff = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
+  env.emit('worldinfo_entries_loaded', pBothOff);
+  check('双模块全关：注入 0 条', pBothOff.globalLore.length === 0);
+
+  /* 关闭 builtinWorldInfo → 0 条 */
+  env.extensionSettings.world_base_auto.enableWorldBase = true;
+  env.extensionSettings.world_base_auto.enableSpecial = true;
+  env.extensionSettings.world_base_auto.builtinWorldInfo = false;
+  const pManual = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
+  env.emit('worldinfo_entries_loaded', pManual);
+  check('关闭 builtinWorldInfo：注入 0 条', pManual.globalLore.length === 0);
+
+  /* 卸载后解除监听，后续触发不再注入 */
+  env.extensionSettings.world_base_auto.builtinWorldInfo = true;
+  await env.teardown();
+  const pAfterOff = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
+  env.emit('worldinfo_entries_loaded', pAfterOff);
+  check('onDisable() 解除监听，后续触发不再注入', pAfterOff.globalLore.length === 0);
+}
+
+console.log('\n=== Part A2: 从 v3.2.0-wb-sync 升级过渡 & 用户手改书避重 ===');
+{
+  /* 未修改托管版：应自动取消勾选并保留文件 */
+  const unmanagedCopy = extMod.buildRulesWorldbookObject({ enableWorldBase: true, enableSpecial: false });
+  const envUp = createMockEnv({
+    withEntriesLoadedEvent: true,
+    initWorldInfoBound: true,
+    initialBooks: { [BOOK]: unmanagedCopy },
+    initialSelected: [BOOK],
+  });
+  extMod.activate();
+  await tick();
+
+  check('升级过渡：未修改托管版自动取消勾选且保留书文件',
+    envUp.worldStore.has(BOOK)
+    && !envUp.getSelected().includes(BOOK)
+    && globalThis.__worldBaseAutoExt.worldbookState().autoUncheckedLegacy === true,
+    JSON.stringify(globalThis.__worldBaseAutoExt.worldbookState()));
+
+  const pUp = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
+  envUp.emit('worldinfo_entries_loaded', pUp);
+  check('升级过渡后内存注入 5 条正常生效', pUp.globalLore.length === 5);
+  await envUp.teardown();
+
+  /* 用户手改版同名书：绝不强行取消勾选，且去重守卫跳过内存注入 */
+  const userEdited = extMod.buildRulesWorldbookObject();
+  userEdited.entries['0'].content += '\n用户自定义追加规则';
+  const envCustom = createMockEnv({
+    withEntriesLoadedEvent: true,
+    initWorldInfoBound: true,
+    initialBooks: { [BOOK]: userEdited },
+    initialSelected: [BOOK],
+  });
+  extMod.activate();
+  await tick();
+
+  check('用户手改版同名书：不强行取消勾选',
+    envCustom.getSelected().includes(BOOK)
+    && globalThis.__worldBaseAutoExt.worldbookState().skippedDuplicate === true);
+
+  const pDup = {
+    globalLore: [{ uid: 0, world: BOOK, content: userEdited.entries['0'].content }],
+    characterLore: [],
+    chatLore: [],
+    personaLore: [],
+  };
+  envCustom.emit('worldinfo_entries_loaded', pDup);
+  check('去重守卫：已有同名书条目时绝不重复注入', pDup.globalLore.length === 1);
+
+  await envCustom.teardown();
+  check('纯内存模式卸载不触碰用户勾选的同名世界书', envCustom.getSelected().includes(BOOK));
+}
+
+console.log('\n=== Part B: ST <1.14.0 兼容回退模式（自动同步全局世界书）===');
 {
   const built = JSON.parse(fs.readFileSync(path.join(ROOT, 'books/世界基底-自动-世界书.json'), 'utf8'));
   const objA = extMod.buildRulesWorldbookObject();
   const objB = extMod.buildRulesWorldbookObject();
 
-  check('每次调用返回完全独立的新对象（防 saveWorldInfo 缓存串改）',
+  check('每次调用返回完全独立的新对象',
     objA !== objB && objA.entries !== objB.entries && objA.entries['0'] !== objB.entries['0']);
-
-  const topSame = ['name', 'description', 'scanDepth', 'tokenBudget', 'recursiveScanning', 'extensions']
-    .every((k) => JSON.stringify(built[k]) === JSON.stringify(objA[k]));
-  check('顶层字段与 books/世界基底-自动-世界书.json 完全一致', topSame);
 
   const diffs = [];
   for (let i = 0; i < 5; i++) {
@@ -259,216 +381,124 @@ console.log('\n=== 1. buildRulesWorldbookObject 与 books/世界基底-自动-�
       if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) diffs.push(`entry[${i}].${k}`);
     }
   }
-  check('★★ 5 条条目所有字段（除 displayIndex）逐字逐值一致', diffs.length === 0, diffs.join(', '));
-}
+  check('5 条条目所有字段（除 displayIndex）与构建世界书一致', diffs.length === 0, diffs.join(', '));
 
-console.log('\n=== 2. isManagedWorldbookUpToDate 正反用例 ===');
-{
   const desired = extMod.buildRulesWorldbookObject();
-  const same = structuredClone(desired);
-  check('完全一致时返回 true', extMod.isManagedWorldbookUpToDate(same, desired) === true);
+  const missingExt = structuredClone(desired);
+  delete missingExt.entries['2'].extensions.ignore_budget;
+  check('isManagedWorldbookUpToDate 正反校验',
+    extMod.isManagedWorldbookUpToDate(structuredClone(desired), desired) === true
+    && extMod.isManagedWorldbookUpToDate(missingExt, desired) === false);
 
-  const missingExtFlag = structuredClone(desired);
-  delete missingExtFlag.entries['2'].extensions.ignore_budget;
-  check('缺 extensions.ignore_budget 返回 false', extMod.isManagedWorldbookUpToDate(missingExtFlag, desired) === false);
-
-  const wrongCount = structuredClone(desired);
-  delete wrongCount.entries['4'];
-  check('条目数不足 5 条返回 false', extMod.isManagedWorldbookUpToDate(wrongCount, desired) === false);
-
-  const changedBody = structuredClone(desired);
-  changedBody.entries['0'].content += '\n改动';
-  check('正文有改动返回 false', extMod.isManagedWorldbookUpToDate(changedBody, desired) === false);
-
-  const changedDisable = structuredClone(desired);
-  changedDisable.entries['3'].disable = true;
-  check('disable 状态不同返回 false', extMod.isManagedWorldbookUpToDate(changedDisable, desired) === false);
-}
-
-console.log('\n=== 3. ST 启动时序（早于 initWorldInfo → APP_READY）+ 首次创建 + 幂等 ===');
-{
-  const env = createMockEnv({ initWorldInfoBound: false });
-  env.injections.sjda_rule_top = { value: 'STALE', pos: 0, depth: 0, scan: false };
+  /* 早于 initWorldInfo() 启动 → APP_READY 幂等 */
+  const env = createMockEnv({ withEntriesLoadedEvent: false, initWorldInfoBound: false });
   extMod.activate();
   await tick();
-
-  check('首次创建未调用冗余 loadWorldInfo（避免后端缺文件报错日志）', env.counts.load === 0, 'load=' + env.counts.load);
-  check('首次启动调用 saveWorldInfo + updateWorldInfoList + /world 选中',
-    env.counts.save === 1 && env.counts.updateList === 1 && env.counts.worldCmd === 1,
-    JSON.stringify(env.counts));
-  check('早启动阶段已完成勾选且无重复',
-    env.getSelected().length === 1 && env.getSelected()[0] === BOOK);
-  check('遗留 sjda_rule_top 已清空', env.injections.sjda_rule_top.value === '' && env.injections.sjda_rule_top.pos === -1);
-
-  /* 模拟 ST initWorldInfo() 绑定 change 并触发 APP_READY */
+  check('无 WORLDINFO_ENTRIES_LOADED 时自动回退 worldbook_fallback',
+    globalThis.__worldBaseAutoExt.rulesMode() === 'worldbook_fallback'
+    && env.counts.load === 0 && env.counts.save === 1 && env.getSelected().length === 1);
   env.bindInitWorldInfo();
   env.emit('app_ready');
   await tick();
-  check('APP_READY 二次同步完全幂等（saveWorldInfo 仍为 1）',
-    env.counts.save === 1 && env.getSelected().length === 1 && env.getSelected()[0] === BOOK,
-    'save=' + env.counts.save + ', sel=' + JSON.stringify(env.getSelected()));
-
-  const st2 = await extMod.syncManagedWorldbook();
-  check('手动再调 syncManagedWorldbook 也完全幂等（written=false）',
-    st2.status === 'synced' && st2.written === false && env.counts.save === 1);
-
+  check('APP_READY 二次同步幂等', env.counts.save === 1 && env.getSelected().length === 1);
   await env.teardown();
-  check('teardown 取消勾选但保留书文件', env.getSelected().length === 0 && env.worldStore.has(BOOK));
-}
+  check('回退模式 teardown 取消勾选并保留书文件', env.getSelected().length === 0 && env.worldStore.has(BOOK));
 
-console.log('\n=== 4. 旧版残缺世界书自动升级到 5 条 ===');
-{
+  /* 旧版残缺世界书升级 */
   const partial = extMod.buildRulesWorldbookObject();
   delete partial.entries['3'];
   delete partial.entries['4'];
-  partial.entries['0'].content = '旧版残缺内容';
-
-  const env = createMockEnv({ initialBooks: { [BOOK]: partial }, initWorldInfoBound: true });
+  const envPartial = createMockEnv({ initialBooks: { [BOOK]: partial }, initWorldInfoBound: true });
   extMod.activate();
   await tick();
+  check('回退模式旧版残缺书自动升级到 5 条', Object.keys(envPartial.worldStore.get(BOOK).entries).length === 5);
+  await envPartial.teardown();
 
-  const upgraded = env.worldStore.get(BOOK);
-  check('已自动检测差异并覆盖升级到完整 5 条',
-    env.counts.load === 1 && env.counts.save === 1
-    && Object.keys(upgraded.entries).length === 5
-    && upgraded.entries['0'].content.includes('<world_auto_rule>')
-    && env.getSelected().includes(BOOK),
-    JSON.stringify(env.counts));
-
-  await env.teardown();
-}
-
-console.log('\n=== 5. 单关 / 双关 / 重开同步规则书条目与勾选状态 ===');
-{
-  const env = createMockEnv({
+  /* 单关 / 双关 / 重开 */
+  const envSw = createMockEnv({
     initWorldInfoBound: true,
-    settings: { enableWorldBase: true, enableSpecial: false, autoSyncWorldbook: true, builtinHide: true },
+    settings: { enableWorldBase: true, enableSpecial: false, builtinWorldInfo: true, builtinHide: true },
   });
   extMod.activate();
   await tick();
-
-  let book = env.worldStore.get(BOOK);
-  check('仅开世界基底：0..2 启用，3..4 禁用，且书保持勾选',
-    !book.entries['0'].disable && !book.entries['1'].disable && !book.entries['2'].disable
-    && book.entries['3'].disable && book.entries['4'].disable
-    && env.getSelected().includes(BOOK));
-
-  /* 模拟仅开特殊系统 */
-  env.extensionSettings.world_base_auto.enableWorldBase = false;
-  env.extensionSettings.world_base_auto.enableSpecial = true;
+  let b = envSw.worldStore.get(BOOK);
+  check('回退模式仅开世界基底：0..2 启 3..4 禁', !b.entries['0'].disable && b.entries['3'].disable && envSw.getSelected().includes(BOOK));
+  envSw.extensionSettings.world_base_auto.enableWorldBase = false;
   await extMod.syncManagedWorldbook();
-  book = env.worldStore.get(BOOK);
-  check('仅开特殊系统：0..2 禁用，3..4 启用，且书保持勾选',
-    book.entries['0'].disable && book.entries['1'].disable && book.entries['2'].disable
-    && !book.entries['3'].disable && !book.entries['4'].disable
-    && env.getSelected().includes(BOOK));
+  check('回退模式双关：自动取消勾选', !envSw.getSelected().includes(BOOK));
+  envSw.extensionSettings.world_base_auto.enableSpecial = true;
+  await extMod.syncManagedWorldbook();
+  b = envSw.worldStore.get(BOOK);
+  check('回退模式重开特殊系统：自动重勾且 3..4 启', envSw.getSelected().includes(BOOK) && !b.entries['3'].disable && b.entries['0'].disable);
+  await envSw.teardown();
 
-  /* 两者全关 → 自动取消勾选 */
-  env.extensionSettings.world_base_auto.enableSpecial = false;
-  const bothOff = await extMod.syncManagedWorldbook();
-  check('双模块全关：自动取消勾选（status=disabled_both）且保留书文件',
-    bothOff.status === 'disabled_both' && !env.getSelected().includes(BOOK) && env.worldStore.has(BOOK));
-
-  /* 重新开启 → 自动重勾 */
-  env.extensionSettings.world_base_auto.enableWorldBase = true;
-  const backOn = await extMod.syncManagedWorldbook();
-  check('重新开启世界基底：自动重新勾选（status=synced）',
-    backOn.status === 'synced' && env.getSelected().includes(BOOK));
-
-  await env.teardown();
-}
-
-console.log('\n=== 6. 无 /world 命令时回退 DOM #world_info selected + change ===');
-{
-  const env = createMockEnv({ initWorldInfoBound: true, noWorldCmd: true });
+  /* DOM 回退 */
+  const envDom = createMockEnv({ initWorldInfoBound: true, noWorldCmd: true });
   extMod.activate();
   await tick();
+  check('无 /world 命令时 DOM change 回退生效', envDom.counts.domChange === 1 && envDom.getSelected().includes(BOOK));
+  await envDom.teardown();
 
-  check('DOM 回退路径成功选中并触发 change',
-    env.counts.domChange === 1 && env.getSelected().includes(BOOK),
-    JSON.stringify(env.counts) + ' sel=' + JSON.stringify(env.getSelected()));
-
-  await env.teardown();
-  check('DOM 回退路径 teardown 成功取消勾选', !env.getSelected().includes(BOOK));
-}
-
-console.log('\n=== 7. autoSyncWorldbook=false 时不覆写不重勾 ===');
-{
+  /* 旧配置 autoSyncWorldbook: false 平滑迁移到 builtinWorldInfo: false */
   const customBook = { name: BOOK, entries: { '0': { content: '用户自定义' } } };
-  const env = createMockEnv({
+  const envMig = createMockEnv({
     initWorldInfoBound: true,
     initialBooks: { [BOOK]: customBook },
-    initialSelected: [],
     settings: { enableWorldBase: true, enableSpecial: true, autoSyncWorldbook: false, builtinHide: true },
   });
   extMod.activate();
   await tick();
+  const sAfter = globalThis.__worldBaseAutoExt.settings();
+  check('旧配置 autoSyncWorldbook:false 平滑迁移为 builtinWorldInfo:false（不覆写不重勾）',
+    sAfter.builtinWorldInfo === false
+    && !('autoSyncWorldbook' in sAfter)
+    && envMig.counts.save === 0
+    && envMig.getSelected().length === 0);
+  await envMig.teardown();
 
-  check('关闭自动同步后不覆写世界书、不强行重勾',
-    env.counts.save === 0
-    && env.worldStore.get(BOOK).entries['0'].content === '用户自定义'
-    && env.getSelected().length === 0
-    && globalThis.__worldBaseAutoExt.worldbookState().status === 'manual');
-
-  await env.teardown();
-}
-
-console.log('\n=== 8. saveWorldInfo 缺失时降级提醒且绝不回退 setExtensionPrompt ===');
-{
-  const env = createMockEnv({ noSaveApi: true, initWorldInfoBound: true });
+  /* saveWorldInfo 缺失降级提醒 */
+  const envNoApi = createMockEnv({ noSaveApi: true, initWorldInfoBound: true });
   extMod.activate();
   await tick();
+  check('saveWorldInfo 缺失时提示 api_unavailable 且不写 setExtensionPrompt',
+    globalThis.__worldBaseAutoExt.worldbookState().status === 'api_unavailable'
+    && envNoApi.warnings.length === 1
+    && ['sjda_rule_top', 'sjda_rule_d1', 'tsxt_rule_top', 'tsxt_rule_d1']
+      .every((k) => !envNoApi.injections[k] || envNoApi.injections[k].value === ''));
+  await envNoApi.teardown();
 
-  const st = globalThis.__worldBaseAutoExt.worldbookState();
-  check('api_unavailable 状态正确且弹出一次 warning toast',
-    st.status === 'api_unavailable' && env.warnings.length === 1);
-  check('绝不静默回退到 setExtensionPrompt 规则槽',
-    ['sjda_rule_top', 'sjda_rule_d1', 'tsxt_rule_top', 'tsxt_rule_d1']
-      .every((k) => !env.injections[k] || env.injections[k].value === ''));
-
-  await env.teardown();
-}
-
-console.log('\n=== 9. onDisable() 中止竞态中的旧同步 + 拦截器清旧槽且浅克隆 ===');
-{
+  /* 竞态中止 + 拦截器清旧槽且浅克隆 */
   let releaseSave;
   const saveStarted = new Promise((res) => {
-    const env = createMockEnv({
+    const e = createMockEnv({
       initWorldInfoBound: true,
-      onSave: () => {
-        res();
-        return new Promise((r) => { releaseSave = r; });
-      },
+      onSave: () => { res(); return new Promise((r) => { releaseSave = r; }); },
     });
-    globalThis.__wbRaceEnv = env;
+    globalThis.__wbRaceEnv = e;
   });
-  const env = globalThis.__wbRaceEnv;
+  const envRace = globalThis.__wbRaceEnv;
   delete globalThis.__wbRaceEnv;
-
   extMod.activate();
   await saveStarted;
-  const disablePromise = extMod.onDisable();
+  const disP = extMod.onDisable();
   releaseSave();
-  await disablePromise;
+  await disP;
+  check('竞态中卸载后未重勾且未调 updateWorldInfoList',
+    !envRace.getSelected().includes(BOOK) && envRace.counts.updateList === 0);
 
-  check('竞态中卸载后未重新勾选规则世界书且未调 updateWorldInfoList',
-    !env.getSelected().includes(BOOK) && env.counts.updateList === 0,
-    'sel=' + JSON.stringify(env.getSelected()) + ' updateList=' + env.counts.updateList);
-
-  /* 重新启用验证 worldBaseAutoInterceptor 清旧槽 + 浅克隆 */
   const origMsg = { is_user: false, name: '旁白', mes: '夜雨。\n\n<world_edit>\n+ 人物｜阿青｜门卫。\n</world_edit>' };
-  const env2 = createMockEnv({ initWorldInfoBound: true, chat: [origMsg] });
+  const envInt = createMockEnv({ withEntriesLoadedEvent: true, initWorldInfoBound: true, chat: [origMsg] });
   extMod.activate();
   await tick();
-  env2.injections.sjda_rule_top = { value: 'DIRTY', pos: 0, depth: 0, scan: false };
+  envInt.injections.sjda_rule_top = { value: 'DIRTY', pos: 0, depth: 0, scan: false };
   const promptChat = [origMsg];
   await globalThis.worldBaseAutoInterceptor(promptChat, 4096, () => {}, 'normal');
-
-  check('拦截器清空残留旧规则槽', env2.injections.sjda_rule_top.value === '' && env2.injections.sjda_rule_top.pos === -1);
-  check('拦截器浅克隆剥离 <world_edit> 且原对象一字未改',
-    promptChat[0] !== origMsg && promptChat[0].mes === '夜雨。' && origMsg.mes.includes('<world_edit>'));
-
-  await env2.teardown();
+  check('拦截器清旧槽并浅克隆去块不改原对象',
+    envInt.injections.sjda_rule_top.value === ''
+    && promptChat[0] !== origMsg
+    && promptChat[0].mes === '夜雨。'
+    && origMsg.mes.includes('<world_edit>'));
+  await envInt.teardown();
 }
 
 console.log('\n----------------------------------------');

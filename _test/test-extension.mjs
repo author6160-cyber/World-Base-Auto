@@ -5,11 +5,11 @@
  *   1. manifest.json 结构 + ext/build-ext.mjs --check 零漂移守卫
  *   2. 纯函数 stripWorldEdit（标准 / 别名 / tableEdit 共存 / 流式未闭合）
  *   3. 5 条内置常驻规则逐字等于 books/frag/*.md，且构建对象结构正确
- *   4. 无酒馆助手环境（零 TH API）完整启动：魔棒菜单双项 + 设置抽屉 + 自动写入并勾选真实全局世界书（4 个旧规则槽全空）
+ *   4. 无酒馆助手环境（零 TH API）完整启动：魔棒菜单双项 + 设置抽屉 + 纯内存 WORLDINFO_ENTRIES_LOADED（零磁盘写入、4 个旧规则槽全空）
  *   5. 提示词拦截器 worldBaseAutoInterceptor：清旧槽 + 去块且绝不修改原始 ctx.chat 对象
  *   6. 显示层隐藏：初次渲染 / 流式 / 收到新 AI 回复既消费进设定又隐藏显示
- *   7. 热启停开关（世界基底 / 特殊系统 / 自动同步规则世界书 / 内置隐藏）+ 旧世界书冲突提示（不误报自身）
- *   8. onDisable() 彻底卸载清理（自动取消勾选规则世界书并保留书文件 + 动态与旧槽全清 + 菜单项 + 设置抽屉）
+ *   7. 热启停开关（世界基底 / 特殊系统 / 内置 5 条常驻规则 / 内置隐藏）+ 旧世界书冲突提示（不误报自身）
+ *   8. onDisable() 彻底卸载清理（解除 WORLDINFO_ENTRIES_LOADED 监听 + 动态与旧槽全清 + 菜单项 + 设置抽屉）
  *
  * 跑法： node _test/test-extension.mjs
  * ============================================================ */
@@ -161,6 +161,7 @@ const fakeST = {
       CHARACTER_MESSAGE_RENDERED: 'character_message_rendered',
       MORE_MESSAGES_LOADED: 'more_messages_loaded',
       STREAM_TOKEN_RECEIVED: 'stream_token_received',
+      WORLDINFO_ENTRIES_LOADED: 'worldinfo_entries_loaded',
       WORLDINFO_SETTINGS_UPDATED: 'worldinfo_settings_updated',
       WORLDINFO_UPDATED: 'worldinfo_updated',
     },
@@ -272,7 +273,7 @@ console.log('\n=== 2. 纯函数 stripWorldEdit 与规则世界书构建 ===');
     && wbNoSp.entries['3'].disable && wbNoSp.entries['4'].disable);
 }
 
-console.log('\n=== 3. 无酒馆助手启动：魔棒入口 + 设置抽屉 + 自动同步真实世界书 + 初始显示隐藏 ===');
+console.log('\n=== 3. 无酒馆助手启动：魔棒入口 + 设置抽屉 + 纯内存 WORLDINFO_ENTRIES_LOADED + 初始显示隐藏 ===');
 {
   /* 预置旧版规则槽残留，验证启动时会被彻底清空 */
   injections.sjda_rule_top = { value: 'OLD', pos: 0, depth: 0, scan: false };
@@ -292,21 +293,18 @@ console.log('\n=== 3. 无酒馆助手启动：魔棒入口 + 设置抽屉 + 自�
     ['sjda_rule_top', 'sjda_rule_d1', 'tsxt_rule_top', 'tsxt_rule_d1']
       .every((k) => injections[k] && injections[k].value === '' && injections[k].pos === -1));
 
-  const savedBook = worldStore.get(rulesMod.RULES_BOOK_NAME);
-  check('★★★ 真实全局世界书【世界基底（自动）】已自动创建（5 条，01/04 Before Char，02/03/05 @D depth 1）',
-    !!savedBook
-    && Object.keys(savedBook.entries).length === 5
-    && savedBook.entries['0'].position === 0 && savedBook.entries['3'].position === 0
-    && savedBook.entries['1'].position === 4 && savedBook.entries['1'].depth === 1
-    && savedBook.entries['2'].position === 4 && savedBook.entries['2'].depth === 1
-    && savedBook.entries['4'].position === 4 && savedBook.entries['4'].depth === 1
-    && Object.values(savedBook.entries).every((e) => e.ignoreBudget && e.extensions && e.extensions.ignore_budget));
+  check('★★★ 纯内存模式零磁盘世界书写入（savedWorldInfoCount=0 / worldStore.size=0）',
+    savedWorldInfoCount === 0 && updateWorldInfoListCount === 0 && worldStore.size === 0);
 
-  const wiOpt = Array.from(dom.window.document.getElementById('world_info').options)
-    .find((o) => o.textContent.trim() === rulesMod.RULES_BOOK_NAME);
-  check('★★★ 【世界基底（自动）】已在 #world_info 与 selectedWorldInfo 自动勾选且无重复',
-    !!wiOpt && wiOpt.selected === true
-    && selectedWorldInfo.filter((x) => x === rulesMod.RULES_BOOK_NAME).length === 1);
+  const payload = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
+  fire('worldinfo_entries_loaded', payload);
+  check('★★★ WORLDINFO_ENTRIES_LOADED 精确注入 5 条到 globalLore（01/04 Before Char，02/03/05 @D depth 1）',
+    payload.globalLore.length === 5
+    && payload.globalLore[0].position === 0 && payload.globalLore[3].position === 0
+    && payload.globalLore[1].position === 4 && payload.globalLore[1].depth === 1
+    && payload.globalLore[2].position === 4 && payload.globalLore[2].depth === 1
+    && payload.globalLore[4].position === 4 && payload.globalLore[4].depth === 1
+    && payload.globalLore.every((e) => e.world === rulesMod.RULES_BOOK_NAME && e.ignoreBudget && e.extensions && e.extensions.ignore_budget));
 
   const mes1Html = dom.window.document.querySelector('#chat .mes[mesid="1"] .mes_text').innerHTML;
   check('★★ 初始聊天楼层的 <world_edit> 已在显示层隐藏',
@@ -365,10 +363,9 @@ console.log('\n=== 6. 扩展设置抽屉打开双面板 + 旧世界书冲突提�
   settingsEl.querySelector('[data-sjda-exts-open="special"]').click();
   check('点抽屉按钮可打开特殊系统面板 #tsxt-panel', !!dom.window.document.getElementById('tsxt-panel'));
 
-  /* 只勾选【世界基底（自动）】时不应报旧书冲突 */
   fire('chat_id_changed');
   const warnEl = settingsEl.querySelector('[data-sjda-exts-warn]');
-  check('仅启用【世界基底（自动）】时无冲突警告', warnEl && warnEl.style.display === 'none', warnEl && warnEl.textContent);
+  check('纯内存模式下无冲突警告', warnEl && warnEl.style.display === 'none', warnEl && warnEl.textContent);
 
   /* 模拟勾选了冲突旧书【特殊系统】 → 触发切聊天刷新警告 */
   worldStore.set('【特殊系统】', { entries: {} });
@@ -384,28 +381,29 @@ console.log('\n=== 6. 扩展设置抽屉打开双面板 + 旧世界书冲突提�
   selectedWorldInfo = selectedWorldInfo.filter((x) => x !== '【特殊系统】');
   rebuildWorldInfoSelect();
 
-  /* 热关闭特殊系统 → 世界书条目 3..4 disable=true，0..2 disable=false，且不写 setExtensionPrompt */
+  /* 热关闭特殊系统 → WORLDINFO_ENTRIES_LOADED 仅注入 3 条（0..2），且不写 setExtensionPrompt */
   const spChk = settingsEl.querySelector('[data-sjda-exts-opt="enableSpecial"]');
   spChk.checked = false;
   spChk.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   await tick();
-  const bookNoSp = worldStore.get(rulesMod.RULES_BOOK_NAME);
-  check('热关闭特殊系统：魔棒项移除、tsxt_state/tsxt_dir 清空、世界书 3..4 禁用且 0..2 保留启用',
+  const pNoSp = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
+  fire('worldinfo_entries_loaded', pNoSp);
+  check('热关闭特殊系统：魔棒项移除、tsxt_state/tsxt_dir 清空、仅内存注入 3 条（0..2）',
     !dom.window.document.getElementById('tsxt-ext-menu-item')
     && injections.tsxt_state.value === '' && injections.tsxt_dir.value === ''
     && injections.tsxt_rule_top.value === '' && injections.tsxt_rule_d1.value === ''
-    && !bookNoSp.entries['0'].disable && !bookNoSp.entries['1'].disable && !bookNoSp.entries['2'].disable
-    && bookNoSp.entries['3'].disable && bookNoSp.entries['4'].disable
+    && pNoSp.globalLore.length === 3 && pNoSp.globalLore.every((e) => e.uid <= 2)
     && !!dom.window.document.getElementById('sjda-ext-menu-item'));
 
-  /* 热重新打开特殊系统 → 条目 3..4 恢复启用 */
+  /* 热重新打开特殊系统 → 恢复注入 5 条 */
   spChk.checked = true;
   spChk.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   await tick();
-  const bookAllOn = worldStore.get(rulesMod.RULES_BOOK_NAME);
-  check('热重启特殊系统：魔棒项与世界书 3..4 恢复启用',
+  const pAllOn = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
+  fire('worldinfo_entries_loaded', pAllOn);
+  check('热重启特殊系统：魔棒项与内存注入 5 条恢复',
     !!dom.window.document.getElementById('tsxt-ext-menu-item')
-    && Object.values(bookAllOn.entries).every((e) => !e.disable));
+    && pAllOn.globalLore.length === 5);
 
   /* 热关闭内置隐藏 → 原文回显，再打开重新隐藏 */
   const hideChk = settingsEl.querySelector('[data-sjda-exts-opt="builtinHide"]');
@@ -426,12 +424,9 @@ console.log('\n=== 6. 扩展设置抽屉打开双面板 + 旧世界书冲突提�
 console.log('\n=== 7. onDisable() 彻底卸载清理 ===');
 {
   await extMod.onDisable();
-  const wiOptAfter = Array.from(dom.window.document.getElementById('world_info').options)
-    .find((o) => o.textContent.trim() === rulesMod.RULES_BOOK_NAME);
-  check('卸载后自动取消勾选规则世界书【世界基底（自动）】且保留书文件',
-    worldStore.has(rulesMod.RULES_BOOK_NAME)
-    && (!wiOptAfter || wiOptAfter.selected === false)
-    && !selectedWorldInfo.includes(rulesMod.RULES_BOOK_NAME));
+  const pAfterOff = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
+  fire('worldinfo_entries_loaded', pAfterOff);
+  check('卸载后已解除 WORLDINFO_ENTRIES_LOADED 监听，不再注入条目', pAfterOff.globalLore.length === 0);
   check('卸载后全部 4 个旧规则槽保持清空',
     injections.sjda_rule_top.value === '' && injections.sjda_rule_d1.value === ''
     && injections.tsxt_rule_top.value === '' && injections.tsxt_rule_d1.value === '');

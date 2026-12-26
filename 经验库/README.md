@@ -48,6 +48,7 @@
 | `getPresetManager('openai')` | 暴露 `getSelectedPresetName()`、`getPresetList('openai')`（`preset_names` 兼容数组或对象）、`getCompletionPresetByName(name)`，兜底内存 `chatCompletionSettings`（**已验证（静态）**） |
 | `ConnectionManagerRequestService` | 后台结构化提取调用 `sendRequest(...)` 须传 `{ includePreset: false }`，防文风/CoT 污染 JSON（**已验证（静态）**） |
 | `World Info API`（`st-context.js` / `world-info.js`） | `loadWorldInfo` / `saveWorldInfo(name, freshObj, true)`（直接缓存不深拷贝）/ `updateWorldInfoList` / `getWorldInfoNames`；`selected_world_info` 是模块私有 `let`（**不在 `extensionSettings`**，真源在 `#world_info` 与顶层 `globalSelect`）；调 `SlashCommandParser.commands.world.callback` 时 **`silent` 必须传字符串 `'true'`**（`isTrueBoolean` 对布尔抛 `TypeError`），且 `initWorldInfo()` 晚于扩展 `activate()`（**已核 ST 上游源码**） |
+| `WORLDINFO_ENTRIES_LOADED`（ST v1.14.0+，`world-info.js:4869`） | 每次 `checkWorldInfo()` → `getSortedEntries()` 必触发（零全局世界书勾选也触发），向 `data.globalLore` push `{ uid, world, ... }` 即可纯内存走 ST 原生 `worldInfoBefore` + `customDepthWI_1_0` 管线（**已核 ST 上游源码**） |
 
 > 注：`getContext()` 未暴露 `extension_prompt_types`，脚本内需硬编码兜底 `IN_CHAT = 1`；世界书忽略预算运行时读的是 **`extensions.ignore_budget`**，只写顶层 `ignoreBudget` 不生效；`/api/worldinfo/get` 遇缺文件会打后端报错日志并返回 `{ entries: {} }`，创建前应先查 `getWorldInfoNames()`。
 
@@ -101,3 +102,4 @@
 - **2026-12-25（v4.4.0–v4.4.5）**：沉淀副 API 历史窗口与全量名录分层、反向等价关系自动落库、模型感知自适应 `max_tokens`（`8192`/`16384` + `MAX_TOKENS` 扩容 + HTTP-400 降档 + `32768` 封顶）、渐进披露与多提问合并定案、最小权限与静默 HUD、静默底色 `IN_CHAT d1` / `BEFORE_PROMPT d0` 分层防硬塞，以及对照 `v3.2.0` Tag 逐项补齐 `<special_system>` 防破戏包裹、全事件无条件刷新、关系聚合与单边去重、单条回收站恢复（含关系）和备份 JSON 幂等合并导入。
 - **2026-12-25（v5.0.0）**：沉淀回归主 API `<world_edit>` 日常维护 + v4 结构化底座收敛架构（淘汰日常每轮盲副 API 与前置精筛器，见 [废案.md](./废案.md) §14）、双模式设定工坊（主 API `generateRaw` 默认 + `workshopMainApiBusy` 防重入锁 / 可选独立副 API）、`store.js` 白名单字段防丢失与 `floorKey`/`floorIndex` 透传教训、`MESSAGE_SWIPED`/`MESSAGE_EDITED` 重解析重放，以及性格/情绪矫枉过正（纸片人木头人）四联修法。
 - **2026-12-25（v3.2.0 纯安装壳原生扩展）**：封存 `v4`/`v5` 后在 `v3.2.0` 基线上移除 `setExtensionPrompt` 规则注入，改用 SillyTavern World Info API 自动维护并勾选真实全局世界书 `【世界基底（自动）】`（恢复 `Before Char` + 合并 `@D depth 1` 原位），沉淀 `saveWorldInfo` 缓存不深拷贝、`selected_world_info` 非 `extensionSettings` 真源、`/world` 命令 `silent: 'true'` 字符串陷阱及 `initWorldInfo()` 启动时序坑。
+- **2026-12-25（`beta` 纯内存内置世界书 + `main`/`beta` 双分支）**：稳定版 `main` 固定 tag `v3.2.0-wb-sync`；测试版 `beta` 在 ST `>= 1.14.0` 上改用官方 `WORLDINFO_ENTRIES_LOADED` 纯内存注入 `data.globalLore`（零文件不占下拉框、升级自动取消勾选未改动旧书、用户手改同名书自动避重；`< 1.14.0` 回退全局世界书同步）。
