@@ -7,7 +7,7 @@
 
 ---
 
-## 文档地图（9 篇）
+## 文档地图（10 篇）
 
 | 文档 | 什么时候看 | 一句话内容 |
 |---|---|---|
@@ -19,6 +19,7 @@
 | [工程维护与重构手册.md](./工程维护与重构手册.md) | 删功能、跨端同步重构、批量改 JS 或大版本重构 | 删功能四步法 + 跨端六面 + 契约型死代码 + Python 写 JS 避坑 + 架构收敛判据 + 大版本重构防退化五守则 |
 | [废案.md](./废案.md) | 想提新功能或重做旧功能前先查一眼 | 16 条已论证否决或被替代的方案与否决理由（含日常强制副 API 异步提取与前置 AI 精筛、v4/v5 路线封存、将世界书常驻规则迁入 `setExtensionPrompt`、心气、cross-script 移交、55vh 打字视图、旧版迁移弹窗、自由建类、纯粘贴预设 JSON、过度暴露后台开关、固定低值/无上限 `max_tokens`） |
 | [待定.md](./待定.md) | 规划下一阶段优化时看 | 当前条件未成熟、暂缓但成立的想法（及已失效待定项的经验归档） |
+| [常配生态插件.md](./常配生态插件.md) | 已装/想装记忆增强表格、Prompt Template，或排查它们与世界基底的相互影响 | 两个必装插件的存储 / 注入 / 事件事实（核自源码）+ 与世界基底的共存要点（键名、末位竞争、EJS 扫描、token 计数失准） |
 
 **新扩展推荐阅读顺序**：
 1. 先读 [ST三方分工与架构选型.md](./ST三方分工与架构选型.md) → 定形态、划边界、定隔离命名空间。
@@ -105,3 +106,4 @@
 - **2026-12-25（v3.2.0 纯安装壳原生扩展）**：封存 `v4`/`v5` 后在 `v3.2.0` 基线上移除 `setExtensionPrompt` 规则注入，改用 SillyTavern World Info API 自动维护并勾选真实全局世界书 `【世界基底（自动）】`（恢复 `Before Char` + 合并 `@D depth 1` 原位），沉淀 `saveWorldInfo` 缓存不深拷贝、`selected_world_info` 非 `extensionSettings` 真源、`/world` 命令 `silent: 'true'` 字符串陷阱及 `initWorldInfo()` 启动时序坑。
 - **2026-12-25（合回单 `main` 最新版 + 三层隐藏修复）**：纯内存 `WORLDINFO_ENTRIES_LOADED` 方案合并回 `main`（稳定快照留 tag `v3.2.0-wb-sync`，清理 `beta` 分支，确保酒馆正常更新）；修复每轮对话后 `<world_edit>` 露出的根因——`DOMPurify` 剥除未知标签留下纯文本设定行导致旧单指纹 `!WE_OPEN_RE.test(el.textContent)` 误判已隐藏，改为 `ctx.messageFormatter`（`BEFORE_REGEX`）+ 双指纹/行探针 + `makeLast`/延迟复核三层隐藏。
 - **2026-12-26（`v3.2.0-builtin-wi` 稳定定版）**：经真实 SillyTavern 验证当前纯内存内置规则世界书 + 三层 `<world_edit>` 隐藏方案可用且无异常，打稳定版标签 `v3.2.0-builtin-wi`（代码基线 `dbeb166`），同步更新主 README 与经验库实测口径。
+- **2026-12-26（常配生态插件登记）**：登记必装的记忆增强表格（v2.2.20）与 Prompt Template（v1.17.10.1）链接与源码级共存事实（`chatMetadata.sheets` / `CHAT_COMPLETION_PROMPT_READY` 注入消息 / `CHAT_COMPLETION_SETTINGS_READY` 扫全量 messages 的 `<% %>` / `WORLDINFO_ENTRIES_LOADED` 装饰器与加载顺序）。
