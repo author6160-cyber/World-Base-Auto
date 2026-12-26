@@ -65,7 +65,9 @@ function run(src, harness, extras) {
   fn(sandbox, sandbox, undefined, undefined, sandbox.SillyTavern, console);
 }
 
-const seed = (cats) => JSON.stringify({ v: 1, cats });
+import { v2Seed } from './_fixtures.mjs';
+/* v4.0.0：旧夹具迁到 v2（固定 8 类 + 字段/二级/上级，body 自动灌入主字段） */
+const seed = (cats) => v2Seed(cats);
 
 console.log('\n=== 1. 空设定：不注入任何内容（不污染上下文）===');
 {
