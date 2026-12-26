@@ -501,6 +501,155 @@ console.log('\n=== Part B: ST <1.14.0 兼容回退模式（自动同步全局世
   await envInt.teardown();
 }
 
+console.log('\n=== Part C: <world_edit> 三层隐藏、DOMPurify 脱标签漏隐复现与 messageFormatter 钩子 ===');
+{
+  const sFenced = '正文。\n```xml\n<world_edit>\n+ 人物｜老陈｜码头管事。\n</world_edit>\n```\n结尾。';
+  check('stripWorldEdit：代码围栏包裹整段剥离',
+    extMod.stripWorldEdit(sFenced) === '正文。\n结尾。', JSON.stringify(extMod.stripWorldEdit(sFenced)));
+
+  const sInline = '前文。<world_edit>+ 器物｜铜铃｜旧物。</world_edit>后文。';
+  check('stripWorldEdit：同行紧邻剥离并保留前后正文',
+    extMod.stripWorldEdit(sInline) === '前文。后文。', JSON.stringify(extMod.stripWorldEdit(sInline)));
+
+  const sBacktick = '说明：格式是 `<world_edit>示例</world_edit>`。';
+  check('stripWorldEdit：行内反引号保护不被误删',
+    extMod.stripWorldEdit(sBacktick) === sBacktick, JSON.stringify(extMod.stripWorldEdit(sBacktick)));
+
+  const probes = extMod.extractWorldEditLeakProbes(
+    '夜雾。\n<world_edit>\n+ 人物｜老陈｜码头老管事，左脚微跛。\n~ 地理环境｜黑石桥｜正文:夜挂红灯。\n</world_edit>',
+    false,
+  );
+  check('extractWorldEditLeakProbes：精确提取去掉前缀符号后的设定行探针',
+    probes.includes('人物｜老陈｜码头老管事，左脚微跛。')
+    && probes.includes('地理环境｜黑石桥｜正文:夜挂红灯。'),
+    JSON.stringify(probes));
+
+  /* 模拟 DOMPurify 剥除 <world_edit> 标签但保留内部文本 + 覆写同一 DOM 节点复现真实 Bug */
+  const stripTags = (html) => String(html || '').replace(/<[^>]*>/g, '');
+  const domPurifyFormat = (mes) => {
+    const noWeTags = String(mes || '').replace(/<\/?world_edit>/gi, '');
+    return noWeTags.split(/\n+/).filter(Boolean).map((p) => '<p>' + p + '</p>').join('');
+  };
+
+  let rawHtml = '';
+  const mesTextEl = {
+    dataset: {},
+    get innerHTML() { return rawHtml; },
+    set innerHTML(v) { rawHtml = String(v || ''); },
+    get textContent() { return stripTags(rawHtml); },
+    querySelectorAll() { return []; },
+  };
+  const mesNode = {
+    getAttribute(attr) { return attr === 'mesid' ? '0' : null; },
+    querySelector(sel) { return sel === '.mes_text' ? mesTextEl : null; },
+  };
+
+  const aiMes = {
+    is_user: false,
+    name: '旁白',
+    mes: '码头雾气弥漫。\n\n<world_edit>\n+ 人物｜老陈｜码头老管事，左脚微跛。\n</world_edit>',
+  };
+  rawHtml = domPurifyFormat(aiMes.mes);
+
+  const listeners = {};
+  let makeLastCount = 0;
+  let formatterHooks = [];
+  const messageFormatter = {
+    stage: { BEFORE_REGEX: 'beforeRegex', AFTER_REGEX: 'afterRegex', AFTER_MARKDOWN: 'afterMarkdown' },
+    order: { EARLIEST: 0 },
+    addHook(fn, opts) { formatterHooks.push({ fn, opts }); },
+  };
+  const extensionSettings = {
+    world_info: {},
+    world_base_auto: { enableWorldBase: true, enableSpecial: true, builtinWorldInfo: true, builtinHide: true },
+  };
+  globalThis.document = {
+    getElementById() { return null; },
+    querySelector(sel) { return sel === '#chat .mes[mesid="0"] .mes_text' ? mesTextEl : null; },
+    querySelectorAll(sel) { return sel === '#chat .mes[mesid]' ? [mesNode] : []; },
+  };
+  globalThis.window = {
+    addEventListener() {},
+    removeEventListener() {},
+    toastr: { warning() {}, success() {}, info() {}, error() {} },
+  };
+  globalThis.SillyTavern = {
+    getContext: () => ({
+      chat: [aiMes],
+      chatMetadata: {},
+      chatId: 'hide-bug-chat',
+      getCurrentChatId: () => 'hide-bug-chat',
+      extensionSettings,
+      event_types: {
+        CHARACTER_MESSAGE_RENDERED: 'character_message_rendered',
+        MESSAGE_UPDATED: 'message_updated',
+        MESSAGE_RECEIVED: 'message_received',
+        GENERATION_ENDED: 'generation_ended',
+        GENERATION_STOPPED: 'generation_stopped',
+        STREAM_TOKEN_RECEIVED: 'stream_token_received',
+        WORLDINFO_ENTRIES_LOADED: 'worldinfo_entries_loaded',
+      },
+      extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+      eventSource: {
+        on(ev, cb) { (listeners[ev] = listeners[ev] || []).push(cb); },
+        makeLast(ev, cb) { makeLastCount++; (listeners[ev] = listeners[ev] || []).push(cb); },
+        removeListener(ev, cb) { if (listeners[ev]) listeners[ev] = listeners[ev].filter((x) => x !== cb); },
+      },
+      setExtensionPrompt() {},
+      saveSettingsDebounced() {},
+      messageFormatting: domPurifyFormat,
+      messageFormatter,
+    }),
+  };
+  const emit = (ev, ...args) => { for (const cb of (listeners[ev] || []).slice()) cb(...args); };
+
+  extMod.activate();
+  await tick();
+  check('★ makeLast 已用于 CHARACTER_MESSAGE_RENDERED / MESSAGE_UPDATED', makeLastCount === 2, String(makeLastCount));
+  check('★ 首次隐藏清掉被 DOMPurify 脱标签的设定行',
+    mesTextEl.innerHTML === '<p>码头雾气弥漫。</p>' && !!mesTextEl.dataset.sjdaHideFp && !!mesTextEl.dataset.sjdaDomFp,
+    mesTextEl.innerHTML);
+
+  /* 复现真实 Bug：同一 DOM 节点被 ST 后续覆写回带脱标签设定行的脏 HTML */
+  mesTextEl.innerHTML = domPurifyFormat(aiMes.mes);
+  emit('character_message_rendered', 0);
+  check('★★★ 覆写脏 HTML（无 <world_edit> 标签仅剩设定行）后立即重新隐藏干净',
+    mesTextEl.innerHTML === '<p>码头雾气弥漫。</p>', mesTextEl.innerHTML);
+
+  /* 再次覆写并由 GENERATION_ENDED 兜底修复 */
+  mesTextEl.innerHTML = domPurifyFormat(aiMes.mes);
+  emit('generation_ended', 1);
+  check('★★★ GENERATION_ENDED 同样能拦截并清洗覆写脏 DOM',
+    mesTextEl.innerHTML === '<p>码头雾气弥漫。</p>', mesTextEl.innerHTML);
+
+  /* 第三方记忆插件追加卡片：不应被误覆盖 */
+  mesTextEl.innerHTML = '<p>码头雾气弥漫。</p><div class="mem-card">记忆表格</div>';
+  emit('message_updated', 0);
+  check('★★★ 第三方插件追加卡片到干净 DOM 时绝不误覆盖',
+    mesTextEl.innerHTML.includes('mem-card') && !mesTextEl.textContent.includes('老陈'),
+    mesTextEl.innerHTML);
+
+  /* 测试 ctx.messageFormatter 同步钩子 */
+  check('ctx.messageFormatter 已注册 BEFORE_REGEX 最早顺序钩子',
+    formatterHooks.length === 1
+    && formatterHooks[0].opts.stage === 'beforeRegex'
+    && formatterHooks[0].opts.order === 0);
+  const mfFn = formatterHooks[0].fn;
+  check('messageFormatter 钩子：AI 消息去块',
+    mfFn(aiMes.mes, { isUser: false, isReasoning: false }) === '码头雾气弥漫。');
+  check('messageFormatter 钩子：isUser / isReasoning 原样透传',
+    mfFn(aiMes.mes, { isUser: true, isReasoning: false }) === aiMes.mes
+    && mfFn(aiMes.mes, { isUser: false, isReasoning: true }) === aiMes.mes);
+  extensionSettings.world_base_auto.builtinHide = false;
+  check('messageFormatter 钩子：builtinHide=false 时原样透传',
+    mfFn(aiMes.mes, { isUser: false, isReasoning: false }) === aiMes.mes);
+  extensionSettings.world_base_auto.builtinHide = true;
+
+  await extMod.onDisable();
+  check('messageFormatter 钩子：onDisable() 后原样透传',
+    mfFn(aiMes.mes, { isUser: false, isReasoning: false }) === aiMes.mes);
+}
+
 console.log('\n----------------------------------------');
 console.log(`结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);

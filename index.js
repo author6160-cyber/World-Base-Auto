@@ -39,8 +39,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
 });
 
 const WE_OPEN_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
-const WE_BLOCK_RE = /(^[ \t]*|<\/tableEdit>[ \t]*)[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*$/gim;
-const WE_STREAM_TAIL_RE = /(^[ \t]*|\n[ \t]*|<\/tableEdit>[ \t]*)[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i;
+const WE_FENCED_BLOCK_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n[ \t]*```[ \t]*(?=\n|$)/gi;
+const WE_BLOCK_RE = /(`[^`\n]*`)|[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*/gi;
+const WE_STREAM_TAIL_RE = /(^[ \t]*|\n[ \t]*|<\/[A-Za-z0-9_-]+>[ \t]*)[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i;
+const WE_INNER_CAPTURE_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]([\s\S]*?)[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
 
 const log = (...a) => { try { console.log(EXT_TAG, ...a); } catch (e) {} };
 const warn = (...a) => { try { console.warn(EXT_TAG, ...a); } catch (e) {} };
@@ -68,7 +70,8 @@ function getToastr() {
 export function stripWorldEdit(text, opts = {}) {
   const raw = String(text == null ? '' : text);
   if (!raw || !WE_OPEN_RE.test(raw)) return raw;
-  let out = raw.replace(WE_BLOCK_RE, '$1');
+  let out = raw.replace(WE_FENCED_BLOCK_RE, '');
+  out = out.replace(WE_BLOCK_RE, (m, inlineCode) => (inlineCode ? m : ''));
   if (opts && opts.streaming) {
     out = out.replace(WE_STREAM_TAIL_RE, '$1');
   }
@@ -76,6 +79,44 @@ export function stripWorldEdit(text, opts = {}) {
     out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t\r\n]+$/, '');
   }
   return out;
+}
+
+function normalizeProbeText(s) {
+  return String(s == null ? '' : s)
+    .replace(/^[\s`>*#\-+~=!?.·•]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function extractWorldEditLeakProbes(sourceMes, streaming = false) {
+  const raw = String(sourceMes == null ? '' : sourceMes);
+  if (!raw || !WE_OPEN_RE.test(raw)) return [];
+  const chunks = [];
+  for (const m of raw.matchAll(WE_INNER_CAPTURE_RE)) {
+    if (m && m[1]) chunks.push(m[1]);
+  }
+  if (streaming) {
+    const withoutClosed = raw.replace(WE_BLOCK_RE, (m, inlineCode) => (inlineCode ? m : ''));
+    const tail = WE_STREAM_TAIL_RE.exec(withoutClosed);
+    if (tail && tail[0]) {
+      const openMatch = WE_OPEN_RE.exec(tail[0]);
+      if (openMatch) chunks.push(tail[0].slice(openMatch.index + openMatch[0].length));
+    }
+  }
+  const probes = [];
+  const seen = new Set();
+  for (const chunk of chunks) {
+    const lines = chunk.split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || /^```/.test(trimmed)) continue;
+      const norm = normalizeProbeText(trimmed);
+      if (norm.length < 4 || seen.has(norm)) continue;
+      seen.add(norm);
+      probes.push(norm);
+    }
+  }
+  return probes;
 }
 
 export function buildRulesWorldbookObject(settings) {
@@ -627,7 +668,11 @@ export function syncManagedWorldbook(opts = {}) {
 
 
 
-/* ---------- 4. 内置 <world_edit> 双层隐藏（零全局正则） ---------- */
+/* ---------- 4. 内置 <world_edit> 三层隐藏（零全局正则） ---------- */
+
+let formatterHookedObj = null;
+let isStreamingNow = false;
+const pendingHideTimers = new Set();
 
 function isBuiltinHideOn() {
   const s = readSettings();
@@ -642,6 +687,65 @@ function getChatDocument() {
   return (typeof document !== 'undefined') ? document : null;
 }
 
+function clearPendingHideTimers() {
+  for (const tid of pendingHideTimers) {
+    try { clearTimeout(tid); } catch (e) {}
+  }
+  pendingHideTimers.clear();
+}
+
+function scheduleHidePass(mesId, delays = [60, 250]) {
+  if (!extActive || !isBuiltinHideOn()) return;
+  for (const ms of delays) {
+    const tid = setTimeout(() => {
+      pendingHideTimers.delete(tid);
+      if (!extActive || !isBuiltinHideOn()) return;
+      if (mesId != null) hideOneMessageDisplay(mesId, { streaming: isStreamingNow });
+      else hideAllRenderedMessages();
+    }, ms);
+    pendingHideTimers.add(tid);
+  }
+}
+
+/* 层 1：ST 1.15+/1.18+ 官方同步格式化钩子（在 Showdown / DOMPurify / applyStreamFadeIn 之前去块，零闪烁零竞态） */
+function ensureMessageFormatterHook() {
+  try {
+    const mf = ctx().messageFormatter;
+    if (!mf || typeof mf.addHook !== 'function' || formatterHookedObj === mf) return false;
+    formatterHookedObj = mf;
+    const stage = (mf.stage && mf.stage.BEFORE_REGEX) ? mf.stage.BEFORE_REGEX : 'beforeRegex';
+    const order = (mf.order && mf.order.EARLIEST != null) ? mf.order.EARLIEST : 0;
+    mf.addHook((mes, fmtCtx) => {
+      if (!extActive || !isBuiltinHideOn()) return mes;
+      if (!fmtCtx || fmtCtx.isUser || fmtCtx.isReasoning) return mes;
+      if (typeof mes !== 'string' || !WE_OPEN_RE.test(mes)) return mes;
+      return stripWorldEdit(mes, { streaming: isStreamingNow });
+    }, { stage, order });
+    return true;
+  } catch (e) {
+    warn('注册 messageFormatter 钩子失败', e);
+    return false;
+  }
+}
+
+function hasLeakedWorldEditInDom(el, sourceMes, streaming, cleanMes) {
+  const domText = String((el && el.textContent) || '');
+  const domHtml = String((el && el.innerHTML) || '');
+  if (!WE_OPEN_RE.test(cleanMes || '') && (WE_OPEN_RE.test(domText) || WE_OPEN_RE.test(domHtml))) {
+    return true;
+  }
+  const probes = extractWorldEditLeakProbes(sourceMes, streaming);
+  if (!probes.length) return false;
+  const normDom = normalizeProbeText(domText);
+  if (!normDom) return false;
+  for (const probe of probes) {
+    if (normDom.includes(probe)) return true;
+    if (probe.length > 24 && normDom.includes(probe.slice(0, 24))) return true;
+  }
+  return false;
+}
+
+/* 层 2：双指纹（源指纹 + DOM 指纹）+ DOMPurify 脱标签行探测，防流式/覆写漏隐且不破坏第三方卡片 */
 function hideOneMessageDisplay(mesId, opts = {}) {
   if (!isBuiltinHideOn()) return false;
   const doc = getChatDocument();
@@ -662,9 +766,25 @@ function hideOneMessageDisplay(mesId, opts = {}) {
 
   const streaming = !!(opts && opts.streaming);
   const cleanMes = stripWorldEdit(sourceMes, { streaming });
-  const fp = textHash((streaming ? 'S|' : 'F|') + sourceMes);
+  if (cleanMes === sourceMes) return false;
 
-  if (el.dataset && el.dataset.sjdaHideFp === fp && !WE_OPEN_RE.test(el.textContent || '')) {
+  const fp = textHash((streaming ? 'S|' : 'F|') + sourceMes);
+  const curDomFp = textHash(el.innerHTML || '');
+
+  if (el.dataset && el.dataset.sjdaHideFp === fp) {
+    if (el.dataset.sjdaDomFp === curDomFp) {
+      return false;
+    }
+    if (!hasLeakedWorldEditInDom(el, sourceMes, streaming, cleanMes)) {
+      el.dataset.sjdaDomFp = curDomFp;
+      return false;
+    }
+  } else if (formatterHookedObj && formatterHookedObj === c.messageFormatter
+    && !hasLeakedWorldEditInDom(el, sourceMes, streaming, cleanMes)) {
+    if (el.dataset) {
+      el.dataset.sjdaHideFp = fp;
+      el.dataset.sjdaDomFp = curDomFp;
+    }
     return false;
   }
 
@@ -685,7 +805,10 @@ function hideOneMessageDisplay(mesId, opts = {}) {
     } catch (e) {}
   }
 
-  if (el.dataset) el.dataset.sjdaHideFp = fp;
+  if (el.dataset) {
+    el.dataset.sjdaHideFp = fp;
+    el.dataset.sjdaDomFp = textHash(el.innerHTML || '');
+  }
   return true;
 }
 
@@ -710,8 +833,9 @@ function restoreRenderedMessages() {
   for (const node of nodes) {
     const mid = Number(node.getAttribute('mesid'));
     const el = node.querySelector('.mes_text');
-    if (!el || !el.dataset || !el.dataset.sjdaHideFp) continue;
+    if (!el || !el.dataset || (!el.dataset.sjdaHideFp && !el.dataset.sjdaDomFp)) continue;
     delete el.dataset.sjdaHideFp;
+    delete el.dataset.sjdaDomFp;
     const msg = chat[mid];
     if (msg && typeof c.messageFormatting === 'function') {
       try {
@@ -750,13 +874,17 @@ const extHooked = [];
 let chatObserver = null;
 let obsScheduled = false;
 
-function hookExt(eventName, cb) {
+function hookExt(eventName, cb, opts = {}) {
   try {
     const c = ctx();
     const ET = c.event_types || c.eventTypes || {};
     const es = c.eventSource;
     if (es && ET[eventName]) {
-      es.on(ET[eventName], cb);
+      if (opts && opts.makeLast && typeof es.makeLast === 'function') {
+        es.makeLast(ET[eventName], cb);
+      } else {
+        es.on(ET[eventName], cb);
+      }
       extHooked.push([ET[eventName], cb]);
     }
   } catch (e) {}
@@ -774,6 +902,7 @@ function unhookExtAll() {
   extHooked.length = 0;
 }
 
+/* 层 3：强化事件时序（makeLast + GENERATION_STOPPED + 延迟复核覆盖节流与淡入帧） */
 function bindDisplayHooks() {
   unhookExtAll();
 
@@ -781,27 +910,42 @@ function bindDisplayHooks() {
     if (mesId != null) hideOneMessageDisplay(mesId, { streaming: false });
     else hideAllRenderedMessages();
   };
+  const onFinalMsg = (mesId) => {
+    isStreamingNow = false;
+    onMsg(mesId);
+    scheduleHidePass(mesId, [60, 250]);
+  };
+  const onGenEnd = () => {
+    isStreamingNow = false;
+    hideAllRenderedMessages();
+    scheduleHidePass(null, [60, 250]);
+  };
   const onChat = () => {
+    isStreamingNow = false;
     clearLegacyRuleSlots();
     hideAllRenderedMessages();
     refreshSettingsDrawer();
   };
   const onStream = (streamedText) => {
+    isStreamingNow = true;
     const c = ctx();
     if (Array.isArray(c.chat) && c.chat.length) {
-      hideOneMessageDisplay(c.chat.length - 1, {
+      const mid = c.chat.length - 1;
+      hideOneMessageDisplay(mid, {
         streaming: true,
         overrideMes: (typeof streamedText === 'string' && streamedText) ? streamedText : null,
       });
+      scheduleHidePass(mid, [25]);
     }
   };
 
-  hookExt('CHARACTER_MESSAGE_RENDERED', onMsg);
-  hookExt('MESSAGE_UPDATED', onMsg);
+  hookExt('CHARACTER_MESSAGE_RENDERED', onFinalMsg, { makeLast: true });
+  hookExt('MESSAGE_UPDATED', onMsg, { makeLast: true });
   hookExt('MESSAGE_EDITED', onMsg);
   hookExt('MESSAGE_SWIPED', onMsg);
-  hookExt('MESSAGE_RECEIVED', onMsg);
-  hookExt('GENERATION_ENDED', () => hideAllRenderedMessages());
+  hookExt('MESSAGE_RECEIVED', onFinalMsg);
+  hookExt('GENERATION_ENDED', onGenEnd);
+  hookExt('GENERATION_STOPPED', onGenEnd);
   hookExt('CHAT_CHANGED', onChat);
   hookExt('CHAT_LOADED', onChat);
   hookExt('MORE_MESSAGES_LOADED', () => hideAllRenderedMessages());
@@ -1103,6 +1247,7 @@ export function activate() {
   }
   extActive = true;
   syncHideFlag();
+  ensureMessageFormatterHook();
   bindDisplayHooks();
   syncModules();
   mountSettingsDrawer();
@@ -1131,6 +1276,8 @@ export function teardownExtension() {
   if (!extActive && !editorHandle && !specialHandle) return Promise.resolve();
   const shouldUnselectFallback = rulesMode === 'worldbook_fallback' && !!readSettings().builtinWorldInfo;
   extActive = false;
+  isStreamingNow = false;
+  clearPendingHideTimers();
   wbSyncEpoch++;
   rulesMode = 'idle';
   memRulesState = { activeCount: 0, skippedDuplicate: false, autoUncheckedLegacy: false };

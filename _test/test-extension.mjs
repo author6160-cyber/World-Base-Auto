@@ -253,6 +253,18 @@ console.log('\n=== 2. 纯函数 stripWorldEdit 与规则世界书构建 ===');
   const s5 = '普通正文，没有任何区块。';
   check('普通正文原样返回', extMod.stripWorldEdit(s5) === s5);
 
+  const s6 = '正文。\n```xml\n<world_edit>\n+ 人物｜老陈｜码头管事。\n</world_edit>\n```\n结尾。';
+  check('代码围栏包裹的 <world_edit> 整段剥离',
+    extMod.stripWorldEdit(s6) === '正文。\n结尾。', JSON.stringify(extMod.stripWorldEdit(s6)));
+
+  const s7 = '前文。<world_edit>+ 器物｜铜铃｜旧物。</world_edit>后文。';
+  check('同行紧邻 <world_edit> 剥离并保留前后正文',
+    extMod.stripWorldEdit(s7) === '前文。后文。', JSON.stringify(extMod.stripWorldEdit(s7)));
+
+  const s8 = '说明：格式是 `<world_edit>示例</world_edit>`。';
+  check('行内反引号保护不被误删',
+    extMod.stripWorldEdit(s8) === s8, JSON.stringify(extMod.stripWorldEdit(s8)));
+
   const entriesMap = JSON.parse(fs.readFileSync(path.join(ROOT, 'books/entries.json'), 'utf8'));
   const fragCount = Object.keys(entriesMap).length;
   check('BUILTIN_RULES 条数等于 books/entries.json（5 条）', rulesMod.BUILTIN_RULES.length === fragCount && fragCount === 5);
