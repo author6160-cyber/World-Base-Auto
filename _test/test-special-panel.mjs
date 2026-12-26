@@ -402,6 +402,26 @@ console.log('\n=== 8. 魔棒菜单入口（独立环境：宿主有 #extensionsM
 }
 
 /* ============================================================ */
+console.log('\n=== 8b. 纯 UI 增强回归（深浅主题 / 导演指令字数计数） ===');
+{
+  resetMeta();
+  openPanel('common');
+  const tb = P().querySelector('[data-tsxt-theme]');
+  check('★ 特殊系统头部存在主题切换按钮', !!tb);
+  const wasDark = P().classList.contains('tsxt-dark');
+  click(tb);
+  check('★★ 点击主题按钮切换 tsxt-dark', P().classList.contains('tsxt-dark') !== wasDark);
+  click(tb);
+  const cnt = P().querySelector('[data-tsxt-director-count]');
+  check('★ 导演指令初始字数显示 0 / 160', !!cnt && cnt.textContent.trim() === '0 / 160', cnt && cnt.textContent);
+  setVal(P().querySelector('[data-tsxt-director-text]'), '老陈推门进来');
+  check('★★ 输入后字数实时更新为 6 / 160', cnt && cnt.textContent.trim() === '6 / 160', cnt && cnt.textContent);
+  setVal(P().querySelector('[data-tsxt-director-text]'), '字'.repeat(145));
+  check('★ 接近上限（≥140 字）高亮警告色', cnt && cnt.classList.contains('tsxt-counter-warn'));
+  closeP();
+}
+
+/* ============================================================ */
 console.log('\n=== 9. 卸载清理 ===');
 {
   if (P()) closeP();

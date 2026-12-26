@@ -183,6 +183,56 @@
     return false;
   }
 
+  /* 纯 UI 主题偏好（只用宿主文档属性与内存态，不写任何持久化存储，默认自动适配酒馆明暗） */
+  const THEME_ATTR = 'data-wba-theme';
+  function detectHostDark() {
+    try {
+      const w = hostWin(), d = hostDoc();
+      const targets = [d && d.body, d && d.documentElement];
+      for (const el of targets) {
+        if (!el || !w || typeof w.getComputedStyle !== 'function') continue;
+        const bg = String(w.getComputedStyle(el).backgroundColor || '');
+        const m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+        if (!m) continue;
+        const a = (m[4] == null) ? 1 : parseFloat(m[4]);
+        if (a <= 0.1) continue;
+        const lum = 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]);
+        return lum < 140;
+      }
+      if (w && typeof w.matchMedia === 'function' && w.matchMedia('(prefers-color-scheme: dark)').matches) return true;
+    } catch (e) {}
+    return false;
+  }
+  let themeMem = '';
+  function isDarkTheme() {
+    try {
+      const de = hostDoc() && hostDoc().documentElement;
+      const v = de && de.getAttribute && de.getAttribute(THEME_ATTR);
+      if (v === 'dark') return true;
+      if (v === 'light') return false;
+    } catch (e) {}
+    if (themeMem === 'dark') return true;
+    if (themeMem === 'light') return false;
+    return detectHostDark();
+  }
+  function toggleTheme() {
+    const nextDark = !isDarkTheme();
+    themeMem = nextDark ? 'dark' : 'light';
+    try {
+      const de = hostDoc() && hostDoc().documentElement;
+      if (de && de.setAttribute) de.setAttribute(THEME_ATTR, themeMem);
+    } catch (e) {}
+    const root = panelRoot();
+    if (root) {
+      if (root.classList) root.classList.toggle('tsxt-dark', nextDark);
+      const btn = root.querySelector && root.querySelector('[data-tsxt-theme]');
+      if (btn) {
+        btn.textContent = nextDark ? '☀' : '☾';
+        btn.setAttribute('title', nextDark ? '切换为浅色主题' : '切换为深色主题');
+      }
+    }
+  }
+
   /* 「第几条 AI 回复」（从 0 起）—— 一次性注入的判活基准 */
   function aiDepth() {
     const arr = ctx().chat;
@@ -367,6 +417,8 @@
     const d = readDirector();
     const live = directorAlive(d);
     const used = live && directorUsed(d);
+    const curText = live ? d.text : '';
+    const curLen = curText.length;
     const state = live ? (used ? '已生效 · 可重新生成重试' : '待生效 · 下一轮触发')
       : '一次性 · 下一轮必定出现';
     const kept = live
@@ -377,11 +429,14 @@
       + '发出下一条消息后自动撤；只约束别人与环境的情节走向，<b>不替你写</b>台词与行动。';
     const extra = kept
       + (used ? '<div class="tsxt-note">指令已随上一轮注入并保留：不满意可直接点「<b>重新生成 / 继续</b>」重试（每次重试都会带上它），直到你发出下一条消息才结束；也可点「取消」立刻撤掉。</div>' : '')
-      + '<textarea class="tsxt-input" data-tsxt-director-text placeholder="如：老陈下一轮把账本摔在桌上，把主角赶出门。" style="margin-top:8px">' + esc(live ? d.text : '') + '</textarea>'
+      + '<textarea class="tsxt-input" data-tsxt-director-text placeholder="如：老陈下一轮把账本摔在桌上，把主角赶出门。" style="margin-top:8px">' + esc(curText) + '</textarea>'
+      + '<div class="tsxt-meta-row">'
       + '<div class="tsxt-chips">'
       + '<button class="tsxt-chip" data-tsxt-director-tpl="时间直接跳到三天后的清晨，中间的经过一句带过。">快进</button>'
       + '<button class="tsxt-chip" data-tsxt-director-tpl="一个此前没有出场的人物在这时推门进来，报上名号。">登场</button>'
       + '<button class="tsxt-chip" data-tsxt-director-tpl="让在场某人接到急事，当场告辞离开。">退场</button>'
+      + '</div>'
+      + '<span class="tsxt-counter' + (curLen >= DIRECTOR_MAX - 20 ? ' tsxt-counter-warn' : '') + '" data-tsxt-director-count="1">' + curLen + ' / ' + DIRECTOR_MAX + '</span>'
       + '</div>'
       + '<button class="tsxt-btn tsxt-btn-primary tsxt-w100" data-tsxt-director-run="1">' + (used ? '重新执行（覆盖）' : '下一轮执行') + '</button>';
     return cardHtml('导演指令', state, body, extra, live);
@@ -409,7 +464,7 @@
     if (!a && !b) {
       return '<div class="tsxt-empty">当前没有任何生效中的特殊系统 —— 你在面板里设置的每一项都会实时出现在这里（注入原文）。</div>';
     }
-    return '<div class="tsxt-note">本轮真正发给 AI 的内容（IN_CHAT d1：<b>&lt;special_system&gt;</b>；IN_CHAT d0：<b>&lt;director_note&gt;</b>，贴在最后一条消息之后）。</div>'
+    return '<div class="tsxt-note">本轮真正发给 AI 的内容（<b>&lt;special_system&gt;</b> 随世界设定同层生效；<b>&lt;director_note&gt;</b> 紧贴最后一条消息之后，优先级最高）。</div>'
       + '<pre class="tsxt-pre">' + esc(b ? (b + (a ? '\n\n' + a : '')) : a) + '</pre>';
   }
 
@@ -420,13 +475,14 @@
   }
 
   function buildPanelHtml() {
+    const dark = isDarkTheme();
     const on = (v) => (UI.tab === v ? ' tsxt-tabon' : '');
     return `
 <div class="tsxt-mask">
   <div class="tsxt-box" role="dialog" aria-label="特殊系统">
     <div class="tsxt-head">
       <div class="tsxt-title">特殊系统<span class="tsxt-ver">v${VERSION}</span></div>
-      <div class="tsxt-actions"><button class="tsxt-btn tsxt-btn-close" data-tsxt-close="1">关闭</button></div>
+      <div class="tsxt-actions"><button class="tsxt-btn tsxt-themebt" data-tsxt-theme="1" title="${dark ? '切换为浅色主题' : '切换为深色主题'}" aria-label="切换主题">${dark ? '☀' : '☾'}</button><button class="tsxt-btn tsxt-btn-close" data-tsxt-close="1">关闭</button></div>
     </div>
     <div class="tsxt-tabs" role="tablist">
       <button class="tsxt-tab${on('common')}" data-tsxt-tab="common" role="tab" aria-selected="${UI.tab === 'common'}">通用</button>
@@ -439,65 +495,128 @@
   }
 
   const PANEL_CSS = `
-/* ---------- 挂载与定位（沿用「跟着酒馆容器走」的做法） ---------- */
+/* ---------- 挂载与定位（跟随酒馆 #sheld 高度，零焦点突变） ---------- */
 #${PANEL_ID}{position:fixed;top:0;left:0;right:0;height:var(--tsxt-h,100%);z-index:2147483000;pointer-events:none;}
-#${PANEL_ID} .tsxt-mask{position:absolute;inset:0;background:rgba(0,0,0,.45);z-index:0;display:flex;align-items:center;justify-content:center;padding:24px;pointer-events:auto;}
-#${PANEL_ID} .tsxt-box{background:#fff;color:#1f2328;border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);width:min(720px,100%);max-height:84vh;display:flex;flex-direction:column;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;overflow:hidden;min-width:0;}
-#${PANEL_ID} .tsxt-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid #e6e8eb;flex-wrap:wrap;min-width:0;}
-#${PANEL_ID} .tsxt-title{font-size:16px;font-weight:600;white-space:nowrap;flex:0 0 auto;}
-#${PANEL_ID} .tsxt-ver{font-size:11px;font-weight:400;color:#0f6e56;background:#e1f5ee;border:1px solid #b9e3d5;border-radius:9px;padding:1px 6px;margin-left:7px;vertical-align:1px;}
-#${PANEL_ID} .tsxt-actions{display:flex;gap:8px;flex-wrap:wrap;min-width:0;}
-#${PANEL_ID} .tsxt-tabs{flex:0 0 auto;display:flex;border-bottom:1px solid #e6e8eb;background:#fff;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;overscroll-behavior-x:contain;}
+#${PANEL_ID}{
+  --tsxt-mask:rgba(15,23,42,.48);
+  --tsxt-bg:#ffffff;
+  --tsxt-canvas:#f5f7f9;
+  --tsxt-subtle:#f8fafb;
+  --tsxt-hover:#eff3f6;
+  --tsxt-border:#e3e7ec;
+  --tsxt-border-soft:#eef1f4;
+  --tsxt-border-strong:#cfd6df;
+  --tsxt-text:#181c20;
+  --tsxt-text-2:#3f4854;
+  --tsxt-muted:#667080;
+  --tsxt-faint:#8d96a3;
+  --tsxt-accent:#0f6e56;
+  --tsxt-accent-hover:#0b5845;
+  --tsxt-accent-bg:#e6f5f0;
+  --tsxt-accent-soft:#f2fbf8;
+  --tsxt-accent-bd:#b5e2d3;
+  --tsxt-warn:#8a5a00;
+  --tsxt-danger:#b42318;
+  --tsxt-danger-bg:#fdf2f2;
+  --tsxt-danger-bd:#ecc9c6;
+  --tsxt-close-bg:#1f2328;
+  --tsxt-close-hover:#343a42;
+  --tsxt-close-fg:#ffffff;
+  --tsxt-shadow:0 16px 48px rgba(15,23,42,.26);
+}
+#${PANEL_ID}.tsxt-dark{
+  --tsxt-mask:rgba(0,0,0,.66);
+  --tsxt-bg:#1b1f25;
+  --tsxt-canvas:#14171c;
+  --tsxt-subtle:#22272f;
+  --tsxt-hover:#2a303a;
+  --tsxt-border:#313844;
+  --tsxt-border-soft:#282e38;
+  --tsxt-border-strong:#434c5c;
+  --tsxt-text:#e6eaf0;
+  --tsxt-text-2:#c4ccd6;
+  --tsxt-muted:#949fae;
+  --tsxt-faint:#758090;
+  --tsxt-accent:#34c49f;
+  --tsxt-accent-hover:#26ab89;
+  --tsxt-accent-bg:rgba(52,196,159,.15);
+  --tsxt-accent-soft:rgba(52,196,159,.08);
+  --tsxt-accent-bd:rgba(52,196,159,.36);
+  --tsxt-warn:#f0b85b;
+  --tsxt-danger:#f2847d;
+  --tsxt-danger-bg:rgba(242,132,125,.13);
+  --tsxt-danger-bd:rgba(242,132,125,.35);
+  --tsxt-close-bg:#323946;
+  --tsxt-close-hover:#424b5c;
+  --tsxt-close-fg:#f0f4f8;
+  --tsxt-shadow:0 18px 56px rgba(0,0,0,.55);
+}
+#${PANEL_ID} .tsxt-mask{position:absolute;inset:0;background:var(--tsxt-mask);z-index:0;display:flex;align-items:center;justify-content:center;padding:24px;pointer-events:auto;backdrop-filter:blur(2px);}
+#${PANEL_ID} .tsxt-box{background:var(--tsxt-bg);color:var(--tsxt-text);border:1px solid var(--tsxt-border);border-radius:14px;box-shadow:var(--tsxt-shadow);width:min(740px,100%);max-height:86vh;display:flex;flex-direction:column;font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden;min-width:0;}
+#${PANEL_ID} .tsxt-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 18px;border-bottom:1px solid var(--tsxt-border);background:var(--tsxt-bg);flex-wrap:wrap;min-width:0;}
+#${PANEL_ID} .tsxt-title{font-size:15.5px;font-weight:600;white-space:nowrap;flex:0 0 auto;letter-spacing:.01em;}
+#${PANEL_ID} .tsxt-ver{font-size:11px;font-weight:500;color:var(--tsxt-accent);background:var(--tsxt-accent-bg);border:1px solid var(--tsxt-accent-bd);border-radius:999px;padding:1px 7px;margin-left:7px;vertical-align:1px;}
+#${PANEL_ID} .tsxt-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0;}
+#${PANEL_ID} .tsxt-themebt{padding:5px 9px;font-size:13.5px;line-height:1.15;color:var(--tsxt-muted);min-width:34px;text-align:center;}
+#${PANEL_ID} .tsxt-themebt:hover{color:var(--tsxt-text);}
+#${PANEL_ID} .tsxt-tabs{flex:0 0 auto;display:flex;gap:2px;padding:0 12px;border-bottom:1px solid var(--tsxt-border);background:var(--tsxt-bg);overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;overscroll-behavior-x:contain;}
 #${PANEL_ID} .tsxt-tabs::-webkit-scrollbar{display:none;height:0;}
-#${PANEL_ID} .tsxt-tab{flex:0 0 auto;position:relative;padding:11px 14px 10px;border:0;background:none;font-family:inherit;font-size:13.5px;color:#6b7280;cursor:pointer;white-space:nowrap;}
-#${PANEL_ID} .tsxt-tab:hover{color:#1f2328;}
-#${PANEL_ID} .tsxt-tabon{color:#0f6e56;font-weight:600;}
-#${PANEL_ID} .tsxt-tabon::after{content:"";position:absolute;left:16%;right:16%;bottom:-1px;height:2.5px;background:#0f6e56;border-radius:3px 3px 0 0;}
-#${PANEL_ID} .tsxt-body-wrap{overflow:auto;padding:14px 18px 18px;flex:1 1 auto;-webkit-overflow-scrolling:touch;}
-#${PANEL_ID} .tsxt-btn{border:1px solid #d5d8dc;background:#fff;color:#1f2328;border-radius:7px;padding:5px 12px;font-size:13px;cursor:pointer;white-space:nowrap;flex:0 0 auto;}
-#${PANEL_ID} .tsxt-btn:hover{background:#f4f5f7;}
-#${PANEL_ID} .tsxt-btn-primary{background:#0f6e56;color:#fff;border-color:#0f6e56;}
-#${PANEL_ID} .tsxt-btn-primary:hover{background:#0d5c48;}
-#${PANEL_ID} .tsxt-btn-close{background:#1f2328;color:#fff;border-color:#1f2328;}
-#${PANEL_ID} .tsxt-btn-close:hover{background:#33383f;}
-#${PANEL_ID} .tsxt-btn-off{background:#fff;border:1px solid #e0b4ae;color:#b3261e;}
-#${PANEL_ID} .tsxt-btn-off:hover{background:#fdf2f1;}
-#${PANEL_ID} .tsxt-w100{width:100%;margin-top:8px;text-align:center;}
-#${PANEL_ID} .tsxt-card{border:1px solid #e6e8eb;border-radius:10px;padding:12px 14px;margin:10px 0 14px;background:#fbfbfc;}
-#${PANEL_ID} .tsxt-card-on{border-color:#b9e3d5;background:#f2fbf7;}
+#${PANEL_ID} .tsxt-tab{flex:0 0 auto;position:relative;padding:10px 14px;border:0;background:none;font-family:inherit;font-size:13.5px;color:var(--tsxt-muted);cursor:pointer;white-space:nowrap;transition:color .14s ease;}
+#${PANEL_ID} .tsxt-tab:hover{color:var(--tsxt-text);}
+#${PANEL_ID} .tsxt-tabon{color:var(--tsxt-accent);font-weight:600;}
+#${PANEL_ID} .tsxt-tabon::after{content:"";position:absolute;left:14%;right:14%;bottom:0;height:2.5px;background:var(--tsxt-accent);border-radius:3px 3px 0 0;}
+#${PANEL_ID} .tsxt-body-wrap{overflow:auto;padding:14px 18px 20px;flex:1 1 auto;-webkit-overflow-scrolling:touch;background:var(--tsxt-canvas);}
+#${PANEL_ID} .tsxt-btn{border:1px solid var(--tsxt-border-strong);background:var(--tsxt-bg);color:var(--tsxt-text);border-radius:8px;padding:5px 12px;font-size:13px;font-weight:500;font-family:inherit;cursor:pointer;white-space:nowrap;flex:0 0 auto;transition:background .14s ease,border-color .14s ease;}
+#${PANEL_ID} .tsxt-btn:hover{background:var(--tsxt-hover);}
+#${PANEL_ID} .tsxt-btn-primary{background:var(--tsxt-accent);color:#fff;border-color:var(--tsxt-accent);}
+#${PANEL_ID}.tsxt-dark .tsxt-btn-primary{background:#168065;border-color:#168065;color:#fff;}
+#${PANEL_ID} .tsxt-btn-primary:hover{background:var(--tsxt-accent-hover);}
+#${PANEL_ID}.tsxt-dark .tsxt-btn-primary:hover{background:#1b9677;}
+#${PANEL_ID} .tsxt-btn-close{background:var(--tsxt-close-bg);color:var(--tsxt-close-fg);border-color:var(--tsxt-close-bg);}
+#${PANEL_ID} .tsxt-btn-close:hover{background:var(--tsxt-close-hover);}
+#${PANEL_ID} .tsxt-btn-off{background:var(--tsxt-danger-bg);border:1px solid var(--tsxt-danger-bd);color:var(--tsxt-danger);}
+#${PANEL_ID} .tsxt-btn-off:hover{opacity:.9;}
+#${PANEL_ID} .tsxt-w100{width:100%;margin-top:8px;padding:9px 12px;text-align:center;}
+#${PANEL_ID} .tsxt-card{border:1px solid var(--tsxt-border);border-radius:12px;padding:14px 16px;margin:2px 0 12px;background:var(--tsxt-bg);}
+#${PANEL_ID} .tsxt-card-on{border-color:var(--tsxt-accent-bd);border-left:3px solid var(--tsxt-accent);background:var(--tsxt-accent-soft);}
 #${PANEL_ID} .tsxt-cardhead{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap;}
-#${PANEL_ID} .tsxt-cardtitle{font-size:14px;font-weight:600;color:#1f2328;}
-#${PANEL_ID} .tsxt-cardstate{font-size:11.5px;color:#6b7280;background:#eef0f2;border-radius:9px;padding:1px 7px;}
-#${PANEL_ID} .tsxt-card-on .tsxt-cardstate{color:#0f6e56;background:#e1f5ee;}
-#${PANEL_ID} .tsxt-cardbody{font-size:12.5px;line-height:1.75;color:#3d4450;margin-bottom:10px;}
-#${PANEL_ID} .tsxt-input{width:100%;box-sizing:border-box;border:1px solid #d5d8dc;border-radius:7px;padding:7px 9px;font-size:16px;font-family:inherit;margin-bottom:8px;background:#fff;color:#1f2328;}
-#${PANEL_ID} .tsxt-input:focus{outline:none;border-color:#0f6e56;}
-#${PANEL_ID} textarea.tsxt-input{resize:vertical;line-height:1.6;min-height:52px;}
+#${PANEL_ID} .tsxt-cardtitle{font-size:14.5px;font-weight:600;color:var(--tsxt-text);}
+#${PANEL_ID} .tsxt-cardstate{font-size:11px;font-weight:500;color:var(--tsxt-muted);background:var(--tsxt-subtle);border:1px solid var(--tsxt-border-soft);border-radius:999px;padding:1px 8px;}
+#${PANEL_ID} .tsxt-card-on .tsxt-cardstate{color:var(--tsxt-accent);background:var(--tsxt-accent-bg);border-color:var(--tsxt-accent-bd);}
+#${PANEL_ID} .tsxt-cardbody{font-size:12.5px;line-height:1.75;color:var(--tsxt-text-2);margin-bottom:10px;}
+#${PANEL_ID} .tsxt-input{width:100%;box-sizing:border-box;border:1px solid var(--tsxt-border-strong);border-radius:9px;padding:8px 10px;font-size:16px;font-family:inherit;margin-bottom:8px;background:var(--tsxt-subtle);color:var(--tsxt-text);transition:border-color .14s ease,background .14s ease;}
+#${PANEL_ID} .tsxt-input:focus{outline:none;border-color:var(--tsxt-accent);background:var(--tsxt-bg);}
+#${PANEL_ID} textarea.tsxt-input{resize:vertical;line-height:1.65;min-height:66px;}
 #${PANEL_ID} select.tsxt-input{font-size:14px;}
-#${PANEL_ID} .tsxt-formtitle{font-size:12px;color:#6b7280;margin:10px 0 6px;}
-#${PANEL_ID} .tsxt-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;}
-#${PANEL_ID} .tsxt-chip{border:1px solid #d5d8dc;background:#fff;color:#374151;border-radius:14px;padding:4px 10px;font-size:12px;font-family:inherit;cursor:pointer;}
-#${PANEL_ID} .tsxt-chip:hover{background:#f0f2f4;}
-#${PANEL_ID} .tsxt-chip-on{background:#0f6e56;color:#fff;border-color:#0f6e56;}
+#${PANEL_ID} .tsxt-formtitle{font-size:12px;color:var(--tsxt-muted);margin:10px 0 6px;}
+#${PANEL_ID} .tsxt-meta-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;}
+#${PANEL_ID} .tsxt-chips{display:flex;flex-wrap:wrap;gap:6px;}
+#${PANEL_ID} .tsxt-chip{border:1px solid var(--tsxt-border-strong);background:var(--tsxt-bg);color:var(--tsxt-text-2);border-radius:999px;padding:4px 11px;font-size:12px;font-family:inherit;cursor:pointer;transition:background .14s ease,border-color .14s ease;}
+#${PANEL_ID} .tsxt-chip:hover{background:var(--tsxt-hover);border-color:var(--tsxt-accent-bd);}
+#${PANEL_ID} .tsxt-chip-on{background:var(--tsxt-accent);color:#fff;border-color:var(--tsxt-accent);}
+#${PANEL_ID} .tsxt-counter{font-size:11.5px;color:var(--tsxt-faint);margin-left:auto;font-variant-numeric:tabular-nums;}
+#${PANEL_ID} .tsxt-counter-warn{color:var(--tsxt-warn);font-weight:600;}
 #${PANEL_ID} .tsxt-rows{margin-top:6px;}
-#${PANEL_ID} .tsxt-row{display:flex;align-items:center;gap:8px;border:1px solid #e6e8eb;border-radius:9px;padding:8px 10px;margin-top:6px;background:#fff;}
+#${PANEL_ID} .tsxt-row{display:flex;align-items:center;gap:8px;border:1px solid var(--tsxt-border);border-radius:9px;padding:9px 11px;margin-top:6px;background:var(--tsxt-bg);}
 #${PANEL_ID} .tsxt-row-dead{opacity:.5;}
-#${PANEL_ID} .tsxt-rowtxt{flex:1;min-width:0;font-size:13px;line-height:1.6;color:#1f2328;word-break:break-word;}
-#${PANEL_ID} .tsxt-kind{flex:0 0 auto;font-size:11px;font-weight:600;color:#0f6e56;background:#e1f5ee;border-radius:7px;padding:1px 6px;}
-#${PANEL_ID} .tsxt-mini{border:1px solid #d5d8dc;background:#fff;color:#374151;border-radius:6px;padding:2px 8px;font-size:12px;font-family:inherit;cursor:pointer;flex:0 0 auto;}
-#${PANEL_ID} .tsxt-mini:hover{background:#f4f5f7;}
-#${PANEL_ID} .tsxt-mini-danger{color:#b3261e;border-color:#e0b4ae;}
-#${PANEL_ID} .tsxt-empty{font-size:12.5px;color:#6b7280;line-height:1.85;}
-#${PANEL_ID} .tsxt-note{margin:9px 0;font-size:12px;line-height:1.7;color:#6b7280;}
-#${PANEL_ID} .tsxt-pre{white-space:pre-wrap;word-break:break-word;background:#f7f8fa;border:1px solid #e6e8eb;border-radius:8px;padding:10px 12px;font-size:12.5px;line-height:1.7;color:#1f2328;margin:0;}
+#${PANEL_ID} .tsxt-rowtxt{flex:1;min-width:0;font-size:13px;line-height:1.6;color:var(--tsxt-text);word-break:break-word;}
+#${PANEL_ID} .tsxt-kind{flex:0 0 auto;font-size:11px;font-weight:600;color:var(--tsxt-accent);background:var(--tsxt-accent-bg);border-radius:7px;padding:1px 6px;}
+#${PANEL_ID} .tsxt-mini{border:1px solid var(--tsxt-border-strong);background:var(--tsxt-bg);color:var(--tsxt-text-2);border-radius:7px;padding:3px 9px;font-size:12px;font-family:inherit;cursor:pointer;flex:0 0 auto;transition:background .14s ease;}
+#${PANEL_ID} .tsxt-mini:hover{background:var(--tsxt-hover);}
+#${PANEL_ID} .tsxt-mini-danger{color:var(--tsxt-danger);border-color:var(--tsxt-danger-bd);}
+#${PANEL_ID} .tsxt-mini-danger:hover{background:var(--tsxt-danger-bg);}
+#${PANEL_ID} .tsxt-empty{font-size:12.5px;color:var(--tsxt-muted);line-height:1.85;text-align:center;padding:24px 12px;background:var(--tsxt-bg);border:1px dashed var(--tsxt-border);border-radius:12px;}
+#${PANEL_ID} .tsxt-note{margin:8px 0;font-size:12px;line-height:1.7;color:var(--tsxt-muted);}
+#${PANEL_ID} .tsxt-pre{white-space:pre-wrap;word-break:break-word;background:var(--tsxt-bg);border:1px solid var(--tsxt-border);border-radius:10px;padding:11px 12px;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.7;color:var(--tsxt-text-2);margin:0;}
 @media (max-width:640px){
   #${PANEL_ID}{--tsxt-top:calc(6px + env(safe-area-inset-top,0px));}
   #${PANEL_ID} .tsxt-mask{padding:0;align-items:flex-end;padding-top:var(--tsxt-top);}
-  #${PANEL_ID} .tsxt-box{width:100%;max-width:100%;height:100%;max-height:100%;border-radius:14px 14px 0 0;}
-  #${PANEL_ID} .tsxt-head{padding:12px 14px;gap:8px;}
+  #${PANEL_ID} .tsxt-box{width:100%;max-width:100%;height:100%;max-height:100%;border-radius:14px 14px 0 0;border-left:0;border-right:0;border-bottom:0;}
+  #${PANEL_ID} .tsxt-head{padding:11px 14px;gap:8px;}
   #${PANEL_ID} .tsxt-title{font-size:15px;}
   #${PANEL_ID} .tsxt-actions{gap:6px;}
   #${PANEL_ID} .tsxt-btn{padding:7px 12px;font-size:13px;}
+  #${PANEL_ID} .tsxt-tabs{padding:0 8px;}
   #${PANEL_ID} .tsxt-body-wrap{padding:12px 14px 20px;}
   #${PANEL_ID} .tsxt-input,#${PANEL_ID} .tsxt-chip{font-size:16px;}
   #${PANEL_ID} select.tsxt-input{font-size:16px;}
@@ -562,16 +681,34 @@
     flushPersist();
   }
 
+  function syncDirectorCount(root) {
+    const ta = root && root.querySelector('[data-tsxt-director-text]');
+    const cnt = root && root.querySelector('[data-tsxt-director-count]');
+    if (!ta || !cnt) return;
+    const n = String(ta.value || '').length;
+    cnt.textContent = n + ' / ' + DIRECTOR_MAX;
+    if (cnt.classList) cnt.classList.toggle('tsxt-counter-warn', n >= DIRECTOR_MAX - 20);
+  }
+
   /* ---------- 10. 面板点击委托 ---------- */
   function bindRoot(root) {
+    root.addEventListener('input', (e) => {
+      const rawT = e.target;
+      const t = (rawT && rawT.nodeType === 3) ? rawT.parentElement : rawT;
+      if (t && t.getAttribute && t.getAttribute('data-tsxt-director-text') != null) {
+        syncDirectorCount(root);
+      }
+    });
     root.addEventListener('click', (e) => {
-      const t = e.target;
+      const rawT = e.target;
+      const t = (rawT && rawT.nodeType === 3) ? rawT.parentElement : rawT;
       if (!t || !t.closest) return;
       const hitBtn = (n) => { const el = t.closest('[' + n + ']'); return !!(el && !el.classList.contains('tsxt-mask')); };
       const val = (n) => { const el = t.closest('[' + n + ']'); return el ? el.getAttribute(n) : null; };
       const q = (sel) => root.querySelector(sel);
 
       if (hitBtn('data-tsxt-close') || (t.classList && t.classList.contains('tsxt-mask'))) { closePanel(); return; }
+      if (hitBtn('data-tsxt-theme')) { toggleTheme(); return; }
 
       if (hitBtn('data-tsxt-tab')) {
         const v = String(val('data-tsxt-tab') || '');
@@ -585,7 +722,10 @@
       /* 导演指令：模板 / 执行（只注入下一轮）/ 取消 */
       if (hitBtn('data-tsxt-director-tpl')) {
         const ta = q('[data-tsxt-director-text]');
-        if (ta) ta.value = String(val('data-tsxt-director-tpl') || '');
+        if (ta) {
+          ta.value = String(val('data-tsxt-director-tpl') || '');
+          syncDirectorCount(root);
+        }
         return;
       }
       if (hitBtn('data-tsxt-director-run')) {
@@ -632,6 +772,7 @@
     UI.edit = null;
     const root = doc.createElement('div');
     root.id = PANEL_ID;
+    if (isDarkTheme() && root.classList) root.classList.add('tsxt-dark');
     const style = doc.createElement('style');
     style.textContent = PANEL_CSS;
     root.appendChild(style);

@@ -393,6 +393,15 @@ console.log('\n=== 17f. 设定方向页（v3.0.0：剧情页与作弊页已删�
       /预先建好/.test(t) && /不要求正文使用/.test(t), t.slice(0, 300));
   }
   click(P().querySelector('[data-sjda-plotnew="dirs"]'));
+  /* v3.2.1：新建设定方向默认选中「自动判断」，本节测试建设类需先显式切换 */
+  check('★★ 新建设定方向默认选中「自动判断」',
+    P().querySelector('[data-sjda-goalkind="auto"]').checked
+    && !P().querySelector('[data-sjda-goalkind="auto"]').disabled);
+  {
+    const kB = P().querySelector('[data-sjda-goalkind="build"]');
+    kB.checked = true;
+    kB.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+  }
   check('★★ 表单：目标 + 分类 + 条数 + 启用（时效 / 阶段 / 长设定开关都已撤掉）',
     P().querySelector('[data-sjda-plottext]').tagName === 'TEXTAREA'
     && !!P().querySelector('[data-sjda-goalcat]')
@@ -545,13 +554,11 @@ console.log('\n=== 17f1. 设定方向·自动判断 + 相关条目全文注入�
   openCur();
   click(P().querySelector('[data-sjda-tab="dirs"]'));
   click(P().querySelector('[data-sjda-plotnew="dirs"]'));
-  check('★★ 表单有三类单选：建设 / 修改 / 自动判断',
-    !!P().querySelector('[data-sjda-goalkind="build"]') && !!P().querySelector('[data-sjda-goalkind="modify"]')
-    && !!P().querySelector('[data-sjda-goalkind="auto"]'));
-  const kA = P().querySelector('[data-sjda-goalkind="auto"]');
-  kA.checked = true;
-  kA.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
-  check('★★ 选自动判断：目标条目块显示（可选）、要新增几条块隐藏',
+  check('★★ 表单有三类单选：自动判断（默认）/ 建设 / 修改',
+    !!P().querySelector('[data-sjda-goalkind="auto"]') && !!P().querySelector('[data-sjda-goalkind="build"]')
+    && !!P().querySelector('[data-sjda-goalkind="modify"]')
+    && P().querySelector('[data-sjda-goalkind="auto"]').checked);
+  check('★★ 默认自动判断：目标条目块显示（可选）、要新增几条块隐藏',
     P().querySelector('[data-sjda-onlymodify]').style.display !== 'none'
     && P().querySelector('[data-sjda-onlybuild]').style.display === 'none');
   setVal(P().querySelector('[data-sjda-plottext]'), '街坊间流传老陈其实有个隐藏身份');
@@ -590,13 +597,18 @@ console.log('\n=== 17f2. 设定方向·修改类（v2.2.0）：指定条目 + �
   click(P().querySelector('[data-sjda-tab="dirs"]'));
   click(P().querySelector('[data-sjda-plotnew="dirs"]'));
 
-  check('★ 表单有类型单选（建设默认勾选）',
-    !!P().querySelector('[data-sjda-goalkind="build"]')
-    && P().querySelector('[data-sjda-goalkind="build"]').checked
-    && !P().querySelector('[data-sjda-goalkind="build"]').disabled);
-  check('★ 建设类默认露出「要几条」、藏住「目标条目」',
-    P().querySelector('[data-sjda-onlybuild]').style.display !== 'none'
-    && P().querySelector('[data-sjda-onlymodify]').style.display === 'none');
+  check('★ 表单有类型单选（自动判断默认勾选）',
+    !!P().querySelector('[data-sjda-goalkind="auto"]')
+    && P().querySelector('[data-sjda-goalkind="auto"]').checked
+    && !P().querySelector('[data-sjda-goalkind="auto"]').disabled);
+  {
+    const kB = P().querySelector('[data-sjda-goalkind="build"]');
+    kB.checked = true;
+    kB.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+    check('★ 切建设类露出「要几条」、藏住「目标条目」',
+      P().querySelector('[data-sjda-onlybuild]').style.display !== 'none'
+      && P().querySelector('[data-sjda-onlymodify]').style.display === 'none');
+  }
 
   /* 切到修改类 —— 只切显隐、不重绘（文本不丢） */
   setVal(P().querySelector('[data-sjda-plottext]'), '这条先别丢');
@@ -2261,6 +2273,39 @@ console.log('\n=== 24b. 把「模板备份」错塞进设定导入 → 给指路
   check('★★ 提示「这是模板备份」并指到设置里的模板备份',
     /模板备份/.test(msg) && /设置/.test(msg), msg || '(没显示错误)');
   check('★ 失败时数据一个字节都没动', meta.sjda_base === before);
+  if (P()) click(P().querySelector('[data-sjda-close]'));
+}
+
+console.log('\n=== 24c. 纯 UI 增强回归（深浅主题 / 条目状态色条与锁定徽标 / 方向可折叠说明）===');
+{
+  meta.sjda_base = JSON.stringify({ v: 1, cats: [{ id: 'c1', name: '人物', items: [
+    { id: 'i1', title: '常驻锁定', body: '常驻且锁定', lock: true },
+    { id: 'i2', title: '未命中触发', body: '带触发词', trigger: ['不存在词'] },
+  ] }] });
+  meta.sjda_setgoals = JSON.stringify({ v: 4, list: [
+    { id: 'g1', kind: 'auto', text: '测试折叠说明', cat: '人物', need: 0, base: 0, on: true, done: false },
+  ] });
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  openCur();
+  const tb = P().querySelector('[data-sjda-theme]');
+  check('★ 头部存在纯 UI 主题切换按钮', !!tb);
+  const wasDark = P().classList.contains('sjda-dark');
+  click(tb);
+  check('★★ 点击主题按钮立即切换 sjda-dark（不写 chatMetadata）',
+    P().classList.contains('sjda-dark') !== wasDark && meta.wba_ui_theme === undefined);
+  click(tb);
+  check('★ 再点一次切回原主题', P().classList.contains('sjda-dark') === wasDark);
+  if (!P().querySelector('[data-sjda-card="c1"].sjda-catrow-open')) {
+    click(P().querySelector('[data-sjda-opencat="c1"]'));
+  }
+  check('★★ 常驻条目带 sjda-item-live 状态条与 🔒 锁定标识',
+    !!P().querySelector('[data-sjda-itemcard="i1"].sjda-item-live .sjda-lockbadge'));
+  check('★★ 未命中触发条目带 sjda-item-idle 状态条',
+    !!P().querySelector('[data-sjda-itemcard="i2"].sjda-item-idle'));
+  click(P().querySelector('[data-sjda-tab="dirs"]'));
+  const hb = P().querySelector('.sjda-helpbox');
+  check('★★ 已有设定方向时用法说明默认折叠（释放首屏空间）', !!hb && !hb.hasAttribute('open'));
+  delete meta.sjda_setgoals;
   if (P()) click(P().querySelector('[data-sjda-close]'));
 }
 

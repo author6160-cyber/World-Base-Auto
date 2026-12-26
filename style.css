@@ -9,22 +9,27 @@
 
 #sjda-ext-settings .sjda-exts-meta {
   font-size: 12px;
-  opacity: 0.85;
-  margin: 4px 0 8px;
-  line-height: 1.5;
+  opacity: 0.9;
+  margin: 4px 0 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+  background: rgba(128, 128, 128, 0.08);
+  line-height: 1.55;
 }
 
 #sjda-ext-settings .sjda-exts-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 8px 0 10px;
+  margin: 8px 0 12px;
 }
 
 #sjda-ext-settings .sjda-exts-actions .menu_button {
   margin: 0;
   flex: 1 1 140px;
   justify-content: center;
+  border-radius: 8px;
 }
 
 #sjda-ext-settings .sjda-exts-row {
@@ -32,8 +37,15 @@
   align-items: flex-start;
   gap: 8px;
   margin: 6px 0;
+  padding: 5px 6px;
+  border-radius: 7px;
   cursor: pointer;
-  line-height: 1.45;
+  line-height: 1.48;
+  transition: background 0.14s ease;
+}
+
+#sjda-ext-settings .sjda-exts-row:hover {
+  background: rgba(128, 128, 128, 0.08);
 }
 
 #sjda-ext-settings .sjda-exts-row input[type="checkbox"] {
@@ -49,10 +61,10 @@
 
 #sjda-ext-settings .sjda-exts-warn {
   margin-top: 8px;
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
   border: 1px solid rgba(217, 119, 6, 0.55);
   background: rgba(217, 119, 6, 0.12);
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
