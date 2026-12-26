@@ -1,15 +1,16 @@
 /* ============================================================
  * 世界基底（自动） · SillyTavern 原生扩展入口
  * ------------------------------------------------------------
- * 零配置开箱即用，不依赖酒馆助手（Tavern Helper）：
- *   1. 内置 5 条常驻规则自动注入（无需手动导入全局世界书，免疫 tokenBudget 丢弃）
- *   2. 内置 <world_edit> 双层隐藏（无需手动挂载全局正则）：
+ * 纯安装壳原生扩展，不依赖酒馆助手（Tavern Helper）：
+ *   1. 5 条常驻规则自动写入并勾选酒馆真实全局世界书【世界基底（自动）】
+ *      （01/04 走 Before Char，02/03/05 走 @D depth 1，彻底退出 setExtensionPrompt）
+ *   2. 内置 <world_edit> 双层隐藏（方案 A，无需手动挂载全局正则）：
  *      · 提示词层：通过 manifest.generate_interceptor 浅克隆消息去块（绝不修改原始 chat[i].mes）
  *      · 显示层：监听渲染/编辑/滑动/流式事件，用 messageFormatting 重绘干净视图
- *   3. 内置两个零耦合面板模块：
+ *   3. 内置两个零耦合原版面板模块（注入与存放 100% 沿用 v3.2.0）：
  *      · 世界基底（自动）编辑器（魔棒菜单 + 扩展设置抽屉入口）
  *      · 特殊系统面板（导演指令 + 上帝模式）
- *   4. 在 ST「扩展」面板提供四个独立开关与一键打开入口，随时热启停并彻底清理注入槽
+ *   4. 在 ST「扩展」面板提供四个独立开关与一键打开/同步/导出入口
  * ============================================================ */
 import { BUILTIN_RULES, RULES_BOOK_NAME, RULES_TOTAL_CHARS } from './ext/rules.js';
 import { bootEditor } from './ext/editor.js';
@@ -18,7 +19,9 @@ import { bootSpecial } from './ext/special.js';
 const EXT_TAG = '[世界基底（自动）·扩展]';
 const SETTINGS_KEY = 'world_base_auto';
 const SETTINGS_DOM_ID = 'sjda-ext-settings';
+const CONFLICT_WORLDBOOKS = ['【特殊系统】', '世界基底-自动-世界书'];
 
+/* 仅用于启动/切换/拦截/停用时清空旧版插件遗留的规则注入槽 */
 export const RULE_SLOTS = {
   wbTop: 'sjda_rule_top',
   wbD1: 'sjda_rule_d1',
@@ -29,7 +32,7 @@ export const RULE_SLOTS = {
 export const DEFAULT_SETTINGS = Object.freeze({
   enableWorldBase: true,
   enableSpecial: true,
-  builtinRules: true,
+  autoSyncWorldbook: true,
   builtinHide: true,
 });
 
@@ -50,7 +53,15 @@ function getCtx() {
 }
 const ctx = () => getCtx() || {};
 
-/* ---------- 1. 纯函数：<world_edit> 隐藏与规则分槽 ---------- */
+function getToastr() {
+  try {
+    if (typeof window !== 'undefined' && window.toastr) return window.toastr;
+    if (globalThis.toastr) return globalThis.toastr;
+  } catch (e) {}
+  return null;
+}
+
+/* ---------- 1. 纯函数：<world_edit> 隐藏与规则世界书构建/比对 ---------- */
 
 export function stripWorldEdit(text, opts = {}) {
   const raw = String(text == null ? '' : text);
@@ -65,29 +76,14 @@ export function stripWorldEdit(text, opts = {}) {
   return out;
 }
 
-export function buildRuleSlots(settings) {
-  const s = { ...DEFAULT_SETTINGS, ...(settings || {}) };
-  const by = (scope, isTop) => BUILTIN_RULES
-    .filter((r) => r.scope === scope && (isTop ? r.position !== 4 : r.position === 4))
-    .sort((a, b) => a.order - b.order)
-    .map((r) => r.content.trim())
-    .filter(Boolean)
-    .join('\n\n');
-
-  const wbOn = !!(s.enableWorldBase && s.builtinRules);
-  const spOn = !!(s.enableSpecial && s.builtinRules);
-  return {
-    [RULE_SLOTS.wbTop]: wbOn ? by('world_base', true) : '',
-    [RULE_SLOTS.wbD1]: wbOn ? by('world_base', false) : '',
-    [RULE_SLOTS.spTop]: spOn ? by('special', true) : '',
-    [RULE_SLOTS.spD1]: spOn ? by('special', false) : '',
-  };
-}
-
-export function buildRulesWorldbookJson() {
+export function buildRulesWorldbookObject(settings) {
+  const s = settings
+    ? { ...DEFAULT_SETTINGS, ...settings }
+    : { ...DEFAULT_SETTINGS, enableWorldBase: true, enableSpecial: true };
   const entries = {};
   const sorted = BUILTIN_RULES.slice().sort((a, b) => Number(a.uid) - Number(b.uid));
   sorted.forEach((r, i) => {
+    const disabled = r.scope === 'special' ? !s.enableSpecial : !s.enableWorldBase;
     entries[String(i)] = {
       uid: i,
       key: [],
@@ -100,7 +96,7 @@ export function buildRulesWorldbookJson() {
       addMemo: true,
       order: Number(r.order),
       position: Number(r.position),
-      disable: false,
+      disable: disabled,
       excludeRecursion: true,
       preventRecursion: true,
       delayUntilRecursion: false,
@@ -134,7 +130,7 @@ export function buildRulesWorldbookJson() {
       extensions: { ignore_budget: true },
     };
   });
-  const book = {
+  return {
     name: RULES_BOOK_NAME,
     description: '世界基底（自动）+ 特殊系统（共用一本）：世界设定即事实（遵守法则 / 最高铁律 / 写入协议）+ 特殊系统强制干预（导演指令 / 上帝模式：遵守法则 / 子块语义）。5 条常驻。',
     scanDepth: 4,
@@ -148,7 +144,45 @@ export function buildRulesWorldbookJson() {
     },
     entries,
   };
-  return JSON.stringify(book, null, 2) + '\n';
+}
+
+export function buildRulesWorldbookJson(settings) {
+  return JSON.stringify(buildRulesWorldbookObject(settings), null, 2) + '\n';
+}
+
+export function isManagedWorldbookUpToDate(existing, desired) {
+  if (!existing || typeof existing !== 'object' || !existing.entries || typeof existing.entries !== 'object') {
+    return false;
+  }
+  if (!desired || typeof desired !== 'object' || !desired.entries || typeof desired.entries !== 'object') {
+    return false;
+  }
+  const wantKeys = Object.keys(desired.entries).sort();
+  const curKeys = Object.keys(existing.entries).sort();
+  if (wantKeys.length !== curKeys.length) return false;
+  for (let i = 0; i < wantKeys.length; i++) {
+    if (wantKeys[i] !== curKeys[i]) return false;
+  }
+  for (const k of wantKeys) {
+    const cur = existing.entries[k];
+    const want = desired.entries[k];
+    if (!cur || typeof cur !== 'object') return false;
+    if (cur.content !== want.content) return false;
+    if (cur.comment !== want.comment) return false;
+    if (Boolean(cur.constant) !== Boolean(want.constant)) return false;
+    if (Boolean(cur.selective) !== Boolean(want.selective)) return false;
+    if (Number(cur.position) !== Number(want.position)) return false;
+    if (Number(cur.depth) !== Number(want.depth)) return false;
+    if (Number(cur.order) !== Number(want.order)) return false;
+    if (Boolean(cur.disable) !== Boolean(want.disable)) return false;
+    if (Boolean(cur.excludeRecursion) !== Boolean(want.excludeRecursion)) return false;
+    if (Boolean(cur.preventRecursion) !== Boolean(want.preventRecursion)) return false;
+    if ((cur.probability ?? 100) !== want.probability) return false;
+    if ((cur.useProbability ?? true) !== want.useProbability) return false;
+    if ((cur.role ?? 0) !== want.role) return false;
+    if (!(Boolean(cur.ignoreBudget) && Boolean(cur.extensions && cur.extensions.ignore_budget))) return false;
+  }
+  return true;
 }
 
 function textHash(s) {
@@ -169,6 +203,9 @@ function readSettings() {
     es[SETTINGS_KEY] = { ...DEFAULT_SETTINGS };
     return es[SETTINGS_KEY];
   }
+  if ('builtinRules' in raw) {
+    delete raw.builtinRules;
+  }
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
     if (typeof raw[k] !== 'boolean') raw[k] = v;
   }
@@ -183,30 +220,14 @@ function saveSettings() {
   } catch (e) { warn('保存扩展设置失败', e); }
 }
 
-/* ---------- 3. 内置规则注入（免疫世界书预算） ---------- */
+/* ---------- 3. 清空旧版规则槽 + 自动同步真实 ST 全局世界书 ---------- */
 
-function syncBuiltinRules() {
-  const c = ctx();
-  if (typeof c.setExtensionPrompt !== 'function') return;
-  const PT = c.extension_prompt_types || c.extensionPromptTypes || {};
-  const posPrompt = (PT.IN_PROMPT != null) ? PT.IN_PROMPT : 0;
-  const posChat = (PT.IN_CHAT != null) ? PT.IN_CHAT : 1;
-  const posNone = (PT.NONE != null) ? PT.NONE : -1;
+let wbSyncState = { status: 'idle', selected: false, written: false, message: '' };
+let wbSyncChain = Promise.resolve();
+let wbSyncEpoch = 0;
+let warnedApiUnavailable = false;
 
-  const slots = buildRuleSlots(readSettings());
-  const apply = (key, val, pos, depth) => {
-    try {
-      c.setExtensionPrompt(key, val, val ? pos : posNone, depth, false);
-    } catch (e) { warn('注入内置规则失败 ' + key, e); }
-  };
-
-  apply(RULE_SLOTS.wbTop, slots[RULE_SLOTS.wbTop], posPrompt, 0);
-  apply(RULE_SLOTS.wbD1, slots[RULE_SLOTS.wbD1], posChat, 1);
-  apply(RULE_SLOTS.spTop, slots[RULE_SLOTS.spTop], posPrompt, 0);
-  apply(RULE_SLOTS.spD1, slots[RULE_SLOTS.spD1], posChat, 1);
-}
-
-function clearBuiltinRules() {
+function clearLegacyRuleSlots() {
   const c = ctx();
   if (typeof c.setExtensionPrompt !== 'function') return;
   const PT = c.extension_prompt_types || c.extensionPromptTypes || {};
@@ -216,20 +237,257 @@ function clearBuiltinRules() {
   }
 }
 
-function detectLegacyWorldbooks() {
+function getWorldInfoSelectEl() {
+  const doc = getChatDocument();
+  return doc ? doc.getElementById('world_info') : null;
+}
+
+function getOptionValueAttr(opt) {
+  if (!opt) return '';
+  if (typeof opt.getAttribute === 'function') {
+    const attr = opt.getAttribute('value');
+    if (attr !== null) return String(attr);
+  }
+  return opt.value == null ? '' : String(opt.value);
+}
+
+function getRealWorldInfoOptions(selectEl) {
+  if (!selectEl || !selectEl.options) return [];
+  const out = [];
+  for (let i = 0; i < selectEl.options.length; i++) {
+    const opt = selectEl.options[i];
+    if (!opt) continue;
+    const text = String(opt.textContent || '').trim();
+    if (!text) continue;
+    if (getOptionValueAttr(opt) === '') continue;
+    out.push(opt);
+  }
+  return out;
+}
+
+function findWorldInfoOption(selectEl, bookName) {
+  if (!selectEl || !selectEl.options) return null;
+  for (let i = 0; i < selectEl.options.length; i++) {
+    const opt = selectEl.options[i];
+    if (opt && String(opt.textContent || '').trim() === bookName) return opt;
+  }
+  return null;
+}
+
+function getKnownWorldNames(c) {
+  if (c && typeof c.getWorldInfoNames === 'function') {
+    try {
+      const list = c.getWorldInfoNames();
+      if (Array.isArray(list) && list.length > 0) return list.map((x) => String(x || ''));
+    } catch (e) {}
+  }
+  const selectEl = getWorldInfoSelectEl();
+  const opts = getRealWorldInfoOptions(selectEl);
+  if (opts.length > 0) return opts.map((opt) => String(opt.textContent || '').trim());
+  if (c && Array.isArray(c.worldNames)) return c.worldNames.map((x) => String(x || ''));
+  return [];
+}
+
+function getFallbackSelectedWorldbooks(c) {
+  const esList = c && c.extensionSettings && c.extensionSettings.world_info && Array.isArray(c.extensionSettings.world_info.selected_world_info)
+    ? c.extensionSettings.world_info.selected_world_info
+    : null;
+  if (esList) return esList.map((x) => String(x || ''));
+  if (Array.isArray(globalThis.selected_world_info)) return globalThis.selected_world_info.map((x) => String(x || ''));
+  return [];
+}
+
+function getSelectedWorldbookNames() {
+  const selectEl = getWorldInfoSelectEl();
+  const opts = getRealWorldInfoOptions(selectEl);
+  if (opts.length > 0) {
+    return opts.filter((opt) => Boolean(opt.selected)).map((opt) => String(opt.textContent || '').trim());
+  }
+  return getFallbackSelectedWorldbooks(ctx());
+}
+
+function isGlobalWorldbookSelected(bookName) {
+  const selectEl = getWorldInfoSelectEl();
+  const opts = getRealWorldInfoOptions(selectEl);
+  if (opts.length > 0) {
+    const opt = findWorldInfoOption(selectEl, bookName);
+    return Boolean(opt && opt.selected);
+  }
+  return getFallbackSelectedWorldbooks(ctx()).includes(bookName);
+}
+
+function detectConflictingWorldbooks() {
   const found = [];
   try {
-    const c = ctx();
-    const list = (c.extensionSettings && c.extensionSettings.world_info && Array.isArray(c.extensionSettings.world_info.selected_world_info))
-      ? c.extensionSettings.world_info.selected_world_info
-      : (Array.isArray(globalThis.selected_world_info) ? globalThis.selected_world_info : []);
-    for (const name of list) {
-      const s = String(name || '');
-      if (s === RULES_BOOK_NAME || s === '【特殊系统】' || s === '世界基底-自动-世界书') found.push(s);
+    const selected = getSelectedWorldbookNames();
+    for (const name of selected) {
+      if (CONFLICT_WORLDBOOKS.includes(name) && !found.includes(name)) found.push(name);
     }
   } catch (e) {}
   return found;
 }
+
+async function setGlobalWorldbookSelected(bookName, shouldSelect) {
+  const target = !!shouldSelect;
+  const c = ctx();
+  let selectEl = getWorldInfoSelectEl();
+
+  if (target && selectEl && !findWorldInfoOption(selectEl, bookName) && typeof c.updateWorldInfoList === 'function') {
+    try { await c.updateWorldInfoList(); } catch (e) { warn('刷新世界书列表失败', e); }
+    selectEl = getWorldInfoSelectEl();
+  }
+
+  if (isGlobalWorldbookSelected(bookName) === target) return true;
+
+  /* 路径 1：ST 1.12–1.18+ 官方 /world 斜杠命令（注意 silent 必须传字符串 'true'，否则 isTrueBoolean 抛 TypeError） */
+  const worldCmd = c.SlashCommandParser && c.SlashCommandParser.commands && c.SlashCommandParser.commands.world;
+  const hasDomOpt = !!(selectEl && findWorldInfoOption(selectEl, bookName));
+  if (worldCmd && typeof worldCmd.callback === 'function' && (!selectEl || hasDomOpt)) {
+    try {
+      await worldCmd.callback({ state: target ? 'on' : 'off', silent: 'true' }, bookName);
+      if (isGlobalWorldbookSelected(bookName) === target) return true;
+    } catch (e) {
+      warn('通过 /world 命令切换全局世界书失败，尝试 DOM 兜底', e);
+    }
+  }
+
+  /* 路径 2：直接操作 #world_info <select> 并派发 change */
+  selectEl = getWorldInfoSelectEl();
+  const opt = selectEl ? findWorldInfoOption(selectEl, bookName) : null;
+  if (opt) {
+    opt.selected = target;
+    let triggered = false;
+    if (typeof globalThis.$ === 'function') {
+      try {
+        globalThis.$('#world_info').trigger('change');
+        triggered = true;
+      } catch (e) {}
+    }
+    if (!triggered && typeof selectEl.dispatchEvent === 'function') {
+      const Ev = (typeof Event === 'function')
+        ? Event
+        : (typeof window !== 'undefined' && window.Event ? window.Event : null);
+      if (Ev) {
+        try { selectEl.dispatchEvent(new Ev('change', { bubbles: true })); } catch (e) {}
+      }
+    }
+    return Boolean(opt.selected) === target;
+  }
+
+  /* 路径 3：纯无 DOM 环境兜底 */
+  if (!selectEl && c.extensionSettings && c.extensionSettings.world_info && Array.isArray(c.extensionSettings.world_info.selected_world_info)) {
+    const arr = c.extensionSettings.world_info.selected_world_info;
+    const idx = arr.indexOf(bookName);
+    if (target && idx === -1) arr.push(bookName);
+    else if (!target && idx !== -1) arr.splice(idx, 1);
+    saveSettings();
+    return true;
+  }
+
+  return false;
+}
+
+export function syncManagedWorldbook(opts = {}) {
+  const myEpoch = wbSyncEpoch;
+  const run = async () => {
+    clearLegacyRuleSlots();
+    if (!extActive || myEpoch !== wbSyncEpoch) return { ...wbSyncState };
+
+    const c = ctx();
+    const s = readSettings();
+    if (!s.autoSyncWorldbook && !(opts && opts.force)) {
+      wbSyncState = {
+        status: 'manual',
+        selected: isGlobalWorldbookSelected(RULES_BOOK_NAME),
+        written: false,
+        message: '',
+      };
+      refreshSettingsDrawer();
+      return { ...wbSyncState };
+    }
+
+    if (typeof c.saveWorldInfo !== 'function') {
+      const msg = '当前 SillyTavern 版本未暴露 saveWorldInfo 接口，请点击「导出规则世界书 JSON」手动导入并勾选。';
+      wbSyncState = {
+        status: 'api_unavailable',
+        selected: isGlobalWorldbookSelected(RULES_BOOK_NAME),
+        written: false,
+        message: msg,
+      };
+      if (!warnedApiUnavailable) {
+        warnedApiUnavailable = true;
+        warn(msg);
+        const t = getToastr();
+        try { if (t && typeof t.warning === 'function') t.warning(msg); } catch (e) {}
+      }
+      refreshSettingsDrawer();
+      return { ...wbSyncState };
+    }
+
+    try {
+      const shouldSelect = !!(s.enableWorldBase || s.enableSpecial);
+      const desired = buildRulesWorldbookObject(s);
+      const knownNames = getKnownWorldNames(c);
+      const exists = knownNames.includes(RULES_BOOK_NAME);
+      let existing = null;
+      if (exists && typeof c.loadWorldInfo === 'function') {
+        existing = await c.loadWorldInfo(RULES_BOOK_NAME);
+      }
+      if (!extActive || myEpoch !== wbSyncEpoch) return { ...wbSyncState };
+
+      let written = false;
+      if (!exists || !isManagedWorldbookUpToDate(existing, desired)) {
+        /* ST saveWorldInfo 会直接缓存传入对象，这里每次都传全新的 desired 且后续不再修改 */
+        await c.saveWorldInfo(RULES_BOOK_NAME, desired, true);
+        written = true;
+        if (!extActive || myEpoch !== wbSyncEpoch) return { ...wbSyncState };
+        if (!exists && typeof c.updateWorldInfoList === 'function') {
+          await c.updateWorldInfoList();
+        }
+        if (typeof c.reloadWorldInfoEditor === 'function') {
+          try { c.reloadWorldInfoEditor(RULES_BOOK_NAME, false); } catch (e) {}
+        }
+      }
+      if (!extActive || myEpoch !== wbSyncEpoch) return { ...wbSyncState };
+
+      const selectOk = await setGlobalWorldbookSelected(RULES_BOOK_NAME, shouldSelect);
+      if (!extActive || myEpoch !== wbSyncEpoch) return { ...wbSyncState };
+
+      const selectedNow = isGlobalWorldbookSelected(RULES_BOOK_NAME);
+      if (selectOk) {
+        wbSyncState = {
+          status: shouldSelect ? 'synced' : 'disabled_both',
+          selected: selectedNow,
+          written,
+          message: '',
+        };
+      } else {
+        wbSyncState = {
+          status: 'select_failed',
+          selected: false,
+          written,
+          message: '已写入世界书「' + RULES_BOOK_NAME + '」，但未能自动勾选；请在酒馆世界书下拉框中手动勾选一次。',
+        };
+      }
+    } catch (e) {
+      warn('同步规则世界书失败', e);
+      wbSyncState = {
+        status: 'error',
+        selected: isGlobalWorldbookSelected(RULES_BOOK_NAME),
+        written: false,
+        message: '同步规则世界书失败：' + ((e && e.message) || String(e)),
+      };
+    }
+
+    refreshSettingsDrawer();
+    return { ...wbSyncState };
+  };
+
+  const next = wbSyncChain.catch(() => {}).then(run);
+  wbSyncChain = next;
+  return next;
+}
+
 
 /* ---------- 4. 内置 <world_edit> 双层隐藏（零全局正则） ---------- */
 
@@ -330,7 +588,8 @@ function restoreRenderedMessages() {
  *    必须浅克隆替换 chat[i] = { ...m, mes: cleaned }，保证 ctx().chat 原文完整供脚本消费与重放。 */
 export async function worldBaseAutoInterceptor(chat, contextSize, abort, type) {
   if (!extActive) return;
-  syncBuiltinRules();
+  clearLegacyRuleSlots();
+  try { await wbSyncChain; } catch (e) {}
   if (!isBuiltinHideOn() || !Array.isArray(chat)) return;
   for (let i = 0; i < chat.length; i++) {
     const m = chat[i];
@@ -385,7 +644,7 @@ function bindDisplayHooks() {
     else hideAllRenderedMessages();
   };
   const onChat = () => {
-    syncBuiltinRules();
+    clearLegacyRuleSlots();
     hideAllRenderedMessages();
     refreshSettingsDrawer();
   };
@@ -409,8 +668,15 @@ function bindDisplayHooks() {
   hookExt('CHAT_LOADED', onChat);
   hookExt('MORE_MESSAGES_LOADED', () => hideAllRenderedMessages());
   hookExt('STREAM_TOKEN_RECEIVED', onStream);
-  hookExt('GENERATION_AFTER_COMMANDS', syncBuiltinRules);
-  hookExt('MESSAGE_SENT', syncBuiltinRules);
+  hookExt('APP_READY', () => {
+    if (extActive && readSettings().autoSyncWorldbook) syncManagedWorldbook({ reason: 'app_ready' });
+  });
+  hookExt('WORLDINFO_SETTINGS_UPDATED', () => {
+    if (extActive) refreshSettingsDrawer();
+  });
+  hookExt('WORLDINFO_UPDATED', (name) => {
+    if (extActive && name === RULES_BOOK_NAME) refreshSettingsDrawer();
+  });
 
   startChatObserver();
 }
@@ -466,7 +732,8 @@ function syncModules() {
     specialHandle = null;
   }
 
-  syncBuiltinRules();
+  clearLegacyRuleSlots();
+  syncManagedWorldbook({ reason: 'sync_modules' });
   if (isBuiltinHideOn()) hideAllRenderedMessages();
   else restoreRenderedMessages();
   refreshSettingsDrawer();
@@ -494,7 +761,8 @@ function downloadRulesWorldbook() {
         try { a.remove(); } catch (e) {}
         try { URLApi.revokeObjectURL(url); } catch (e) {}
       }, 200);
-      try { if (win.toastr && typeof win.toastr.success === 'function') win.toastr.success('已导出「' + filename + '」，导入酒馆世界书并取消勾选「内置 5 条常驻规则自动注入」即可对比测试。'); } catch (e) {}
+      const t = getToastr();
+      try { if (t && typeof t.success === 'function') t.success('已导出「' + filename + '」，导入酒馆世界书并勾选启用即可（建议同时取消勾选「自动同步并启用规则世界书」以免被自动覆盖）。'); } catch (e) {}
       return true;
     } catch (e) {
       warn('下载世界书 JSON 失败，尝试复制剪贴板', e);
@@ -503,7 +771,8 @@ function downloadRulesWorldbook() {
   try {
     if (win && win.navigator && win.navigator.clipboard && typeof win.navigator.clipboard.writeText === 'function') {
       win.navigator.clipboard.writeText(json);
-      try { if (win.toastr && typeof win.toastr.info === 'function') win.toastr.info('已将规则世界书 JSON 复制到剪贴板。'); } catch (e) {}
+      const t = getToastr();
+      try { if (t && typeof t.info === 'function') t.info('已将规则世界书 JSON 复制到剪贴板。'); } catch (e) {}
       return true;
     }
   } catch (e) {}
@@ -533,14 +802,15 @@ function mountSettingsDrawer() {
       '    <div class="sjda-exts-actions">',
       '      <button type="button" class="menu_button" data-sjda-exts-open="editor">打开世界基底面板</button>',
       '      <button type="button" class="menu_button" data-sjda-exts-open="special">打开特殊系统面板</button>',
+      '      <button type="button" class="menu_button" data-sjda-exts-sync-wb="1">立即同步规则世界书</button>',
       '      <button type="button" class="menu_button" data-sjda-exts-export-wb="1">导出规则世界书 JSON</button>',
       '    </div>',
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="enableWorldBase">',
       '      <span><b>启用世界基底（自动）</b><span class="sjda-exts-sub">设定面板、触发分流注入、设定方向与 &lt;world_edit&gt; 自动维护</span></span></label>',
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="enableSpecial">',
       '      <span><b>启用特殊系统</b><span class="sjda-exts-sub">导演指令（一次性 IN_CHAT d0）与上帝模式</span></span></label>',
-      '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="builtinRules">',
-      '      <span><b>内置 5 条常驻规则自动注入</b><span class="sjda-exts-sub">无需手动导入世界书（取消勾选并导入规则世界书 JSON 可对比「世界书 vs 插件注入」效果，共 ' + RULES_TOTAL_CHARS + ' 字）</span></span></label>',
+      '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="autoSyncWorldbook">',
+      '      <span><b>自动同步并启用规则世界书 ' + RULES_BOOK_NAME + '</b><span class="sjda-exts-sub">将 5 条常驻规则写入酒馆真实全局世界书（Before Char + @D depth 1，共 ' + RULES_TOTAL_CHARS + ' 字），与原版 v3.2.0 注入位置完全一致；取消勾选后不再自动覆盖或重勾</span></span></label>',
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="builtinHide">',
       '      <span><b>内置隐藏 &lt;world_edit&gt;</b><span class="sjda-exts-sub">聊天显示与历史提示词双隐藏，无需手动挂载全局正则</span></span></label>',
       '    <div class="sjda-exts-warn" data-sjda-exts-warn style="display:none"></div>',
@@ -549,6 +819,23 @@ function mountSettingsDrawer() {
     ].join('\n');
 
     root.addEventListener('click', (ev) => {
+      const syncBtn = ev.target && ev.target.closest ? ev.target.closest('[data-sjda-exts-sync-wb]') : null;
+      if (syncBtn) {
+        syncManagedWorldbook({ force: true, reason: 'manual_button' }).then((st) => {
+          const t = getToastr();
+          if (!t) return;
+          if (st && (st.status === 'synced' || st.status === 'disabled_both')) {
+            if (typeof t.success === 'function') {
+              t.success(st.status === 'synced'
+                ? '已同步并启用规则世界书「' + RULES_BOOK_NAME + '」。'
+                : '已同步规则世界书「' + RULES_BOOK_NAME + '」（当前双模块均已停用，已取消勾选）。');
+            }
+          } else if (st && st.message && typeof t.warning === 'function') {
+            t.warning(st.message);
+          }
+        });
+        return;
+      }
       const exportBtn = ev.target && ev.target.closest ? ev.target.closest('[data-sjda-exts-export-wb]') : null;
       if (exportBtn) {
         downloadRulesWorldbook();
@@ -602,18 +889,32 @@ function refreshSettingsDrawer() {
     const inp = root.querySelector('[data-sjda-exts-opt="' + key + '"]');
     if (inp) inp.checked = !!s[key];
   }
+  const selected = isGlobalWorldbookSelected(RULES_BOOK_NAME);
   const statusEl = root.querySelector('[data-sjda-exts-status]');
   if (statusEl) {
     const ev = editorHandle ? ('v' + editorHandle.version) : '已停用';
     const sv = specialHandle ? ('v' + specialHandle.version) : '已停用';
-    statusEl.textContent = '原生扩展模式（无需酒馆助手）｜编辑器 ' + ev + ' ｜特殊系统 ' + sv;
+    let wbLabel;
+    if (wbSyncState.status === 'api_unavailable') wbLabel = '需手动导入';
+    else if (wbSyncState.status === 'select_failed') wbLabel = '已写入但未勾选';
+    else if (wbSyncState.status === 'error') wbLabel = '同步失败';
+    else if (!(s.enableWorldBase || s.enableSpecial)) wbLabel = '已按开关停用';
+    else if (selected) wbLabel = '已启用';
+    else wbLabel = '未勾选';
+    statusEl.textContent = '原生扩展（纯世界书规则）｜编辑器 ' + ev + ' ｜特殊系统 ' + sv + ' ｜规则世界书：' + wbLabel;
   }
   const warnEl = root.querySelector('[data-sjda-exts-warn]');
   if (warnEl) {
-    const legacy = s.builtinRules ? detectLegacyWorldbooks() : [];
-    if (legacy.length) {
+    const conflicts = detectConflictingWorldbooks();
+    if ((wbSyncState.status === 'api_unavailable' || wbSyncState.status === 'select_failed' || wbSyncState.status === 'error') && wbSyncState.message) {
       warnEl.style.display = '';
-      warnEl.textContent = '提示：检测到旧世界书「' + legacy.join('、') + '」仍处于勾选状态；当前已开启内置规则自动注入，建议取消勾选旧世界书以免重复注入。';
+      warnEl.textContent = wbSyncState.message;
+    } else if (conflicts.length) {
+      warnEl.style.display = '';
+      warnEl.textContent = '提示：检测到旧世界书「' + conflicts.join('、') + '」仍处于勾选状态；当前已改用统一的「' + RULES_BOOK_NAME + '」，建议取消勾选旧世界书以免重复注入。';
+    } else if ((s.enableWorldBase || s.enableSpecial) && !selected) {
+      warnEl.style.display = '';
+      warnEl.textContent = '提示：规则世界书「' + RULES_BOOK_NAME + '」当前未在酒馆世界书中勾选；可点「立即同步规则世界书」或手动勾选启用。';
     } else {
       warnEl.style.display = 'none';
       warnEl.textContent = '';
@@ -646,19 +947,23 @@ export function activate() {
     specialVersion: specialHandle ? specialHandle.version : '2.3.0',
     openEditor: () => editorHandle && editorHandle.openPanel(),
     openSpecial: () => specialHandle && specialHandle.openPanel(),
+    syncWorldbook: () => syncManagedWorldbook({ force: true }),
+    worldbookState: () => ({ ...wbSyncState, selected: isGlobalWorldbookSelected(RULES_BOOK_NAME) }),
     settings: () => ({ ...readSettings() }),
     teardown: teardownExtension,
   };
-  log('原生扩展已就绪（内置规则 + 内置隐藏 + 双面板）。');
+  log('原生扩展已就绪（真实全局世界书规则 + 内置隐藏 + 双面板）。');
 }
 
 export function teardownExtension() {
-  if (!extActive && !editorHandle && !specialHandle) return;
+  if (!extActive && !editorHandle && !specialHandle) return Promise.resolve();
+  const shouldUnselect = !!readSettings().autoSyncWorldbook;
   extActive = false;
+  wbSyncEpoch++;
   globalThis.__sjdaExtBuiltinHide = false;
   stopChatObserver();
   unhookExtAll();
-  clearBuiltinRules();
+  clearLegacyRuleSlots();
   if (editorHandle) {
     try { editorHandle.teardown(); } catch (e) {}
     editorHandle = null;
@@ -669,12 +974,28 @@ export function teardownExtension() {
   }
   restoreRenderedMessages();
   removeSettingsDrawer();
+  if (shouldUnselect) {
+    const unselectEpoch = wbSyncEpoch;
+    const next = wbSyncChain.catch(() => {}).then(async () => {
+      if (unselectEpoch !== wbSyncEpoch || extActive) return;
+      try {
+        await setGlobalWorldbookSelected(RULES_BOOK_NAME, false);
+        wbSyncState = { ...wbSyncState, selected: isGlobalWorldbookSelected(RULES_BOOK_NAME) };
+      } catch (e) {
+        warn('停用时取消勾选规则世界书失败', e);
+      }
+    });
+    wbSyncChain = next;
+    log('原生扩展已卸载清理。');
+    return next;
+  }
   log('原生扩展已卸载清理。');
+  return wbSyncChain;
 }
 
 export function onEnable() { activate(); }
-export function onDisable() { teardownExtension(); }
-export function onDelete() { teardownExtension(); }
+export function onDisable() { return teardownExtension(); }
+export function onDelete() { return teardownExtension(); }
 
 /* 兼容未自动调用 hooks.activate 的 ST 版本：DOM 就绪后幂等启动 */
 function autoBoot() {

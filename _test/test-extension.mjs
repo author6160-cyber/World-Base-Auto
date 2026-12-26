@@ -4,12 +4,12 @@
  * 覆盖：
  *   1. manifest.json 结构 + ext/build-ext.mjs --check 零漂移守卫
  *   2. 纯函数 stripWorldEdit（标准 / 别名 / tableEdit 共存 / 流式未闭合）
- *   3. 5 条内置常驻规则逐字等于 books/frag/*.md，且分槽正确
- *   4. 无酒馆助手环境（零 TH API）完整启动：魔棒菜单双项 + 设置抽屉 + 面板打开
- *   5. 提示词拦截器 worldBaseAutoInterceptor：去块且绝不修改原始 ctx.chat 对象
+ *   3. 5 条内置常驻规则逐字等于 books/frag/*.md，且构建对象结构正确
+ *   4. 无酒馆助手环境（零 TH API）完整启动：魔棒菜单双项 + 设置抽屉 + 自动写入并勾选真实全局世界书（4 个旧规则槽全空）
+ *   5. 提示词拦截器 worldBaseAutoInterceptor：清旧槽 + 去块且绝不修改原始 ctx.chat 对象
  *   6. 显示层隐藏：初次渲染 / 流式 / 收到新 AI 回复既消费进设定又隐藏显示
- *   7. 热启停开关（世界基底 / 特殊系统 / 内置规则 / 内置隐藏）+ 旧世界书冲突提示
- *   8. onDisable() 彻底卸载清理（8 个注入槽 + 菜单项 + 设置抽屉）
+ *   7. 热启停开关（世界基底 / 特殊系统 / 自动同步规则世界书 / 内置隐藏）+ 旧世界书冲突提示（不误报自身）
+ *   8. onDisable() 彻底卸载清理（自动取消勾选规则世界书并保留书文件 + 动态与旧槽全清 + 菜单项 + 设置抽屉）
  *
  * 跑法： node _test/test-extension.mjs
  * ============================================================ */
@@ -50,6 +50,8 @@ const check = (name, cond, detail = '') => cond
   ? (pass++, console.log('  PASS  ' + name))
   : (fail++, console.log('  FAIL  ' + name + (detail ? '  >> ' + detail : '')));
 
+const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+
 console.log('\n=== 1. manifest.json 与产物零漂移守卫 ===');
 {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
@@ -70,8 +72,9 @@ console.log('\n=== 1. manifest.json 与产物零漂移守卫 ===');
   check('★★ ext/build-ext.mjs --check 通过（ext/rules.js + editor.js + special.js = 源）', ok, err);
 }
 
-/* 准备宿主页面 JSDOM（无任何酒馆助手全局 API） */
+/* 准备宿主页面 JSDOM（无任何酒馆助手全局 API，含真实 #world_info 多选框） */
 const dom = new JSDOM(`<!doctype html><html><body>
+  <select id="world_info" multiple></select>
   <div id="sheld" style="height:800px">
     <div id="chat">
       <div class="mes" mesid="0"><div class="mes_text">玩家发言</div></div>
@@ -98,8 +101,30 @@ dom.window.toastr = { success() {}, warning() {}, error() {}, info() {} };
 
 const listeners = {};
 const injections = {};
+const worldStore = new Map();
+let selectedWorldInfo = [];
+let savedWorldInfoCount = 0;
+let updateWorldInfoListCount = 0;
 let savedMetaCount = 0;
 let savedSettingsCount = 0;
+
+function isTrueBooleanStrict(arg) {
+  return ['on', 'true', '1'].includes(arg.trim().toLowerCase());
+}
+
+function rebuildWorldInfoSelect() {
+  const sel = dom.window.document.getElementById('world_info');
+  sel.innerHTML = '';
+  const names = Array.from(worldStore.keys());
+  names.forEach((name, i) => {
+    const opt = dom.window.document.createElement('option');
+    opt.value = String(i);
+    opt.textContent = name;
+    opt.selected = selectedWorldInfo.includes(name);
+    sel.appendChild(opt);
+  });
+}
+
 const chat = [
   { is_user: true, name: '玩家', mes: '我去码头找老陈。' },
   {
@@ -110,7 +135,7 @@ const chat = [
 ];
 let chatMetadata = {};
 const extensionSettings = {
-  world_info: { selected_world_info: [] },
+  world_info: {},
 };
 
 const fakeST = {
@@ -121,6 +146,7 @@ const fakeST = {
     getCurrentChatId: () => 'ext-test-chat',
     extensionSettings,
     event_types: {
+      APP_READY: 'app_ready',
       GENERATION_AFTER_COMMANDS: 'generation_after_commands',
       MESSAGE_SENT: 'message_sent',
       MESSAGE_RECEIVED: 'message_received',
@@ -135,6 +161,8 @@ const fakeST = {
       CHARACTER_MESSAGE_RENDERED: 'character_message_rendered',
       MORE_MESSAGES_LOADED: 'more_messages_loaded',
       STREAM_TOKEN_RECEIVED: 'stream_token_received',
+      WORLDINFO_SETTINGS_UPDATED: 'worldinfo_settings_updated',
+      WORLDINFO_UPDATED: 'worldinfo_updated',
     },
     extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
     eventSource: {
@@ -149,6 +177,45 @@ const fakeST = {
     },
     saveMetadata() { savedMetaCount++; },
     saveSettingsDebounced() { savedSettingsCount++; },
+    getWorldInfoNames: () => Array.from(worldStore.keys()),
+    async loadWorldInfo(name) {
+      return worldStore.has(name) ? structuredClone(worldStore.get(name)) : null;
+    },
+    async saveWorldInfo(name, data) {
+      savedWorldInfoCount++;
+      worldStore.set(name, data);
+      fire('worldinfo_updated', name, data);
+    },
+    async updateWorldInfoList() {
+      updateWorldInfoListCount++;
+      rebuildWorldInfoSelect();
+    },
+    reloadWorldInfoEditor() {},
+    SlashCommandParser: {
+      commands: {
+        world: {
+          callback(args, text) {
+            isTrueBooleanStrict(args.silent);
+            const targetName = String(text || '').trim();
+            const sel = dom.window.document.getElementById('world_info');
+            const opt = Array.from(sel.options).find((o) => o.textContent.trim().toLowerCase() === targetName.toLowerCase());
+            if (!opt) throw new Error('World not found: ' + targetName);
+            const realName = opt.textContent.trim();
+            if (args.state === 'off') {
+              const idx = selectedWorldInfo.indexOf(realName);
+              if (idx !== -1) selectedWorldInfo.splice(idx, 1);
+              opt.selected = false;
+            } else {
+              selectedWorldInfo.push(realName);
+              opt.selected = true;
+            }
+            savedSettingsCount++;
+            fire('worldinfo_settings_updated');
+            return '';
+          },
+        },
+      },
+    },
     messageFormatting(mes) {
       return '<p>' + String(mes).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>') + '</p>';
     },
@@ -167,7 +234,7 @@ dom.window.document.querySelector('#chat .mes[mesid="1"] .mes_text').innerHTML =
 const extMod = await import(pathToFileURL(path.join(ROOT, 'index.js')).href);
 const rulesMod = await import(pathToFileURL(path.join(ROOT, 'ext/rules.js')).href);
 
-console.log('\n=== 2. 纯函数 stripWorldEdit 与内置 5 条规则 ===');
+console.log('\n=== 2. 纯函数 stripWorldEdit 与规则世界书构建 ===');
 {
   const s1 = '夜色降临。\n\n<world_edit>\n+ 人物｜阿青｜守门人。\n</world_edit>';
   check('标准 <world_edit> 剥离干净', extMod.stripWorldEdit(s1) === '夜色降临。', JSON.stringify(extMod.stripWorldEdit(s1)));
@@ -195,31 +262,51 @@ console.log('\n=== 2. 纯函数 stripWorldEdit 与内置 5 条规则 ===');
   }
   check('★★ 5 条内置规则正文逐字等于 books/frag/*.md', allExact);
 
-  const slotsAll = extMod.buildRuleSlots({ enableWorldBase: true, enableSpecial: true, builtinRules: true });
-  check('世界基底规则分槽正确（top 含 <world_auto_rule> / d1 含最高铁律与写入协议）',
-    slotsAll.sjda_rule_top.includes('<world_auto_rule>')
-    && slotsAll.sjda_rule_d1.includes('最高铁律')
-    && slotsAll.sjda_rule_d1.includes('设定写入协议'));
-  check('特殊系统规则分槽正确（top 含特殊系统法则 / d1 含子块语义）',
-    slotsAll.tsxt_rule_top.includes('特殊系统 · 遵守法则')
-    && slotsAll.tsxt_rule_d1.includes('特殊系统 · 各子块语义'));
-  const slotsNoSp = extMod.buildRuleSlots({ enableWorldBase: true, enableSpecial: false, builtinRules: true });
-  check('关闭特殊系统时仅清空 tsxt_rule_*', !!slotsNoSp.sjda_rule_top && !slotsNoSp.tsxt_rule_top && !slotsNoSp.tsxt_rule_d1);
+  const wbAll = extMod.buildRulesWorldbookObject();
+  const wbNoSp = extMod.buildRulesWorldbookObject({ enableWorldBase: true, enableSpecial: false });
+  check('规则世界书默认 5 条全启用且带 ignoreBudget + extensions.ignore_budget',
+    Object.keys(wbAll.entries).length === 5
+    && Object.values(wbAll.entries).every((e) => !e.disable && e.ignoreBudget && e.extensions && e.extensions.ignore_budget));
+  check('关闭特殊系统时仅禁用条目 3..4',
+    !wbNoSp.entries['0'].disable && !wbNoSp.entries['1'].disable && !wbNoSp.entries['2'].disable
+    && wbNoSp.entries['3'].disable && wbNoSp.entries['4'].disable);
 }
 
-console.log('\n=== 3. 无酒馆助手启动：魔棒入口 + 设置抽屉 + 内置规则 + 初始显示隐藏 ===');
+console.log('\n=== 3. 无酒馆助手启动：魔棒入口 + 设置抽屉 + 自动同步真实世界书 + 初始显示隐藏 ===');
 {
+  /* 预置旧版规则槽残留，验证启动时会被彻底清空 */
+  injections.sjda_rule_top = { value: 'OLD', pos: 0, depth: 0, scan: false };
+  injections.sjda_rule_d1 = { value: 'OLD', pos: 1, depth: 1, scan: false };
+  injections.tsxt_rule_top = { value: 'OLD', pos: 0, depth: 0, scan: false };
+  injections.tsxt_rule_d1 = { value: 'OLD', pos: 1, depth: 1, scan: false };
+
   extMod.activate();
+  await tick();
+
   check('★ 启动后 __sjdaExtBuiltinHide 为 true（编辑器识别为插件内置隐藏）', globalThis.__sjdaExtBuiltinHide === true);
   check('★ 魔棒菜单挂载世界基底入口 #sjda-ext-menu-item', !!dom.window.document.getElementById('sjda-ext-menu-item'));
   check('★ 魔棒菜单挂载特殊系统入口 #tsxt-ext-menu-item', !!dom.window.document.getElementById('tsxt-ext-menu-item'));
   check('★ ST 扩展设置抽屉 #sjda-ext-settings 已挂载', !!dom.window.document.getElementById('sjda-ext-settings'));
 
-  check('内置规则 4 槽均已注入到正确位置（IN_PROMPT / IN_CHAT d1）',
-    injections.sjda_rule_top && injections.sjda_rule_top.pos === 0 && injections.sjda_rule_top.value.includes('<world_auto_rule>')
-    && injections.sjda_rule_d1 && injections.sjda_rule_d1.pos === 1 && injections.sjda_rule_d1.depth === 1
-    && injections.tsxt_rule_top && injections.tsxt_rule_top.pos === 0
-    && injections.tsxt_rule_d1 && injections.tsxt_rule_d1.pos === 1 && injections.tsxt_rule_d1.depth === 1);
+  check('★★★ 4 个旧 setExtensionPrompt 规则槽全部清空（pos=-1）',
+    ['sjda_rule_top', 'sjda_rule_d1', 'tsxt_rule_top', 'tsxt_rule_d1']
+      .every((k) => injections[k] && injections[k].value === '' && injections[k].pos === -1));
+
+  const savedBook = worldStore.get(rulesMod.RULES_BOOK_NAME);
+  check('★★★ 真实全局世界书【世界基底（自动）】已自动创建（5 条，01/04 Before Char，02/03/05 @D depth 1）',
+    !!savedBook
+    && Object.keys(savedBook.entries).length === 5
+    && savedBook.entries['0'].position === 0 && savedBook.entries['3'].position === 0
+    && savedBook.entries['1'].position === 4 && savedBook.entries['1'].depth === 1
+    && savedBook.entries['2'].position === 4 && savedBook.entries['2'].depth === 1
+    && savedBook.entries['4'].position === 4 && savedBook.entries['4'].depth === 1
+    && Object.values(savedBook.entries).every((e) => e.ignoreBudget && e.extensions && e.extensions.ignore_budget));
+
+  const wiOpt = Array.from(dom.window.document.getElementById('world_info').options)
+    .find((o) => o.textContent.trim() === rulesMod.RULES_BOOK_NAME);
+  check('★★★ 【世界基底（自动）】已在 #world_info 与 selectedWorldInfo 自动勾选且无重复',
+    !!wiOpt && wiOpt.selected === true
+    && selectedWorldInfo.filter((x) => x === rulesMod.RULES_BOOK_NAME).length === 1);
 
   const mes1Html = dom.window.document.querySelector('#chat .mes[mesid="1"] .mes_text').innerHTML;
   check('★★ 初始聊天楼层的 <world_edit> 已在显示层隐藏',
@@ -236,6 +323,9 @@ console.log('\n=== 4. 提示词拦截器 worldBaseAutoInterceptor（浅克隆不
     promptChat[1].mes === '码头上雾气弥漫。', JSON.stringify(promptChat[1].mes));
   check('★★★ 拦截器浅克隆了消息对象，绝未原地修改原 chat[1].mes',
     promptChat[1] !== origRef && chat[1] === origRef && chat[1].mes.includes('<world_edit>'));
+  check('拦截器保持 4 个旧规则槽为空',
+    ['sjda_rule_top', 'sjda_rule_d1', 'tsxt_rule_top', 'tsxt_rule_d1']
+      .every((k) => injections[k].value === '' && injections[k].pos === -1));
 }
 
 console.log('\n=== 5. 流式隐藏 + AI 新回复消费写入与显示隐藏协同 ===');
@@ -275,29 +365,47 @@ console.log('\n=== 6. 扩展设置抽屉打开双面板 + 旧世界书冲突提�
   settingsEl.querySelector('[data-sjda-exts-open="special"]').click();
   check('点抽屉按钮可打开特殊系统面板 #tsxt-panel', !!dom.window.document.getElementById('tsxt-panel'));
 
-  /* 模拟勾选了旧世界书 → 触发切聊天刷新警告 */
-  extensionSettings.world_info.selected_world_info = ['【世界基底（自动）】'];
+  /* 只勾选【世界基底（自动）】时不应报旧书冲突 */
   fire('chat_id_changed');
   const warnEl = settingsEl.querySelector('[data-sjda-exts-warn]');
-  check('检测到旧世界书勾选时显示防重复注入提醒',
-    warnEl && warnEl.style.display !== 'none' && warnEl.textContent.includes('【世界基底（自动）】'));
+  check('仅启用【世界基底（自动）】时无冲突警告', warnEl && warnEl.style.display === 'none', warnEl && warnEl.textContent);
 
-  /* 热关闭特殊系统 */
+  /* 模拟勾选了冲突旧书【特殊系统】 → 触发切聊天刷新警告 */
+  worldStore.set('【特殊系统】', { entries: {} });
+  selectedWorldInfo.push('【特殊系统】');
+  rebuildWorldInfoSelect();
+  fire('chat_id_changed');
+  check('检测到冲突旧书【特殊系统】勾选时显示防重复注入提醒且不误报自身',
+    warnEl && warnEl.style.display !== 'none'
+    && warnEl.textContent.includes('【特殊系统】')
+    && !warnEl.textContent.includes('检测到旧世界书「【世界基底（自动）】'));
+
+  /* 取消冲突旧书 */
+  selectedWorldInfo = selectedWorldInfo.filter((x) => x !== '【特殊系统】');
+  rebuildWorldInfoSelect();
+
+  /* 热关闭特殊系统 → 世界书条目 3..4 disable=true，0..2 disable=false，且不写 setExtensionPrompt */
   const spChk = settingsEl.querySelector('[data-sjda-exts-opt="enableSpecial"]');
   spChk.checked = false;
   spChk.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
-  check('热关闭特殊系统：魔棒项移除且 tsxt_rule_* / tsxt_state / tsxt_dir 全清',
+  await tick();
+  const bookNoSp = worldStore.get(rulesMod.RULES_BOOK_NAME);
+  check('热关闭特殊系统：魔棒项移除、tsxt_state/tsxt_dir 清空、世界书 3..4 禁用且 0..2 保留启用',
     !dom.window.document.getElementById('tsxt-ext-menu-item')
-    && injections.tsxt_rule_top.value === '' && injections.tsxt_rule_d1.value === ''
     && injections.tsxt_state.value === '' && injections.tsxt_dir.value === ''
+    && injections.tsxt_rule_top.value === '' && injections.tsxt_rule_d1.value === ''
+    && !bookNoSp.entries['0'].disable && !bookNoSp.entries['1'].disable && !bookNoSp.entries['2'].disable
+    && bookNoSp.entries['3'].disable && bookNoSp.entries['4'].disable
     && !!dom.window.document.getElementById('sjda-ext-menu-item'));
 
-  /* 热重新打开特殊系统 */
+  /* 热重新打开特殊系统 → 条目 3..4 恢复启用 */
   spChk.checked = true;
   spChk.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
-  check('热重启特殊系统：魔棒项与 tsxt_rule_* 恢复',
+  await tick();
+  const bookAllOn = worldStore.get(rulesMod.RULES_BOOK_NAME);
+  check('热重启特殊系统：魔棒项与世界书 3..4 恢复启用',
     !!dom.window.document.getElementById('tsxt-ext-menu-item')
-    && injections.tsxt_rule_top.value.includes('特殊系统'));
+    && Object.values(bookAllOn.entries).every((e) => !e.disable));
 
   /* 热关闭内置隐藏 → 原文回显，再打开重新隐藏 */
   const hideChk = settingsEl.querySelector('[data-sjda-exts-opt="builtinHide"]');
@@ -317,8 +425,14 @@ console.log('\n=== 6. 扩展设置抽屉打开双面板 + 旧世界书冲突提�
 
 console.log('\n=== 7. onDisable() 彻底卸载清理 ===');
 {
-  extMod.onDisable();
-  check('卸载后全部 4 个内置规则槽清空',
+  await extMod.onDisable();
+  const wiOptAfter = Array.from(dom.window.document.getElementById('world_info').options)
+    .find((o) => o.textContent.trim() === rulesMod.RULES_BOOK_NAME);
+  check('卸载后自动取消勾选规则世界书【世界基底（自动）】且保留书文件',
+    worldStore.has(rulesMod.RULES_BOOK_NAME)
+    && (!wiOptAfter || wiOptAfter.selected === false)
+    && !selectedWorldInfo.includes(rulesMod.RULES_BOOK_NAME));
+  check('卸载后全部 4 个旧规则槽保持清空',
     injections.sjda_rule_top.value === '' && injections.sjda_rule_d1.value === ''
     && injections.tsxt_rule_top.value === '' && injections.tsxt_rule_d1.value === '');
   check('卸载后动态注入槽（sjda_base / sjda_before / tsxt_state / tsxt_dir）清空',
