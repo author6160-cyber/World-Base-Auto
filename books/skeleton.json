@@ -2,12 +2,12 @@
   "name": "【世界基底（自动）】",
   "description": "世界基底（自动）+ 特殊系统（共用一本）：世界设定即事实（遵守法则 / 最高铁律 / 写入协议）+ 特殊系统强制干预（导演指令 / 上帝模式：遵守法则 / 子块语义）。5 条常驻。",
   "scanDepth": 4,
-  "tokenBudget": 2800,
+  "tokenBudget": 3600,
   "recursiveScanning": true,
   "extensions": {
     "type": "asset",
     "depth": 4,
-    "budget": 2800,
+    "budget": 3600,
     "partial_match": false
   },
   "entries": {

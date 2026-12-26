@@ -46,6 +46,8 @@ function run(h) {
 const fire = (h, ev) => (h.listeners[ev] || []).forEach((cb) => { try { cb(); } catch (e) { console.log('   (事件回抛 ' + ev + ': ' + e.message + ')'); } });
 const baseOf = (h) => { try { return JSON.parse(h.meta.sjda_base || '{"v":2,"cats":[]}'); } catch (e) { return { v: 2, cats: [] }; } };
 const injBase = (h) => (h.injections['sjda_base'] || {}).value || '';
+/* 只看 <world_auto> 设定正文（<world_edit_rule> 里的示例名不算设定内容） */
+const autoOnly = (h) => { const v = injBase(h); const a = v.indexOf('<world_auto>'); const b = v.indexOf('</world_auto>'); return (a >= 0 && b > a) ? v.slice(a, b) : v; };
 const catOf = (h, name) => (baseOf(h).cats || []).find((c) => c.name === name) || { items: [] };
 const itemOf = (h, cat, title) => (catOf(h, cat).items || []).find((x) => x && x.title === title) || null;
 const fbItems = (h) => { try { return (JSON.parse(h.meta.sjda_feedback || '{"items":[]}').items || []); } catch (e) { return []; } };
@@ -109,7 +111,8 @@ console.log('\n=== 2. 地理树：祖先链补齐 / 只带祖先 / 嵌套缩进 
   run(h2); fire(h2, 'GENERATION_AFTER_COMMANDS');
   const v2 = injBase(h2);
   check('父条目命中（华夏）→ 中国 在', v2.includes('- 中国'));
-  check('父条目命中不带出子级（无 北京 / 海淀区 / 上海）', !v2.includes('北京') && !v2.includes('海淀区') && !v2.includes('上海'));
+  const a2 = autoOnly(h2);
+  check('父条目命中不带出子级（无 北京 / 海淀区 / 上海）', !a2.includes('北京') && !a2.includes('海淀区') && !a2.includes('上海'), a2);
 }
 
 console.log('\n=== 3. 写入协议 v2：新增 / 同义词 / 字段扫描器 / 合并 / 挡下原因 ===');
@@ -330,7 +333,7 @@ console.log('\n=== 6. 地理删除级联 + 组记录 + 渲染去悬空 ===');
   const trash = (JSON.parse(h.meta.sjda_trash || '{"list":[]}').list || []);
   const grp = trash.filter((x) => x.group);
   check('子树同批进回收站且共用 group（2 条同组）', grp.length === 2 && grp[0].group === grp[1].group, JSON.stringify(grp.map((x) => [x.item.title, x.group])));
-  check('注入不再出现已删节点', !injBase(h).includes('北京') && !injBase(h).includes('海淀区'));
+  check('注入不再出现已删节点', !autoOnly(h).includes('北京') && !autoOnly(h).includes('海淀区'), autoOnly(h));
 }
 
 console.log('\n=== 7. 历史连带注入（只一跳 / 不占配额 / 目标为地理补祖先）===');
@@ -351,7 +354,7 @@ console.log('\n=== 7. 历史连带注入（只一跳 / 不占配额 / 目标为�
   check('历史命中（触发词 大火）', v.includes('三年前的大火'));
   check('历史连带注入 关联人物 林知夏（没提名字也在场）', v.includes('- 林知夏'));
   check('历史连带注入 关联地理 北京 并补齐祖先 中国', v.includes('北京（所在：中国）') && v.includes('- 中国'));
-  check('未关联的 沈砚 不被带出', !v.includes('沈砚'));
+  check('未关联的 沈砚 不被带出', !autoOnly(h).includes('沈砚'), autoOnly(h));
 }
 
 console.log('\n=== 8. 旧结构（v1）只读 + 不注入 + 不解析 ===');

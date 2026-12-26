@@ -239,7 +239,6 @@
    * 以后看到 `sjda_templates` 就知道它是什么，不用再跳去看 GNS 当前取值。
    * 老数据不受影响：前缀本来就是空串，key 与从前逐字相同。 */
 
-  const REL_TYPES_KEY  = 'sjda_reltypes';   // 关系类型库（全局：内置骨架 + 自加 + 隐藏）
   /* 关系条目统一放这个分类（不存在就自动建）。
    * 为什么不给用户选分类：关系混进「人物」会让"选人"的下拉里冒出关系条目，
    * 集中放还便于一眼看全、整体停用。 */
@@ -2050,38 +2049,20 @@
 
   function findCat(base, id) { return (base.cats || []).find((c) => c.id === id) || null; }
 
-  /* ---------- 7. 面板 HTML ---------- */
-  /* v2.3 删掉了待审区（AI 补全建议）与它的分类候选。留一条教训：
-   * **空态比省 40px 重要** —— 第一版"没有建议就整块返回 ''"，用户报的是"功能没反应"。
-   * 现在的对应物是反馈页的空态（必须永远渲染）。 */
-  /* ---------- 搜索（v1.6.3）----------
-   * 为什么加：条目上限 400，手机上只能折叠分类逐个翻 —— 想找某条已知内容极慢。
-   * 设计取舍（五条都刻意为之）：
-   *   ① 搜索是**跨分类的独立视图**，不是"在当前分类里过滤" ——
-   *      用户记得内容、不记得在哪个分类，这才是真实场景。
-   *   ② 匹配范围：标题 / 正文 / 触发词 / 分类名。全是**确定性包含**，
-   *      不做模糊、拼音、同义 —— 猜错的代价是"搜不到就以为没有"，比不猜更糟。
-   *   ③ 输入时**不重绘整块面板**（见 rerenderBody）：搜索框在 body 之外，所以打字不失焦。
-   *   ④ **不写 chatMetadata**：它是"我现在想找点什么"的临时意图，不是数据；关面板即清空。
-   *   ⑤ 结果上限 100 条：再多 DOM 太重，而且说明词太宽 —— 直接告诉用户缩小范围比硬撑有用。
-   */
+  /* ---------- 7. 面板 HTML（v4.0.0：固定 8 类 + 字段模板 + 地理树 + 固定关系）---------- */
   const SEARCH_MAX = 100;
 
   function searchBarHtml() {
     const q = searchQuery;
-    /* 「清除」按钮**始终渲染**、用 hidden 控制显隐（而不是按 q 增删节点）：
-     * 它在 body 之外，打字时不会被重绘；若按 q 增删，无输入→有输入时这个按钮就永远不出现，
-     * 除非整块 rerender —— 那又会把焦点和键盘搞没。所以由 input 监听就地切 hidden。 */
     return `
       <div class="sjda-search">
         <input class="sjda-searchinput" data-sjda-search="1" type="search" autocomplete="off" enterkeyhint="search"
-               placeholder="搜索设定（标题 / 内容 / 触发词 / 分类）" value="${esc(q)}">
+               placeholder="搜索设定（标题 / 字段 / 触发词 / 分类）" value="${esc(q)}">
         <button class="sjda-mini" data-sjda-searchclear="1"${q ? '' : ' hidden'}>清除</button>
       </div>`;
   }
 
-  /* 把命中的片段包成 <mark>。**先按原文切片、再逐段 esc** —— 不能先 esc 再找，
-   * 否则用户搜 `&` / `<` 时，转义后的实体（&amp; / &lt;）会让命中位置整体错位。 */
+  /* 把命中的片段包成 <mark>：先按原文切片、再逐段 esc。 */
   function hlText(text, q) {
     const s = String(text == null ? '' : text);
     const needle = String(q == null ? '' : q);
@@ -2095,8 +2076,6 @@
     return out + esc(s.slice(i));
   }
 
-  /* 正文片段：命中处前后各取一段，首尾加省略号；不命中（命中在标题/触发词/分类名）就取开头。
-   * 目的：让用户一眼看到"为什么它被搜出来"（否则只显示标题，跟搜索词对不上会很困惑）。 */
   function snippet(text, q, radius) {
     const s = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
     const r = radius || 46;
@@ -2104,55 +2083,113 @@
     const at = q ? s.toLowerCase().indexOf(String(q).toLowerCase()) : -1;
     let start = at < 0 ? 0 : Math.max(0, at - r);
     if (start > 0) {
-      const sp = s.lastIndexOf(' ', start);            // 英文尽量不切在词中间；中文没有空格就按字切
+      const sp = s.lastIndexOf(' ', start);
       if (sp > 0 && start - sp < 12) start = sp + 1;
     }
     const end = Math.min(s.length, start + r * 2);
     return { text: s.slice(start, end), cutHead: start > 0, cutTail: end < s.length };
   }
 
-  /* 搜索结果视图。分类名命中时该分类**所有条目**都列出（标「分类命中」）——
-   * 因为搜「人物」多半就是想找那个分类，而不是正文里提到"人物"的某一条。 */
+  /* ---------- 条目文本工具（v2；不再读 it.body）---------- */
+  function itemFieldLines(cat, it) {
+    const out = [];
+    for (const f of fieldsOf(cat, it && it.sub)) {
+      if (f.t === 'rel') continue;
+      const v = String(((it && it.fields) || {})[f.k] == null ? '' : it.fields[f.k]);
+      if (v.trim() !== '') out.push({ k: f.k, v: v });
+    }
+    return out;
+  }
+  function fieldsText(it, cat, sub) {
+    const out = [];
+    for (const f of fieldsOf(cat, sub || (it && it.sub))) {
+      if (f.t === 'rel') continue;
+      const v = String(((it && it.fields) || {})[f.k] == null ? '' : it.fields[f.k]);
+      if (v.trim() !== '') out.push(v.trim());
+    }
+    return out.join('；');
+  }
+  function itemSummaryV2(cat, it) {
+    const s = fieldsText(it, cat, it && it.sub);
+    return s || '（还没填字段）';
+  }
+  function itemCharCount(cat, it) {
+    let n = String((it && it.title) || '').length;
+    for (const f of fieldsOf(cat, it && it.sub)) {
+      if (f.t === 'rel') continue;
+      n += String(((it && it.fields) || {})[f.k] || '').length;
+    }
+    return n;
+  }
+  function itemSearchText(cat, it) {
+    const parts = [String(it.title || '')];
+    for (const f of fieldsOf(cat, it.sub)) {
+      if (f.t === 'rel') continue;
+      const v = (it.fields || {})[f.k];
+      if (v != null && String(v) !== '') parts.push(String(v));
+    }
+    if (Array.isArray(it.trigger)) parts.push(it.trigger.join(' '));
+    return parts.join(' ');
+  }
+  function catPathLabel(base, cat, it) {
+    if (cat === '地理环境') {
+      const p = geoAncestors(base, it).map((x) => String(x.title || '').trim());
+      return '地理环境 › ' + p.concat([String(it.title || '').trim()]).join(' › ');
+    }
+    const def = catDef(cat);
+    return cat + (def && def.subs ? ' › ' + String(it.sub || def.defaultSub || '') : '');
+  }
+  function geoDescendants(cat, rootId) {
+    const out = [];
+    const items = (cat && cat.items) || [];
+    const queue = [rootId];
+    const seen = {};
+    seen[rootId] = 1;
+    while (queue.length) {
+      const cur = queue.shift();
+      for (const x of items) {
+        if (x && x.parent === cur && !seen[x.id]) { seen[x.id] = 1; out.push(x); queue.push(x.id); }
+      }
+    }
+    return out;
+  }
+
   function searchResultsHtml(base, rawQ) {
     const q = String(rawQ == null ? '' : rawQ).trim();
     const ql = q.toLowerCase();
     const rows = [];
     let total = 0;
     for (const c of (base.cats || [])) {
-      if (c.name === REL_CAT_NAME) continue;          // 关系不进搜索结果（不在当前设定里出现）
+      if (c.name === REL_CAT_NAME) continue;
       const catHit = !!ql && String(c.name || '').toLowerCase().indexOf(ql) >= 0;
       for (const it of (c.items || [])) {
-        if (it && it.rel) continue;
+        if (!it || it.rel) continue;
         const title = String(it.title == null ? '' : it.title);
-        const body  = String(it.body == null ? '' : it.body);
-        const trig  = Array.isArray(it.trigger) ? it.trigger.join(' ') : '';
+        const body = fieldsText(it, c.name, it.sub);
+        const trig = Array.isArray(it.trigger) ? it.trigger.join(' ') : '';
         const hitTitle = !!ql && title.toLowerCase().indexOf(ql) >= 0;
-        const hitBody  = !!ql && body.toLowerCase().indexOf(ql) >= 0;
-        const hitTrig  = !!ql && trig.toLowerCase().indexOf(ql) >= 0;
+        const hitBody = !!ql && body.toLowerCase().indexOf(ql) >= 0;
+        const hitTrig = !!ql && trig.toLowerCase().indexOf(ql) >= 0;
         if (!catHit && !hitTitle && !hitBody && !hitTrig) continue;
         total++;
-        rows.push({ catId: c.id, catName: c.name, item: it, hitTitle, hitBody, hitTrig, catHit });
+        rows.push({ catId: c.id, catName: c.name, path: catPathLabel(base, c.name, it), item: it, hitTitle, hitBody, hitTrig, catHit });
       }
     }
-    // 标题命中排前面（更相关）；其余保持「分类顺序 + 条目顺序」，稳定且可预期
     rows.sort((a, b) => (b.hitTitle ? 1 : 0) - (a.hitTitle ? 1 : 0));
-
     if (!total) {
       return `
       <div class="sjda-empty">没有匹配「<b>${esc(q)}</b>」的条目。<br>
-      试试更短的词。搜索范围是<b>标题 / 内容 / 触发词 / 分类名</b>（不做同义或拼音匹配）。</div>`;
+      试试更短的词。搜索范围是<b>标题 / 字段内容 / 触发词 / 分类名</b>（不做同义或拼音匹配）。</div>`;
     }
-
     const shown = rows.slice(0, SEARCH_MAX);
     const list = shown.map((r) => {
       const t = String(r.item.title == null ? '' : r.item.title);
-      const sn = snippet(String(r.item.body == null ? '' : r.item.body), r.hitBody ? q : '', 46);
-      const why = r.hitTrig ? '触发词命中'
-                : ((r.catHit && !r.hitTitle && !r.hitBody) ? '分类命中' : '');
+      const sn = snippet(fieldsText(r.item, r.catName, r.item.sub), r.hitBody ? q : '', 46);
+      const why = r.hitTrig ? '触发词命中' : ((r.catHit && !r.hitTitle && !r.hitBody) ? '分类命中' : '');
       return `
       <div class="sjda-srow" data-sjda-sopen="${esc(r.catId)}|${esc(r.item.id)}" title="点一下：进入该分类并编辑这一条">
         <div class="sjda-srowhead">
-          <span class="sjda-scat">${esc(r.catName)}</span>
+          <span class="sjda-scat">${esc(r.path)}</span>
           <span class="sjda-stitle">${t ? hlText(t, q) : '（无标题）'}</span>
           ${r.item.on === false ? '<span class="sjda-offbadge">已停用</span>' : ''}
           ${why ? `<span class="sjda-swhy">${why}</span>` : ''}
@@ -2160,7 +2197,6 @@
         ${sn.text ? `<div class="sjda-sbody">${sn.cutHead ? '…' : ''}${hlText(sn.text, r.hitBody ? q : '')}${sn.cutTail ? '…' : ''}</div>` : ''}
       </div>`;
     }).join('');
-
     return `
     <div class="sjda-searchsum">找到 <b>${total}</b> 条${total > shown.length
       ? '（只显示前 ' + shown.length + ' 条，请把词写具体些）' : ''}
@@ -2168,15 +2204,6 @@
     <div class="sjda-srows">${list}</div>`;
   }
 
-  /* 触发条目的「命中状态」（v1.6.0）—— 把 hits 里已经记着的数据摆到台面上。
-   * 背景：填了触发词之后，用户完全看不到它到底生不生效；而 hits 一直在记「最后命中的消息索引」。
-   * 三种状态对应三件不同的事，措辞必须分清（否则用户会把"没命中"当成"坏了"）：
-   *   未命中   → 最近 SCAN_DEPTH 条里没出现任何触发词 → 本轮不注入（正常）
-   *   本轮注入 → 在粘性窗口内 → 本轮注入
-   *   已失效   → 命中过但已超出粘性轮数 → 本轮不注入（正常）
-   * ⚠️ 文案刻意只有 3–4 个字：这个徽标只在**触发条目**上出现（常驻根本不渲染），
-   *    所以"这是触发条目"由"徽标存在"本身表达，不需要再写「触发」二字。
-   *    实测量过：带前缀要 ~100px，会把「删」挤到第二行（每条多占一行）；短文案约 40px，刚好。 */
   function hitBadge(it, hits, len, dirText) {
     const tr = (it && Array.isArray(it.trigger)) ? it.trigger : [];
     if (!tr.length) return '';
@@ -2194,26 +2221,16 @@
       ? `<span class="sjda-hit sjda-hit-on" title="${esc(kw)}上次命中在 ${ago} 条消息前（粘性 ${st} 轮）→ 本轮会注入">本轮注入</span>`
       : `<span class="sjda-hit sjda-hit-off" title="${esc(kw)}上次命中在 ${ago} 条消息前，已超出粘性 ${st} 轮 → 本轮不注入">已失效</span>`;
   }
-  /* ---------- 7.2 分类总览（v1.7.1：卡片 → 一行一个分类）----------
-   * 为什么改：卡片 + chips 时每个分类占 90–130px，7 个分类就要滚两屏；而用户来这里
-   * 几乎只做一件事 —— **进某个分类**。所以行里只留「名称 / 条数 / 前两条预览 / ⋯」，
-   * 排序与删除收进 ⋯ 展开区（低频操作不该占常驻高度）。
-   * ⚠️ 所有 data-* 属性照旧渲染（包括 ↑↓ / 删分类），只是默认 display:none —— 功能没少，
-   *    只是不占地方；键盘与读屏仍能到达。
-   */
-  /* ---------- 条目卡（v1.9.0 从「分类阅读页」抽出来复用）----------
-   * 分类下拉框里每条都渲染成这张卡：标题 + 全文（收起时 CSS 限 2 行）+ 一行操作。
-   * ⚠️ 操作按钮**全部渲染在 DOM 里**（只是收起时不占视觉高度）：键盘 / 读屏 / 测试都拿得到，
-   *    不搞"按需创建"——那会让所有既有的选择器先失效一轮，收益为零。
-   * ⚠️ data-sjda-incat 带着所属分类 id：这张卡现在渲染在**总览页**里，
-   *    而删除 / 上下移这些动作都要知道"哪个分类"，不能再依赖 UI.catId（那是编辑页的状态）。 */
+
+  /* 条目卡（非地理分类）：标题 + 摘要（展开看全部字段）+ 操作。 */
   function itemCardHtml(c, it, arr, hits, len, dirText) {
     const on = isItemOn(it);
     const open = !!UI.expanded[it.id];
     const hasTrig = Array.isArray(it.trigger) && it.trigger.length;
     const live = on && (!hasTrig || isEntryActive(it, hits, len) || isDirectorHit(it, dirText));
-    const itChars = String(it.title || '').length + String(it.body || '').length;
+    const itChars = itemCharCount(c.name, it);
     const ii = arr.indexOf(it);
+    const fl = open ? itemFieldLines(c.name, it).map((x) => `<div class="sjda-fv"><span class="sjda-fk">${esc(x.k)}：</span>${bodyHtml(x.v)}</div>`).join('') : '';
     return `
       <div class="sjda-item${on ? (live ? ' sjda-item-live' : ' sjda-item-idle') : ' sjda-item-off'}${open ? ' sjda-item-open' : ''}" data-sjda-itemcard="${esc(it.id)}" data-sjda-incat="${esc(c.id)}">
         <div class="sjda-itemhead">
@@ -2223,10 +2240,10 @@
           ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
           ${(on && it.follow === true) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : ''}
           ${on ? hitBadge(it, hits, len, dirText) : ''}
-          <button class="sjda-mini sjda-more" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起：只留标题与开头' : '看全文与操作'}">${open ? '收起' : '⋯'}</button>
+          <button class="sjda-mini sjda-more" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起：只留标题与摘要' : '看全部字段与操作'}">${open ? '收起' : '⋯'}</button>
         </div>
-        <div class="sjda-itembody">${bodyHtml(it.body || '')}</div>
-        <div class="sjda-itemmeta"><span class="sjda-len" title="标题 + 内容共 ${itChars} 字（注入时还会加上分类标题与格式）">${itChars} 字</span>${on ? (hasTrig ? ' · 触发：' + esc(it.trigger.join('、')) : ' · 常驻（每轮都注入）') : ' · 停用（不注入）'}</div>
+        ${open && fl ? `<div class="sjda-itemfields">${fl}</div>` : `<div class="sjda-itembody sjda-itemsum">${bodyHtml(itemSummaryV2(c.name, it))}</div>`}
+        <div class="sjda-itemmeta"><span class="sjda-len" title="标题 + 字段共 ${itChars} 字（注入时还会加上分类标题与格式）">${itChars} 字</span>${on ? (hasTrig ? ' · 触发：' + esc(it.trigger.join('、')) : ' · 常驻（每轮都注入）') : ' · 停用（不注入）'}</div>
         <div class="sjda-itemacts">
           <button class="sjda-mini${on ? ' sjda-tgl-on' : ''}" data-sjda-itemtoggle="${esc(it.id)}" title="${on ? '这一条会注入给 AI。点一下停用（内容保留，随时开回来）' : '已停用：不注入给 AI。点一下启用'}">${on ? '开' : '关'}</button>
           <button class="sjda-mini" data-sjda-itemup="${esc(it.id)}"${ii === 0 ? ' disabled' : ''} title="上移">↑</button>
@@ -2237,40 +2254,84 @@
       </div>`;
   }
 
-  /* 一个分类展开后的内容（v1.9.0：不再是"另外一个页面"，而是下拉框里的内容） */
-  function catItemsHtml(base, c) {
-    const arr = c.items || [];
-    if (!arr.length) {
-      return `<div class="sjda-empty">这个分类还没有条目。<br>点上面的「<b>＋</b>」建一条。</div>`;
+  /* 地理树：全部节点以缩进树形展示（按需展开 = 字段点开才渲染）。 */
+  function geoTreeHtml(base, c, hits, len, dirText) {
+    const items = (c.items || []).filter((x) => x && !x.rel);
+    if (!items.length) return `<div class="sjda-empty">这个分类还没有条目。<br>点上面的「<b>＋</b>」建一条。</div>`;
+    const byId = {};
+    for (const it of items) byId[it.id] = it;
+    const children = {}, roots = [];
+    for (const it of items) {
+      const p = (it.parent && byId[it.parent] && it.parent !== it.id) ? it.parent : null;
+      if (p) (children[p] = children[p] || []).push(it); else roots.push(it);
     }
-    const hits = readHits();     // 命中口径与注入完全一致
-    const len = chatLen();
-    const dirText = activeDirectorText();
-    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len, dirText)).join('')}</div>`;
+    const seen = {};
+    const row = (it, depth) => {
+      if (seen[it.id]) return '';
+      seen[it.id] = 1;
+      const on = isItemOn(it);
+      const open = !!UI.expanded[it.id];
+      const hasTrig = Array.isArray(it.trigger) && it.trigger.length;
+      const live = on && (!hasTrig || isEntryActive(it, hits, len) || isDirectorHit(it, dirText));
+      const ind = Math.min(depth, 5) * 14;
+      const fl = open ? itemFieldLines('地理环境', it).map((x) => `<div class="sjda-fv"><span class="sjda-fk">${esc(x.k)}：</span>${bodyHtml(x.v)}</div>`).join('') : '';
+      return `<div class="sjda-georow${on ? '' : ' sjda-item-off'}" data-sjda-itemcard="${esc(it.id)}" data-sjda-incat="${esc(c.id)}" style="padding-left:${ind}px">
+        <div class="sjda-geohead">
+          <span class="sjda-geotitle">${esc(it.title || '（无标题）')}</span>
+          ${it.lock === true ? '<span class="sjda-lockbadge" title="已锁定：AI 不能改或删这一条">🔒</span>' : ''}
+          ${on ? '' : '<span class="sjda-offbadge">已停用</span>'}
+          ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
+          ${on ? hitBadge(it, hits, len, dirText) : ''}
+          <span class="sjda-grow"></span>
+          <button class="sjda-mini" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起' : '看位置 / 介绍'}">${open ? '收起' : '⋯'}</button>
+          <button class="sjda-mini" data-sjda-addchild="${esc(it.id)}" title="在「${esc(it.title || '')}」下面新建子条目">＋子</button>
+          <button class="sjda-mini" data-sjda-edititem="${esc(it.id)}">改</button>
+          <button class="sjda-mini sjda-mini-danger" data-sjda-delitem="${esc(it.id)}">删</button>
+        </div>
+        ${fl ? `<div class="sjda-geofields">${fl}</div>` : ''}
+      </div>` + (children[it.id] || []).map((ch) => row(ch, depth + 1)).join('');
+    };
+    let html = '';
+    for (const r of roots) html += row(r, 0);
+    for (const it of items) if (!seen[it.id]) html += row(it, 0);
+    return `<div class="sjda-geotree">${html}</div>`;
   }
 
-  /* ---------- 7.2 当前设定 · 分类列表（v1.9.0 改成下拉框）----------
-   * 为什么改：原来"点分类 → 换到另一个页面看条目"，看三个分类要进出三趟，
-   * 而且每次回到总览都丢掉滚动位置。展开在**同一页**里，条目全文直接铺开，一眼能扫完。
-   * 收起时只留「名称 + 前三条预览 + 条数」，7 个分类仍能一屏看完（这是 v1.7.1 的成果，不能丢）。
-   * ⚠️ 展开后的内容**按需渲染**（收起时是空字符串）：条目上限 400 条，
-   *    全部铺开会把 DOM 撑到几千个节点，手机上滚动会明显掉帧。 */
+  function catItemsHtml(base, c) {
+    const def = catDef(c.name);
+    const arr = (c.items || []).filter((x) => x && !x.rel);
+    if (!arr.length) return `<div class="sjda-empty">这个分类还没有条目。<br>点上面的「<b>＋</b>」建一条。</div>`;
+    const hits = readHits();
+    const len = chatLen();
+    const dirText = activeDirectorText();
+    if (def && def.tree) return geoTreeHtml(base, c, hits, len, dirText);
+    if (def && def.subs) {
+      let html = '';
+      for (const sub of def.subs) {
+        const list = arr.filter((it) => String(it.sub || def.defaultSub || '') === sub);
+        if (!list.length) continue;
+        html += `<div class="sjda-subhead">${esc(sub)}<span class="sjda-subn">${list.length}</span></div>`
+          + `<div class="sjda-items">${list.map((it) => itemCardHtml(c, it, c.items, hits, len, dirText)).join('')}</div>`;
+      }
+      return html;
+    }
+    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, c.items, hits, len, dirText)).join('')}</div>`;
+  }
+
+  /* 分类总览：固定 8 行（CAT_DEFS 顺序）；不可增删改名。 */
   function catsOverviewHtml(base) {
     const all = base.cats || [];
-    /* v1.12：关系不在这份列表里出现 —— 它是成对生成的东西，标题"A ↔ B"没有可读性，
-     * 编辑也全在「关系」浮层。数据仍然是条目（注入/导出/回收站照旧）。 */
-    const cats = all.filter((c) => c.name !== REL_CAT_NAME);
-    if (!cats.length) {
-      return `<div class="sjda-empty">还没有任何分类。<br>点上面的「<b>＋ 新建分类</b>」开始 —— 你写的每一条，都会成为这个世界的本来面貌。</div>`;
-    }
-    const rows = cats.map((c) => {
-      const ci = all.indexOf(c);
-      const arr = c.items || [];
+    const rows = CAT_DEFS.map((def) => {
+      const c = all.find((x) => x.name === def.name) || { id: newId('cat|' + def.name), name: def.name, items: [] };
+      const arr = (c.items || []).filter((x) => x && !x.rel);
       const n = arr.length;
       const open = !!UI.catOpen[c.id];
-      const nOff = countDisabled({ cats: [c] });
-      const prev = arr.slice(0, 3).map((it) => String(it.title || (it.body || '').slice(0, 10) || '').trim()).filter(Boolean);
-      const prevTxt = prev.length ? prev.join(' · ') + (n > 3 ? ' …' : '') : '（空分类）';
+      const nOff = arr.filter((it) => it.on === false).length;
+      let prevTxt = '（空分类）';
+      if (n) {
+        if (def.subs) prevTxt = def.subs.map((s) => s + ' ' + arr.filter((it) => String(it.sub || def.defaultSub || '') === s).length).join(' · ');
+        else prevTxt = arr.slice(0, 3).map((it) => String(it.title || '').trim()).filter(Boolean).join(' · ') + (n > 3 ? ' …' : '');
+      }
       return `
       <div class="sjda-card sjda-catrow${open ? ' sjda-catrow-open' : ''}" data-sjda-card="${esc(c.id)}">
         <div class="sjda-cardhead">
@@ -2282,68 +2343,161 @@
           <span class="sjda-badge" title="${n} 条${nOff ? '，其中 ' + nOff + ' 条停用' : ''}">${n}</span>
           <button class="sjda-mini sjda-additem" data-sjda-additem="${esc(c.id)}" title="在「${esc(c.name)}」里新建一条">＋</button>
         </div>
-        <div class="sjda-cardbody"${open ? '' : ' style="display:none"'}>${open ? catItemsHtml(base, c) : ''}
-          <div class="sjda-catacts">
-            <button class="sjda-mini" data-sjda-catup="${esc(c.id)}"${ci === 0 ? ' disabled' : ''} title="上移这个分类">↑ 上移</button>
-            <button class="sjda-mini" data-sjda-catdown="${esc(c.id)}"${ci === cats.length - 1 ? ' disabled' : ''} title="下移这个分类">↓ 下移</button>
-            <button class="sjda-mini sjda-mini-danger" data-sjda-delcat="${esc(c.id)}">删除分类</button>
-          </div>
-        </div>
+        <div class="sjda-cardbody"${open ? '' : ' style="display:none"'}>${open ? catItemsHtml(base, c) : ''}</div>
       </div>`;
     }).join('');
     return `<div class="sjda-cards">${rows}</div>`;
   }
 
-  /* ---------- 7.5 单条编辑页（v1.7.0：从内联表单改成独立一屏）----------
-   * 这一屏是**唯一的打字界面**，也是唯一会套 55vh 打字视图的地方。
-   * 「保存」在顶栏：键盘弹起时它仍然点得到（原来在表单底部，得先滚过去）。
-   * UI.itemId === '' → 新建。 */
-  /* 条目编辑页里的「关系」区（v1.14）。
-   * 只列挂在这一条上的关系；新增也从这里进 —— A 固定为当前条目，少一次“选谁”。 */
-  function relBlockHtml(base, itemId) {
-    const rows = relItems(base).filter(({ item }) => item.rel.a === itemId || item.rel.b === itemId);
-    const add = '<button class="sjda-mini sjda-mini-ai" data-sjda-reladd="1">＋ 添加关系</button>';
-    /* 新建态（itemId 为空）：关系要 A 的真实 id，所以点按钮会先保存这一条。 */
-    if (!itemId) {
-      return '<div class="sjda-formhint">点「＋ 添加关系」会<b>先把这一条存下来</b>，再给它挑对象（A 就是它）。</div>'
-        + '<div class="sjda-itemrelacts">' + add + '</div>';
+  /* ---------- 表单（v4.0.0：Schema 驱动；字段标签在输入框上方，禁止把字段名当占位）---------- */
+  function relFieldHtml(base, cat, sub, f, itOrNull) {
+    const itId = itOrNull ? itOrNull.id : '';
+    if (!itId) return '<div class="sjda-formhint">保存这一条后再添加。</div>';
+    const R = relIndex(base);
+    const delAttr = (kind, a, b, ab, ba) => esc([kind, a, b, encodeURIComponent(ab || ''), encodeURIComponent(ba || '')].join('|'));
+    const delBtn = (kind, a, b, ab, ba) => '<button class="sjda-mini sjda-mini-danger" data-sjda-reldelr="' + delAttr(kind, a, b, ab, ba) + '">删</button>';
+    const addBtn = (key, label) => '<button class="sjda-mini sjda-mini-ai" data-sjda-reladdk="' + esc(key + '|' + itId) + '">＋ ' + label + '</button>';
+    const rowOf = (txt, acts) => '<div class="sjda-relrow"><span>' + txt + '</span><span class="sjda-grow"></span>' + acts + '</div>';
+    const L = (label) => '<div class="sjda-formhint">' + label + '</div>';
+    if (f.rel === 'affil') {
+      const list = R.affilBy[itId] || [];
+      return (list.length ? list.map((x) => rowOf(esc(x.name) + '（' + esc(x.label || '') + '）',
+          '<button class="sjda-mini" data-sjda-reledge="' + esc('affil|' + itId + '|' + x.id) + '">改</button>' + delBtn('affil', itId, x.id))).join('')
+        : L('还没有所属势力。')) + '<div class="sjda-itemrelacts">' + addBtn('affil', '添加势力') + '</div>';
     }
-    if (!rows.length) {
-      return '<div class="sjda-formhint">还没有关系。点「＋ 添加关系」—— A 固定为这一条。</div>'
-        + '<div class="sjda-itemrelacts">' + add + '</div>';
+    if (f.rel === 'own') {
+      const list = R.ownBy[itId] || [];
+      return (list.length ? list.map((x) => rowOf(esc(x.name), delBtn('own', x.id, itId))).join('') : L('还没有器物。'))
+        + '<div class="sjda-itemrelacts">' + addBtn('own', '添加器物') + '</div>';
     }
-    const list = rows.map(({ item }) => {
-      const isA = item.rel.a === itemId;
-      const otherId = isA ? item.rel.b : item.rel.a;
-      const other = nameOfId(base, otherId) || '（已删除）';
-      const role = isA ? String(item.rel.ba || '').trim() : String(item.rel.ab || '').trim();
-      return '<div class="sjda-itemrel">'
-        + '<span class="sjda-itemrelname">' + esc(other) + '</span>'
-        + (role ? '<span class="sjda-itemrelrole">' + esc(role) + '</span>' : '')
-        + (isItemOn(item) ? '' : '<span class="sjda-offbadge">已停用</span>')
-        + '<span class="sjda-grow"></span>'
-        + '<button class="sjda-mini" data-sjda-itemreledge="' + esc(item.id) + '">改</button>'
-        + '<button class="sjda-mini sjda-mini-danger" data-sjda-itemreldel="' + esc(item.id) + '">删</button>'
-        + '</div>';
-    }).join('');
-    return '<div class="sjda-itemrels">' + list + '</div>'
-      + '<div class="sjda-itemrelacts">' + add + '</div>';
+    if (f.rel === 'owner') {
+      const x = R.ownerOf[itId];
+      return (x ? rowOf(esc(x.name), delBtn('own', itId, x.id)) : L('还没有主人。'))
+        + '<div class="sjda-itemrelacts">' + addBtn('owner', x ? '更换' : '选择角色') + '</div>';
+    }
+    if (f.rel === 'master') {
+      const x = R.masterOf[itId];
+      return (x ? rowOf(esc(x.name), delBtn('master', itId, x.id)) : L('还没有主人。'))
+        + '<div class="sjda-itemrelacts">' + addBtn('master', x ? '更换' : '选择主人') + '</div>';
+    }
+    if (f.rel === 'pet') {
+      const list = R.petsOf[itId] || [];
+      return (list.length ? list.map((x) => rowOf(esc(x.name), delBtn('master', x.id, itId))).join('') : L('没有宠物就空着。'))
+        + '<div class="sjda-itemrelacts">' + addBtn('pet', '添加宠物') + '</div>';
+    }
+    if (f.rel === 'member') {
+      const list = R.membersOf[itId] || [];
+      return (list.length ? list.map((x) => rowOf(esc(x.name) + '（' + esc(x.label || '') + '）', delBtn('affil', x.id, itId))).join('') : L('还没有主要成员。'))
+        + '<div class="sjda-itemrelacts">' + addBtn('member', '添加成员') + '</div>';
+    }
+    if (f.rel === 'aboutRole' || f.rel === 'aboutOrg' || f.rel === 'aboutGeo') {
+      const want = FIELD_REL[f.rel].cat;
+      const list = (R.aboutOf[itId] || []).filter((x) => x.cat === want);
+      return (list.length ? list.map((x) => rowOf(esc(x.name), delBtn('about', itId, x.id))).join('') : L('空着也行。'))
+        + '<div class="sjda-itemrelacts">' + addBtn(f.rel, '添加') + '</div>';
+    }
+    return '';
+  }
+
+  function itemRelEdges(base, selfId, kind) {
+    const rc = relCatOf(base);
+    return ((rc && rc.items) || []).filter((e) => e && e.rel && e.rel.kind === kind && isItemOn(e)
+      && (e.rel.a === selfId || e.rel.b === selfId));
   }
 
   function itemFormHtml(base) {
     const c = findCat(base, UI.catId);
     if (!c) { UI.catId = null; UI.itemId = null; return catsOverviewHtml(base); }
+    const def = catDef(c.name);
+    if (!def) { UI.catId = null; UI.itemId = null; return catsOverviewHtml(base); }
     const arr = c.items || [];
     const editing = UI.itemId ? arr.find((i) => i.id === UI.itemId) : null;
-    // 条目在别处被删了（或 id 失效）→ 退回列表，别留一张空壳表单
     if (UI.itemId && !editing) { UI.itemId = null; return catsOverviewHtml(base); }
-    const advOpen = editing && (editing.sticky != null || (Array.isArray(editing.trigger) && editing.trigger.length) || editing.follow === true);
-    /* v2.0：从反馈页「新建条目」进来时带的一次性预填。只用于**新建**（editing 为空）；
-     * 编辑既有条目时绝不能套用，否则会把别的建议糊到这条上。 */
     const pre = (!editing && UI.prefill) ? UI.prefill : null;
     const preBanner = pre
       ? ('<div class="sjda-fbprefill"><b>来自反馈</b><div>' + esc(pre.advice || '（没有给出建议）') + '</div></div>')
       : '';
+    let sub = '';
+    if (def.subs) {
+      sub = editing ? String(editing.sub || def.defaultSub || def.subs[0])
+        : ((UI.subDraft && def.subs.indexOf(UI.subDraft) >= 0) ? UI.subDraft : (def.defaultSub || def.subs[0]));
+    }
+    const fields = fieldsOf(c.name, sub);
+    const fval = (k) => (editing && editing.fields && editing.fields[k] != null) ? String(editing.fields[k]) : '';
+    const subSel = def.subs ? `
+        <div class="sjda-field" data-sjda-field="二级">
+          <label class="sjda-flabel">${c.name === '角色' ? '类别' : '类型'}<span class="sjda-freq">*</span></label>
+          <select class="sjda-input sjda-finput" data-sjda-f-sub>
+            ${def.subs.map((s) => `<option value="${esc(s)}"${s === sub ? ' selected' : ''}>${esc(s)}</option>`).join('')}
+          </select>
+        </div>` : '';
+    let parentSel = '';
+    if (def.tree) {
+      const banned = {};
+      if (editing) { banned[editing.id] = 1; for (const ch of geoDescendants(c, editing.id)) banned[ch.id] = 1; }
+      const byId = {};
+      for (const it of arr) if (it && !it.rel) byId[it.id] = it;
+      const kids = {}, roots = [];
+      for (const it of arr) {
+        if (!it || it.rel) continue;
+        const p = (it.parent && byId[it.parent]) ? it.parent : null;
+        if (p) (kids[p] = kids[p] || []).push(it); else roots.push(it);
+      }
+      const curParent = editing ? String(editing.parent || '') : String(UI.parentDraft || '');
+      const opts = ['<option value="">（顶级）</option>'];
+      const seen = {};
+      const walk = (it, depth) => {
+        if (banned[it.id] || seen[it.id]) return;
+        seen[it.id] = 1;
+        opts.push(`<option value="${esc(it.id)}"${it.id === curParent ? ' selected' : ''}>${'　'.repeat(Math.min(depth + 1, 6))}${esc(it.title || '（无标题）')}</option>`);
+        for (const ch of (kids[it.id] || [])) walk(ch, depth + 1);
+      };
+      for (const r of roots) walk(r, 0);
+      for (const it of arr) if (it && !it.rel && !seen[it.id]) walk(it, 0);
+      parentSel = `
+        <div class="sjda-field" data-sjda-field="上级">
+          <label class="sjda-flabel">上级<span class="sjda-formnote">「位置」写相对上级的位置；不选 = 顶级</span></label>
+          <select class="sjda-input sjda-finput" data-sjda-f-parent>${opts.join('')}</select>
+        </div>`;
+    }
+    const fieldHtml = fields.map((f) => {
+      const req = f.req ? '<span class="sjda-freq">*</span>' : '';
+      if (f.t === 'rel') {
+        return `<div class="sjda-field" data-sjda-field="${esc(f.k)}"><label class="sjda-flabel">${esc(f.k)}</label>${relFieldHtml(base, c.name, sub, f, editing)}</div>`;
+      }
+      const val = fval(f.k);
+      const input = f.t === 'text'
+        ? `<textarea class="sjda-textarea sjda-finput" data-sjda-f="${esc(f.k)}" placeholder="">${esc(val)}</textarea>`
+        : `<input class="sjda-input sjda-finput" data-sjda-f="${esc(f.k)}" placeholder="" value="${esc(val)}">`;
+      return `
+        <div class="sjda-field" data-sjda-field="${esc(f.k)}">
+          <label class="sjda-flabel">${esc(f.k)}${req}</label>
+          ${input}
+        </div>`;
+    }).join('');
+    /* R1 角色关系 / R5 势力关系：不是模板字段，以「关系」区追加在字段后 */
+    let extraRel = '';
+    if ((c.name === '角色' && sub === '人物') || c.name === '势力组织') {
+      const kind = c.name === '角色' ? 'role' : 'orgrel';
+      const asked = c.name === '角色' ? '关系' : '势力关系';
+      const edges = editing ? itemRelEdges(base, editing.id, kind) : [];
+      const rows = edges.map((e) => {
+        const isA = e.rel.a === editing.id;
+        const otherId = isA ? e.rel.b : e.rel.a;
+        const other = titleOf(base, otherId) || '（已删除）';
+        const role = isA ? (e.rel.ba || '') : (e.rel.ab || '');
+        return '<div class="sjda-relrow"><span>' + esc(other) + (role ? '（' + esc(role) + '）' : '') + '</span><span class="sjda-grow"></span>'
+          + '<button class="sjda-mini sjda-mini-danger" data-sjda-reldelr="'
+          + esc([kind, e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || '')].join('|')) + '">删</button></div>';
+      }).join('');
+      extraRel = `
+        <div class="sjda-field" data-sjda-field="${asked}">
+          <label class="sjda-flabel">${asked}<span class="sjda-formnote">对方是此人的什么（可不设）</span></label>
+          ${editing ? (rows || '<div class="sjda-formhint">还没有' + asked + '。</div>') : '<div class="sjda-formhint">保存这一条后再添加。</div>'}
+          ${editing ? '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-reladdk="' + esc(kind + '|' + editing.id) + '">＋ 添加' + asked + '</button></div>' : ''}
+        </div>`;
+    }
+    const advOpen = editing && (editing.sticky != null || (Array.isArray(editing.trigger) && editing.trigger.length) || editing.follow === true);
     return `
       <div class="sjda-detailhead sjda-detailhead-edit">
         <button class="sjda-mini" data-sjda-canceledit="1">‹ 返回</button>
@@ -2352,50 +2506,41 @@
         <button class="sjda-btn sjda-btn-primary" data-sjda-saveitem="1">${editing ? '保存' : '添加'}</button>
       </div>
       <div class="sjda-form sjda-formpage">
-        <div class="sjda-formtitle">标题<span class="sjda-formnote">只用于你自己辨认，不会注入</span></div>
         ${preBanner}
-        <input class="sjda-input" data-sjda-f-title placeholder="标题（如：主角的妹妹）" value="${editing ? esc(editing.title) : esc(pre ? pre.title : '')}">
-        <div class="sjda-formtitle">内容<span class="sjda-formnote">这句会原样发给 AI</span></div>
-        <textarea class="sjda-textarea sjda-formbody" data-sjda-f-body placeholder="内容（如：经营一家街角书店，性格怕生但嘴硬）">${editing ? esc(editing.body) : ''}</textarea>
+        ${subSel}
+        <div class="sjda-field" data-sjda-field="标题">
+          <label class="sjda-flabel">标题<span class="sjda-freq">*</span><span class="sjda-formnote">条目名，会原样注入给 AI</span></label>
+          <input class="sjda-input sjda-finput" data-sjda-f-title placeholder="" value="${editing ? esc(editing.title) : esc(pre ? pre.title : '')}">
+        </div>
+        ${parentSel}
+        ${fieldHtml}
+        ${extraRel}
         <details class="sjda-adv"${advOpen ? ' open' : ''}>
-          <summary>高级：触发词 / 粘性 / 跟随关系</summary>
+          <summary>高级：触发词 / 粘性 / 跟随关系 / 锁定</summary>
           <div class="sjda-frow">
             <input class="sjda-input sjda-f-trigger" data-sjda-f-trigger placeholder="触发词（留空 = 常驻）" value="${editing && Array.isArray(editing.trigger) ? esc(editing.trigger.join('，')) : ''}">
             <input class="sjda-input sjda-f-sticky" data-sjda-f-sticky type="number" min="0" max="9" inputmode="numeric" placeholder="粘性轮数" value="${editing && editing.sticky != null ? esc(String(editing.sticky)) : ''}">
           </div>
-          <div class="sjda-formhint"><b>留空 = 常驻</b>（每轮都注入）。填了<b>触发词</b>（逗号分隔）→ 这条只在最近几条消息里出现该词、或还在<b>粘性轮数</b>内时才注入。</div>
+          <div class="sjda-formhint"><b>留空 = 常驻</b>（每轮都注入）。填了<b>触发词</b>（逗号分隔）→ 这条只在最近几条消息里出现该词、或还在<b>粘性轮数</b>内时才注入。地理子条目新建时默认用标题作触发词。</div>
           <label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-follow${editing && editing.follow === true ? ' checked' : ''}> 跟随关系
-            <span>勾上后：<b>与它有关系的人在场时，这条也跟着注入</b>。家庭 / 家族 / 组织这类"整体"条目用 —— 它们没有自然触发词（没人会说"林家"），常驻又太占体量。<b>仍需填触发词</b>（否则就是常驻，跟随无意义）。</span></label>
+            <span>勾上后：<b>与它有关系的人在场时，这条也跟着注入</b>。仍需填触发词（否则就是常驻，跟随无意义）。</span></label>
           <label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-lock${editing && editing.lock === true ? ' checked' : ''}> 锁定
-            <span><b>AI 不能改、不能删这一条。</b>主 API 会在正文末尾记录设定变化 —— 你手写的核心设定勾上它，避免被"顺手修正"。你自己仍可随时改。</span></label>
+            <span><b>AI 不能改、不能删这一条。</b>你自己仍可随时改。</span></label>
         </details>
-        <div class="sjda-formtitle" style="margin-top:14px">关系<span class="sjda-formnote">跟着这一条注入，不用单独触发</span></div>
-        ${editing
-          ? relBlockHtml(base, editing.id)
-          : relBlockHtml(base, '')}
         ${editing ? `<button class="sjda-btn sjda-formdel" data-sjda-delitem="${esc(editing.id)}">删除这一条</button>` : ''}
       </div>`;
   }
 
-  /* 「注入原文 / 自检」文本 —— **分级呈现**。
-   * 历史：v1.4.0 这里只显示设定通道 → 我给的排查动作（"看有没有 <world_build_request>"）
-   *       **永远查不到**；v1.4.1 改成两通道 + ③ AI 原文 + 事件列表 → 真机反馈"不用这么复杂"。
-   * 现在：**平时只有一行状态 + 两条通道**；③（AI 原文与结论）**只在上一轮真的出问题时出现**。
-   * 这样既不用在正常时读一堆东西，出问题时又比手动翻更准。 */
-  /* ---------- 体量分布（v1.6.4 · 功能 7）----------
-   * 用途：让 <user> 看到"我的设定到底堆在哪" —— 哪个分类最臃肿、哪一条最占地方。
-   * 口径：**全部走 renderText**，与真正注入的文本同源（停用/未命中自动排除、[[引用]] 已解析）。
-   *   · 分类字数：直接 renderText({cats:[c]})
-   *   · 单条字数：用**空分类名**渲染单条再减掉外壳 `【】\n` 的 4 个字符 ——
-   *     比手工拼"- 标题：正文"更可靠（多行缩进、冒号规则、引用解析都不用重写一遍）。
-   * ⚠️ 分类字数之和 ≠ renderText(base).length：差在分类之间的空行分隔符（每处 2 字符）。
-   *    所以占比一律以"分类合计"为分母，不拿 total 当分母（否则加起来只有 99.x%）。 */
+  /* 体量分布（v2：共用 renderCtx；单条按 itemRenderLines 计）。 */
   function sizeReport(base, full) {
-    const ex = relationLines(base, full || base);          // 关系行要算进它所在条目的体量
+    const fullBase = full || base;
+    const ctx = renderCtx(fullBase);
+    const hang = relHangLines(base, fullBase, ctx.rel);
     const cats = [];
     let sumCats = 0;
     for (const c of (base.cats || [])) {
-      const chars = renderText({ cats: [c] }, ex).length;
+      if (c.name === REL_CAT_NAME) continue;
+      const chars = renderText({ v: 2, cats: [c] }, ctx).length;
       if (!chars) continue;
       cats.push({ name: String(c.name || ''), chars });
       sumCats += chars;
@@ -2403,59 +2548,76 @@
     cats.sort((a, b) => b.chars - a.chars);
     const items = [];
     for (const c of (base.cats || [])) {
+      if (c.name === REL_CAT_NAME) continue;
+      const def = catDef(c.name);
       for (const it of (c.items || [])) {
-        if (!isItemOn(it) || it.rel) continue;
-        // 用空分类名渲染单条，再减掉外壳 `【】\n` 的 **3** 个字符（两个方括号 + 一个换行）
-        const chars = Math.max(0, renderText({ cats: [{ name: '', items: [it] }] }, ex).length - 3);
+        if (!isItemOn(it)) continue;
+        const sub = def && def.subs ? String(it.sub || def.defaultSub || '') : '';
+        const chars = itemRenderLines(it, c.name, sub, fullBase, ctx.rel, hang, 0).join('\n').length;
         if (!chars) continue;
-        items.push({ title: String(it.title || '（无标题）'), chars });
+        const label = c.name === '地理环境'
+          ? (geoAncestors(fullBase, it).map((x) => String(x.title || '').trim()).concat([String(it.title || '')]).join(' > '))
+          : String(it.title || '（无标题）');
+        items.push({ title: label, chars });
       }
     }
     items.sort((a, b) => b.chars - a.chars);
-    return { cats, items, total: renderText(base, ex).length, sumCats };
+    return { cats, items, total: renderText(base, ctx).length, sumCats };
   }
 
-  /* body 区的内容（三页分派：当前设定 / 当前注入 / 反馈）。
-   * 为什么单独一个函数：搜索框在 body **之外**，打字时只替换 body 的 innerHTML，
-   * 输入框节点不动 → 不失焦、光标不跳、手机键盘不收回（移动端老坑，v1.6.3 起就靠这条）。 */
+  /* 旧结构只读壳（legacy）：不渲染表单 / 树 / 不调 activeBase。 */
+  function legacyNoticeHtml() {
+    return `<div class="sjda-legacy">
+      <div class="sjda-legacytitle">这是旧结构（版本 1）的聊天设定</div>
+      <div class="sjda-legacytext">旧结构<b>只读</b>：不会注入给 AI、不接受 AI 写入，也不能在这里编辑。<br>
+      请点下面「导出旧数据」，用离线<b>桌面编辑器</b>迁移成新格式（版本 2），再用「导入」替换成新设定。</div>
+      <div class="sjda-legacyacts"><button class="sjda-btn" data-sjda-export="1">导出旧数据（版本 1）</button></div>
+    </div>`;
+  }
+
   function bodyInnerHtml() {
+    if (isLegacyChat()) {
+      if (UI.tab === 'cur' || UI.tab === 'dirs' || UI.tab === 'inj') return legacyNoticeHtml();
+    }
     const base = readBase();
     if (UI.tab === 'fb') return fbPageHtml();
     if (UI.tab === 'inj') return injPageHtml();
     if (UI.tab === 'dirs') return dirsPageHtml();
     const v = viewOf();
     if (v === 'search') return searchResultsHtml(base, searchQuery);
-    /* 单条编辑页是"专注改这一条"的屏：工具行 / 分类统计都不放 ——
-     * 那些属于"管理整份设定"的动作，摆在表单上方只会把输入区挤下去。 */
-    /* v1.9.0：分类不再是"另一个页面" —— 它就在总览里展开（见 catsOverviewHtml）。
-     * 于是这里只剩三种屏：总览（含展开的分类）/ 单条编辑 / 搜索。 */
     if (v === 'item') return itemFormHtml(base);
-    /* v2.1 提示条：切了 persona、且本聊天已有设定时，只说一句 + 给一个动作，绝不自己动手。 */
     return personaNoticeHtml() + curToolbarHtml() + curHeadHtml(base) + catsOverviewHtml(base);
   }
 
-  /* 面板外壳（v1.9.0 三页导航）。
-   * 结构：标题栏（版本 / 注入体量 / 副 API）→ 横向导航 → [搜索 + 勾选栏（仅当前设定）] → body。
-   * 为什么导航单独一行、不并进标题栏：390px 下四个胶囊挤一行必然折行，
-   * 而折行后的高度随文字长度变化 —— 切页时整块会上下跳。两行各自固定高度反而不动。 */
   function buildPanelHtml() {
+    const dark = isDarkTheme();
+    if (isLegacyChat()) {
+      return `
+<div class="sjda-mask">
+  <div class="sjda-box" role="dialog" aria-label="世界基底（自动）">
+    <div class="sjda-head">
+      <div class="sjda-title">世界基底（自动）<span class="sjda-ver">v${VERSION}</span></div>
+      <div class="sjda-actions"><button class="sjda-btn sjda-btn-close" data-sjda-close="1">关闭</button></div>
+    </div>
+    <div class="sjda-body-wrap" data-sjda-body="1">${legacyNoticeHtml()}</div>
+  </div>
+</div>`;
+    }
     const base = readBase();
     const ab = activeBase();                 // 只取一次（内部会刷新命中记录，有副作用）
-    const injText = renderText(ab, relationLines(ab, base));
+    const injText = renderText(ab, renderCtx(base));
     const nChars = injText.length;
-    const nInj = countRenderItems(ab);          // 关系折进端点，不算独立条目
+    const nInj = countRenderItems(ab);
     const injHint = '本轮真正会发给 AI 的设定正文：' + nInj + ' 条 · ' + nChars + ' 字符'
       + '（只算设定，不含 <world_auto> 外壳与每轮固定的记录规则）' +
       (nChars > SIZE_WARN ? '。偏大：只在特定情境才相关的条目，建议加触发词' : '');
-    const nTrash = readTrash().length;
-    const nFb = fbOpenItems().length;        // 反馈徽章只算待处理的（已忽略/已处理不催人）
-    const dark = isDarkTheme();
+    const nFb = fbOpenItems().length;
     const on = (v) => (UI.tab === v ? ' sjda-tabon' : '');
     return `
 <div class="sjda-mask">
   <div class="sjda-box" role="dialog" aria-label="世界基底（自动）">
     <div class="sjda-head">
-      <div class="sjda-title">世界基底（自动）<span class="sjda-ver">v${VERSION}</span><span class="sjda-count sjda-count-inj${nChars > SIZE_WARN ? ' sjda-count-warn' : ''}" title="${esc(injHint)}">注入 ${nInj} 条 · ${nChars} 字</span><button class="sjda-gear" data-sjda-settings="1" title="设置（模板备份 / 关系类型库 / 最近删除）" aria-label="设置">⚙</button><button class="sjda-gear sjda-themebt" data-sjda-theme="1" title="${dark ? '切换为浅色主题' : '切换为深色主题'}" aria-label="切换主题">${dark ? '☀' : '☾'}</button></div>
+      <div class="sjda-title">世界基底（自动）<span class="sjda-ver">v${VERSION}</span><span class="sjda-count sjda-count-inj${nChars > SIZE_WARN ? ' sjda-count-warn' : ''}" title="${esc(injHint)}">注入 ${nInj} 条 · ${nChars} 字</span><button class="sjda-gear" data-sjda-settings="1" title="设置（模板备份 / 最近删除）" aria-label="设置">⚙</button><button class="sjda-gear sjda-themebt" data-sjda-theme="1" title="${dark ? '切换为浅色主题' : '切换为深色主题'}" aria-label="切换主题">${dark ? '☀' : '☾'}</button></div>
       <div class="sjda-actions"><button class="sjda-btn sjda-btn-close" data-sjda-close="1">关闭</button></div>
     </div>
     <div class="sjda-tabs" role="tablist">
@@ -2537,7 +2699,7 @@
     const base = readBase();
     const loc = x.itemId ? findItemById(base, x.itemId) : null;
     if (!loc) { toast('warning', '这条已经不在了（可能刚被删）。'); return; }
-    if (loc.item && loc.item.rel) { openRelSheet(); return; }
+    if (loc.item && loc.item.rel) { toast('info', '这是关系条目，请在两端条目里编辑关系。'); return; }
     const cat = (base.cats || []).find((c) => (c.items || []).some((it) => it && it.id === x.itemId));
     if (cat) UI.catOpen[cat.id] = 1;
     UI.tab = 'cur';
@@ -2554,7 +2716,7 @@
     const base = readBase();
     const loc = findItemById(base, itemId);
     if (!loc) { toast('warning', '这条已经不在了（可能刚被删）。'); return; }
-    if (loc.item && loc.item.rel) { openRelSheet(); return; }
+    if (loc.item && loc.item.rel) { toast('info', '这是关系条目，请在两端条目里编辑关系。'); return; }
     const cat = (base.cats || []).find((c) => (c.items || []).some((it) => it && it.id === itemId));
     if (cat) UI.catOpen[cat.id] = 1;
     UI.tab = 'cur';
@@ -2893,62 +3055,36 @@
    * + 一行示例（示例才照抄；只给行格式模型会自造标签）。
    */
   function recordBlock(hasBody) {
-    /* 空设定不注入：没有条目时 AI 也没有可改的东西，规则只会白占体量。
-     * "没写的聊天，prompt 里一个字符都不多"这条性质要保住。 */
+    /* 空设定不注入：没有条目时 AI 也没有可改的东西，规则只会白占体量。 */
     if (!hasBody) return '';
     const allowAdd = goalActive();
-    /* ⚠️ 2026-12-04 的教训：v1.6.0 写了「不许 + 建新的」+「新增额度 0」之后，
-     * 模型**连 ~ 都不写了** —— 规则里一出现"怎么做都可能违规"的选择，
-     * 它就会选"不做最安全"（项目里这是第七次同源坑）。
-     *
-     * 现在的切法：**降低规则的心理负担，把校验交给脚本**。
-     *   · 不再有"不许"，只有"已经有就用 ~ 补"这种提示；
-     *   · 新增额度不再是 0：没有方向也能记 1 条（方向只把额度放宽到 3 条）；
-     *   · 触发词改成"能填就填"，不填也不出错。
-     * 写错了脚本会挡下并进提问箱，用户看得见 —— 那比让模型自己纠结可靠。 */
     const cap = allowAdd ? WE_MAX_NEW : 1;
-    /* 现有分类清单（2026-12-04）：不告诉它有哪些分类，它会自己编一个
-     * （真机上写了「规则」，用户从没建过 → 整条被挡）。
-     * 同时明说"可以自己建" —— 脚本已经会自动建，不必让它纠结。 */
-    const catNames = (readBase().cats || [])
-      .filter((c) => c && String(c.name || '').trim())
-      .map((c) => String(c.name || '').trim())
-      .filter((n) => n !== REL_CAT_NAME);
-    const catLine = catNames.length
-      ? ('可用分类：' + catNames.slice(0, 12).join('、')
-        + (catNames.length > 12 ? ' 等' : '')
-        + '。都不合适就自己起一个名，脚本会自动建。')
-      : '还没有分类：直接写分类名，脚本会自动建。';
-    /* v2.1.0 信封拆分：符号格式表 / 示例 / 通用条例是静态的（约 400 字），
-     * 已迁进世界书常驻条目「写入协议」（每轮必注入、ignoreBudget），不再随本轮规则重复发送。
-     * 这里只留**每轮会变**的三样：触发三问（指令口吻）、可用分类清单、本轮新增额度。
-     * 静态表挪远一位（世界书 @D1 vs 注入 IN_CHAT d1）带来的顺从度损失，
-     * 由解析容错（v1.7.1）与反馈页「挡+重试」兜住 —— 实测若格式写歪率上升再评估回退。 */
-    /* v3.1.1：有设定方向在跟踪时，把「必须按 <setting_goal> 更新设定」写进离生成最近的这一块 ——
-     * 旧文案只有「没有变化就不写」的触发，模型会拿它当理由跳过设定方向（实测：目标不增加 / 不修改）。 */
+    /* 动态块只负责「轮到这一步了 + 本轮变量 + 历史例外 / 关系短示例 / 地理归位」；
+     * 键表、完整示例、关系规范表、历史口径都在常驻世界书「写入协议」里（不重复键表）。
+     * 示例全部用中性名（沈砚 / 林知夏 / 青锋剑 / 青龙会 / 三年前的大火 / 北京），
+     * 不用分类名当占位（防模型照抄 `= 角色｜角色｜…`）。 */
     const firstLine = allowAdd
       ? '【这轮写完后，最后一步】**本轮有「设定方向」在跟踪（见 <setting_goal>）—— 必须按它更新设定后再写 <world_edit>**：'
         + '缺的用 + 新建（本轮最多 ' + cap + ' 条），要改的用 ~ 改写；'
         + '**即使正文没有出现新名字 / 没有变化，也必须在正文最末写 <world_edit>**。'
-        + '若正文另有新名字 / 处境变化，照常一并记录；符号照抄常驻协议、别自造。'
+        + '若正文另有新名字 / 处境变化，照常一并记录；正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史。'
+        + '符号照抄常驻协议、别自造。'
       : '【这轮写完后，最后一步】这一轮出现新名字、谁处境变了、或上一轮记的和正文对不上时，'
-        + '按常驻的「设定写入协议」在正文最末写 <world_edit> 区块；**没有变化就不写**，符号照抄常驻协议、别自造。';
+        + '按常驻的「设定写入协议」在正文最末写 <world_edit> 区块；'
+        + '正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史；'
+        + '**没有变化就不写**，符号照抄常驻协议、别自造。';
     return '\n' + [
       '<world_edit_rule>',
       firstLine,
-      catLine,
-      '· 本轮最多 ' + cap + ' 条新增'
-        + (allowAdd ? '；改（~）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 3 条）')
-        + '；改、删、提问不限。',
+      '关系不写进字段，用 = 行（甲称:X＝甲是乙的X）：= 沈砚｜林知夏｜甲称:同学；= 林知夏｜北京｜常住地址；= 青锋剑｜林知夏｜归属；= 林知夏｜青龙会｜甲称:学生；= 三年前的大火｜林知夏｜关联。',
+      '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。',
+      '· 本轮最多 ' + cap + ' 条新增（字段键照常驻「写入协议」，必填拿不准写「不详」、别省字段）；'
+        + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 3 条）；改、关系、删、提问不限')
+        + '。',
       '</world_edit_rule>',
     ].join('\n');
   }
 
-
-  /* 最近一次主 API 记录的状态（诊断用，2026-12-03）。
-   * 用户报"正文压根不记录"时，最大的未知是三种里的哪一种：
-   *   ① AI 根本没写区块；② 写了但脚本没读到；③ 读到了却全被闸门挡下。
-   * 三者的处置完全不同，所以直接在注入页说清楚，别让人靠猜。 */
   function weLastInfo() {
     let arr = [];
     try { arr = ctx().chat || []; } catch (e) { /* 没聊天 */ }
@@ -3001,15 +3137,13 @@
     if (op.sym === '+' || op.sym === '~' || op.sym === '-') {
       const cat = String(p[0] || '').trim();
       const title = String(p[1] || fallbackTitle || '').trim();
-      const bodyRaw = (op.sym === '+')
-        ? String(p[2] || '').trim()
-        : (op.sym === '~' ? String(p[2] || '').replace(/^正文\s*[:：]\s*/, '').trim() : '');
+      const rest = (op.parts || []).slice(2).map((x) => String(x == null ? '' : x).trim()).filter(Boolean).join('｜');
       const brief = symShow + ' ' + (cat ? (cat + '「' + (title || '无标题') + '」') : (title || '无标题'));
-      return { sym: symShow, cat: cat, title: title, brief: brief, body: bodyRaw };
+      return { sym: symShow, cat: cat, title: title, brief: brief, body: rest };
     }
     if (op.sym === '=') {
       const title = (String(p[0] || '').trim() || '?') + ' ↔ ' + (String(p[1] || '').trim() || '?');
-      return { sym: '=', cat: '', title: title, brief: '= 关系「' + title + '」', body: p.slice(2).join('｜') };
+      return { sym: '=', cat: '', title: title, brief: (op.del ? '- = 解除关系「' : '= 关系「') + title + '」', body: p.slice(2).join('｜') };
     }
     if (op.sym === '!') {
       const t = String(p[1] || p[0] || fallbackTitle || '').trim();
@@ -3030,13 +3164,10 @@
   function weFindLiveItem(base, catName, title) {
     const t = String(title || '').trim();
     if (!t || !base) return null;
-    const cn = String(catName || '').trim();
-    if (cn) {
-      const cat = (base.cats || []).find((c) => c && c.name !== REL_CAT_NAME && String(c.name || '').trim() === cn);
-      if (cat) {
-        const hit = (cat.items || []).find((it) => it && !it.rel && String(it.title || '').trim() === t);
-        if (hit) return hit;
-      }
+    const rc = weResolveCat(catName || '');
+    if (rc && !rc.badSub) {
+      const loc = weLocateItem(base, rc.cat, t, rc.sub);
+      if (loc.ok) return loc.item;
     }
     for (const c of (base.cats || [])) {
       if (!c || c.name === REL_CAT_NAME) continue;
@@ -3281,7 +3412,6 @@
         + '</div>';
     }).join('');
 
-    const relN = relItems(ab).length;
     const relTotal = relItems(readBase()).length;   // 全部关系条数
     const szTip = sz.total > SIZE_WARN
       ? '<div class="sjda-injtip sjda-injtip-warn">总字数 ' + sz.total + '，超过建议上限 ' + SIZE_WARN + ' —— 偏大的多是常驻条目，建议给只在特定情境才相关的加触发词。</div>'
@@ -3294,7 +3424,7 @@
       for (const it of (c.items || [])) {
         if (!it || it.rel || !isItemOn(it)) continue;
         if (Array.isArray(it.trigger) && it.trigger.length) continue;
-        const n = String(it.body || '').length;
+        const n = fieldsText(it, c.name, it.sub).length;
         if (n >= 30) bigConst.push({ id: String(it.id || ''), t: String(it.title || '（无标题）'), n: n });
       }
     }
@@ -3342,7 +3472,7 @@
           ${distRows || '<div class="sjda-injtip">没有内容可分。</div>'}
           ${szTip}
           ${constTip}
-          <div class="sjda-injtip">关系：共 ${relTotal} 条，本轮带出 ${relN} 条（任一端在场就带，不截断）。</div>
+          <div class="sjda-injtip">关系：共 ${relTotal} 条（关系随两端条目带出，不单独占块；历史被注入时连带关联目标）。</div>
         </div>
       </div>
 
@@ -3362,37 +3492,24 @@
     return `
       <div class="sjda-toolrow">
         <button class="sjda-tool" data-sjda-tpl="1" title="设定模板：存在 ST 全局，新聊天会自动带上；本聊天的修改不会回写模板">模板</button>
-        <button class="sjda-tool" data-sjda-import="1" title="从 JSON 文本 / 文件导入（整体替换前会先存一份快照，可换回）">导入</button>
+        <button class="sjda-tool" data-sjda-import="1" title="从 JSON 文本 / 文件导入（版本 2；整体替换前会先存一份快照，可换回）">导入</button>
         <button class="sjda-tool" data-sjda-export="1" title="把本聊天的全部设定导出为 JSON 文本">导出</button>
-        <button class="sjda-tool" data-sjda-restorecats="1" title="补齐默认分类：把缺失的默认分类建回来（不动已有分类与条目）">补齐分类</button>
+        <button class="sjda-tool" data-sjda-restorecats="1" title="校验并恢复 8 个固定分类（不动已有分类与条目）">恢复 8 类</button>
       </div>`;
   }
-  /* 页头「关系」上的数字 = 关系条目数。 */
-  function syncHeadCounts() {
-    const root = panelRoot();
-    if (!root || !root.querySelector) return;
-    try {
-      const rb = root.querySelector('[data-sjda-rels]');
-      if (rb) {
-        const n = relItems(readBase()).length;
-        rb.textContent = '关系' + (n ? ' ' + n : '');
-      }
-    } catch (e) { /* 计数只是提示，失败不影响功能 */ }
-  }
+  /* v4.0.0：不再有旧关系按钮（关系改为条目内编辑）—— 保留空实现，避免旧调用点报错。 */
+  function syncHeadCounts() {}
 
   function curHeadHtml(base) {
-    const all = base.cats || [];
-    const cats = all.filter((c) => c.name !== REL_CAT_NAME);
-    const rel = relItems(base);
-    const n = cats.reduce((acc, c) => acc + (c.items ? c.items.length : 0), 0);
+    const cats = (base.cats || []).filter((c) => c.name !== REL_CAT_NAME);
+    const n = cats.reduce((acc, c) => acc + ((c.items || []).filter((x) => x && !x.rel).length), 0);
     const nOff = cats.reduce((acc, c) => acc + countDisabled({ cats: [c] }), 0);
+    const nRel = relItems(base).length;
     const allOpen = cats.length > 0 && cats.every((c) => !!UI.catOpen[c.id]);
     return `<div class="sjda-secthead">
-      <span class="sjda-secttitle">${cats.length} 个分类 · ${n} 条设定${nOff ? ' · ' + nOff + ' 条停用（不注入）' : ''}</span>
+      <span class="sjda-secttitle">固定 8 类 · ${n} 条设定 · ${nRel} 条关系${nOff ? ' · ' + nOff + ' 条停用（不注入）' : ''}</span>
       <span class="sjda-grow"></span>
       ${cats.length ? `<button class="sjda-mini" data-sjda-toggleall="1" title="${allOpen ? '把所有分类收起' : '把所有分类展开（条目全文一次看完）'}">${allOpen ? '全部收起' : '全部展开'}</button>` : ''}
-      <button class="sjda-mini" data-sjda-rels="1" title="人物关系：选两个设定 + 一个称谓，生成一条关系；跟着两端的条目走，不占分类列表的位置">关系${rel.length ? ' ' + rel.length : ''}</button>
-      <button class="sjda-mini" data-sjda-newcat="1">＋ 新建分类</button>
     </div>`;
   }
 
@@ -3917,6 +4034,32 @@
   #${PANEL_ID} .sjda-input,#${PANEL_ID} .sjda-textarea{font-size:16px;}
   #${PANEL_ID} .sjda-raw{padding:10px 14px 16px;}
   #${PANEL_ID} .sjda-pre{max-height:150px;}
+
+/* ---------- v4.0.0：字段模板表单 / 地理树 / 二级分组 / 只读壳 ---------- */
+.sjda-field{display:block;margin:10px 0 0;}
+.sjda-flabel{display:block;font-weight:600;font-size:13px;color:var(--sjda-text-2);margin:0 0 4px;line-height:1.4;overflow-wrap:anywhere;}
+.sjda-freq{color:var(--sjda-danger);margin-left:3px;font-weight:700;}
+.sjda-field .sjda-finput{width:100%;box-sizing:border-box;}
+.sjda-flabel .sjda-formnote,.sjda-field .sjda-formnote{display:block;font-weight:400;font-size:11px;color:var(--sjda-muted);margin-top:2px;}
+.sjda-field-miss .sjda-flabel{color:var(--sjda-danger);}
+.sjda-field-miss .sjda-finput{border-color:var(--sjda-danger);}
+.sjda-subhead{display:flex;align-items:center;gap:6px;margin:10px 0 4px;font-weight:700;font-size:12px;color:var(--sjda-muted);letter-spacing:.02em;}
+.sjda-subn{display:inline-block;min-width:16px;text-align:center;font-size:11px;font-weight:600;padding:0 5px;border-radius:9px;background:var(--sjda-hover);color:var(--sjda-text-2);}
+.sjda-itemfields,.sjda-geofields{margin:2px 0 4px;padding:4px 8px;border-left:2px solid var(--sjda-border);background:var(--sjda-subtle);border-radius:4px;}
+.sjda-fv{font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--sjda-text);}
+.sjda-fk{color:var(--sjda-muted);font-weight:600;}
+.sjda-itemsum{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;}
+.sjda-geotree{display:flex;flex-direction:column;gap:2px;}
+.sjda-georow{border-bottom:1px solid var(--sjda-border-soft);padding-top:2px;padding-bottom:2px;min-width:0;}
+.sjda-geohead{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;}
+.sjda-geotitle{font-weight:600;font-size:13px;color:var(--sjda-text);overflow-wrap:anywhere;}
+.sjda-geofields{padding-left:6px;margin-top:2px;}
+.sjda-relrow{display:flex;align-items:center;gap:6px;padding:3px 0;font-size:13px;overflow-wrap:anywhere;border-bottom:1px dashed var(--sjda-border-soft);}
+.sjda-itemrelacts{margin-top:4px;}
+.sjda-legacy{padding:18px 14px;}
+.sjda-legacytitle{font-weight:700;font-size:15px;margin-bottom:6px;color:var(--sjda-text);}
+.sjda-legacytext{font-size:13px;line-height:1.7;color:var(--sjda-text-2);margin-bottom:12px;overflow-wrap:anywhere;}
+.sjda-legacyacts{display:flex;gap:8px;flex-wrap:wrap;}
 }
 `;
 
@@ -4000,41 +4143,14 @@
     syncViewClass();
   }
 
-  function addCategory(promptText) {
-    const name = String(promptText == null ? '' : promptText).trim();
-    if (!name) { toast('warning', '分类名不能为空。'); return; }
-    const base = readBase();
-    if ((base.cats || []).some((c) => c.name === name)) { toast('warning', '已有同名分类。'); return; }
-    base.cats.push({ id: newId(), name, items: [] });
-    writeBase(base); inject(); rerender();
-    toast('success', '已新建分类：' + name);
-  }
-  function delCategory(id) {
-    const base = readBase();
-    const c = findCat(base, id);
-    if (!c) return;
-    // 先存进「最近删除」再动手（顺序不能反：删完就取不到内容了）
-    const idx = (base.cats || []).findIndex((x) => x.id === id);
-    pushTrash({ at: Date.now(), kind: 'cat', catName: c.name, idx: idx < 0 ? 0 : idx, cat: JSON.parse(JSON.stringify(c)) });
-    /* 先把这一类里的条目 id 收集起来，再删分类 —— 删完就取不到了（v2.4）。 */
-    const deadIds = new Set((c.items || []).map((x) => String((x && x.id) || '')).filter(Boolean));
-    base.cats = base.cats.filter((x) => x.id !== id);
-    const nRel = dropRelsFor(base, deadIds);
-    writeBase(base); inject();
-    if (UI.catId === id) { UI.catId = null; UI.itemId = null; UI.mode = 'read'; }
-    rerender();
-    toast('success', '已删除分类：' + c.name + '（可在「最近删除」里恢复）'
-      + (nRel ? ' 连带删除 ' + nRel + ' 条关联关系。' : '')
-      );
-  }
-  // 手动补齐缺失的默认分类（与 seedIfEmpty 同一套逻辑，但给用户显式触发 + 反馈）
+  // 手动补齐缺失的固定分类（与 seedIfEmpty 同一套逻辑，但给用户显式触发 + 反馈）
   function restoreCats() {
     const base = readBase();
     const missing = missingDefaultCats(base);
-    if (!missing.length) { toast('info', '默认分类一个不缺，无需补齐。'); return; }
-    for (const name of missing) base.cats.push({ id: newId(), name, items: [] });
+    if (!missing.length) { toast('info', '固定 8 类一个不缺，无需补齐。'); return; }
+    for (const name of missing) base.cats.push({ id: newId('cat|' + name), name, items: [] });
     writeBase(base); inject(); rerender();
-    toast('success', '已补齐 ' + missing.length + ' 个分类：' + missing.join('、'));
+    toast('success', '已补齐 ' + missing.length + ' 个固定分类：' + missing.join('、'));
   }
   function toggleItem(id) {
     const base = readBase();
@@ -4048,106 +4164,263 @@
     writeBase(base); inject(); rerender();
     toast('success', isItemOn(hit) ? '已启用：这一条会注入给 AI。' : '已停用：这一条不再注入（内容还在，随时开回来）。');
   }
-  /* 把编辑页表单的值写进 base（v2.4.1）。
-   * 抽出来是为了让「保存」与「先存一下再跳关系页」走**同一条**写盘路径 ——
-   * 两条各写一遍，迟早会出现"点保存存的是一回事、点添加关系存的是另一回事"。
-   * keepEditing：保存后把 UI.itemId 指向这一条（新建时用新 id），供跳转后回填。
-   * 返回 { ok, id, created } 或 { ok:false, reason }。 */
-  function upsertItemFromForm(catId, vals, keepEditing) {
-    const t = String(vals.title == null ? '' : vals.title).trim();
-    const b = String(vals.body == null ? '' : vals.body).trim();
-    if (!t && !b) return { ok: false, reason: '标题和内容不能都为空 —— 先把这一条填一点。' };
-    // 触发词 / 粘性 统一走 normItem 归一化：这样"把输入框清空"必然等价于"删掉字段"
-    // （回到常驻），不会留下 trigger:[] / sticky:'' 这类半吊子状态。
-    const norm = normItem({ title: t, body: b, trigger: vals.trigger, sticky: vals.sticky, follow: vals.follow, lock: vals.lock });
-    const base = readBase();
-    const c = findCat(base, catId);
-    if (!c) return { ok: false, reason: '找不到所属分类（可能刚被删了）。' };
-    let id = UI.itemId;
-    let created = false;
-    if (id) {
-      const it = (c.items || []).find((x) => x.id === id);
-      if (!it) return { ok: false, reason: '这一条已经不在了。' };
-      it.title = t; it.body = b;       // 改标题不影响关系（关系认 id，不认标题）
-      if (norm && norm.trigger) it.trigger = norm.trigger; else delete it.trigger;
-      if (norm && norm.sticky != null) it.sticky = norm.sticky; else delete it.sticky;
-      if (norm && norm.follow === true) it.follow = true; else delete it.follow;
-      if (norm && norm.lock === true) it.lock = true; else delete it.lock;
-    } else {
-      c.items = c.items || [];
-      if (c.items.length >= MAX_ITEMS) return { ok: false, reason: '该分类已达上限 ' + MAX_ITEMS + ' 条。' };
-      const ni = { id: newId(), title: t, body: b };
-      if (norm && norm.trigger) ni.trigger = norm.trigger;
-      if (norm && norm.sticky != null) ni.sticky = norm.sticky;
-      if (norm && norm.follow === true) ni.follow = true;
-      if (norm && norm.lock === true) ni.lock = true;
-      c.items.push(ni);
-      id = ni.id;
-      created = true;
-    }
-    writeBase(base);
-    if (keepEditing) UI.itemId = id;
-    return { ok: true, id: id, created: created };
+
+  /* 保存/编辑条目字段时检测 `<%`（Prompt Template 开启时可能被当模板执行）：只提示，不静默改原文。 */
+  function hasEjsRisk(it) {
+    if (!it) return false;
+    if (String(it.title || '').includes('<%')) return true;
+    const f = it.fields || {};
+    for (const k of Object.keys(f)) if (String(f[k] == null ? '' : f[k]).includes('<%')) return true;
+    return false;
   }
 
-  /* 从编辑页 DOM 读四个字段 → 落盘。返回条目 id（失败返回 '' 且已 toast）。
-   * 所有"要离开编辑页"的动作（加/改/删关系）都必须先过这一关。 */
-  function syncItemFormForRel() {
-    const root = panelRoot();
-    /* v2.4.2：这里原来是 `if (!root) return ''` —— 面板取不到就**静默什么都不做**，
-     * 真机上表现为"点了没反应、也没有任何提示"。现在一律说出来。 */
-    if (!root) { toast('warning', '取不到面板节点，请关掉面板重开一次再试。'); return ''; }
+  /* 读 v2 表单：{ title, sub, fields, parent, trigger, sticky, follow, lock } */
+  function readFormV2(root, c, def, editing) {
     const val = (sel) => { const el = root.querySelector(sel); return el ? String(el.value || '') : ''; };
-    const wasNew = !UI.itemId;
-    const r = upsertItemFromForm(UI.catId, {
-      title: val('[data-sjda-f-title]'),
-      body: val('[data-sjda-f-body]'),
-      trigger: val('[data-sjda-f-trigger]'),
-      sticky: val('[data-sjda-f-sticky]'),
+    const title = String(val('[data-sjda-f-title]') || '').trim();
+    let sub = '';
+    if (def.subs) {
+      const sel = root.querySelector('[data-sjda-f-sub]');
+      sub = sel ? String(sel.value || '') : (editing && editing.sub ? String(editing.sub) : (def.defaultSub || def.subs[0]));
+    }
+    const fields = {};
+    for (const f of fieldsOf(c.name, sub)) {
+      if (f.t === 'rel') continue;
+      const el = root.querySelector('[data-sjda-f="' + f.k + '"]');
+      if (!el) continue;
+      const v = String(el.value == null ? '' : el.value);
+      if (v.trim() !== '') fields[f.k] = v;
+    }
+    let parent = '';
+    if (def.tree) {
+      const ps = root.querySelector('[data-sjda-f-parent]');
+      parent = ps ? String(ps.value || '') : (editing ? String(editing.parent || '') : '');
+    }
+    return {
+      title: title, sub: sub, fields: fields, parent: parent,
+      trigger: val('[data-sjda-f-trigger]'), sticky: val('[data-sjda-f-sticky]'),
       follow: !!(root.querySelector('[data-sjda-f-follow]') || {}).checked,
       lock: !!(root.querySelector('[data-sjda-f-lock]') || {}).checked,
-    }, true);
-    if (!r.ok) { toast('warning', r.reason); return ''; }
-    /* ⚠️ 注入只是"让下一轮用上新内容"，**绝不能**因为它抛错就把整个点击吞掉。
-     * 以前这里裸调 inject()：注入一报错，后面的 toast 与打开关系页全都不执行 ——
-     * 真机症状就是"点了完全没反应"。 */
-    try { inject(); } catch (e) { warn('加关系前重算注入失败（不影响保存与关系页）', e); }
-    if (wasNew) toast('info', '已先保存这一条 —— 加完关系会回到这里继续改。');
-    return r.id;
+    };
   }
 
-  function saveItem(catId, title, body, trigger, sticky, follow, lock) {
-    const created = !UI.itemId;
-    const r = upsertItemFromForm(catId, { title, body, trigger, sticky, follow, lock }, false);
-    if (!r.ok) { toast('warning', r.reason); return; }
-    UI.itemId = null;                     // 保存后回列表（可连续改下一条）
-    inject(); rerender({ top: true });
-    toast('success', created ? '已添加设定。' : '已保存修改。');
-  }
-  /* 删条目时连带清掉引用它的关系（v2.4）。
-   * 为什么改成自动删：关系条目的两端都是**本设定内的 id**，一端没了它就只能显示"对方已删除"，
-   * 既不能注入也不能修 —— 留着只会让关系列表越来越脏。
-   * 被连带删掉的关系同样 pushTrash：删错了可以在「最近删除」里单独恢复
-   *（记得先恢复条目，否则恢复出来的关系还是孤儿）。
-   * 返回删掉的关系条数，供调用方在 toast 里报数（不静默删东西）。 */
-  function dropRelsFor(base, deadIds) {
-    if (!deadIds || !deadIds.size) return 0;
-    const rc = (base.cats || []).find((c) => String(c.name || '') === REL_CAT_NAME);
-    if (!rc || !(rc.items || []).length) return 0;
-    const keep = [];
-    let n = 0;
-    for (const it of rc.items) {
-      if (it && it.rel && (deadIds.has(String(it.rel.a || '')) || deadIds.has(String(it.rel.b || '')))) {
-        pushTrash({ at: Date.now(), kind: 'item', catId: rc.id, catName: rc.name, idx: n, item: JSON.parse(JSON.stringify(it)) });
-        n++;
-        continue;
-      }
-      keep.push(it);
+  /* 保存条目（v2）：表单必填拦截 + 结构校验 + `<%` 提示；新建地理子条目默认触发词 = 标题。 */
+  function saveItemV2() {
+    const root = panelRoot();
+    if (!root) return false;
+    const base = readBase();
+    const c = findCat(base, UI.catId);
+    if (!c) { toast('warning', '找不到所属分类。'); return false; }
+    const def = catDef(c.name);
+    if (!def) { toast('warning', '分类固定为 8 类：这个分类不认识了。'); return false; }
+    const editing = UI.itemId ? (c.items || []).find((x) => x.id === UI.itemId) : null;
+    const vals = readFormV2(root, c, def, editing);
+    if (!vals.title) { toast('warning', '标题不能为空 —— 每个条目都要有名字（注入必带标题）。'); return false; }
+    let sub = '';
+    if (def.subs) {
+      if (def.subs.indexOf(vals.sub) < 0) { toast('warning', '二级只能是：' + def.subs.join(' / ')); return false; }
+      sub = vals.sub;
     }
-    if (!n) return 0;
-    rc.items = keep;
-    return n;
+    const miss = weCheckRequired(c.name, sub, vals.fields);
+    if (miss.length) {
+      for (const k of miss) {
+        const el = root.querySelector('.sjda-field[data-sjda-field="' + k + '"]');
+        if (el && el.classList) el.classList.add('sjda-field-miss');
+      }
+      toast('warning', '缺必填字段：' + miss.join('、') + '（拿不准写「不详」）');
+      return false;
+    }
+    let parent = '';
+    if (def.tree) {
+      parent = String(vals.parent || '');
+      if (parent) {
+        const hit = (c.items || []).find((x) => x && !x.rel && x.id === parent);
+        if (!hit) { toast('warning', '上级不存在（可能刚被删了）。'); return false; }
+        if (editing && (parent === editing.id || geoDescendants(c, editing.id).some((x) => x.id === parent))) {
+          toast('warning', '不能把条目挂到自己或自己的下级下面。'); return false;
+        }
+      }
+      const dup = (c.items || []).find((x) => x && !x.rel && x.id !== (editing && editing.id)
+        && String(x.title || '').trim() === vals.title && String(x.parent || '') === parent);
+      if (dup) { toast('warning', '同一上级下已有同名「' + vals.title + '」（重名请改标题，或用桌面编辑器/导入维护）'); return false; }
+    } else {
+      const dup = (c.items || []).find((x) => x && !x.rel && x.id !== (editing && editing.id)
+        && String(x.title || '').trim() === vals.title && String(x.sub || '') === sub);
+      if (dup) { toast('warning', '「' + c.name + (def.subs ? '·' + sub : '') + '」里已有同名「' + vals.title + '」'); return false; }
+    }
+    const trig = normTriggerList(vals.trigger);
+    let stickyNum = null;
+    { const n = Math.floor(Number(vals.sticky)); if (vals.sticky !== '' && Number.isFinite(n) && n >= 0) stickyNum = Math.min(n, 9); }
+    let target = editing;
+    if (editing) {
+      editing.title = vals.title;
+      if (def.subs) editing.sub = sub;
+      editing.fields = vals.fields;
+      if (def.tree) { if (parent) editing.parent = parent; else delete editing.parent; }
+      if (trig.length) editing.trigger = trig; else delete editing.trigger;
+      if (stickyNum != null) editing.sticky = stickyNum; else delete editing.sticky;
+      if (vals.follow) editing.follow = true; else delete editing.follow;
+      if (vals.lock) editing.lock = true; else delete editing.lock;
+    } else {
+      if ((c.items || []).filter((x) => x && !x.rel).length >= MAX_ITEMS) { toast('warning', '该分类已达上限 ' + MAX_ITEMS + ' 条。'); return false; }
+      const ni = { id: newId(), title: vals.title, fields: vals.fields };
+      if (def.subs) ni.sub = sub;
+      if (def.tree && parent) ni.parent = parent;
+      if (trig.length) ni.trigger = trig;
+      else if (def.tree && parent) ni.trigger = [vals.title];     // G2：新建地理子条目默认触发词 = 标题
+      if (stickyNum != null) ni.sticky = stickyNum;
+      if (vals.follow) ni.follow = true;
+      if (vals.lock) ni.lock = true;
+      c.items = c.items || [];
+      c.items.push(ni);
+      target = ni;
+    }
+    if (hasEjsRisk(target)) {
+      toast('warning', '这一条含「<%」：装 Prompt Template 插件时可能被当成模板执行。原文没有改，请自行确认。');
+    }
+    UI.itemId = null; UI.prefill = null; UI.parentDraft = ''; UI.subDraft = '';
+    writeBase(base); inject(); rerender({ top: true });
+    toast('success', editing ? '已保存修改。' : '已添加设定。');
+    return true;
   }
+
+  /* 删除条目（v2）：地理子树级联进回收站（同组可整体恢复），连带清理关系。 */
+  function deleteItemCascade(base, catName, item, opts) {
+    opts = opts || {};
+    const c = (base.cats || []).find((x) => x.name === catName);
+    if (!c) return { ok: false, removed: [], rels: 0, group: '' };
+    const kill = [item];
+    if (catName === '地理环境') for (const d of geoDescendants(c, item.id)) kill.push(d);
+    const dry = !!opts.dry;
+    const gid = 'g' + Date.now().toString(36) + '_p';
+    const dead = new Set();
+    for (const k of kill) {
+      const idx = (c.items || []).findIndex((x) => x && x.id === k.id);
+      if (idx < 0) continue;
+      if (!dry) pushTrash({ at: Date.now(), kind: 'item', catId: c.id, catName: c.name, idx: idx, item: JSON.parse(JSON.stringify(k)), group: gid, gsize: kill.length });
+      c.items.splice(idx, 1);
+      dead.add(String(k.id));
+    }
+    const nRel = dropRelsFor(base, dead, { dry: dry, group: gid });
+    return { ok: true, removed: kill.map((x) => x.id), rels: nRel, group: dry ? '' : gid };
+  }
+
+  /* ---------- 面板关系操作（v4.0.0：固定关系；prompt 选对象 + 自由称谓）---------- */
+  function panelRelAdd(key, itemId) {
+    const w = hostWin();
+    const ask = (msg, dv) => {
+      if (!w || typeof w.prompt !== 'function') { toast('warning', '当前环境不支持输入框，请在桌面端操作。'); return null; }
+      const v = w.prompt(msg, dv || '');
+      return v == null ? null : String(v).trim();
+    };
+    const base = readBase();
+    const loc = findItemById(base, itemId);
+    if (!loc) { toast('warning', '找不到这一条设定（可能已被删除）。'); return; }
+    const it = loc.item;
+    const finish = (r) => {
+      if (!r || !r.ok) { toast('warning', (r && r.why) || '关系没保存成功'); return; }
+      writeBase(base); inject(); rerender();
+      toast('success', r.existed ? '这条关系已经有了。' : '关系已保存。');
+    };
+    const askLabel = () => {
+      const label = ask('身份 / 职位（必填，如 学生 / 成员）');
+      if (label == null) return null;
+      if (!label) { toast('warning', '身份/职位必填，如 学生'); return null; }
+      return label;
+    };
+    if (key === 'affil') {
+      const nm = ask('势力名（已有势力的标题；可写 宗门帮派:青龙会 消歧）');
+      if (nm == null) return;
+      const f = weLocateItem(base, '势力组织', nm, '');
+      if (!f.ok) { toast('warning', f.why); return; }
+      const label = askLabel(); if (label == null) return;
+      finish(relUpsert(base, 'affil', it.id, f.item.id, label, ''));
+    } else if (key === 'member') {
+      const nm = ask('角色名（人物；可写 人物:标题）');
+      if (nm == null) return;
+      const f = weLocateItem(base, '角色', nm, '人物');
+      if (!f.ok) { toast('warning', f.why); return; }
+      const label = askLabel(); if (label == null) return;
+      finish(relUpsert(base, 'affil', f.item.id, it.id, label, ''));
+    } else if (key === 'own') {
+      const nm = ask('器物名');
+      if (nm == null) return;
+      const f = weLocateItem(base, '器物', nm, '');
+      if (!f.ok) { toast('warning', f.why); return; }
+      finish(relUpsert(base, 'own', f.item.id, it.id, '', ''));
+    } else if (key === 'owner') {
+      const nm = ask('角色名（人物）');
+      if (nm == null) return;
+      const f = weLocateItem(base, '角色', nm, '人物');
+      if (!f.ok) { toast('warning', f.why); return; }
+      finish(relUpsert(base, 'own', it.id, f.item.id, '', ''));
+    } else if (key === 'master') {
+      const nm = ask('主人（角色名）');
+      if (nm == null) return;
+      const f = weLocateItem(base, '角色', nm, '人物');
+      if (!f.ok) { toast('warning', f.why); return; }
+      finish(relUpsert(base, 'master', it.id, f.item.id, '', ''));
+    } else if (key === 'pet') {
+      const nm = ask('宠物名（动物；可写 动物:标题）');
+      if (nm == null) return;
+      const f = weLocateItem(base, '角色', nm, '动物');
+      if (!f.ok) { toast('warning', f.why); return; }
+      finish(relUpsert(base, 'master', f.item.id, it.id, '', ''));
+    } else if (key === 'aboutRole' || key === 'aboutOrg' || key === 'aboutGeo') {
+      const want = key === 'aboutRole' ? '角色' : (key === 'aboutOrg' ? '势力组织' : '地理环境');
+      const subh = key === 'aboutRole' ? '人物' : '';
+      const nm = ask(want + '名' + (want === '地理环境' ? '（可写 中国/北京 路径）' : ''));
+      if (nm == null) return;
+      const f = weLocateItem(base, want, nm, subh);
+      if (!f.ok) { toast('warning', f.why); return; }
+      finish(relUpsert(base, 'about', it.id, f.item.id, '', ''));
+    } else if (key === 'role' || key === 'orgrel') {
+      const wantCat = key === 'role' ? '角色' : '势力组织';
+      const nm = ask(key === 'role' ? '对方（人物名）' : '对方势力名');
+      if (nm == null) return;
+      const f = weLocateItem(base, wantCat, nm, key === 'role' ? '人物' : '');
+      if (!f.ok) { toast('warning', f.why); return; }
+      const label = ask('称谓（对方是此人的什么，如 同学 / 盟友）');
+      if (label == null) return;
+      if (!label) { toast('warning', '要写称谓，如 同学'); return; }
+      /* 甲称:X＝甲是乙的X → 对方是此人的 X：a=对方 b=此人 */
+      finish(relUpsert(base, key, f.item.id, it.id, label, ''));
+    } else {
+      toast('warning', '不认的关系类型。');
+    }
+  }
+  function panelRelDel(attrVal) {
+    const parts = String(attrVal || '').split('|');
+    const kind = parts[0] || '';
+    const a = parts[1] || '', b = parts[2] || '';
+    const ab = decodeURIComponent(parts[3] || '');
+    const ba = decodeURIComponent(parts[4] || '');
+    const base = readBase();
+    const r = relDelete(base, kind, a, b, ab, ba);
+    if (!r.ok) { toast('warning', r.why || '没找到这条关系'); return; }
+    writeBase(base); inject(); rerender();
+    toast('success', '已删除关系（可在「最近删除」里恢复）。');
+  }
+  function panelRelEdit(attrVal) {
+    const parts = String(attrVal || '').split('|');
+    const kind = parts[0] || '';
+    const selfId = parts[1] || '', otherId = parts[2] || '';
+    if (kind !== 'affil') { toast('info', '这一种关系请删掉后重加（称谓是双向的）。'); return; }
+    const w = hostWin();
+    if (!w || typeof w.prompt !== 'function') { toast('warning', '当前环境不支持输入框。'); return; }
+    const base = readBase();
+    const cur = relIndex(base).affilBy[selfId] || [];
+    const row = cur.find((x) => x.id === otherId);
+    const v = w.prompt('身份 / 职位（必填）', row ? (row.label || '') : '');
+    if (v == null) return;
+    const label = String(v).trim();
+    if (!label) { toast('warning', '身份/职位必填，如 学生'); return; }
+    const r = relUpsert(base, 'affil', selfId, otherId, label, '');
+    if (!r.ok) { toast('warning', r.why || '没保存成功'); return; }
+    writeBase(base); inject(); rerender();
+    toast('success', '已更新身份 / 职位。');
+  }
+
 
   /* 设定方向（2026-12-04 由「剧情方向」改造）。
    * 语义换了，键也换：旧 sjda_plot_dirs 存的是"这几轮往哪走"，
@@ -4347,13 +4620,13 @@
     }
     if (!picked.length) return '';
     const CAP = 6000;
-    const out = ['【相关现有条目全文（改 ~ 是整段替换：先读这里，保留仍成立的内容；别拿残缺印象把整条写丢）】'];
+    const out = ['【相关现有条目（改 ~ 只改写出来的字段；保留仍成立的内容，别拿残缺印象把整条写丢）】'];
     let used = 0, cut = 0;
     for (const x of picked) {
       const title = String(x.item.title || '');
-      const body = String(x.item.body == null ? '' : x.item.body).replace(/\r\n?/g, '\n').trim();
-      const block = '· 分类「' + x.cat + '」｜标题「' + title + '」\n  正文：'
-        + (body ? body.replace(/\n/g, '\n        ') : '（空）');
+      const fl = itemFieldLines(x.cat, x.item);
+      const block = '· 分类「' + x.cat + (x.item.sub ? '·' + x.item.sub : '') + '」｜标题「' + title + '」\n'
+        + (fl.length ? fl.map((f) => '  ' + f.k + '：' + String(f.v).replace(/\n/g, '\n      ')).join('\n') : '  （还没填字段）');
       if (used + block.length > CAP && out.length > 1) { cut++; continue; }
       out.push(block);
       used += block.length;
@@ -4473,19 +4746,13 @@
     const base = readBase();
     const c = findCat(base, catId);
     if (!c) return;
-    const arr = c.items || [];
-    const idx = arr.findIndex((x) => x && x.id === itemId);
-    const hit = idx >= 0 ? arr[idx] : null;
-    // 同样先暂存再删（idx 记下来，恢复时插回原位而不是排到末尾）
-    if (hit) pushTrash({ at: Date.now(), kind: 'item', catId: c.id, catName: c.name, idx, item: JSON.parse(JSON.stringify(hit)) });
-    c.items = arr.filter((x) => x.id !== itemId);
-    if (UI.itemId === itemId) UI.itemId = null;
-    const dead = new Set([String(itemId)]);
-    const nRel = dropRelsFor(base, dead);
+    const item = (c.items || []).find((x) => x && x.id === itemId);
+    if (!item) return;
+    const r = deleteItemCascade(base, c.name, item, {});
+    if (UI.itemId === itemId) { UI.itemId = null; }
     writeBase(base); inject(); rerender();
-    toast('success', (hit ? '已删除条目（可在「最近删除」里恢复）。' : '已删除条目。')
-      + (nRel ? ' 连带删除 ' + nRel + ' 条关联关系。' : '')
-      );
+    toast('success', '已删除' + (r.removed.length > 1 ? '整棵子树共 ' + r.removed.length + ' 条' : '条目')
+      + '（可在「最近删除」里恢复）' + (r.rels ? ' 连带删除 ' + r.rels + ' 条关联关系。' : ''));
   }
 
   /* --- 排序：同层相邻交换 --- */
@@ -4495,13 +4762,7 @@
     arr.splice(to, 0, x);
     return true;
   }
-  function moveCat(id, dir) {           // dir: -1 上移 / +1 下移
-    const base = readBase();
-    const arr = base.cats || [];
-    const i = arr.findIndex((c) => c.id === id);
-    if (i < 0 || !moveInArray(arr, i, i + dir)) return;
-    writeBase(base); inject(); rerender();
-  }
+
   function moveItem(catId, itemId, dir) {
     const base = readBase();
     const c = findCat(base, catId);
@@ -4899,308 +5160,73 @@
    * 形态：浮层里列关系 → 「＋ 新建」→ 选 A / B（可搜索、可按分类筛）→ 选「关系类型」
    * （可搜索；类型库全局可扩）→ 保存成普通条目（带 rel:{a,b,ab,ba}，落在保留分类「人物关系」里）。
    * 这个浮层只做三件事：把"选人 + 选称谓"变成几下点击、集中看一眼、处理失效端点。 */
-  let relEditing = null;      // null = 列表；'' = 新建；其它 = 正在编辑的条目 id
-  let relFromItem = null;     // 非空 = 从条目编辑页进来的（保存后回条目，而不是回列表）
-  let relLockA = null;        // 非空 = A 固定为这个条目 id（条目内新增/修改）
-  /* 草稿：ab = A 是 B 的，ba = B 是 A 的；custom = 用户选了「自定义」（此时用输入框） */
-  let relDraft = null;
-  let relPick = null;         // 'a' | 'b' | 'type' | null（当前展开的选择器）
-  let relPickCat = '全部';
-  let relPickQ = '';
-  let relTypeCat = '';        // '' = 还没选分类（两步选择的第一步）
-
-  function nameOfId(base, id) {
-    const loc = findItemById(base, id);
-    return loc ? String(loc.item.title || '').trim() : '';
-  }
-
-  /* 端点候选：所有**非关系**条目，按分类分组。
-   * 不限「人物」——「老陈 是 城防军 的 成员」这类跨类关系才是常态。 */
-  function relCandCats(base) {
-    const out = [];
-    for (const c of ((base && base.cats) || [])) {
-      if (c.name === REL_CAT_NAME) continue;
-      const n = (c.items || []).filter((it) => it && !it.rel).length;
-      if (n) out.push({ id: c.id, name: c.name, n: n });
-    }
-    return out;
-  }
-  function relCandList(base) {
-    const q = relPickQ.trim();
-    const out = [];
-    for (const c of ((base && base.cats) || [])) {
-      if (c.name === REL_CAT_NAME) continue;
-      if (relPickCat !== '全部' && c.name !== relPickCat) continue;
-      for (const it of (c.items || [])) {
-        if (!it || it.rel) continue;
-        if (relLockA && it.id === relLockA) continue;     // 不能和自己配关系
-        const nm = String(it.title || '').trim() || '（无标题）';
-        if (q && nm.indexOf(q) < 0) continue;
-        out.push({ id: it.id, name: nm, cat: c.name });
-      }
-    }
-    return out;
-  }
-  function relPickListHtml(base) {
-    const rows = relCandList(base);
-    if (!rows.length) return '<div class="sjda-relempty" style="padding:12px 4px">没找到。换个词，或先去「当前设定」建条条目。</div>';
-    return rows.map((r) => '<div class="sjda-pickitem' + (relDraft && relDraft[relPick] === r.id ? ' sjda-pickitem-on' : '')
-      + '" data-sjda-relpickitem="' + esc(r.id) + '">'
-      + '<span class="sjda-pickname">' + esc(r.name) + '</span>'
-      + '<span class="sjda-pickcat">' + esc(r.cat) + '</span></div>').join('');
-  }
-  function relPickCatsHtml(base) {
-    const cats = [{ name: '全部' }].concat(relCandCats(base));
-    return cats.map((c) => '<button class="sjda-mini' + (c.name === relPickCat ? ' sjda-chip-on' : '')
-      + '" data-sjda-relpickcat="' + esc(c.name) + '">' + esc(c.name) + '</button>').join('');
-  }
-  /* 类型选择器 = **两步**：先选分类，再选该分类下的类型。
-   * 为什么不用「一屏列全部」：类型库会随用户自己加而变长，先按分类收窄一步，
-   * 比在长列表里找快；也比搜索框更适合"我知道它属于亲属还是社会"的场景。 */
-  function relTypeGroups() {
-    const gs = [];
-    for (const t of relTypesActive()) if (gs.indexOf(t.g) < 0) gs.push(t.g);
-    return gs;
-  }
-  function relTypeCountIn(g) {
-    return relTypesActive().filter((t) => t.g === g).length;
-  }
-  function relTypeCatListHtml() {
-    const rows = relTypeGroups().map((g) => '<div class="sjda-pickitem" data-sjda-reltypecat="' + esc(g) + '">'
-      + '<span class="sjda-pickname">' + esc(g) + '</span>'
-      + '<span class="sjda-pickcat">' + relTypeCountIn(g) + ' 类</span>'
-      + '<span class="sjda-pickgo">›</span></div>').join('');
-    return rows + '<div class="sjda-pickitem' + (relDraft && relDraft.custom ? ' sjda-pickitem-on' : '')
-      + '" data-sjda-reltypepick="custom"><span class="sjda-pickname">自定义（自己写两个称谓）</span>'
-      + '<span class="sjda-pickcat">—</span></div>';
-  }
-  function relTypeListHtml() {
-    if (!relTypeCat) return relTypeCatListHtml();
-    const list = relTypesActive().filter((t) => t.g === relTypeCat);
-    const rows = list.map((t) => {
-      const on = relDraft && !relDraft.custom && (t.sym
-        ? (relDraft.ab === t.a && relDraft.ba === t.a)
-        : ((relDraft.ab === t.a && relDraft.ba === t.b) || (relDraft.ab === t.b && relDraft.ba === t.a)));
-      return '<div class="sjda-pickitem sjda-pickitem-tight' + (on ? ' sjda-pickitem-on' : '') + '" data-sjda-reltypepick="' + esc(relTypeVal(t)) + '">'
-        + '<span class="sjda-pickname">' + esc(t.sym ? (t.a + '（对称）') : (t.a + ' → ' + t.b)) + '</span></div>';
-    }).join('');
-    return '<div class="sjda-pickitem sjda-pickback" data-sjda-reltypeback="1">'
-      + '<span class="sjda-pickname">‹ 返回分类</span>'
-      + '<span class="sjda-pickcat">' + esc(relTypeCat) + '</span></div>'
-      + (rows || '<div class="sjda-relempty" style="padding:10px 4px">这个分类下还没有类型。</div>');
-  }
-
-  /* 列表页（总览）—— 只做“看和清理”，新增入口在条目编辑页 */
-  function relSheetListHtml(base) {
-    const intro = '<div class="sjda-sheetnote" style="margin-top:0">'
-      + '关系<b>不单独注入</b>：跟着两端的条目走 —— 任一端被注入时，以「<b>关系：对方（称谓）</b>」出现在那个条目下面；两端都在也只出现一次。<br>'
-      + '新增：到「当前设定」点开条目 →「关系」→「＋ 添加关系」（A 固定为那一条）。'
-      + '</div>';
-    const list = relItems(base);
-    if (!list.length) {
-      return intro + '<div class="sjda-relempty">还没有配置任何关系。<br>到条目的编辑页 →「关系」→「＋ 添加关系」。</div>';
-    }
-    return intro + list.map(({ item }) => {
-      const on = isItemOn(item);
-      const na = nameOfId(base, item.rel.a);
-      const nb = nameOfId(base, item.rel.b);
-      const dead = !na || !nb;
-      const ab = String(item.rel.ab || '').trim();
-      const ba = String(item.rel.ba || '').trim();
-      const A = na || '（已删除）', B = nb || '（已删除）';
-      const sym = ab && ba && ab === ba;
-      const lines = sym
-        ? `<div class="sjda-relpair"><b>${esc(A)}</b> 与 <b>${esc(B)}</b> 是${esc(ab)}</div>`
-        : `<div class="sjda-relpair"><b>${esc(A)}</b> 是 <b>${esc(B)}</b> 的${esc(ab || '—')}</div>`
-          + (ba ? `<div class="sjda-relpair"><b>${esc(B)}</b> 是 <b>${esc(A)}</b> 的${esc(ba)}</div>` : '');
-      return `
-      <div class="sjda-relrow${on ? '' : ' sjda-relrow-off'}">
-        <div class="sjda-relhead">
-          <b>${esc(String(item.title || ''))}</b>
-          ${on ? '' : '<span class="sjda-offbadge">已停用</span>'}
-          ${dead ? '<span class="sjda-relbadge">对方已删除 · 不生效</span>' : ''}
-        </div>
-        ${lines}
-        <div class="sjda-relacts">
-          <button class="sjda-mini" data-sjda-reledit="${esc(item.id)}">改</button>
-          ${dead ? `<button class="sjda-mini sjda-mini-ai" data-sjda-reledit="${esc(item.id)}" title="换掉那个已被删除的一端">改选</button>` : ''}
-          <button class="sjda-mini" data-sjda-reltoggle="${esc(item.id)}">${on ? '停用' : '启用'}</button>
-          <button class="sjda-mini sjda-mini-danger" data-sjda-reldel="${esc(item.id)}">删</button>
-        </div>
-      </div>`;
-    }).join('');
-  }
-
-  /* 编辑页。relLockA 非空 = 从条目进来的：A 固定，只让选 B。 */
-  function relSheetEditHtml(base) {
-    const d = relDraft || { a: '', b: '', ab: '', ba: '', custom: false };
-    const na = nameOfId(base, d.a) || '（选左边的 A）';
-    const nb = nameOfId(base, d.b) || '（选右边的 B）';
-    const catA = (findItemById(base, d.a) || {}).cat || '';
-    const catB = (findItemById(base, d.b) || {}).cat || '';
-    const locked = !!relLockA;
-    const sym = d.ab && d.ba && d.ab === d.ba;
-    const typeLabel = d.custom
-      ? '自定义（自己写两个称谓）'
-      : (!d.ab && !d.ba ? '（还没选）' : (sym ? (d.ab + '（对称）') : (d.ab + ' / ' + d.ba)));
-    const preview = d.custom
-      ? `<div class="sjda-relpair sjda-relpair-edit"><b>${esc(na)}</b> 是 <b>${esc(nb)}</b> 的
-           <input class="sjda-relinput" data-sjda-relab placeholder="如：老师" value="${esc(d.ab)}"></div>
-         <div class="sjda-relpair sjda-relpair-edit"><b>${esc(nb)}</b> 是 <b>${esc(na)}</b> 的
-           <input class="sjda-relinput" data-sjda-relba placeholder="可留空" value="${esc(d.ba)}"></div>`
-      : sym
-        ? `<div class="sjda-relpair sjda-relpair-sym"><b>${esc(na)}</b> 与 <b>${esc(nb)}</b> 是${esc(d.ab)}</div>`
-        : (d.ab || d.ba)
-          ? `<div class="sjda-relpair"><b>${esc(na)}</b> 是 <b>${esc(nb)}</b> 的${esc(d.ab || '—')}</div>`
-            + `<div class="sjda-relpair"><b>${esc(nb)}</b> 是 <b>${esc(na)}</b> 的${esc(d.ba || '—')}</div>`
-          : '<div class="sjda-relempty">先选一个关系类型（或选「自定义」自己写）。</div>';
-    const pickBlock = (relPick === 'b' || (!locked && relPick === 'a'))
-      ? `<div class="sjda-picker">
-           <input class="sjda-input" data-sjda-relq placeholder="搜名字…（输两个字就够）" value="${esc(relPickQ)}">
-           <div class="sjda-pickcats">${relPickCatsHtml(base)}</div>
-           <div class="sjda-picklist" data-sjda-relpicklist="1">${relPickListHtml(base)}</div>
-         </div>`
-      : '';
-    const typeBlock = (relPick === 'type')
-      ? `<div class="sjda-picker">
-           <div class="sjda-pickhint">${relTypeCat ? ('分类：' + esc(relTypeCat) + ' · 选一个类型') : '先选分类，再选类型'}</div>
-           <div class="sjda-picklist" data-sjda-reltypelist="1">${relTypeListHtml()}</div>
-         </div>`
-      : '';
-    const aRow = locked
-      ? `<div class="sjda-pickbtn sjda-pickbtn-static">
-           <span class="sjda-picklab">A</span>
-           <span class="sjda-pickname">${esc(na)}</span>
-           ${catA ? `<span class="sjda-pickcat">${esc(catA)}</span>` : ''}
-         </div>`
-      : `<button class="sjda-pickbtn" data-sjda-relpick="a">
-           <span class="sjda-picklab">A</span>
-           <span class="sjda-pickname">${esc(na)}</span>
-           ${catA ? `<span class="sjda-pickcat">${esc(catA)}</span>` : ''}
-           <span class="sjda-pickgo">换 ›</span>
-         </button>`;
-    return `
-      <div class="sjda-formtitle">${locked ? '给这一条配关系' : '给哪两个设定配关系'}<span class="sjda-formnote">${locked ? 'A 固定为当前条目' : '人物 / 势力组织 / 器物 / 地点都能选'}</span></div>
-      ${aRow}
-      <button class="sjda-pickbtn" data-sjda-relpick="b">
-        <span class="sjda-picklab">B</span>
-        <span class="sjda-pickname">${esc(nb)}</span>
-        ${catB ? `<span class="sjda-pickcat">${esc(catB)}</span>` : ''}
-        <span class="sjda-pickgo">换 ›</span>
-      </button>
-      ${pickBlock}
-
-      <div class="sjda-formtitle" style="margin-top:12px">关系类型<span class="sjda-formnote">先选分类，再选类型</span></div>
-      <button class="sjda-pickbtn" data-sjda-relpick="type">
-        <span class="sjda-pickname">${esc(typeLabel)}</span>
-        <span class="sjda-pickgo">换 ›</span>
-      </button>
-      ${typeBlock}
-
-      <div style="margin-top:9px">${preview}</div>
-      <div class="sjda-relswapwrap"><button class="sjda-mini" data-sjda-relswap="1" title="交换两个称谓的方向（A / B 不变）">⇄ 交换方向</button></div>
-      <div class="sjda-sheetnote">
-        只记「称谓」，不写经历。保存后<b>不单独注入</b>：这一条或对方被注入时，
-        以「<b>关系：对方（称谓）</b>」出现在那个条目的下面；<b>两端都在也只出现一次</b>。
-      </div>`;
-  }
-
-  function paintRelSheet() {
-    const root = panelRoot();
-    const box = root && root.querySelector ? root.querySelector('.sjda-sheet .sjda-sheetbody') : null;
-    const foot = root && root.querySelector ? root.querySelector('.sjda-sheet .sjda-sheetfoot') : null;
-    if (!box) return;
-    const base = readBase();
-    if (relEditing === null) {
-      box.innerHTML = relSheetListHtml(base);
-      if (foot) foot.innerHTML = '<button class="sjda-btn" data-sjda-sheetclose="1">关闭</button>';
-    } else {
-      box.innerHTML = relSheetEditHtml(base);
-      if (foot) foot.innerHTML = '<button class="sjda-btn sjda-btn-primary" data-sjda-relsave="1">保存</button>'
-        + (relFromItem
-          ? '<button class="sjda-btn" data-sjda-relcancel="1">取消</button>'
-          : '<button class="sjda-btn" data-sjda-relback="1">返回列表</button>');
-    }
-    syncHeadCounts();          // 关系增删后，页头的「关系 N」也要立刻对上
-  }
-
-  /* ---------- 设置浮层（v1.12；v2.9.0 去掉关系上限）----------
-   * 只放**跨聊天**的东西：模板备份、关系类型库、最近删除。
-   * 放在标题栏齿轮而不是「当前设定」页，因为它们和"这一份设定"没关系。
-   * v2.9 起因全部是**跳转行**（没有需要填写的项）→ 不再有「保存」按钮。 */
   function openSettingsSheet() {
     const nTrash = readTrash().length;
     const bk = tplLoadLib(), bi = itplLoadLib();
     const nTpl = (((bk.lib && bk.lib.list) || []).length) + (((bi.lib && bi.lib.list) || []).length);
     openSheet({
       title: '设置',
-      body: '<div class="sjda-sheetnote" style="margin-top:0">'
-        + '关系不单独注入，跟着两端的条目走；<b>一条也不截断</b>（在场的人有多少关系就带多少）。'
-        + '下面这些不属于「这一份设定」，所以放在这里。'
-        + '</div>'
+      body: '<div class="sjda-sheetnote" style="margin-top:0">下面这些不属于「这一份设定」，所以放在这里。</div>'
         + '<div class="sjda-setrow" data-sjda-tplbkp="1">'
         + '<span class="sjda-setmain">模板备份<span class="sjda-setsub"> · ' + nTpl + ' 套</span></span>'
         + '<span class="sjda-setarr">›</span></div>'
-        + '<div class="sjda-sheetnote" style="margin-top:4px">把基础模板 + 条目模板整体导出成一个文件；'
-        + '换设备 / 重装后导回来，再重新绑定用户就行。</div>'
-        + '<div class="sjda-setrow" data-sjda-reltypes="1">'
-        + '<span class="sjda-setmain">关系类型库<span class="sjda-setsub"> · ' + relTypesActive().length + ' 类</span></span>'
-        + '<span class="sjda-setarr">›</span></div>'
-        + '<div class="sjda-sheetnote" style="margin-top:4px">关系编辑里的「类型」就是它。内置的不够用，可以自己加。</div>'
+        + '<div class="sjda-sheetnote" style="margin-top:4px">把基础模板 + 条目模板整体导出成一个文件；换设备 / 重装后导回来就行。</div>'
         + '<div class="sjda-setrow" data-sjda-trash="1">'
         + '<span class="sjda-setmain">最近删除<span class="sjda-setsub"> · ' + nTrash + ' 条</span></span>'
         + '<span class="sjda-setarr">›</span></div>'
-        + '<div class="sjda-sheetnote" style="margin-top:4px">整体替换、删条目、删关系都会留一份，可以恢复。</div>',
+        + '<div class="sjda-sheetnote" style="margin-top:4px">整体替换、删条目（含地理子树）、删关系都会留一份，可以恢复。</div>',
       foot: '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
     });
   }
 
-  /* ---------- 最近删除（v1.12：从导航栏搬进设置）---------- */
+  /* ---------- 最近删除（v4.0.0：v2 记录 + 按组恢复）---------- */
   function trashSheetBodyHtml() {
     const list = readTrash();
     if (!list.length) {
       return '<div class="sjda-relempty">'
         + '还没有任何删除记录。<br>'
-        + '删除的分类和条目会先暂存在这里（最近 ' + MAX_TRASH + ' 次），随时可以恢复。<br>'
+        + '删除的条目（含地理子树 / 连带关系）会先暂存在这里（最近 ' + MAX_TRASH + ' 组），随时可以恢复。<br>'
         + '「导入并替换」「套用模板」这种<b>整体覆盖</b>也会在动手前存一份完整快照（最近 ' + MAX_TRASH_ALL + ' 份）。<br>'
         + '这里的内容<b>不会</b>注入给 AI，也<b>不参与导出</b>。'
         + '</div>';
     }
     const rows = list.map((r, i) => {
-      let what = '';
-      let label = '恢复';
-      let tip = '放回原来的位置（不影响你之后的其他改动）';
-      let kind = '';
+      let what = '', label = '恢复', tip = '放回原来的位置（不影响你之后的其他改动）', kind = '';
       if (r.kind === 'all') {
         const b = r.base || {};
-        const nc = (b.cats || []).length;
-        const ni = countItems(b);
+        const nc = Array.isArray(b.cats) ? b.cats.length : 0;
         const kb = Math.max(1, Math.round(byteLen(JSON.stringify(b)) / 1024));
-        what = '<b>' + esc(String(r.reason || '整体覆盖前')) + '</b>'
-          + '<span class="sjda-trashmeta">完整设定 ' + nc + ' 个分类 / ' + ni + ' 条 · 约 ' + kb + ' KB</span>';
-        label = '换回';
-        kind = ' sjda-trashrow-all';
+        const old = !!(r.legacy || b.v !== 2);
+        what = '<b>' + esc(String(r.reason || '整体覆盖前')) + '</b>' + (old ? ' <span class="sjda-trashmeta">旧结构原始快照</span>' : '')
+          + '<span class="sjda-trashmeta">' + (old ? 'v1 原始数据' : '完整设定 ' + nc + ' 个分类') + ' · 约 ' + kb + ' KB</span>';
+        label = old ? '仅备份' : '换回';
+        if (!old) kind = ' sjda-trashrow-all';
         tip = '把当前设定整体换成这一份（换之前这一份会自动留一份，可以再换回来）';
       } else if (r.kind === 'cat') {
-        const nm = String((r.cat && r.cat.name) || r.catName || '（未知分类）');
-        const n = (r.cat && Array.isArray(r.cat.items)) ? r.cat.items.length : (r.items || []).length;
-        what = '分类「' + esc(nm) + '」及其 ' + n + ' 条';
+        what = '<b>分类：' + esc(String((r.cat && r.cat.name) || r.catName || '（未知分类）')) + '</b>'
+          + '<span class="sjda-trashmeta">旧结构分类记录</span>';
+        label = '不可恢复'; tip = '旧结构（v1）的分类记录，不恢复到新结构';
+      } else if (r.group) {
+        const n = list.filter((x) => x && x.group === r.group).length;
+        const it = r.item || {};
+        what = '<b>' + esc(String(it.title || '（无标题）')) + '</b>'
+          + '<span class="sjda-trashmeta">' + esc(String(r.catName || '')) + ' · 同组共 ' + n + ' 条（一次恢复整组）</span>';
+        label = '恢复整组';
+        tip = '把这一组一起放回原处（地理子树 / 连带关系）';
+        kind = ' sjda-trashrow-all';
       } else {
-        const cn = String(r.catName || '（未知分类）');
-        const tl = String((r.item && r.item.title) || ((r.item && r.item.body) || '').slice(0, 12) || '（无标题）');
-        what = '「' + esc(cn) + '」里的「' + esc(tl) + '」';
+        const it = r.item || {};
+        what = '<b>' + esc(String(it.title || '（无标题）')) + '</b>'
+          + '<span class="sjda-trashmeta">' + esc(String(r.catName || '')) + '</span>';
       }
+      const canRestore = !isV1TrashRec(r);
       return '<div class="sjda-trashrow' + kind + '">'
-        + '<span class="sjda-trashtime">' + esc(agoText(r.at)) + '</span>'
-        + '<span class="sjda-trashwhat">' + what + '</span>'
-        + '<button class="sjda-mini" data-sjda-restoretrash="' + i + '" title="' + esc(tip) + '">' + label + '</button>'
+        + '<div class="sjda-trashmain">' + what
+        + '<span class="sjda-trashmeta">' + agoText(r.at) + '</span></div>'
+        + '<button class="sjda-mini" data-sjda-restoretrash="' + i + '"' + (canRestore ? ' title="' + esc(tip) + '"' : ' disabled title="' + esc(tip) + '"') + '>' + label + '</button>'
         + '</div>';
     }).join('');
-    return '<div class="sjda-trashlist">' + rows + '</div>'
-      + '<div class="sjda-formhint" style="margin-top:10px">'
-      + '恢复会把内容放回去，<b>不会覆盖</b>你现在正在写的东西：同名的会并列，由你自己核对要留哪个。<br>'
-      + '清空只丢掉"恢复的机会"，现有设定不受影响。这里的内容<b>不注入、不参与导出</b>。'
-      + '</div>';
+    return '<div class="sjda-trashlist">' + rows + '</div>';
   }
   function openTrashSheet() {
     openSheet({
@@ -5214,267 +5240,6 @@
     const root = panelRoot();
     const box = root && root.querySelector ? root.querySelector('.sjda-sheet .sjda-sheetbody') : null;
     if (box) box.innerHTML = trashSheetBodyHtml();
-  }
-
-  /* ---------- 关系类型库（v1.12，全局）----------
-   * 内置表只当骨架；用户加 / 隐藏都即时写全局，不需要"保存"按钮。
-   * 列表按分组排；「隐藏」对内置是隐藏（可恢复），对自建是真删（有确认）。 */
-  let relTypeFormOpen = false;
-  function relTypesSheetBodyHtml() {
-    const list = relTypesActive();
-    const lib = relTypesRead();
-    const gs = [];
-    for (const t of list) if (gs.indexOf(t.g) < 0) gs.push(t.g);
-    const groups = gs.map((g) => {
-      const rows = list.filter((t) => t.g === g).map((t) => {
-        const key = relTypeKey(t);
-        const custom = lib.custom.some((x) => relTypeKey(x) === key);
-        return '<div class="sjda-rtrow"><span class="sjda-rtpair">' + esc(t.a) + '<i>→</i>' + esc(t.b)
-          + (t.sym ? '<em>对称</em>' : '') + '</span>'
-          + '<button class="sjda-mini" data-sjda-rthide="' + esc(key) + '">' + (custom ? '删' : '隐藏') + '</button></div>';
-      }).join('');
-      return '<div class="sjda-rtgroup">' + esc(g) + '</div>' + rows;
-    }).join('');
-    const form = relTypeFormOpen
-      ? '<div class="sjda-rtform">'
-        + '<div class="sjda-formtitle">分组<span class="sjda-formnote">决定它排在列表的哪一段</span></div>'
-        + '<input class="sjda-input" data-sjda-rtg placeholder="如：亲属 / 门派 / 军队" value="亲属">'
-        + '<div class="sjda-formtitle">称谓<span class="sjda-formnote">正向 → 反向；对称的只填一个</span></div>'
-        + '<div class="sjda-frow"><input class="sjda-input sjda-f-trigger" data-sjda-rta placeholder="舅父">'
-        + '<span class="sjda-rtarrow">→</span>'
-        + '<input class="sjda-input sjda-f-sticky" data-sjda-rtb placeholder="外甥"></div>'
-        + '<label class="sjda-rtcheck"><input type="checkbox" data-sjda-rtsym> 对称关系（朋友、恋人、仇人…，两边一样）</label>'
-        + '<div class="sjda-frow" style="margin-top:8px">'
-        + '<button class="sjda-btn sjda-btn-primary" data-sjda-rtsave="1">保存</button>'
-        + '<button class="sjda-btn" data-sjda-rtcancel="1">取消</button></div>'
-        + '</div>'
-      : '';
-    return '<div class="sjda-sheetnote" style="margin-top:0">'
-      + '这是<b>跨聊天共用</b>的词汇表：关系编辑那个类型选择器就是它。内置的够不够用看你自己，'
-      + '不够就加；不用的可以<b>隐藏</b>（不会真的删，随时能恢复）。'
-      + '</div>'
-      + '<div class="sjda-rtacts">'
-      + '<button class="sjda-btn sjda-btn-primary" data-sjda-rtadd="1">＋ 新增类型</button>'
-      + '<button class="sjda-btn" data-sjda-rtreset="1">恢复内置</button>'
-      + '</div>'
-      + form
-      + '<div>' + groups + '</div>';
-  }
-  function openRelTypesSheet() {
-    relTypeFormOpen = false;
-    openSheet({
-      title: '关系类型库',
-      body: relTypesSheetBodyHtml(),
-      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">关闭</button>',
-    });
-  }
-  function paintRelTypesSheet() {
-    const root = panelRoot();
-    const box = root && root.querySelector ? root.querySelector('.sjda-sheet .sjda-sheetbody') : null;
-    if (box) box.innerHTML = relTypesSheetBodyHtml();
-  }
-  function relTypeSaveFromSheet() {
-    const root = panelRoot();
-    const q = (sel) => (root && root.querySelector ? root.querySelector(sel) : null);
-    const g = String((q('[data-sjda-rtg]') || {}).value || '').trim() || '自定义';
-    const a = String((q('[data-sjda-rta]') || {}).value || '').trim();
-    const sym = !!(q('[data-sjda-rtsym]') || {}).checked;
-    const b = sym ? a : String((q('[data-sjda-rtb]') || {}).value || '').trim();
-    if (!a) { toast('warning', '先填正向称谓（如：舅父）。'); return; }
-    if (!b) { toast('warning', '反向称谓也要填；对称关系请勾上「对称」。'); return; }
-    const ok = relTypeAdd({ g: g, a: a, b: b, sym: sym });
-    relTypeFormOpen = false;
-    paintRelTypesSheet();
-    toast(ok ? 'success' : 'warning', ok
-      ? ('已加入类型库：' + (sym ? (a + '（对称）') : (a + ' — ' + b)))
-      : '保存失败：全局存储不可用（类型库不会保留）');
-  }
-
-  function openRelSheet() {
-    relFromItem = null;
-    relLockA = null;
-    relEditing = null;
-    relDraft = null;
-    relPick = null;
-    relPickQ = ''; relPickCat = '全部';
-    relTypeCat = '';
-    openSheet({
-      title: '人物关系',
-      body: '',
-      foot: '',
-      onOpen: () => { paintRelSheet(); },
-    });
-  }
-
-  /* 条目编辑页 →「＋ 添加关系」：A 固定为这个条目，只选 B 和类型。 */
-  function openRelSheetForItem(itemId) {
-    const base = readBase();
-    if (!itemId || !findItemById(base, itemId)) { toast('warning', '这个条目已经不在了。'); return; }
-    relFromItem = itemId;
-    relLockA = itemId;
-    relEditing = '';
-    relPick = null;
-    relPickQ = ''; relPickCat = '全部';
-    relTypeCat = '';
-    relDraft = { a: itemId, b: '', ab: '', ba: '', custom: false };
-    const sh = openSheet({
-      title: '添加关系',
-      body: '',
-      foot: '',
-      onOpen: () => { paintRelSheet(); },
-    });
-    if (!sh) toast('error', '关系浮层打不开（面板节点异常），请关掉面板重开一次再试。');
-  }
-
-  /* 条目编辑页 → 某条关系的「改」：A 仍固定为当前条目。
-   * 如果当前条目原本是 B，就把两端对调（称谓一起换），语义不变。 */
-  function openRelSheetEditForItem(relId, itemId) {
-    const base = readBase();
-    const loc = findItemById(base, relId);
-    if (!loc || !loc.item || !loc.item.rel) { toast('warning', '这条关系已经不在了。'); return; }
-    const r = loc.item.rel;
-    let a = r.a, b = r.b, ab = String(r.ab || ''), ba = String(r.ba || '');
-    if (b === itemId && a !== itemId) { a = r.b; b = r.a; ab = String(r.ba || ''); ba = String(r.ab || ''); }
-    relFromItem = itemId;
-    relLockA = itemId;
-    relEditing = relId;
-    relPick = null;
-    relPickQ = ''; relPickCat = '全部';
-    relTypeCat = '';
-    relDraft = { a: a, b: b, ab: ab, ba: ba, custom: false };
-    const t = relTypesActive().find((x) => (x.sym
-      ? (relDraft.ab === x.a && relDraft.ba === x.a)
-      : ((relDraft.ab === x.a && relDraft.ba === x.b)
-        || (relDraft.ab === x.b && relDraft.ba === x.a))));
-    relDraft.custom = !t;
-    relTypeCat = t ? t.g : '';
-    openSheet({
-      title: '修改关系',
-      body: '',
-      foot: '',
-      onOpen: () => { paintRelSheet(); },
-    });
-  }
-
-  /* 从总览列表进入的编辑：两端都可改 */
-  function relStartEdit(id) {
-    const base = readBase();
-    const loc = findItemById(base, id);
-    if (!loc || !loc.item || !loc.item.rel) { toast('warning', '这条关系已经不在了。'); return; }
-    const r = loc.item.rel;
-    relFromItem = null;
-    relLockA = null;
-    relEditing = id;
-    relPick = null;
-    relPickQ = ''; relPickCat = '全部';
-    relTypeCat = '';
-    relDraft = { a: r.a, b: r.b, ab: String(r.ab || ''), ba: String(r.ba || ''), custom: false };
-    const t = relTypesActive().find((x) => (x.sym
-      ? (relDraft.ab === x.a && relDraft.ba === x.a)
-      : ((relDraft.ab === x.a && relDraft.ba === x.b)
-        || (relDraft.ab === x.b && relDraft.ba === x.a))));   // 反向也算同一类型（交换方向后）
-    relDraft.custom = !t;
-    /* 打开时直接落在它所在的分类里；类型库改过、找不到的 → 从分类第一步开始。 */
-    relTypeCat = t ? t.g : '';
-    paintRelSheet();
-  }
-
-  function relSaveCurrent() {
-    const d = relDraft;
-    if (!d) return;
-    if (relLockA) d.a = relLockA;
-    if (!d.a || !d.b) { toast('warning', '先选好 A 和 B 两条设定。'); return; }
-    if (d.a === d.b) { toast('warning', '两端不能是同一条设定。'); return; }
-    const base = readBase();
-    const na = nameOfId(base, d.a), nb = nameOfId(base, d.b);
-    if (!na || !nb) { toast('warning', '选中的条目已被删除，返回刷新后再试。'); return; }
-    const ab = String(d.ab || '').trim(), ba = String(d.ba || '').trim();
-    if (!ab && !ba) { toast('warning', '选一个关系类型（或选「自定义」写称谓）再保存。'); return; }
-
-    const cat = ensureRelCat(base);
-    const isNew = (relEditing === '');
-    /* v2.6.2：同一对之间**允许多条**关系（同学 + 恋人），但不允许**完全同义**的重复 ——
-     * 那只会让列表和注入各多一条一模一样的东西。正反两种写法都算重复。 */
-    const dup = (cat.items || []).find((x) => {
-      if (!x || !x.rel || (!isNew && x.id === relEditing)) return false;
-      const ra = String(x.rel.a == null ? '' : x.rel.a);
-      const rb = String(x.rel.b == null ? '' : x.rel.b);
-      const rx = String(x.rel.ab == null ? '' : x.rel.ab).trim();
-      const ry = String(x.rel.ba == null ? '' : x.rel.ba).trim();
-      const same = (ra === String(d.a) && rb === String(d.b) && rx === ab && ry === ba);
-      const rev = (ra === String(d.b) && rb === String(d.a) && rx === ba && ry === ab);
-      return same || rev;
-    });
-    if (dup) { toast('warning', '这对之间已经有完全相同的关系了 —— 换一个称谓再存（同学 / 恋人 可以同时存在）。'); return; }
-    let it = isNew ? null : (findItemById(base, relEditing) || {}).item;
-    const title = relTitle(na, nb, ab, ba);
-    if (it) {
-      /* v1.14：关系不再自带 trigger/sticky/body —— 它们会让人以为关系还能自己触发。
-       * 只留 title（列表里认人）和 rel（两端 + 两个称谓）。 */
-      it.title = title;
-      delete it.trigger;
-      delete it.sticky;
-      delete it.body;
-      it.rel = { a: d.a, b: d.b, ab: ab, ba: ba };
-    } else {
-      it = { id: newId(), title: title, rel: { a: d.a, b: d.b, ab: ab, ba: ba } };
-      cat.items.push(it);
-    }
-    writeBase(base); inject();
-    const fromItem = !!relFromItem;
-    relEditing = null; relDraft = null; relPick = null;
-    relFromItem = null; relLockA = null;
-    if (fromItem) {
-      closeSheet();
-      rerender();
-    } else {
-      paintRelSheet();
-    }
-    toast('success', '已保存关系：' + title + '（跟随条目注入）');
-  }
-
-  function relDeleteById(id) {
-    /* ⚠️ 这里不能只拿 findItemById —— 它返回的是 `{cat: 分类名, item}`，
-     * 没有分类对象。而回收站要 `catId` 才能原位恢复，所以自己遍历拿 c。 */
-    const base = readBase();
-    for (const c of (base.cats || [])) {
-      const arr = c.items || [];
-      const idx = arr.findIndex((x) => x && x.id === id);
-      if (idx < 0) continue;
-      const hit = arr[idx];
-      const ok = !hostWin().confirm || hostWin().confirm('删除这条关系？\n（两端的设定本身不受影响）');
-      if (!ok) return;
-      pushTrash({ at: Date.now(), kind: 'item', catId: c.id, catName: c.name, idx,
-        item: JSON.parse(JSON.stringify(hit)) });
-      c.items = arr.filter((x) => x.id !== id);
-      writeBase(base); inject();
-      if (sheetEl()) paintRelSheet();
-      rerender();
-      toast('success', '已删除关系（可在「设置 → 最近删除」里恢复）');
-      return;
-    }
-    toast('warning', '这条关系已经不在了。');
-  }
-
-  function relToggleById(id) {
-    const base = readBase();
-    const loc = findItemById(base, id);
-    if (!loc) return;
-    if (isItemOn(loc.item)) loc.item.on = false; else delete loc.item.on;
-    writeBase(base); inject();
-    if (sheetEl()) paintRelSheet();
-    rerender();
-  }
-
-  /* 「人物关系」分类不存在就建一个。**静默**（不 toast、不重绘整个面板）——
-   * 它是在保存关系的动作里被调用的，不该再叠一层提示。 */
-  function ensureRelCat(base) {
-    let c = (base.cats || []).find((x) => x.name === REL_CAT_NAME);
-    if (c) return c;
-    c = { id: newId(), name: REL_CAT_NAME, items: [] };
-    base.cats = base.cats || [];
-    base.cats.push(c);
-    return c;
   }
 
   function sheetErr(msg) {
@@ -5727,14 +5492,10 @@
      * 分类/条目的浏览位置也不保留：那是临时视图态，关面板即丢（与 v1.7 的约定一致）。 */
     /* 关系条目的标题/触发词是自动生成的，跟着两端条目的当前名字走。
      * 放在**打开面板**这一刻做一次（改名是低频事件；放渲染路径里会变成每轮都可能写盘）。 */
-    try { syncRels(readBase()); } catch (e) { warn('同步关系失败', e); }
+    if (!isLegacyChat()) { try { syncRels(readBase()); } catch (e) { warn('同步关系失败', e); } }
     /* 旧版自动建的 <mind_now> 隐藏正则：留在设置里是"幽灵配置"，顺手清掉。幂等。 */
     try { cleanupMindNowRegex(); } catch (e) { /* 清不掉也无妨 */ }
-    if (relDropNotice) {
-      toast('info', '已清理 ' + relDropNotice + ' 条旧格式关系（v1.12 起关系改填称谓，旧数据不再兼容）');
-      relDropNotice = 0;
-    }
-    UI.catId = null; UI.itemId = null; UI.mode = 'read'; UI.expanded = {}; UI.prefill = null;
+    UI.catId = null; UI.itemId = null; UI.mode = 'read'; UI.expanded = {}; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = '';
 
     const D = doc;
     const root = D.createElement('div');
@@ -5805,17 +5566,6 @@
     root.addEventListener('input', (e) => {
       const t = e.target;
       if (!t || !t.getAttribute) return;
-      /* 关系编辑里的两个搜索框（v1.12）：**只换列表节点**，输入框本身不动 ——
-       * 整块重绘会让打字失焦、手机键盘收回。 */
-      if (t.getAttribute('data-sjda-relq') != null) {
-        relPickQ = String(t.value || '');
-        const box = root.querySelector('[data-sjda-relpicklist]');
-        if (box) box.innerHTML = relPickListHtml(readBase());
-        return;
-      }
-      /* 自定义称谓：随打随进草稿（保存时直接读草稿，不依赖 DOM 还在不在） */
-      if (t.getAttribute('data-sjda-relab') != null) { if (relDraft) relDraft.ab = String(t.value || ''); return; }
-      if (t.getAttribute('data-sjda-relba') != null) { if (relDraft) relDraft.ba = String(t.value || ''); return; }
       /* 搜索框：随打随记（重绘不丢字；这里只影响筛选，不写盘） */
       if (t.getAttribute('data-sjda-search') == null) return;
       const v = String(t.value || '');
@@ -5834,6 +5584,19 @@
     root.addEventListener('change', (e) => {
       const t = e.target;
       if (!t || !t.getAttribute) return;
+      /* 二级下拉（角色 / 势力组织）：切换后按新模板重绘字段 */
+      if (t.getAttribute('data-sjda-f-sub') != null) {
+        const v = String(t.value || '');
+        UI.subDraft = v;
+        if (UI.itemId) {
+          const base = readBase();
+          const c = findCat(base, UI.catId);
+          const it = c && (c.items || []).find((x) => x && x.id === UI.itemId);
+          if (it) { it.sub = v; it.fields = {}; writeBase(base); }
+        }
+        rerender();
+        return;
+      }
       /* v2.29：方向的时效下拉 —— 选「自定义…」才露出数字框。
        * 只切显隐、不重绘：重绘会把用户刚输入的文本清掉。 */
       if (t.getAttribute('data-sjda-dirrounds') != null) {
@@ -5903,79 +5666,7 @@
        *    否则点浮层里的按钮会连带把整个面板关掉。 */
       const SHEET_ACTIONS = {
         'data-sjda-sheetclose': () => closeSheet(),
-        /* 人物关系浮层（v1.11）：只重绘浮层 body/foot，不动整个面板 ——
-         * 浮层开着时面板在底下，重绘面板没意义还会丢滚动位置。 */
-        'data-sjda-reledit':    (v) => relStartEdit(v),
-        'data-sjda-relback':    () => { relEditing = null; relDraft = null; relPick = null; relFromItem = null; relLockA = null; paintRelSheet(); },
-        'data-sjda-relcancel':  () => { closeSheet(); rerender(); },
-        'data-sjda-relsave':    () => relSaveCurrent(),
-        'data-sjda-reldel':     (v) => relDeleteById(v),
-        'data-sjda-reltoggle':  (v) => relToggleById(v),
-        /* 条目编辑页里的关系区（v1.14）：A 固定为当前条目 */
-        /* v2.4.1：新建条目时 UI.itemId 还是空的 —— 先落盘拿 id 再进关系页；
-         * 编辑态同样要先落盘，否则跳转后的 rerender 会用 base 里的旧值覆盖刚改的字。 */
-        'data-sjda-itemreledge': (v) => {
-          try { const id = syncItemFormForRel(); if (id) openRelSheetEditForItem(v, id); }
-          catch (e) { warn('改关系失败', e); toast('error', '打开关系失败：' + ((e && e.message) || e)); }
-        },
-        'data-sjda-itemreldel': (v) => {
-          try { const id = syncItemFormForRel(); if (id) relDeleteById(v); }
-          catch (e) { warn('删关系失败', e); toast('error', '删除关系失败：' + ((e && e.message) || e)); }
-        },
-        /* 关系编辑器里的三个选择器（v1.12）。都只重绘浮层 body，不动面板。 */
-        'data-sjda-relpick':    (v) => {
-          relPick = (relPick === v) ? null : v;
-          relPickQ = '';
-          paintRelSheet();
-        },
-        'data-sjda-relpickcat': (v) => { relPickCat = v; relPickQ = ''; paintRelSheet(); },
-        'data-sjda-relpickitem': (v) => {
-          if (relPick === 'a' || relPick === 'b') relDraft[relPick] = v;
-          relPick = null;
-          paintRelSheet();
-        },
-        /* 第一步选分类 → 第二步列该分类的类型；「‹ 返回分类」回到第一步 */
-        'data-sjda-reltypecat': (v) => { relTypeCat = v; paintRelSheet(); },
-        'data-sjda-reltypeback': () => { relTypeCat = ''; paintRelSheet(); },
-        'data-sjda-reltypepick': (v) => {
-          if (!relDraft) return;
-          if (v === 'custom') relDraft.custom = true;
-          else {
-            const t = relTypeFind(v);
-            if (t) {
-              relDraft.ab = t.a; relDraft.ba = t.sym ? t.a : t.b; relDraft.custom = false;
-              relTypeCat = t.g;
-            }
-          }
-          relPick = null;
-          paintRelSheet();
-        },
-        /* 只交换**方向**（两个称谓），不动 A/B 是谁 ——
-         * 原来把 a/b 也一起换了，结果两句话只是换了顺序、意思没变，看起来像"点了没反应"。 */
-        'data-sjda-relswap':    () => {
-          if (!relDraft) return;
-          const x = relDraft.ab; relDraft.ab = relDraft.ba; relDraft.ba = x;
-          paintRelSheet();
-        },
-        /* 设置里的两个入口（v1.12）：先进设置，再点这两行 */
-        'data-sjda-reltypes':   () => { closeSheet(); openRelTypesSheet(); },
         'data-sjda-trash':      () => { closeSheet(); openTrashSheet(); },
-        'data-sjda-rtadd':      () => { relTypeFormOpen = true; paintRelTypesSheet(); },
-        'data-sjda-rtcancel':   () => { relTypeFormOpen = false; paintRelTypesSheet(); },
-        'data-sjda-rtsave':     () => relTypeSaveFromSheet(),
-        'data-sjda-rthide':     (v) => {
-          const lib = relTypesRead();
-          const isCustom = lib.custom.some((x) => relTypeKey(x) === v);
-          if (isCustom && hostWin().confirm && !hostWin().confirm('删除这个自建类型？（已经保存的关系不受影响）')) return;
-          const ok = relTypeHide(v);
-          paintRelTypesSheet();
-          toast(ok ? 'success' : 'warning', ok ? '已更新类型库' : '保存失败：全局存储不可用');
-        },
-        'data-sjda-rtreset':    () => {
-          const ok = relTypeReset();
-          paintRelTypesSheet();
-          toast(ok ? 'success' : 'warning', ok ? '已恢复内置类型（自建的仍保留）' : '保存失败：全局存储不可用');
-        },
         'data-sjda-sheetok':    () => doImportCommit(false),
         'data-sjda-sheetmerge': () => doImportCommit(true),
         'data-sjda-pickfile':   (v) => pickImportFile(v),
@@ -6035,7 +5726,7 @@
          * 现在条目直接铺在下面，所以同一个手势变成了折叠开关。 */
         'data-sjda-opencat':    (v) => { if (UI.catOpen[v]) delete UI.catOpen[v]; else UI.catOpen[v] = 1; rerender(); },
         /* 分类旁边的「＋」：直接在这个分类里新建（进编辑页，分类已选好） */
-        'data-sjda-additem':    (v) => { UI.catId = v; UI.itemId = ''; UI.mode = 'edit'; rerender({ top: true }); },
+        'data-sjda-additem':    (v) => { UI.catId = v; UI.itemId = ''; UI.mode = 'edit'; UI.parentDraft = ''; UI.subDraft = ''; rerender({ top: true }); },
         /* 全部展开 / 全部收起：分类多、想通读一遍时比一个个点快得多 */
         'data-sjda-toggleall':  () => {
           const cats = (readBase().cats || []).filter((c) => c.name !== REL_CAT_NAME);
@@ -6044,22 +5735,13 @@
           else { for (const c of cats) UI.catOpen[c.id] = 1; }
           rerender();
         },
-        'data-sjda-catup':      (v) => moveCat(v, -1),
-        'data-sjda-catdown':    (v) => moveCat(v, 1),
         /* 条目卡现在渲染在总览里，所属分类由卡上的 data-sjda-incat 带过来（UI.catId 是编辑页状态） */
         'data-sjda-itemup':     (v) => moveItem(catOfEl(v) || UI.catId, v, -1),
         'data-sjda-itemdown':   (v) => moveItem(catOfEl(v) || UI.catId, v, 1),
-        'data-sjda-rels':       () => openRelSheet(),
-        /* v2.4.2：「添加关系」从浮层动作表移到**面板**动作表 —— 它出现在条目编辑页里，
-         * 从来不是浮层内的按钮；混在 SHEET_ACTIONS 里属于历史遗留，一旦浮层判定有变就会静默失效。
-         * 整个动作包 try：任何意外都要变成看得见的一句话（真机开不了控制台，静默=没救）。 */
-        'data-sjda-reladd':     () => {
-          try {
-            log('点击「添加关系」：itemId=' + String(UI.itemId || '(新建)') + ' catId=' + String(UI.catId || '(无)'));
-            const id = syncItemFormForRel();
-            if (id) openRelSheetForItem(id);
-          } catch (e) { warn('添加关系失败', e); toast('error', '添加关系失败：' + ((e && e.message) || e)); }
-        },
+        'data-sjda-addchild':   (v) => { UI.catId = catOfEl(v) || UI.catId; UI.itemId = ''; UI.mode = 'edit'; UI.parentDraft = v; UI.subDraft = ''; rerender({ top: true }); },
+        'data-sjda-reladdk':    (v) => { const k = String(v || '').split('|'); panelRelAdd(k[0], k.slice(1).join('|')); },
+        'data-sjda-reldelr':    (v) => panelRelDel(v),
+        'data-sjda-reledge':    (v) => panelRelEdit(v),
         /* v2.1 提示条上的那一个动作：走的是现成的「套用模板」（有确认 + 套前快照） */
         'data-sjda-papply':     (v) => tplUse(v),
         'data-sjda-fbgoto':     (v) => fbGoto(v),
@@ -6105,7 +5787,7 @@
         'data-sjda-plotsave':   () => plotSaveForm(),
         'data-sjda-plotdel':    (v) => { const k = plotKey(v); if (k) plotDelItem(k.cat, k.id); },
         'data-sjda-itemtoggle': (v) => toggleItem(v),
-        'data-sjda-canceledit': () => { UI.itemId = null; UI.prefill = null; rerender({ top: true }); },
+        'data-sjda-canceledit': () => { UI.itemId = null; UI.prefill = null; UI.parentDraft = ''; UI.subDraft = ''; rerender({ top: true }); },
         'data-sjda-searchclear': () => { searchQuery = ''; rerender({ top: true }); },
         'data-sjda-restoretrash': (v) => {
           const r = restoreTrash(parseInt(v, 10));
@@ -6146,18 +5828,6 @@
 
       if (runActions(PANEL_ACTIONS)) return;
 
-      if (hitBtn('data-sjda-newcat')) {
-        const name = hostWin().prompt ? hostWin().prompt('新建分类名称：', '新分类') : null;
-        addCategory(name);
-        return;
-      }
-      if (hitBtn('data-sjda-delcat')) {
-        const id = val('data-sjda-delcat');
-        const c = findCat(readBase(), id);
-        const ok = !hostWin().confirm || hostWin().confirm('删除分类「' + (c ? c.name : '') + '」及其全部条目？');
-        if (ok) delCategory(id);
-        return;
-      }
       if (hitBtn('data-sjda-edititem')) {
         const id = val('data-sjda-edititem');
         UI.catId = catOfEl(id) || UI.catId;   // 条目卡带着所属分类
@@ -6194,19 +5864,7 @@
         return;
       }
       if (hitBtn('data-sjda-saveitem')) {
-        const catId = UI.catId;
-        // ⚠️ 必须用 data 属性定位，**不能用 `.sjda-input` / `.sjda-textarea` 这类类选择器**：
-        //    「设定共建」请求区（在表单上方）用同一批类做样式，靠类选择器会取到**上面那个**元素，
-        //    表现为"保存条目时把请求框的内容存了进去"。这类 bug 只有真点一次才会暴露
-        //    （test-panel 第 7 节就是被它抓出来的）。
-        const ti = holder.querySelector('[data-sjda-f-title]');
-        const bo = holder.querySelector('[data-sjda-f-body]');
-        const tg = holder.querySelector('[data-sjda-f-trigger]');
-        const sk = holder.querySelector('[data-sjda-f-sticky]');
-        const fo = holder.querySelector('[data-sjda-f-follow]');
-        const lk = holder.querySelector('[data-sjda-f-lock]');
-        saveItem(catId, ti ? ti.value : '', bo ? bo.value : '', tg ? tg.value : '', sk ? sk.value : '',
-          !!(fo && fo.checked), !!(lk && lk.checked));
+        saveItemV2();
         return;
       }
       /* 副 API（v1.8.0）已于 2026-12-02 整体下线：主 API 直接在 <world_edit> 里改设定，

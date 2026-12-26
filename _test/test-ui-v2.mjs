@@ -1,0 +1,251 @@
+/* ============================================================
+ * 世界基底（自动） · v4.0.0 面板 UI 回归（jsdom 双 document）
+ * 覆盖：8 类导航 / 地理树 / 二级分组 / Schema 表单标签契约 / 关系块 / 级联删除与组恢复 / legacy 只读壳 / 搜索
+ * 跑法： node _test/test-ui-v2.mjs
+ * ============================================================ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { v2Seed, roleSpec, animalSpec, geoSpec, orgSpec } from './_fixtures.mjs';
+
+function jsdomUrlCandidates() {
+  const list = [];
+  if (process.env.ST_JSDOM_URL) list.push(process.env.ST_JSDOM_URL);
+  try {
+    const ws = path.resolve(path.dirname(process.execPath), '..', '..', 'workspace', 'node_modules');
+    list.push(pathToFileURL(path.join(ws, 'jsdom', 'lib', 'api.js')).href);
+  } catch (e) { /* ignore */ }
+  list.push('jsdom');
+  return list;
+}
+let JSDOM;
+{
+  let lastErr = null;
+  for (const c of jsdomUrlCandidates()) {
+    if (!c) continue;
+    try { ({ JSDOM } = await import(c)); break; } catch (e) { lastErr = e; }
+  }
+  if (!JSDOM) { console.log('SKIP: 未安装 jsdom（' + (lastErr && lastErr.message) + '）'); process.exit(0); }
+}
+
+const SRC = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'script', '编辑器.src.js'), 'utf8');
+let pass = 0, fail = 0;
+const check = (n, c, e) => c ? (pass++, console.log('  PASS  ' + n)) : (fail++, console.log('  FAIL  ' + n + (e ? '  >> ' + e : '')));
+
+const parentWin = new JSDOM('<!doctype html><html><body></body></html>').window;
+const iframeWin = new JSDOM('<!doctype html><html><body></body></html>').window;
+Object.defineProperty(iframeWin, 'parent', { value: parentWin, configurable: true });
+
+const meta = {}, listeners = {}, injections = {}, btnHandlers = {};
+const ctx = {
+  chatMetadata: meta,
+  chatId: 'fake-chat-id',
+  getCurrentChatId: () => 'fake-chat-id',
+  chat: [{ is_user: true, mes: '开始' }],
+  event_types: {
+    MESSAGE_RECEIVED: 'message_received', MESSAGE_SWIPED: 'message_swiped',
+    MESSAGE_SENT: 'message_sent', CHAT_CHANGED: 'chat_id_changed', CHAT_LOADED: 'chat_loaded',
+    MESSAGE_DELETED: 'message_deleted', MESSAGE_EDITED: 'message_edited',
+    GENERATION_AFTER_COMMANDS: 'G',
+  },
+  extension_prompt_types: { NONE: -1, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+  eventSource: { on(e, cb) { (listeners[e] = listeners[e] || []).push(cb); }, removeListener() {} },
+  setExtensionPrompt(k, v, p, d) { injections[k] = { value: v, pos: p, depth: d }; },
+  saveMetadata() {},
+};
+const toastLog = [];
+parentWin.toastr = {
+  info(m) { toastLog.push(['info', m]); }, success(m) { toastLog.push(['success', m]); },
+  warning(m) { toastLog.push(['warning', m]); }, error(m) { toastLog.push(['error', m]); },
+};
+const promptLog = [];
+parentWin.prompt = (msg, def) => { promptLog.push(msg); return promptLog._next; };
+parentWin.confirm = () => true;
+
+const sandbox = {
+  SillyTavern: { getContext: () => ctx },
+  console, window: iframeWin, document: iframeWin.document, navigator: iframeWin.navigator,
+  appendInexistentScriptButtons: () => {}, eventOnButton: (n, cb) => { btnHandlers[n] = cb; },
+};
+sandbox.globalThis = sandbox;
+sandbox.addEventListener = () => {};
+const fn = new Function('globalThis', 'window', 'document', 'navigator', 'SillyTavern', 'console',
+  'appendInexistentScriptButtons', 'eventOnButton', SRC);
+fn(sandbox, iframeWin, iframeWin.document, iframeWin.navigator, sandbox.SillyTavern, console,
+  sandbox.appendInexistentScriptButtons, sandbox.eventOnButton);
+
+const P = () => parentWin.document.getElementById('sjda-panel');
+const click = (el) => { if (el) el.dispatchEvent(new parentWin.MouseEvent('click', { bubbles: true })); };
+const fire = (ev) => (listeners[ev] || []).forEach((cb) => { try { cb(); } catch (e) { console.log('   (事件回抛 ' + ev + ': ' + e.message + ')'); } });
+const baseOf = () => JSON.parse(meta.sjda_base || '{"v":2,"cats":[]}');
+const catOf = (name) => (baseOf().cats || []).find((c) => c.name === name) || { items: [] };
+const itemOf = (cat, title) => (catOf(cat).items || []).find((x) => x && x.title === title) || null;
+function openCur() { btnHandlers['编辑世界基底（自动）'](); const tab = P() && P().querySelector('[data-sjda-tab="cur"]'); if (tab) click(tab); }
+function closeP() { const b = P() && P().querySelector('[data-sjda-close]'); if (b) click(b); }
+function setInput(el, v) { el.value = v; el.dispatchEvent(new parentWin.Event('input', { bubbles: true })); }
+/* 分类展开是 toggle（同一会话里 UI.catOpen 跨开面板保留）—— 只在没展开时才点 */
+function openCat(name) {
+  const row = Array.from(P().querySelectorAll('.sjda-catrow')).find((c) => c.querySelector('.sjda-cardname').textContent === name);
+  if (!row) return;
+  if (!row.classList.contains('sjda-catrow-open')) click(row.querySelector('[data-sjda-opencat]'));
+}
+/* 属性值里带 | 的 data-* 不能用 ^= 选择器（jsdom 的 nwsapi 对引号内 | 不稳），改用过滤 */
+function pickAttr(sel, attr, prefix) {
+  return Array.from(P().querySelectorAll(sel)).find((el) => String(el.getAttribute(attr) || '').startsWith(prefix)) || null;
+}
+
+/* ---------- 1. 固定 8 类 + 空设定 ---------- */
+console.log('\n=== 1. 打开面板：固定 8 类，无新建 / 删除分类入口 ===');
+meta.sjda_base = v2Seed([]);
+openCur();
+check('面板挂在父页面', !!P());
+const cards = P().querySelectorAll('.sjda-card');
+check('固定 8 个分类行（不再 7 类）', cards.length === 8, String(cards.length));
+check('分类行顺序 = 8 类固定顺序', Array.from(cards).map((c) => c.querySelector('.sjda-cardname').textContent).join('|') === '世界规则|力量体系|地理环境|律法制度|势力组织|角色|器物|历史');
+check('没有「＋ 新建分类」按钮', !P().querySelector('[data-sjda-newcat]'));
+check('没有「关系」独立按钮（关系改为条目内编辑）', !P().querySelector('[data-sjda-rels]'));
+check('工具行有「恢复 8 类」', !!P().querySelector('[data-sjda-restorecats]'));
+
+/* ---------- 2. 分类展开 + 二级分组 + 表单标签契约 ---------- */
+console.log('\n=== 2. 展开角色分类：二级分组 + 条目卡 + 表单标签契约 ===');
+meta.sjda_base = v2Seed([
+  { name: '角色', items: [roleSpec('林知夏', { '性格': '沉静' }, { id: 'r1' }), animalSpec('旺财', {}, { id: 'a1' })] },
+]);
+openCur();
+openCat('角色');
+check('角色展开后有二级分组头（人物 / 动物）', P().querySelectorAll('.sjda-subhead').length === 2 && /人物/.test(P().querySelector('.sjda-subhead').textContent));
+const itemCards = P().querySelectorAll('.sjda-item');
+check('角色展开后 2 张条目卡', itemCards.length === 2, String(itemCards.length));
+check('人物卡标题 + 摘要（字段拼接，不读 body）', /林知夏/.test(P().textContent) && /沉静/.test(P().textContent));
+click(P().querySelector('[data-sjda-edititem="r1"]'));
+check('进入编辑页（表单）', !!P().querySelector('.sjda-formpage'));
+const fGender = P().querySelector('.sjda-field[data-sjda-field="性别"]');
+check('字段标签在输入框外（块级 label），不是占位', !!fGender && /性别/.test(fGender.querySelector('.sjda-flabel').textContent));
+const inpGender = fGender.querySelector('[data-sjda-f="性别"]');
+check('输入框 placeholder 不含字段名', (inpGender.getAttribute('placeholder') || '') === '');
+check('必填字段带 * 标记', !!fGender.querySelector('.sjda-freq'));
+check('人物 9 栏字段全渲染（按模板顺序）', Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean).join('|').includes('性别|年龄|性格|种族|外貌|所属势力组织|器物|爱好|宠物'),
+  Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).join('|'));
+check('字段标签在输入框上方（DOM 顺序：label 在 input 前）', (() => {
+  const f = P().querySelector('.sjda-field[data-sjda-field="性格"]');
+  if (!f) return false;
+  const kids = Array.from(f.children);
+  return kids.findIndex((k) => k.classList.contains('sjda-flabel')) < kids.findIndex((k) => k.classList.contains('sjda-finput'));
+})());
+/* 保存字段修改 */
+setInput(P().querySelector('[data-sjda-f="性格"]'), '开朗');
+click(P().querySelector('[data-sjda-saveitem]'));
+check('保存修改写回 base（字段级）', itemOf('角色', '林知夏').fields['性格'] === '开朗' && itemOf('角色', '林知夏').fields['年龄'] === '18');
+
+/* ---------- 3. 必填校验 ---------- */
+console.log('\n=== 3. 新建条目：缺必填在表单拦截 ===');
+openCur();
+const powerCard = Array.from(P().querySelectorAll('.sjda-catrow')).find((c) => c.querySelector('.sjda-cardname').textContent === '力量体系');
+click(powerCard.querySelector('[data-sjda-additem]'));
+setInput(P().querySelector('[data-sjda-f-title]'), '炼气');
+setInput(P().querySelector('[data-sjda-f="体系内容"]'), '引气入体');
+toastLog.length = 0;
+click(P().querySelector('[data-sjda-saveitem]'));
+check('缺「适用范围」→ 不落库并 toast 提示', !itemOf('力量体系', '炼气') && toastLog.some((t) => /缺必填字段/.test(t[1]) && /适用范围/.test(t[1])), JSON.stringify(toastLog));
+setInput(P().querySelector('[data-sjda-f="适用范围"]'), '全境');
+click(P().querySelector('[data-sjda-saveitem]'));
+check('补齐必填 → 落库成功', !!itemOf('力量体系', '炼气') && itemOf('力量体系', '炼气').fields['体系内容'] === '引气入体');
+
+/* ---------- 4. 地理树 / 子条目 / 级联删除 / 整组恢复 ---------- */
+console.log('\n=== 4. 地理树：缩进树 + 新建子条目默认触发词 + 级联删除 + 整组恢复 ===');
+meta.sjda_base = v2Seed([
+  { name: '地理环境', items: [
+    geoSpec('中国', { '位置': '亚洲东部', '介绍': '东方大国' }, { id: 'g1' }),
+    geoSpec('北京', { '位置': '华北', '介绍': '首府' }, { id: 'g2', parent: 'g1' }),
+    geoSpec('上海', { '位置': '华东', '介绍': '港口' }, { id: 'g3', parent: 'g1' }),
+  ] },
+]);
+openCur();
+openCat('地理环境');
+check('地理树渲染（3 个节点）', P().querySelectorAll('.sjda-georow').length === 3, String(P().querySelectorAll('.sjda-georow').length));
+check('北京缩进（padding-left 14px）', (Array.from(P().querySelectorAll('.sjda-georow')).find((r) => /北京/.test(r.textContent)) || {}).style.paddingLeft === '14px');
+click(P().querySelector('[data-sjda-addchild="g2"]'));
+check('＋子 → 新建表单带「上级」下拉且默认选中北京', !!P().querySelector('[data-sjda-f-parent]') && P().querySelector('[data-sjda-f-parent]').value === 'g2');
+setInput(P().querySelector('[data-sjda-f-title]'), '海淀区');
+setInput(P().querySelector('[data-sjda-f="位置"]'), '北京西北部');
+setInput(P().querySelector('[data-sjda-f="介绍"]'), '科教区');
+click(P().querySelector('[data-sjda-saveitem]'));
+const hd = itemOf('地理环境', '海淀区');
+check('新建子条目：parent = 北京 + 默认触发词 = 标题', !!hd && hd.parent === 'g2' && Array.isArray(hd.trigger) && hd.trigger.indexOf('海淀区') >= 0, JSON.stringify(hd));
+/* 删北京 → 北京 + 海淀区 一起进回收站（同组） */
+openCur();
+openCat('地理环境');
+toastLog.length = 0;
+click(P().querySelector('[data-sjda-delitem="g2"]'));
+check('面板删地理父节点 → 级联删子树（北京 + 海淀区）', !itemOf('地理环境', '北京') && !itemOf('地理环境', '海淀区') && !!itemOf('地理环境', '中国') && !!itemOf('地理环境', '上海'), JSON.stringify((catOf('地理环境').items || []).map((x) => [x.title, x.parent])) + ' toast=' + JSON.stringify(toastLog));
+const trash = JSON.parse(meta.sjda_trash || '{"list":[]}').list || [];
+check('子树同组进回收站（2 条）', trash.filter((x) => x.group).length === 2 && trash[0].group === trash[1].group, JSON.stringify(trash.map((x) => [x.item && x.item.title, x.group])));
+/* 通过设置 → 最近删除 → 恢复整组 */
+click(P().querySelector('[data-sjda-settings]'));
+check('设置浮层打开', !!P().querySelector('.sjda-sheet'));
+click(P().querySelector('[data-sjda-trash]'));
+check('没有「关系类型库」入口（已移除）', !P().querySelector('[data-sjda-reltypes]'));
+const restoreBtn = P().querySelector('[data-sjda-restoretrash]');
+check('回收站有「恢复整组」按钮', !!restoreBtn && /恢复整组/.test(restoreBtn.textContent), restoreBtn && restoreBtn.textContent);
+click(restoreBtn);
+check('整组恢复 → 北京 + 海淀区 回来且 parent 仍指向北京', !!itemOf('地理环境', '北京') && !!itemOf('地理环境', '海淀区') && itemOf('地理环境', '海淀区').parent === itemOf('地理环境', '北京').id);
+click(P().querySelector('.sjda-sheet [data-sjda-sheetclose]'));
+closeP();
+
+/* ---------- 5. 关系块（prompt 添加 / 删除） ---------- */
+console.log('\n=== 5. 关系块：人物·所属势力组织选择器（prompt）+ 两端显示 + 删关系 ===');
+meta.sjda_base = v2Seed([
+  { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] },
+  { name: '势力组织', items: [orgSpec('青龙会', '宗门帮派', {}, { id: 'o1' })] },
+]);
+fire('G');
+openCur();
+openCat('角色');
+click(P().querySelector('[data-sjda-edititem="r1"]'));
+const addBtn = pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'affil|');
+check('人物表单有「所属势力组织」关系块（＋ 添加势力）', !!addBtn);
+let seq = ['青龙会', '学生'];
+parentWin.prompt = (msg, def) => { promptLog.push(msg); return seq.shift(); };
+click(addBtn);
+const baseAfter = baseOf();
+const relCat = (baseAfter.cats || []).find((c) => c.name === '人物关系');
+check('添加势力 → 人物关系边落库（affil, 学生）', !!relCat && relCat.items.some((x) => x.rel.kind === 'affil' && x.rel.a === 'r1' && x.rel.b === 'o1' && x.rel.ab === '学生'), JSON.stringify(relCat));
+check('表单回显「青龙会（学生）」', /青龙会（学生）/.test(P().textContent));
+const inj = (injections['sjda_base'] || {}).value || '';
+check('注入两端显示：所属势力组织：青龙会（学生）+ 主要成员：林知夏（学生）', inj.includes('所属势力组织：青龙会（学生）') && inj.includes('主要成员：林知夏（学生）'), inj);
+const delBtn = pickAttr('[data-sjda-reldelr]', 'data-sjda-reldelr', 'affil|');
+click(delBtn);
+check('点「删」→ 关系删除', !((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.some((x) => x.rel.kind === 'affil'));
+closeP();
+
+/* ---------- 6. 搜索：显示分类路径 ---------- */
+console.log('\n=== 6. 搜索：匹配字段内容 + 显示分类路径 ===');
+meta.sjda_base = v2Seed([
+  { name: '地理环境', items: [geoSpec('中国', {}, { id: 'g1' }), geoSpec('北京', { '介绍': '有座紫禁城' }, { id: 'g2', parent: 'g1' })] },
+  { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] },
+]);
+openCur();
+const searchEl = P().querySelector('[data-sjda-search]');
+setInput(searchEl, '紫禁城');
+check('搜索字段内容命中', /北京/.test(P().querySelector('.sjda-srows').textContent));
+check('搜索结果显示路径（地理环境 › 中国 › 北京）', /地理环境 › 中国 › 北京/.test(P().querySelector('.sjda-srow .sjda-scat').textContent), P().querySelector('.sjda-srow .sjda-scat') && P().querySelector('.sjda-srow .sjda-scat').textContent);
+setInput(searchEl, '林知夏');
+check('搜索结果显示「角色 › 人物」路径', /角色 › 人物/.test(P().querySelector('.sjda-srow .sjda-scat').textContent));
+click(P().querySelector('[data-sjda-searchclear]'));
+closeP();
+
+/* ---------- 7. 旧结构只读壳 ---------- */
+console.log('\n=== 7. 旧结构（v1）聊天：只读壳（不注入 / 无表单 / 可导出） ===');
+meta.sjda_base = JSON.stringify({ v: 1, cats: [{ id: 'c1', name: '世界规则', items: [{ id: 'i1', title: '魔法', body: '人人可学' }] }] });
+fire('G');   // 生成前重新注入
+check('旧结构不再注入', (injections['sjda_base'] || {}).value === '');
+openCur();
+check('旧结构面板显示只读提示（不渲染 8 类）', !!P().querySelector('.sjda-legacy') && P().querySelectorAll('.sjda-card').length === 0);
+check('只读壳有「导出旧数据」按钮', !!P().querySelector('.sjda-legacy [data-sjda-export]'));
+const rawAfter = JSON.parse(meta.sjda_base);
+check('打开旧结构面板不改写数据（仍 v1）', rawAfter.v === 1 && rawAfter.cats[0].items.length === 1);
+closeP();
+
+console.log('\n----------------------------------------');
+console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
+process.exit(fail ? 1 : 0);

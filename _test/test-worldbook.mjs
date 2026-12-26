@@ -81,20 +81,32 @@ console.log('\n=== 5. 最高铁律 / 写入协议 ===');
   const c2 = String((arr.find((e) => /^最高铁律/.test(String(e.comment || ''))) || {}).content || '');
   check('最高铁律指向 <world_edit> 区块', /<world_edit>/.test(c2));
   const c3 = String((arr.find((e) => /^写入协议/.test(String(e.comment || ''))) || {}).content || '');
-  check('写入协议列出符号表（+ ~ - = ?；# 分类操作由脚本另行支持、不写进表）',
-    /^\+ 分类｜标题｜正文/m.test(c3) && /^~ 分类｜标题｜正文:新正文/m.test(c3)
+  check('写入协议列出符号表（+ ~ - = - = ? !；# 停用不写进表）',
+    /^\+ 分类｜标题｜字段:值…/m.test(c3) && /^~ 分类｜标题｜字段:新值…/m.test(c3)
     && /^- 分类｜标题/m.test(c3) && /^= 甲｜乙｜甲称:称谓/m.test(c3)
-    && /^\? 对象｜问题/m.test(c3));
-  check('★ 说明「已有就用 ~ 补」+「写 + 撞上同名自动按修改处理」（v3.0.1）',
-    /已经有这一条了，就用 ~ 补它；写 \+ 撞上同名也行/.test(c3) && /自动按修改处理/.test(c3)
-    && /不会重复建一条/.test(c3));
+    && /^- = 甲｜乙｜关系类型/m.test(c3) && /^\? 对象｜问题/m.test(c3));
+  check('★★ 写入协议含 8 类字段键表（8 个分类名 + 关键字段全在）',
+    ['世界规则','力量体系','地理环境','律法制度','势力组织','角色','器物','历史'].every((n) => c3.includes(n))
+    && /适用范围、规则内容/.test(c3) && /体系内容、适用范围/.test(c3) && /位置、介绍/.test(c3)
+    && /内容、适用范围/.test(c3) && /性别、年龄、性格、种族、外貌/.test(c3) && /历史内容/.test(c3));
+  check('★★ 关系七种规范名 + 甲称语义（甲是乙的 X）全在',
+    ['角色关系','常住地址','归属','隶属','势力关系','主人','关联'].every((n) => c3.includes(n))
+    && /甲称:X 表示「甲是乙的 X」/.test(c3) && /身份\/职位必填/.test(c3) && /- = 林知夏｜北京｜常住地址/.test(c3));
+  check('★★ 历史口径 + 地理归位句在写入协议里', /只记正文没演出来的世界背景与旧事/.test(c3) && /需要上级时才建上级/.test(c3));
+  check('★ 说明「已有就用 ~ 补」+「写 + 撞上同名按字段合并」（v4.0.0）',
+    /已经有这一条了，就用 ~ 补它/.test(c3) && /按字段合并/.test(c3) && /不会重复建一条/.test(c3));
   check('★ 说明触发词可留空（常驻）', /拿不准就留空/.test(c3));
+  check('★ 不再出现旧 v1 正文写法', !/正文:新正文/.test(c3) && /字段:值/.test(c3));
 }
 
 console.log('\n=== 6. 体量 ===');
 {
   const rTotal = arr.reduce((n, e) => n + String(e.content || '').length, 0);
-  check('总字数 ≤ 2750（tokenBudget 2800 的余量）', rTotal <= 2750, rTotal + ' 字');
+  check('★★ 总字数 ≤ 3400（tokenBudget 3600 的余量）', rTotal <= 3400, rTotal + ' 字');
+  check('★★ skeleton.tokenBudget = 3600（允许扩字；用户 2026-12-27 批准）', Number(skeleton.tokenBudget) === 3600 && Number(skeleton.extensions && skeleton.extensions.budget) === 3600, String(skeleton.tokenBudget));
+  check('★ 5 条规则的 position / depth / order 与改前逐项一致（摆放位置不动）',
+    arr.map((e) => [e.position, e.depth, e.order].join(',')).join('|') === '0,4,-2|4,1,1|4,1,2|0,4,0|4,1,3',
+    arr.map((e) => [e.position, e.depth, e.order].join(',')).join('|'));
 }
 
 console.log('\n=== 7. 产物 = 源片段（改了片段忘了 ext/build-ext.mjs 会在这里红）===');
