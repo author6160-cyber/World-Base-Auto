@@ -840,6 +840,25 @@ console.log('\n=== 20. 3B：AI 变更具体摘要 toast + o.last.lines 落盘 ==
   check('★★ o.last.lines 记录本轮成功行（供手动改基线后仍可查看明细）',
     ops.last && Array.isArray(ops.last.lines) && ops.last.lines.length === 2,
     JSON.stringify(ops.last));
+
+  /* 重复触发 MESSAGE_RECEIVED 不清空 o.patches（不误判本层改动为外部改写） */
+  const patchKeysBefore = Object.keys((JSON.parse(meta.sjda_ops || '{}').patches) || {});
+  fire('message_received');
+  const patchKeysAfter = Object.keys((JSON.parse(meta.sjda_ops || '{}').patches) || {});
+  check('★★ 重复触发 MESSAGE_RECEIVED 保留 o.patches（不误清撤销记录）',
+    patchKeysBefore.length === 1 && patchKeysAfter.length === 1 && patchKeysBefore[0] === patchKeysAfter[0],
+    JSON.stringify({ patchKeysBefore, patchKeysAfter }));
+
+  /* o.patches 为空但 o.basis.base 滞后于 sjda_base → 新一轮写入绝不能把当前设定回退冲掉 */
+  const curOps = JSON.parse(meta.sjda_ops || '{}');
+  curOps.basis = { base: { v: 1, cats: [{ id: 'c1', name: '人物', items: [] }] }, at: Date.now(), n: 1 };
+  curOps.patches = {};
+  meta.sjda_ops = JSON.stringify(curOps);
+  ctx.chat.push({ is_user: true, mes: '继续' });
+  aiSay('正文。\n<world_edit>\n+ 人物｜阿八｜跑腿伙计。\n</world_edit>');
+  check('★★★ o.patches 为空且基线滞后时，先采纳当前设定再写入（绝不误删既有设定）',
+    !!item('人物', '老陈') && !!item('人物', '掌柜') && !!item('人物', '阿八'),
+    JSON.stringify((cat('人物') || { items: [] }).items.map((x) => x.title)));
   allowGrow(false);
 }
 

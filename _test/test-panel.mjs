@@ -2385,6 +2385,22 @@ console.log('\n=== 24d. 3A 导演命中展示 + 3B 最近 AI 变更明细（查�
     && /已手动更新基线/.test(P().querySelector('[data-sjda-werecent="1"]').textContent),
     JSON.stringify(lockedItem));
 
+  /* 3B 撤销守卫：若 sjda_base 被外部改写与基线+补丁不一致，点「撤销本楼」必须拒绝覆盖（防误删） */
+  ctx.chat.push({ is_user: true, mes: '再继续' });
+  ctx.chat.push({ is_user: false, mes: '逛街。\n<world_edit>\n+ 人物｜小二｜客栈小二。\n</world_edit>', swipe_id: 0 });
+  fireEv('message_received');
+  const extB = JSON.parse(meta.sjda_base);
+  extB.cats[0].items.push({ id: 'ext1', title: '外部新增', body: '绕过面板写入的条目' });
+  meta.sjda_base = JSON.stringify(extB);
+  click(P().querySelector('[data-sjda-tab="cur"]'));
+  click(P().querySelector('[data-sjda-tab="inj"]'));
+  const guardUndo = P().querySelector('[data-sjda-weundo]');
+  if (guardUndo) click(guardUndo);
+  const afterGuard = JSON.parse(meta.sjda_base).cats[0].items;
+  check('★★★ 3B 撤销本楼守卫：设定与基线不一致时拒绝覆盖，绝不误删外部条目',
+    afterGuard.some((x) => x.title === '外部新增') && afterGuard.some((x) => x.title === '小二'),
+    JSON.stringify(afterGuard.map((x) => x.title)));
+
   delete meta.tsxt_director;
   delete meta.sjda_setgoals;
   delete meta.sjda_ops;

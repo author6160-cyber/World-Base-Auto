@@ -2728,10 +2728,17 @@ export function bootEditor() {
     }
     const w = hostWin();
     if (w && w.confirm && !w.confirm('撤销这一楼 AI 写进设定的全部改动？（不影响聊天正文）')) return false;
-    o.patches[k] = { fp: p.fp || '', lines: [], undone: true, at: Date.now() };
-    if (o.last && o.last.fp && p.fp && o.last.fp === p.fp) o.last.undone = true;
     let arr = [];
     try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const before = weRebuild(arr.length, o);
+    let cur = null;
+    try { cur = normBase(readBase()); } catch (e) { cur = null; }
+    if (!before || !cur || weStable(before.base) !== weStable(cur)) {
+      toast('warning', '当前设定已与历史基线不一致，为防误删已取消自动撤销（请手动调整条目）。');
+      return false;
+    }
+    o.patches[k] = { fp: p.fp || '', lines: [], undone: true, at: Date.now() };
+    if (o.last && o.last.fp && p.fp && o.last.fp === p.fp) o.last.undone = true;
     const st = weRebuild(arr.length, o);
     if (!st) {
       toast('warning', '当前没有基线快照，无法自动撤销。');
@@ -6474,7 +6481,7 @@ export function bootEditor() {
    * 所以先比一次：不一致 → 以**元数据当前内容**为新基线。代价是这份设定的历史楼层不可回退，
    * 但那比"把用户刚改的东西抹掉"轻得多。 */
   function weAdoptExternal(o, idx) {
-    if (!Object.keys(o.patches || {}).length) return false;
+    if (!o || !o.basis) return false;
     const st = weRebuild(idx, o);
     if (!st) return false;
     let cur = null;
@@ -6530,6 +6537,8 @@ export function bootEditor() {
 
     const body = weExtract(m.mes);
     const o = readOps();
+    const key = weKey(m);
+    if (o.basis && o.patches[key]) return;          // 这条消息已经处理过 → 幂等（先于外部写入守卫，免把本层误判为外部改写）
     /* 老聊天（v1 的单快照 / 从来没写过）→ 以**当前状态**为基线，从这一层起才可回退。
      * 不把历史改动补进来：v1 只存了一个 total 快照，还原不出逐层差异；
      * 强行重建会把已有设定算错 —— 宁可"从今往后可回退"。 */
@@ -6539,8 +6548,6 @@ export function bootEditor() {
     } else {
       weAdoptExternal(o, idx);
     }
-    const key = weKey(m);
-    if (o.patches[key]) return;          // 这条消息已经处理过 → 幂等
 
     if (body == null) {
       /* 没有任何区块。**这里不能直接 return** —— 重新生成后 AI 没写区块是常见情形，
