@@ -48,9 +48,9 @@ click(P().querySelector('[data-sjda-itemtoggle="r1"]'));
 check('再点一次 → 重新启用', itemOf('角色', '林知夏').on !== false);
 
 click(P().querySelector('[data-sjda-itemdown="r1"]'));
-check('点「↓」→ 林知夏 下移到 沈砚 之后', (catOf('角色').items || []).map((x) => x.title).join(',') === '沈砚,林知夏', JSON.stringify((catOf('角色').items || []).map((x) => x.title)));
+check('点「↓」→ 林知夏 下移到 沈砚 之后', (catOf('角色').items || []).filter((x) => !x.player).map((x) => x.title).join(',') === '沈砚,林知夏', JSON.stringify((catOf('角色').items || []).filter((x) => !x.player).map((x) => x.title)));
 click(P().querySelector('[data-sjda-itemup="r1"]'));
-check('点「↑」→ 回到原位', (catOf('角色').items || []).map((x) => x.title).join(',') === '林知夏,沈砚');
+check('点「↑」→ 回到原位', (catOf('角色').items || []).filter((x) => !x.player).map((x) => x.title).join(',') === '林知夏,沈砚');
 
 click(P().querySelector('[data-sjda-itemexpand="r1"]'));
 check('点「⋯/收起」→ 展开全部字段（性别：女 / 性格：沉静）',

@@ -69,4 +69,86 @@ check('空设定替换：不存快照（回收站为空）', trashOf().length ==
 check('空设定替换本身照常生效（青锋剑 在）', !!itemOf('器物', '青锋剑'));
 closeP();
 
+console.log('\n=== 4. 导入 / 导出含「玩家」的便携（v5.0.0） ===');
+const portWithPlayer = JSON.stringify({
+  版本: 2,
+  分类: [
+    { 名称: '角色', 条目: [{ 标题: '沈砚', 二级: '人物', 字段: { 性别: '男', 年龄: '20', 性格: '冷', 种族: '人类', 外貌: '高' } }] },
+    { 名称: '势力组织', 条目: [{ 标题: '青藤中学', 二级: '学校', 字段: { 介绍: '市重点' } }] },
+  ],
+  关系: [
+    { 类型: '隶属', 角色: '林知夏', 势力: '青藤中学', 称谓: '学生' },
+    { 类型: '角色关系', 甲: '林知夏', 乙: '沈砚', 甲称: '同学', 乙称: '同学' },
+  ],
+  玩家: {
+    名称: '林知夏', 性别: '女', 年龄: '17', 种族: '人类', 外貌: '短发', 衣装: '校服', 爱好: '看书',
+    金钱: {
+      基准币种: '人民币',
+      币种: [
+        { 名称: '人民币', 符号: '¥', 单位: [{ 名称: '元', 进位: 1 }, { 名称: '角', 进位: 10 }, { 名称: '分', 进位: 10 }] },
+        { 名称: '美元', 汇率: 7.2, 单位: [{ 名称: '美元', 进位: 1 }, { 名称: '美分', 进位: 100 }] },
+      ],
+      账户: [{ 名称: '现金', 币种: '人民币', 余额: '320元' }, { 名称: '银行卡', 币种: '美元', 余额: '100美元' }],
+      负债: [{ 债主: '房东', 币种: '美元', 金额: '50美元', 说明: '房租' }],
+    },
+    物品: [{ 名称: '钥匙', 数量: 2 }, { 名称: '旧日记', 数量: 1, 位置: '家中' }],
+  },
+});
+meta.sjda_base = v2Seed([]);
+delete meta.sjda_trash;
+fire('G');
+openCur();
+click(P().querySelector('[data-sjda-import]'));
+{
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-importtext]').value = portWithPlayer;
+  click(sh.querySelector('[data-sjda-sheetok]'));
+}
+{
+  const pl = itemOf('角色', '林知夏');
+  check('导入含玩家：玩家条目创建（player:true / 衣装 / 字段）', !!pl && pl.player === true && pl.id === 'player' && pl.fields['衣装'] === '校服' && pl.fields['年龄'] === '17', JSON.stringify(pl));
+  check('玩家金钱解析：2 账户（32000 / 10000 最小单位）+ 1 负债（房东 5000）', !!pl && pl.playerExt.money.accounts.length === 2 && pl.playerExt.money.accounts[0].balance === 32000 && pl.playerExt.money.accounts[1].balance === 10000 && pl.playerExt.money.debts[0].amount === 5000, JSON.stringify(pl && pl.playerExt && pl.playerExt.money));
+  check('玩家物品解析：钥匙×2 随身 + 旧日记（家中）', !!pl && pl.playerExt.items.length === 2 && pl.playerExt.items[0].qty === 2 && pl.playerExt.items[1].loc === '家中');
+  const rels = ((JSON.parse(meta.sjda_base).cats || []).find((c) => c.name === '人物关系') || { items: [] }).items || [];
+  check('关系按玩家名绑定：隶属（player→青藤中学 学生）+ 角色关系（player↔沈砚）', rels.some((e) => e.rel.kind === 'affil' && e.rel.a === 'player' && e.rel.ab === '学生') && rels.some((e) => e.rel.kind === 'role' && (e.rel.a === 'player' || e.rel.b === 'player')), JSON.stringify(rels));
+  check('设定页角色计数不含玩家（1 条：沈砚）', (() => { const row = Array.from(P().querySelectorAll('.sjda-catrow')).find((c) => c.querySelector('.sjda-cardname').textContent === '角色'); return row && row.querySelector('.sjda-badge').textContent === '1'; })());
+}
+/* 导出便携：带 玩家、分类不含玩家条目 */
+{
+  click(P().querySelector('[data-sjda-export]'));
+  const sh = P().querySelector('.sjda-sheet');
+  const ta = sh && sh.querySelector('[data-sjda-exporttext]');
+  let ok = false, detail = '';
+  try {
+    const out = JSON.parse(ta.value);
+    const roleCat = out['分类'].find((c) => c['名称'] === '角色');
+    ok = !!out['玩家'] && out['玩家']['名称'] === '林知夏' && out['玩家']['衣装'] === '校服' && out['玩家']['金钱']['账户'].length === 2 && out['玩家']['物品'].length === 2 && !(roleCat['条目'] || []).some((x) => x['标题'] === '林知夏');
+    detail = JSON.stringify(out['玩家'] || null).slice(0, 200);
+  } catch (e) { detail = String(e && e.message || e) + ' | sheet=' + (sh ? sh.textContent.slice(0, 80) : 'none'); }
+  check('插件导出便携：顶层带 玩家、分类不含玩家条目', ok, detail);
+  if (sh) click(sh.querySelector('[data-sjda-sheetclose]'));
+}
+/* 重名：玩家名与角色同名 → 导入被挡 */
+{
+  const bad = JSON.parse(portWithPlayer);
+  bad['分类'][0]['条目'].push({ 标题: '林知夏', 二级: '人物', 字段: { 性别: '女', 年龄: '17', 性格: '静', 种族: '人类', 外貌: '短' } });
+  meta.sjda_base = v2Seed([]);
+  fire('G');
+  click(P().querySelector('[data-sjda-import]'));
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-importtext]').value = JSON.stringify(bad);
+  click(sh.querySelector('[data-sjda-sheetok]'));
+  check('导入时玩家名与角色同名 → 报错挡下（全有或全无）', !itemOf('角色', '林知夏') && /同名条目重复|重名/.test(P().querySelector('.sjda-sheet').textContent), P().querySelector('.sjda-sheet').textContent.slice(0, 160));
+  if (P().querySelector('.sjda-sheet')) click(P().querySelector('.sjda-sheet [data-sjda-sheetclose]'));
+}
+/* 旧文件（无 玩家）导入：不报错，玩家清空 */
+{
+  click(P().querySelector('[data-sjda-import]'));
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-importtext]').value = portJson;
+  click(sh.querySelector('[data-sjda-sheetok]'));
+  check('导入无「玩家」的旧文件：照常成功，玩家清空', !!itemOf('器物', '青锋剑') && !((JSON.parse(meta.sjda_base).cats || []).find((c) => c.name === '角色') || { items: [] }).items.some((x) => x && x.player));
+}
+closeP();
+
 done();

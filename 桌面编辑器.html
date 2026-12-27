@@ -309,7 +309,7 @@
    * ============================================================ */
   function emptyState() { var st = { cats: {}, rels: [], seq: 0 }; CAT_NAMES.forEach(function (n) { st.cats[n] = []; }); return st; }
   var state = emptyState();
-  var ui = { expanded: {}, openItems: {}, form: null, modal: null, msg: null, errs: {}, outShown: false, outKind: '' };
+  var ui = { pane: 'set', expanded: {}, openItems: {}, form: null, modal: null, msg: null, errs: {}, outShown: false, outKind: '' };
 
   function newIdIn(st) { st.seq += 1; return 'i' + st.seq; }
   function newId() { return newIdIn(state); }
@@ -718,7 +718,7 @@
 
   function catItemsHtml(catName) {
     var def = catDef(catName);
-    var arr = itemsOfCat(catName);
+    var arr = itemsOfCat(catName).filter(function (x) { return x && !x.player; });
     if (!arr.length) return '<div class="sjda-empty">这个分类还没有条目。<br>点上面的「<b>＋</b>」建一条。</div>';
     if (def.tree) return geoTreeHtml();
     if (def.subs) {
@@ -736,7 +736,7 @@
 
   function catsOverviewHtml() {
     var rows = CAT_DEFS.map(function (def) {
-      var arr = itemsOfCat(def.name);
+      var arr = itemsOfCat(def.name).filter(function (x) { return x && !x.player; });
       var n = arr.length, open = !!ui.expanded[def.name];
       var prev = '（空分类）';
       if (n) {
@@ -975,10 +975,13 @@
   function render() {
     var ed = $('editor'); if (!ed) return;
     if (ui.outShown) hideOut();
-    ed.innerHTML = ui.form ? itemFormHtml() : catsOverviewHtml();
+    var tabs = '<div class="sjda-tabs" role="tablist">'
+      + '<button class="sjda-tab' + ((ui.pane === 'player' && !ui.form) ? ' sjda-tabon' : '') + '" data-d-tab="player">玩家</button>'
+      + '<button class="sjda-tab' + ((ui.pane !== 'player' || ui.form) ? ' sjda-tabon' : '') + '" data-d-tab="set">设定</button></div>';
+    ed.innerHTML = tabs + (ui.form ? itemFormHtml() : (ui.pane === 'player' ? playerPageHtmlD() : catsOverviewHtml()));
     var stats = $('editorStats');
     if (stats) {
-      var n = 0; CAT_NAMES.forEach(function (cn) { n += itemsOfCat(cn).length; });
+      var n = 0; CAT_NAMES.forEach(function (cn) { n += itemsOfCat(cn).filter(function (x) { return x && !x.player; }).length; });
       stats.textContent = '共 ' + n + ' 条 · 关系 ' + state.rels.length + ' 条';
     }
     renderMsg();
@@ -1101,6 +1104,7 @@
 
   function deleteItem(id) {
     var loc = findItem(id); if (!loc) return;
+    if (loc.item && loc.item.player) { setMsg('warn', '玩家条目不能在这里删除（在「玩家」页编辑）。'); return; }
     var extra = loc.cat === '地理环境' ? geoDescendants(loc.item).length : 0;
     var msg = '删除「' + String(loc.item.title || '') + '」？' + (extra ? '连同 ' + extra + ' 个下级条目一起删除；' : '') + '与它相关的关系统统删掉。';
     if (!askConfirm(msg)) return;
@@ -1140,7 +1144,7 @@
     var selfName = self ? String(self.title || '') : '';
     var cands = candidatesFor(spec, m.selfId);
     var opts = '<option value="">（从下面选一个）</option>' + cands.map(function (it) {
-      var txt = spec.cat === '地理环境' ? geoPathLabel(it) : String(it.title || '');
+      var txt = spec.cat === '地理环境' ? geoPathLabel(it) : (String(it.title || '') + (it.player ? '（玩家）' : ''));
       return '<option value="' + esc(it.id) + '"' + (it.id === m.oldTargetId ? ' selected' : '') + '>' + esc(txt) + '</option>';
     }).join('');
     var labHtml = '';
@@ -1185,7 +1189,7 @@
         + errBox,
         '<button class="sjda-btn" data-d-modalclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-d-rlok="1">保存</button>');
     }
-    var selfId = ui.form && ui.form.id;
+    var selfId = (ui.form && ui.form.id) ? ui.form.id : (ui.pane === 'player' ? 'player' : '');
     var isA = selfId === edge.a;
     var other = titleOf(isA ? edge.b : edge.a);
     var myLabel = isA ? (edge.ba || '') : (edge.ab || '');
@@ -1212,6 +1216,10 @@
     if (ui.modal.type === 'reladd') root.innerHTML = relModalHtml();
     else if (ui.modal.type === 'label') root.innerHTML = labelModalHtml();
     else if (ui.modal.type === 'import') root.innerHTML = importModalHtml();
+    else if (ui.modal.type === 'pcur') root.innerHTML = pcurModalHtml();
+    else if (ui.modal.type === 'pacct') root.innerHTML = pacctModalHtml();
+    else if (ui.modal.type === 'pdebt') root.innerHTML = pdebtModalHtml();
+    else if (ui.modal.type === 'pitem') root.innerHTML = pitemModalHtml();
   }
   function closeModal() { ui.modal = null; renderModal(); }
   function dlgErr(msg) {
@@ -1236,14 +1244,17 @@
     renderModal();
   }
   function onRelAddClick(key) {
-    if (!ui.form) return;
     if (!REL_PICK_SPEC[key]) return;
-    if (!ui.form.id) {
-      var saved = saveForm({ keepOpen: true });
-      if (!saved) return;
-      render();
-    }
-    var selfId = ui.form.id;
+    var selfId = '';
+    if (ui.form) {
+      if (!ui.form.id) {
+        var saved = saveForm({ keepOpen: true });
+        if (!saved) return;
+        render();
+      }
+      selfId = ui.form.id;
+    } else if (ui.pane === 'player') selfId = 'player';
+    else return;
     var spec = REL_PICK_SPEC[key];
     var cands = candidatesFor(spec, selfId);
     if (!cands.length) {
@@ -1312,7 +1323,7 @@
       var back = String((bkEl && bkEl.value) || '').trim();
       if (!my) { dlgErr('第一栏必填：对方是此人的什么（如 同学 / 盟友）'); return; }
       if (!back) { dlgErr('第二栏也要填：此人是对方的什么（相同就点「同词」）'); return; }
-      var selfId = ui.form && ui.form.id;
+      var selfId = (ui.form && ui.form.id) ? ui.form.id : (ui.pane === 'player' ? 'player' : '');
       var isA = selfId === edge.a;
       edge.ab = isA ? back : my;
       edge.ba = isA ? my : back;
@@ -1327,8 +1338,9 @@
     if (key === 'affil') { ui.modal = { type: 'label', kind: 'affil', edgeId: edgeId }; renderModal(); return; }
     if (key === 'role' || key === 'orgrel') { ui.modal = { type: 'label', kind: key, edgeId: edgeId }; renderModal(); return; }
     if (REL_PICK_SPEC[key]) {
-      if (!ui.form || !ui.form.id) return;
-      openRelModal(key, ui.form.id, edgeId);
+      var sid = (ui.form && ui.form.id) ? ui.form.id : (ui.pane === 'player' ? 'player' : '');
+      if (!sid) return;
+      openRelModal(key, sid, edgeId);
       return;
     }
     setMsg('warn', '这一种关系请删掉后重加。');
@@ -1341,6 +1353,569 @@
   /* ============================================================
    * ② 新模板：导出 / 导入 / 校验（版本 2）
    * ============================================================ */
+  /* ============================================================
+   * 玩家（v5.0.0）：单玩家 = 隐藏「角色·人物」条目（id=player）+ playerExt
+   * ============================================================ */
+  function playerOfState(st) {
+    st = st || state;
+    var arr = (st.cats && st.cats['角色']) || [];
+    for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].player === true) return arr[i];
+    return null;
+  }
+  function emptyPlayerExtD() { return { money: { base: '', currencies: [], accounts: [], debts: [] }, items: [] }; }
+  function normPlayerExtD(ext) {
+    var src = (ext && typeof ext === 'object') ? ext : {};
+    var msrc = (src.money && typeof src.money === 'object') ? src.money : {};
+    var money = { base: '', currencies: [], accounts: [], debts: [] };
+    var curIds = {};
+    (Array.isArray(msrc.currencies) ? msrc.currencies : []).forEach(function (c0, ci) {
+      if (!c0 || typeof c0 !== 'object') return;
+      var name = String(c0.name == null ? '' : c0.name).trim();
+      if (!name) return;
+      var id = String(c0.id || '').trim() || ('c' + (ci + 1));
+      if (curIds[id]) id = id + '_' + ci;
+      var units = [];
+      (Array.isArray(c0.units) ? c0.units : []).forEach(function (u0) {
+        var u = (u0 && typeof u0 === 'object') ? u0 : { name: String(u0 == null ? '' : u0) };
+        var un = String(u.name == null ? '' : u.name).trim();
+        if (!un) return;
+        units.push({ name: un, step: units.length === 0 ? 1 : Math.max(2, Math.floor(Number(u.step) || 10)) });
+      });
+      if (!units.length) units.push({ name: '元', step: 1 });
+      var rateN = Number(c0.rate);
+      var cur = { id: id, name: name, symbol: String(c0.symbol == null ? '' : c0.symbol).trim(), units: units, rate: (isFinite(rateN) && rateN > 0) ? rateN : 1 };
+      curIds[id] = cur; money.currencies.push(cur);
+    });
+    money.base = String(msrc.base || '').trim();
+    if (!curIds[money.base]) money.base = money.currencies.length ? money.currencies[0].id : '';
+    if (curIds[money.base]) curIds[money.base].rate = 1;
+    (Array.isArray(msrc.accounts) ? msrc.accounts : []).forEach(function (a0, ai) {
+      if (!a0 || typeof a0 !== 'object') return;
+      var name = String(a0.name == null ? '' : a0.name).trim();
+      if (!name) return;
+      var cur = curIds[String(a0.cur || '')] ? String(a0.cur) : money.base;
+      if (!cur) return;
+      money.accounts.push({ id: String(a0.id || '').trim() || ('a' + (ai + 1)), name: name, cur: cur, balance: Math.max(0, Math.floor(Number(a0.balance) || 0)) });
+    });
+    (Array.isArray(msrc.debts) ? msrc.debts : []).forEach(function (d0, di) {
+      if (!d0 || typeof d0 !== 'object') return;
+      var cred = String(d0.creditor == null ? '' : d0.creditor).trim();
+      var amt = Math.max(0, Math.floor(Number(d0.amount) || 0));
+      if (!cred || amt <= 0) return;
+      var cur = curIds[String(d0.cur || '')] ? String(d0.cur) : money.base;
+      if (!cur) return;
+      var one = { id: String(d0.id || '').trim() || ('d' + (di + 1)), creditor: cred, cur: cur, amount: amt };
+      var ref = String(d0.ref || '').trim(); if (ref) one.ref = ref;
+      var note = String(d0.note == null ? '' : d0.note).trim(); if (note) one.note = note;
+      money.debts.push(one);
+    });
+    var items = [];
+    (Array.isArray(src.items) ? src.items : []).forEach(function (i0, ii) {
+      if (!i0 || typeof i0 !== 'object') return;
+      var name = String(i0.name == null ? '' : i0.name).trim();
+      if (!name) return;
+      var one = { id: String(i0.id || '').trim() || ('pi' + (ii + 1)), name: name, qty: Math.max(1, Math.floor(Number(i0.qty) || 1)), loc: String(i0.loc == null ? '' : i0.loc).trim() };
+      var note = String(i0.note == null ? '' : i0.note).trim(); if (note) one.note = note;
+      var relic = String(i0.relic || '').trim(); if (relic) one.relic = relic;
+      items.push(one);
+    });
+    return { money: money, items: items };
+  }
+  function ensurePlayerD() {
+    var pl = playerOfState();
+    if (pl) return pl;
+    if (!state.cats['角色']) state.cats['角色'] = [];
+    var it = { id: 'player', title: '玩家', sub: '人物', fields: {}, player: true, playerExt: emptyPlayerExtD() };
+    state.cats['角色'].push(it);
+    return it;
+  }
+  function curFactorD(cur) { var f = 1; var us = (cur && cur.units) || []; for (var i = 1; i < us.length; i++) f *= (us[i].step || 1); return f; }
+  function curDecimalsD(cur) {
+    var digits = 0, us = (cur && cur.units) || [];
+    for (var i = 1; i < us.length; i++) {
+      var lg = Math.log10(us[i].step || 1);
+      if (Math.abs(lg - Math.round(lg)) > 1e-9) return -1;
+      digits += Math.round(lg);
+    }
+    return digits;
+  }
+  function fmtMoneyD(cur, minor) {
+    if (!cur) return String(minor);
+    var m = Math.max(0, Math.floor(Number(minor) || 0));
+    var dig = curDecimalsD(cur);
+    if (dig >= 0) {
+      var v = m / curFactorD(cur);
+      return (dig > 0 ? v.toFixed(dig) : String(Math.round(v))) + cur.units[0].name;
+    }
+    var parts = [], rem = m;
+    for (var i = 0; i < cur.units.length; i++) {
+      var uf = 1; for (var j = i + 1; j < cur.units.length; j++) uf *= cur.units[j].step;
+      var q = Math.floor(rem / uf); rem -= q * uf;
+      if (q) parts.push(q + cur.units[i].name);
+    }
+    return parts.length ? parts.join(' ') : '0' + cur.units[0].name;
+  }
+  function parseMoneyExprD(cur, expr) {
+    if (!cur) return null;
+    var s = String(expr == null ? '' : expr).trim();
+    if (!s) return null;
+    s = s.replace(/[，,]/g, ' ').replace(/＋/g, '+').replace(/－/g, '-');
+    if (/^[+-]/.test(s)) s = s.slice(1).trim();
+    if (!s) return null;
+    var f = curFactorD(cur), total = 0, any = false, pos = 0, m;
+    var re = /(\d+(?:\.\d+)?)\s*([^\d\s+\-]+)?/g;
+    while ((m = re.exec(s))) {
+      if (s.slice(pos, m.index).trim()) return null;
+      pos = re.lastIndex;
+      var num = Number(m[1]); if (!isFinite(num)) return null;
+      var un = m[2] ? String(m[2]).trim() : '';
+      if (un) {
+        var idx = -1;
+        for (var i = 0; i < cur.units.length; i++) if (cur.units[i].name === un) { idx = i; break; }
+        if (idx < 0) return null;
+        var uf = 1; for (var j = idx + 1; j < cur.units.length; j++) uf *= cur.units[j].step;
+        total += Math.round(num * uf);
+      } else {
+        if (Math.floor(num) !== num && curDecimalsD(cur) < 0) return null;
+        total += Math.round(num * f);
+      }
+      any = true;
+    }
+    if (!any || s.slice(pos).trim()) return null;
+    return total;
+  }
+  function currencyForExprD(money, expr) {
+    var s = String(expr || '').replace(/＋/g, '+').replace(/－/g, '-').replace(/^[+-]\s*/, '');
+    var names = (s.match(/[^\d\s+\-.,，]+/g) || []).map(function (x) { return x.trim(); }).filter(Boolean);
+    var curs = (money && money.currencies) || [];
+    for (var i = 0; i < curs.length; i++) for (var j = 0; j < curs[i].units.length; j++) if (names.indexOf(curs[i].units[j].name) >= 0) return curs[i];
+    if (!names.length && curs.length === 1) return curs[0];
+    return null;
+  }
+  function toBaseMinorD(cur, baseCur, minor) {
+    if (!cur || !baseCur) return 0;
+    if (cur.id === baseCur.id) return Math.floor(Number(minor) || 0);
+    var rate = Number(cur.rate) > 0 ? Number(cur.rate) : 1;
+    return Math.round((Math.floor(Number(minor) || 0)) / curFactorD(cur) * rate * curFactorD(baseCur));
+  }
+  function totalInBaseD(mny, baseCur, which) {
+    var t = 0, curs = (mny && mny.currencies) || [];
+    var find = function (id) { for (var i = 0; i < curs.length; i++) if (curs[i].id === id) return curs[i]; return null; };
+    if (which === 'accounts') (mny.accounts || []).forEach(function (a) { t += toBaseMinorD(find(a.cur), baseCur, a.balance); });
+    else (mny.debts || []).forEach(function (d) { t += toBaseMinorD(find(d.cur), baseCur, d.amount); });
+    return t;
+  }
+  function nextListIdD(list, prefix) {
+    var has = {}; (list || []).forEach(function (x) { if (x && x.id) has[x.id] = 1; });
+    var n = (list || []).length + 1, id = prefix + n;
+    while (has[id]) { n++; id = prefix + n; }
+    return id;
+  }
+  function parseUnitsTextD(s) {
+    var out = [];
+    String(s || '').split(/[,，、]/).forEach(function (raw) {
+      var seg = raw.trim(); if (!seg) return;
+      var m = seg.split(/[:：]/);
+      var nm = String(m[0] || '').trim(); if (!nm) { out = null; return; }
+      if (out === null) return;
+      if (out.length === 0) out.push({ name: nm, step: 1 });
+      else {
+        var st = Math.floor(Number(m[1]));
+        if (!isFinite(st) || st < 2) { out = null; return; }
+        out.push({ name: nm, step: st });
+      }
+    });
+    return (out && out.length) ? out : null;
+  }
+  function creditorNameD(d) {
+    if (d && d.ref) { var it = itemOf(d.ref); if (it && String(it.title || '').trim()) return String(it.title).trim(); }
+    return (d && d.creditor) || '';
+  }
+  function playerSaveIdentityD() {
+    var ed = $('editor'); if (!ed) return;
+    var pl = ensurePlayerD();
+    var val = function (k) { var el = ed.querySelector('[data-d-pf="' + k + '"]'); return el ? String(el.value || '').trim() : ''; };
+    var name = val('名称');
+    if (!name) { setMsg('warn', '玩家名称不能为空。'); return; }
+    var dup = (state.cats['角色'] || []).some(function (x) { return x && x !== pl && !x.player && String(x.title || '').trim() === name; });
+    if (dup) { setMsg('warn', '已有同名角色「' + name + '」—— 玩家名不能与角色重名。'); return; }
+    pl.title = name;
+    var F = {};
+    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充'].forEach(function (k) { var v = val(k); if (v) F[k] = v; });
+    pl.fields = F;
+    render(); setMsg('ok', '玩家资料已保存。');
+  }
+  function playerModalValD(attr) { var root = $('modalRoot'); var el = root ? root.querySelector('[' + attr + ']') : null; return el ? String(el.value || '').trim() : ''; }
+  function openPlayerCurD(id) {
+    ensurePlayerD();
+    var ext = normPlayerExtD(playerOfState().playerExt);
+    var cur = id ? ext.money.currencies.filter(function (c) { return c.id === id; })[0] : null;
+    if (id && !cur) { setMsg('warn', '找不到这个币种。'); return; }
+    ui.modal = { type: 'pcur', id: id || '' };
+    renderModal();
+  }
+  function pcurModalHtml() {
+    var id = ui.modal.id;
+    var ext = normPlayerExtD(playerOfState() ? playerOfState().playerExt : null);
+    var cur = id ? ext.money.currencies.filter(function (c) { return c.id === id; })[0] : null;
+    var isBase = !!cur && ext.money.base === cur.id;
+    var unitsTxt = cur ? cur.units.map(function (u, i) { return i === 0 ? u.name : (u.name + ':' + u.step); }).join(',') : '元,角:10,分:10';
+    return modalShellHtml(cur ? '修改币种' : '添加币种',
+      '<div class="sjda-sheetnote" style="margin-top:0">单位链：第 1 个是主单位，后面写「名称:进位」（多少个该单位 = 1 个上一级）。例：元,角:10,分:10 或 金加隆,银西可:17,铜纳特:29。</div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">名称<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-d-pc-name value="' + esc(cur ? cur.name : '') + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">符号<span class="sjda-formnote">可空</span></label><input class="sjda-input sjda-finput" data-d-pc-sym value="' + esc(cur ? cur.symbol : '') + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">单位链<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-d-pc-units value="' + esc(unitsTxt) + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">汇率<span class="sjda-formnote">1 该币种主单位 = ? 基准币种主单位</span></label><input class="sjda-input sjda-finput" data-d-pc-rate value="' + esc(isBase ? '1' : String(cur ? cur.rate : 1)) + '"></div>'
+      + '<div class="sjda-sheeterr" data-d-rlerr="1"></div>',
+      '<button class="sjda-btn" data-d-modalclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-d-pcurok="' + esc(id) + '">' + (cur ? '保存' : '添加') + '</button>');
+  }
+  function playerCurOkD(id) {
+    var name = playerModalValD('data-d-pc-name');
+    if (!name) { dlgErr('币种名称必填。'); return; }
+    var units = parseUnitsTextD(playerModalValD('data-d-pc-units'));
+    if (!units) { dlgErr('单位链写不对：如 元,角:10,分:10（进位是 ≥2 的整数）。'); return; }
+    var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
+    var cur0 = id ? ext.money.currencies.filter(function (c) { return c.id === id; })[0] : null;
+    if (id && !cur0) { dlgErr('找不到这个币种。'); return; }
+    if (ext.money.currencies.some(function (c) { return c.id !== id && c.name === name; })) { dlgErr('已有同名币种「' + name + '」。'); return; }
+    var isBase = !!cur0 && ext.money.base === cur0.id;
+    var rateN = Number(playerModalValD('data-d-pc-rate'));
+    var rate = (isBase || (!cur0 && !ext.money.currencies.length)) ? 1 : rateN;
+    if (!(rate > 0)) { dlgErr('汇率要写正数。'); return; }
+    if (cur0) { cur0.name = name; cur0.symbol = playerModalValD('data-d-pc-sym'); cur0.units = units; cur0.rate = rate; }
+    else {
+      var nc = { id: nextListIdD(ext.money.currencies, 'c'), name: name, symbol: playerModalValD('data-d-pc-sym'), units: units, rate: ext.money.currencies.length ? rate : 1 };
+      ext.money.currencies.push(nc);
+      if (!ext.money.base) ext.money.base = nc.id;
+    }
+    pl.playerExt = ext; closeModal(); render(); setMsg('ok', cur0 ? '已保存币种。' : '已添加币种。');
+  }
+  function playerCurDelD(id) {
+    if (!askConfirm('删除这个币种？（用它记的账户 / 负债会一起删除）')) return;
+    var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
+    if (ext.money.currencies.length <= 1) { setMsg('warn', '至少保留 1 个币种。'); return; }
+    ext.money.currencies = ext.money.currencies.filter(function (c) { return c.id !== id; });
+    ext.money.accounts = ext.money.accounts.filter(function (a) { return a.cur !== id; });
+    ext.money.debts = ext.money.debts.filter(function (d) { return d.cur !== id; });
+    if (ext.money.base === id) { ext.money.base = ext.money.currencies[0].id; ext.money.currencies[0].rate = 1; }
+    pl.playerExt = ext; render(); setMsg('ok', '已删除币种。');
+  }
+  function playerCurSetBaseD(id) {
+    var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
+    var cur = ext.money.currencies.filter(function (c) { return c.id === id; })[0];
+    if (!cur) return;
+    ext.money.base = id; cur.rate = 1; pl.playerExt = ext; render(); setMsg('ok', '已设为基准币种。');
+  }
+  function openPlayerAcctD(id) {
+    var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
+    if (!ext.money.currencies.length) { setMsg('warn', '先在「货币设置」里添加一个币种。'); return; }
+    if (id && !ext.money.accounts.some(function (a) { return a.id === id; })) { setMsg('warn', '找不到这个账户。'); return; }
+    ui.modal = { type: 'pacct', id: id || '' }; renderModal();
+  }
+  function pacctModalHtml() {
+    var id = ui.modal.id, ext = normPlayerExtD(playerOfState() ? playerOfState().playerExt : null);
+    var a = id ? ext.money.accounts.filter(function (x) { return x.id === id; })[0] : null;
+    var cur = a ? ext.money.currencies.filter(function (c) { return c.id === a.cur; })[0] : null;
+    var opts = ext.money.currencies.map(function (c) { return '<option value="' + esc(c.id) + '"' + ((a ? a.cur : ext.money.base) === c.id ? ' selected' : '') + '>' + esc(c.name + '（' + c.units.map(function (u) { return u.name; }).join('/') + '）') + '</option>'; }).join('');
+    return modalShellHtml(a ? '修改账户' : '添加账户',
+      '<div class="sjda-sheetnote" style="margin-top:0">账户是资产（余额不能为负）；欠钱记在「负债」里。金额可写 320元 / 2金加隆 3银西可 / 12.50。</div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">名称<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-d-pa-name value="' + esc(a ? a.name : '') + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">币种<span class="sjda-freq">*</span></label><select class="sjda-input sjda-finput" data-d-pa-cur>' + opts + '</select></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">余额<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-d-pa-bal value="' + esc(a && cur ? fmtMoneyD(cur, a.balance) : '0') + '"></div>'
+      + '<div class="sjda-sheeterr" data-d-rlerr="1"></div>',
+      '<button class="sjda-btn" data-d-modalclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-d-pacctok="' + esc(id) + '">' + (a ? '保存' : '添加') + '</button>');
+  }
+  function playerAcctOkD(id) {
+    var name = playerModalValD('data-d-pa-name');
+    if (!name) { dlgErr('账户名称必填。'); return; }
+    var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
+    var curId = playerModalValD('data-d-pa-cur');
+    var cur = ext.money.currencies.filter(function (c) { return c.id === curId; })[0];
+    if (!cur) { dlgErr('先选一个币种。'); return; }
+    if (ext.money.accounts.some(function (a) { return a.id !== id && a.name === name; })) { dlgErr('已有同名账户「' + name + '」。'); return; }
+    var bal = parseMoneyExprD(cur, playerModalValD('data-d-pa-bal'));
+    if (bal == null || bal < 0) { dlgErr('余额写不对（如 320元 / 12.50），且不能为负。'); return; }
+    var a = id ? ext.money.accounts.filter(function (x) { return x.id === id; })[0] : null;
+    if (id && !a) { dlgErr('找不到这个账户。'); return; }
+    if (a) { a.name = name; a.cur = cur.id; a.balance = bal; }
+    else ext.money.accounts.push({ id: nextListIdD(ext.money.accounts, 'a'), name: name, cur: cur.id, balance: bal });
+    pl.playerExt = ext; closeModal(); render(); setMsg('ok', a ? '已保存账户。' : '已添加账户。');
+  }
+  function playerAcctDelD(id) {
+    if (!askConfirm('删除这个账户？（余额记录会一起删掉）')) return;
+    var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
+    ext.money.accounts = ext.money.accounts.filter(function (a) { return a.id !== id; });
+    pl.playerExt = ext; render(); setMsg('ok', '已删除账户。');
+  }
+  function openPlayerDebtD(id) {
+    var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
+    if (!ext.money.currencies.length) { setMsg('warn', '先在「货币设置」里添加一个币种。'); return; }
+    if (id && !ext.money.debts.some(function (d) { return d.id === id; })) { setMsg('warn', '找不到这笔负债。'); return; }
+    ui.modal = { type: 'pdebt', id: id || '' }; renderModal();
+  }
+  function pdebtModalHtml() {
+    var id = ui.modal.id, ext = normPlayerExtD(playerOfState() ? playerOfState().playerExt : null);
+    var d = id ? ext.money.debts.filter(function (x) { return x.id === id; })[0] : null;
+    var cur = d ? ext.money.currencies.filter(function (c) { return c.id === d.cur; })[0] : null;
+    var curOpts = ext.money.currencies.map(function (c) { return '<option value="' + esc(c.id) + '"' + ((d ? d.cur : ext.money.base) === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('');
+    var refs = [];
+    ['角色', '势力组织'].forEach(function (cn) {
+      (state.cats[cn] || []).forEach(function (it) { if (it && !it.player && String(it.title || '').trim()) refs.push({ id: it.id, txt: String(it.title).trim() + '（' + cn + '）' }); });
+    });
+    var refOpts = '<option value="">（不关联条目，只写名字）</option>' + refs.map(function (r) { return '<option value="' + esc(r.id) + '"' + (d && d.ref === r.id ? ' selected' : '') + '>' + esc(r.txt) + '</option>'; }).join('');
+    return modalShellHtml(d ? '修改负债' : '添加负债',
+      '<div class="sjda-sheetnote" style="margin-top:0">负债单独记（和手上现金/存款分开）：可以欠多个个人或组织。</div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">债主<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-d-pd-cred value="' + esc(d ? d.creditor : '') + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">关联条目<span class="sjda-formnote">可空</span></label><select class="sjda-input sjda-finput" data-d-pd-ref>' + refOpts + '</select></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">金额<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-d-pd-amt value="' + esc(d && cur ? fmtMoneyD(cur, d.amount) : '') + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">币种<span class="sjda-freq">*</span></label><select class="sjda-input sjda-finput" data-d-pd-cur>' + curOpts + '</select></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">说明<span class="sjda-formnote">可空</span></label><input class="sjda-input sjda-finput" data-d-pd-note value="' + esc(d && d.note ? d.note : '') + '"></div>'
+      + '<div class="sjda-sheeterr" data-d-rlerr="1"></div>',
+      '<button class="sjda-btn" data-d-modalclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-d-pdbtok="' + esc(id) + '">' + (d ? '保存' : '添加') + '</button>');
+  }
+  function playerDebtOkD(id) {
+    var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
+    var refId = playerModalValD('data-d-pd-ref');
+    var cred = playerModalValD('data-d-pd-cred');
+    if (!cred && refId) { var ri = itemOf(refId); if (ri) cred = String(ri.title || '').trim(); }
+    if (!cred) { dlgErr('债主必填。'); return; }
+    var cur = ext.money.currencies.filter(function (c) { return c.id === playerModalValD('data-d-pd-cur'); })[0];
+    if (!cur) { dlgErr('先选一个币种。'); return; }
+    var amt = parseMoneyExprD(cur, playerModalValD('data-d-pd-amt'));
+    if (amt == null || amt <= 0) { dlgErr('金额写不对（如 500元 / 2金加隆），且要大于 0。'); return; }
+    var d = id ? ext.money.debts.filter(function (x) { return x.id === id; })[0] : null;
+    if (id && !d) { dlgErr('找不到这笔负债。'); return; }
+    var note = playerModalValD('data-d-pd-note');
+    if (d) { d.creditor = cred; d.cur = cur.id; d.amount = amt; if (note) d.note = note; else delete d.note; if (refId) d.ref = refId; else delete d.ref; }
+    else { var one = { id: nextListIdD(ext.money.debts, 'd'), creditor: cred, cur: cur.id, amount: amt }; if (note) one.note = note; if (refId) one.ref = refId; ext.money.debts.push(one); }
+    pl.playerExt = ext; closeModal(); render(); setMsg('ok', d ? '已保存负债。' : '已添加负债。');
+  }
+  function playerDebtDelD(id) {
+    if (!askConfirm('删除这笔负债？')) return;
+    var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
+    ext.money.debts = ext.money.debts.filter(function (d) { return d.id !== id; });
+    pl.playerExt = ext; render(); setMsg('ok', '已删除负债。');
+  }
+  function openPlayerItemD(id) {
+    var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
+    if (id && !ext.items.some(function (x) { return x.id === id; })) { setMsg('warn', '找不到这个物品。'); return; }
+    ui.modal = { type: 'pitem', id: id || '' }; renderModal();
+  }
+  function pitemModalHtml() {
+    var id = ui.modal.id, ext = normPlayerExtD(playerOfState() ? playerOfState().playerExt : null);
+    var it = id ? ext.items.filter(function (x) { return x.id === id; })[0] : null;
+    var relicOpts = '<option value="">（不关联）</option>' + (state.cats['器物'] || []).filter(function (x) { return x && !x.rel; }).map(function (x) { return '<option value="' + esc(x.id) + '"' + (it && it.relic === x.id ? ' selected' : '') + '>' + esc(String(x.title || '')) + '</option>'; }).join('');
+    return modalShellHtml(it ? '修改物品' : '添加物品',
+      '<div class="sjda-sheetnote" style="margin-top:0">「位置」留空 = 随身物品；填了（如 家中 / 储物戒）归到「其他物品」。同名同位置会累加数量。</div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">名称<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-d-pi-name value="' + esc(it ? it.name : '') + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">数量<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-d-pi-qty type="number" min="1" step="1" value="' + esc(it ? String(it.qty) : '1') + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">位置<span class="sjda-formnote">留空 = 随身</span></label><input class="sjda-input sjda-finput" data-d-pi-loc value="' + esc(it ? it.loc : '') + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">关联器物<span class="sjda-formnote">可空</span></label><select class="sjda-input sjda-finput" data-d-pi-relic>' + relicOpts + '</select></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">说明<span class="sjda-formnote">可空</span></label><input class="sjda-input sjda-finput" data-d-pi-note value="' + esc(it && it.note ? it.note : '') + '"></div>'
+      + '<div class="sjda-sheeterr" data-d-rlerr="1"></div>',
+      '<button class="sjda-btn" data-d-modalclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-d-pitemok="' + esc(id) + '">' + (it ? '保存' : '添加') + '</button>');
+  }
+  function playerItemOkD(id) {
+    var name = playerModalValD('data-d-pi-name');
+    if (!name) { dlgErr('物品名称必填。'); return; }
+    var qty = Math.floor(Number(playerModalValD('data-d-pi-qty')));
+    if (!isFinite(qty) || qty < 1) { dlgErr('数量要是正整数。'); return; }
+    var locRaw = playerModalValD('data-d-pi-loc');
+    var loc = (locRaw === '随身') ? '' : locRaw;
+    var relic = playerModalValD('data-d-pi-relic');
+    var note = playerModalValD('data-d-pi-note');
+    var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
+    var it = id ? ext.items.filter(function (x) { return x.id === id; })[0] : null;
+    if (id && !it) { dlgErr('找不到这个物品。'); return; }
+    if (it) {
+      it.name = name; it.qty = qty; it.loc = loc;
+      if (note) it.note = note; else delete it.note;
+      if (relic) it.relic = relic; else delete it.relic;
+    } else {
+      var same = ext.items.filter(function (x) { return x.name === name && (x.loc || '') === loc; })[0];
+      if (same) { same.qty += qty; if (note) same.note = note; if (relic) same.relic = relic; }
+      else { var one = { id: nextListIdD(ext.items, 'pi'), name: name, qty: qty, loc: loc }; if (note) one.note = note; if (relic) one.relic = relic; ext.items.push(one); }
+    }
+    pl.playerExt = ext; closeModal(); render(); setMsg('ok', it ? '已保存物品。' : '已添加物品。');
+  }
+  function playerItemDelD(id) {
+    if (!askConfirm('删除这个物品？')) return;
+    var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
+    ext.items = ext.items.filter(function (x) { return x.id !== id; });
+    pl.playerExt = ext; render(); setMsg('ok', '已删除物品。');
+  }
+  function playerRowD(txt, acts) {
+    return '<div class="sjda-relrow"><span>' + txt + '</span><span class="sjda-grow"></span>' + acts + '</div>';
+  }
+  function playerPageHtmlD() {
+    var pl = playerOfState();
+    if (!pl) return '<div class="sjda-empty">还没有玩家。<br>再点一下上面的「玩家」页签创建。</div>';
+    var F = pl.fields || {};
+    var ext = normPlayerExtD(pl.playerExt);
+    var fld = function (k) {
+      var v = String(F[k] == null ? '' : F[k]);
+      var isText = (k === '外貌' || k === '衣装' || k === '补充');
+      var inp = isText
+        ? '<textarea class="sjda-textarea sjda-pinput" data-d-pf="' + esc(k) + '">' + esc(v) + '</textarea>'
+        : '<input class="sjda-input sjda-pinput" data-d-pf="' + esc(k) + '" value="' + esc(v) + '">';
+      return '<div class="sjda-field" data-d-pfield="' + esc(k) + '"><label class="sjda-flabel">' + esc(k) + '</label>' + inp + '</div>';
+    };
+    var nameField = '<div class="sjda-field" data-d-pfield="名称"><label class="sjda-flabel">名称<span class="sjda-freq">*</span><span class="sjda-formnote">同一聊天只 1 个玩家</span></label><input class="sjda-input sjda-pinput" data-d-pf="名称" value="' + esc(pl.title || '') + '"></div>';
+    var relBlk = function (label, key, note) {
+      return '<div class="sjda-field" data-d-pfield="' + esc(label) + '"><label class="sjda-flabel">' + esc(label) + (note ? '<span class="sjda-formnote">' + esc(note) + '</span>' : '') + '</label>' + relFieldHtml(key, pl.id) + '</div>';
+    };
+    var roleRows = extraRelRowsHtml('role', pl.id);
+    var roleBlk = '<div class="sjda-field" data-d-pfield="角色关系"><label class="sjda-flabel">关系<span class="sjda-formnote">对方是此人的什么（可不设）</span></label>'
+      + (roleRows || '<div class="sjda-formhint">还没有关系。</div>')
+      + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-reladdk="role">＋ 添加关系</button></div></div>';
+    var mny = ext.money;
+    var findCur = function (id) { return mny.currencies.filter(function (c) { return c.id === id; })[0] || null; };
+    var baseCur = findCur(mny.base) || mny.currencies[0] || null;
+    var sumHtml = baseCur
+      ? '<div class="sjda-formhint">资产合计 ' + esc(fmtMoneyD(baseCur, totalInBaseD(mny, baseCur, 'accounts'))) + '　负债合计 ' + esc(fmtMoneyD(baseCur, totalInBaseD(mny, baseCur, 'debts'))) + '　净资产 ' + esc((function () { var n = totalInBaseD(mny, baseCur, 'accounts') - totalInBaseD(mny, baseCur, 'debts'); return n < 0 ? '-' + fmtMoneyD(baseCur, -n) : fmtMoneyD(baseCur, n); })()) + '（按 ' + esc(baseCur.name) + ' 折算）</div>'
+      : '<div class="sjda-formhint">还没有币种。先在下面「货币设置」里添加一个币种。</div>';
+    var curRows = mny.currencies.map(function (c) {
+      var isBase = c.id === mny.base;
+      var txt = esc(c.name) + (c.symbol ? '（' + esc(c.symbol) + '）' : '') + ' · 单位链：' + esc(c.units.map(function (u, i) { return i === 0 ? u.name : (u.name + '=' + u.step + '×' + c.units[i - 1].name); }).join('、')) + (isBase ? ' · 基准' : (' · 汇率 1:' + c.rate));
+      return playerRowD(txt, (isBase ? '' : '<button class="sjda-mini" data-d-pcurbase="' + esc(c.id) + '">设为基准</button>') + '<button class="sjda-mini" data-d-pcutedit="' + esc(c.id) + '">改</button><button class="sjda-mini sjda-mini-danger" data-d-pcutdel="' + esc(c.id) + '">删</button>');
+    }).join('');
+    var acctRows = mny.accounts.map(function (a) { var c = findCur(a.cur); return playerRowD(esc(a.name) + ' · ' + esc(c ? fmtMoneyD(c, a.balance) : String(a.balance)), '<button class="sjda-mini" data-d-pacctedit="' + esc(a.id) + '">改</button><button class="sjda-mini sjda-mini-danger" data-d-pacctdel="' + esc(a.id) + '">删</button>'); }).join('');
+    var debtRows = mny.debts.map(function (d) { var c = findCur(d.cur); return playerRowD('欠 ' + esc(creditorNameD(d)) + ' · ' + esc(c ? fmtMoneyD(c, d.amount) : String(d.amount)) + (d.note ? '（' + esc(d.note) + '）' : ''), '<button class="sjda-mini" data-d-pdbtedit="' + esc(d.id) + '">改</button><button class="sjda-mini sjda-mini-danger" data-d-pdbtdel="' + esc(d.id) + '">删</button>'); }).join('');
+    var moneySec = '<div class="sjda-field" data-d-pfield="金钱"><label class="sjda-flabel">金钱</label>' + sumHtml
+      + '<details class="sjda-adv"><summary>货币设置（币种 / 单位链 / 汇率 / 基准）</summary>'
+      + (curRows || '<div class="sjda-formhint">还没有币种。</div>')
+      + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-pcutnew="1">＋ 币种</button></div></details>'
+      + '<div class="sjda-subhead">账户<span class="sjda-subn">' + mny.accounts.length + '</span></div>'
+      + (acctRows || '<div class="sjda-formhint">还没有账户（如 现金 / 银行卡）。</div>')
+      + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-pacctnew="1">＋ 账户</button></div>'
+      + '<div class="sjda-subhead">负债<span class="sjda-subn">' + mny.debts.length + '</span></div>'
+      + (debtRows || '<div class="sjda-formhint">没有负债。</div>')
+      + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-pdbtnew="1">＋ 负债</button></div></div>';
+    var eq = ext.items.filter(function (x) { return !x.loc; }), oth = ext.items.filter(function (x) { return x.loc; });
+    var itemRow = function (x) {
+      var relicTxt = x.relic ? (function () { var ri = itemOf(x.relic); return ri ? String(ri.title || '') : ''; })() : '';
+      return playerRowD(esc(x.name) + (x.qty > 1 ? ' ×' + x.qty : '') + (x.loc ? ' · 位置：' + esc(x.loc) : '') + (relicTxt ? ' · 关联器物：' + esc(relicTxt) : '') + (x.note ? '（' + esc(x.note) + '）' : ''), '<button class="sjda-mini" data-d-pitemedit="' + esc(x.id) + '">改</button><button class="sjda-mini sjda-mini-danger" data-d-pitemdel="' + esc(x.id) + '">删</button>');
+    };
+    var itemSec = '<div class="sjda-field" data-d-pfield="物品"><label class="sjda-flabel">物品</label>'
+      + '<div class="sjda-subhead">随身物品<span class="sjda-subn">' + eq.length + '</span></div>' + (eq.length ? eq.map(itemRow).join('') : '<div class="sjda-formhint">身上没带东西。</div>')
+      + '<div class="sjda-subhead">其他物品（带位置）<span class="sjda-subn">' + oth.length + '</span></div>' + (oth.length ? oth.map(itemRow).join('') : '<div class="sjda-formhint">没有放在别处的物品。</div>')
+      + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-pitemnew="1">＋ 物品</button></div></div>';
+    return '<div class="sjda-form sjda-formpage sjda-playerpage" data-d-player="1">'
+      + '<div class="sjda-detailhead sjda-detailhead-edit"><span class="sjda-detailname">玩家</span><span class="sjda-grow"></span><button class="sjda-btn sjda-btn-primary" data-d-psave="1">保存资料</button></div>'
+      + nameField + fld('性别') + fld('年龄') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('补充')
+      + relBlk('所属势力', 'affil', '身份 / 职位必填') + relBlk('宠物', 'pet') + roleBlk + relBlk('常住地址', 'addr')
+      + moneySec + itemSec + '</div>';
+  }
+  /* 玩家 → 便携玩家对象；便携玩家对象 → 玩家条目（先于关系解析） */
+  function playerToPortableD(st, pl) {
+    var ext = normPlayerExtD(pl.playerExt);
+    var o = { 名称: String(pl.title || '').trim() || '玩家' };
+    var F = pl.fields || {};
+    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充'].forEach(function (k) { var v = String(F[k] == null ? '' : F[k]); if (v.trim()) o[k] = v; });
+    var m = ext.money, curById = {}; m.currencies.forEach(function (c) { curById[c.id] = c; });
+    var baseCur = curById[m.base] || m.currencies[0] || null;
+    if (m.currencies.length) {
+      var mo = { 币种: m.currencies.map(function (c) {
+        var co = { 名称: c.name, 单位: c.units.map(function (u) { return { 名称: u.name, 进位: u.step }; }) };
+        if (c.symbol) co.符号 = c.symbol;
+        if (!baseCur || c.id !== baseCur.id) co.汇率 = c.rate;
+        return co;
+      }) };
+      if (baseCur) mo.基准币种 = baseCur.name;
+      if (m.accounts.length) mo.账户 = m.accounts.map(function (a) { var c = curById[a.cur]; return { 名称: a.name, 币种: c ? c.name : '', 余额: c ? fmtMoneyD(c, a.balance) : String(a.balance) }; });
+      if (m.debts.length) mo.负债 = m.debts.map(function (d) {
+        var c = curById[d.cur]; var one = { 债主: d.creditor, 金额: c ? fmtMoneyD(c, d.amount) : String(d.amount) };
+        if (c) one.币种 = c.name;
+        if (d.ref) { var ri = itemOf(d.ref); if (ri) one.债主条目 = String(ri.title || ''); }
+        if (d.note) one.说明 = d.note;
+        return one;
+      });
+      o.金钱 = mo;
+    }
+    if (ext.items.length) o.物品 = ext.items.map(function (x) { var io = { 名称: x.name, 数量: x.qty }; if (x.loc) io.位置 = x.loc; if (x.note) io.说明 = x.note; if (x.relic) { var ri = itemOf(x.relic); if (ri) io.器物 = String(ri.title || ''); } return io; });
+    return o;
+  }
+  function playerFromPortableD(st, obj, errors) {
+    var W = '玩家';
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { errors.push('[' + W + '] 必须是对象'); return null; }
+    var name = String(obj.名称 != null ? obj.名称 : '').trim();
+    if (!name) { errors.push('[' + W + '] 缺必填「名称」'); return null; }
+    var F = {};
+    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充'].forEach(function (k) { if (obj[k] != null && String(obj[k]) !== '') F[k] = String(obj[k]); });
+    var ext = emptyPlayerExtD();
+    var moneyIn = (obj.金钱 && typeof obj.金钱 === 'object') ? obj.金钱 : null;
+    var curByName = {};
+    if (moneyIn && Array.isArray(moneyIn.币种)) {
+      moneyIn.币种.forEach(function (c, ci) {
+        if (!c || typeof c !== 'object') return;
+        var nm = String(c.名称 == null ? '' : c.名称).trim();
+        if (!nm) { errors.push('[' + W + '·金钱] 币种缺「名称」'); return; }
+        var units = [];
+        (Array.isArray(c.单位) ? c.单位 : []).forEach(function (u) {
+          var un = String(u && u.名称 != null ? u.名称 : (u == null ? '' : u)).trim(); if (!un) return;
+          units.push({ name: un, step: units.length === 0 ? 1 : Math.max(2, Math.floor(Number(u && u.进位) || 10)) });
+        });
+        if (!units.length) units.push({ name: '元', step: 1 });
+        var rateN = Number(c.汇率);
+        var cur = { id: 'c' + (ci + 1), name: nm, symbol: String(c.符号 == null ? '' : c.符号).trim(), units: units, rate: (isFinite(rateN) && rateN > 0) ? rateN : 1 };
+        curByName[nm] = cur; ext.money.currencies.push(cur);
+      });
+      var baseName = String(moneyIn.基准币种 == null ? '' : moneyIn.基准币种).trim();
+      ext.money.base = (curByName[baseName] && curByName[baseName].id) || (ext.money.currencies[0] ? ext.money.currencies[0].id : '');
+      if (curByName[baseName]) curByName[baseName].rate = 1;
+      var curOfName = function (nm2, where) { var c = curByName[String(nm2 == null ? '' : nm2).trim()]; if (!c) errors.push('[' + where + '] 币种「' + (nm2 || '(空)') + '」未定义'); return c || null; };
+      (Array.isArray(moneyIn.账户) ? moneyIn.账户 : []).forEach(function (a, ai) {
+        if (!a || typeof a !== 'object') return;
+        var an = String(a.名称 == null ? '' : a.名称).trim();
+        if (!an) { errors.push('[' + W + '·金钱] 账户缺「名称」'); return; }
+        var c = curOfName(a.币种, W + '·金钱 › ' + an); if (!c) return;
+        var bal = parseMoneyExprD(c, a.余额 == null ? '0' : a.余额);
+        if (bal == null || bal < 0) { errors.push('[' + W + '·金钱 › ' + an + '] 余额「' + a.余额 + '」解析失败'); return; }
+        ext.money.accounts.push({ id: 'a' + (ai + 1), name: an, cur: c.id, balance: bal });
+      });
+      (Array.isArray(moneyIn.负债) ? moneyIn.负债 : []).forEach(function (d, di) {
+        if (!d || typeof d !== 'object') return;
+        var cred = String(d.债主 == null ? '' : d.债主).trim();
+        if (!cred) { errors.push('[' + W + '·金钱] 负债缺「债主」'); return; }
+        var amtStr = d.金额 == null ? '' : String(d.金额);
+        var c = (d.币种 != null && String(d.币种).trim()) ? curOfName(d.币种, W + '·金钱 › 负债 ' + cred) : currencyForExprD(ext.money, amtStr);
+        if (!c) { errors.push('[' + W + '·金钱 › 负债 ' + cred + '] 看不出币种'); return; }
+        var amt = parseMoneyExprD(c, amtStr);
+        if (amt == null || amt <= 0) { errors.push('[' + W + '·金钱 › 负债 ' + cred + '] 金额「' + amtStr + '」解析失败'); return; }
+        var one = { id: 'd' + (di + 1), creditor: cred, cur: c.id, amount: amt };
+        var refName = String(d.债主条目 == null ? '' : d.债主条目).trim();
+        if (refName) {
+          ['角色', '势力组织'].forEach(function (cn) {
+            if (one.ref) return;
+            (st.cats[cn] || []).forEach(function (x) { if (!one.ref && x && !x.player && String(x.title || '').trim() === refName) one.ref = x.id; });
+          });
+          if (!one.ref) errors.push('[' + W + '·金钱 › 负债 ' + cred + '] 找不到债主条目「' + refName + '」');
+        }
+        if (d.说明 != null && String(d.说明).trim()) one.note = String(d.说明).trim();
+        ext.money.debts.push(one);
+      });
+    }
+    (Array.isArray(obj.物品) ? obj.物品 : []).forEach(function (x, ii) {
+      if (!x || typeof x !== 'object') return;
+      var nm = String(x.名称 == null ? '' : x.名称).trim();
+      if (!nm) { errors.push('[' + W + '·物品] 有物品缺「名称」'); return; }
+      var qty = Math.floor(Number(x.数量 == null ? 1 : x.数量));
+      if (!isFinite(qty) || qty < 1) { errors.push('[' + W + '·物品 › ' + nm + '] 数量要是正整数'); return; }
+      var one = { id: 'pi' + (ii + 1), name: nm, qty: qty, loc: String(x.位置 == null ? '' : x.位置).trim() };
+      if (x.说明 != null && String(x.说明).trim()) one.note = String(x.说明).trim();
+      var relicName = String(x.器物 == null ? '' : x.器物).trim();
+      if (relicName) {
+        var hit = (st.cats['器物'] || []).filter(function (y) { return y && String(y.title || '').trim() === relicName; })[0];
+        if (hit) one.relic = hit.id; else errors.push('[' + W + '·物品 › ' + nm + '] 找不到器物「' + relicName + '」');
+      }
+      ext.items.push(one);
+    });
+    if (!st.cats['角色']) st.cats['角色'] = [];
+    var pi = { id: 'player', title: name, sub: '人物', fields: F, player: true, playerExt: ext };
+    st.cats['角色'].push(pi);
+    return pi;
+  }
+
   function portableOfState(st) {
     st = st || state;
     var loc = {};
@@ -1356,7 +1931,7 @@
     var cats = CAT_DEFS.map(function (def) {
       return {
         名称: def.name,
-        条目: (st.cats[def.name] || []).map(function (it) {
+        条目: (st.cats[def.name] || []).filter(function (x) { return x && !x.player; }).map(function (it) {
           var o = { 标题: it.title };
           if (def.subs) o.二级 = String(it.sub || def.defaultSub || '');
           if (def.tree) {
@@ -1414,7 +1989,10 @@
         else if (kind === 'about') rels.push({ 类型: '关联', 历史: na, 对象: nb });
       });
     });
-    return { 版本: 2, 分类: cats, 关系: rels };
+    var outP = { 版本: 2, 分类: cats, 关系: rels };
+    var plP = playerOfState(st);
+    if (plP) outP.玩家 = playerToPortableD(st, plP);
+    return outP;
   }
 
   /* 解析 + 校验便携 v2（不动全局 state）；返回 {ok, errors, state}。 */
@@ -1521,6 +2099,8 @@
       }
       if (bad || n > geoItems.length) errors.push('[地理环境 › ' + it.title + '] 上级成环');
     });
+    /* v5.0.0：玩家（可选，顶层 `玩家`） */
+    if (port.玩家 != null) playerFromPortableD(st, port.玩家, errors);
     /* 重名检测 */
     CAT_NAMES.forEach(function (cn) {
       var def = catDef(cn); var see = {};
@@ -1677,7 +2257,7 @@
     } else {
       out = {
         格式: TPL_BK_FMT, 版本: 2, 导出时间: stamp(), 默认模板: '',
-        基础模板: [{ 名称: name, 设定: { 分类: port.分类, 关系: port.关系 }, 更新时间: '' }],
+        基础模板: [{ 名称: name, 设定: (function () { var s0 = { 分类: port.分类, 关系: port.关系 }; if (port.玩家) s0.玩家 = port.玩家; return s0; })(), 更新时间: '' }],
         条目模板: []
       };
       hint = '已生成「新模板（版本 2）」。点「保存为文件」存成 .json，再到插件「设置 → 模板备份 → 导入备份」里选择它（内层「设定」也可直接粘到「导入设定」）。';
@@ -1703,8 +2283,24 @@
     return null;
   }
   function onEditorClick(e) {
-    var el = closestAttr(e, ['data-d-opencat', 'data-d-additem', 'data-d-addchild', 'data-d-edititem', 'data-d-delitem', 'data-d-openitem', 'data-d-toggleitem', 'data-d-itemup', 'data-d-itemdown', 'data-d-formback', 'data-d-saveitem', 'data-d-reladdk', 'data-d-reledge', 'data-d-reldel']);
+    var el = closestAttr(e, ['data-d-opencat', 'data-d-additem', 'data-d-addchild', 'data-d-edititem', 'data-d-delitem', 'data-d-openitem', 'data-d-toggleitem', 'data-d-itemup', 'data-d-itemdown', 'data-d-formback', 'data-d-saveitem', 'data-d-reladdk', 'data-d-reledge', 'data-d-reldel',
+      'data-d-tab', 'data-d-psave', 'data-d-pcutnew', 'data-d-pcutedit', 'data-d-pcutdel', 'data-d-pcurbase', 'data-d-pacctnew', 'data-d-pacctedit', 'data-d-pacctdel', 'data-d-pdbtnew', 'data-d-pdbtedit', 'data-d-pdbtdel', 'data-d-pitemnew', 'data-d-pitemedit', 'data-d-pitemdel']);
     if (!el) return;
+    if (el.hasAttribute('data-d-tab')) { ui.pane = el.getAttribute('data-d-tab') === 'player' ? 'player' : 'set'; ui.form = null; if (ui.pane === 'player') ensurePlayerD(); render(); return; }
+    if (el.hasAttribute('data-d-psave')) { playerSaveIdentityD(); return; }
+    if (el.hasAttribute('data-d-pcutnew')) { openPlayerCurD(''); return; }
+    if (el.hasAttribute('data-d-pcutedit')) { openPlayerCurD(el.getAttribute('data-d-pcutedit')); return; }
+    if (el.hasAttribute('data-d-pcutdel')) { playerCurDelD(el.getAttribute('data-d-pcutdel')); return; }
+    if (el.hasAttribute('data-d-pcurbase')) { playerCurSetBaseD(el.getAttribute('data-d-pcurbase')); return; }
+    if (el.hasAttribute('data-d-pacctnew')) { openPlayerAcctD(''); return; }
+    if (el.hasAttribute('data-d-pacctedit')) { openPlayerAcctD(el.getAttribute('data-d-pacctedit')); return; }
+    if (el.hasAttribute('data-d-pacctdel')) { playerAcctDelD(el.getAttribute('data-d-pacctdel')); return; }
+    if (el.hasAttribute('data-d-pdbtnew')) { openPlayerDebtD(''); return; }
+    if (el.hasAttribute('data-d-pdbtedit')) { openPlayerDebtD(el.getAttribute('data-d-pdbtedit')); return; }
+    if (el.hasAttribute('data-d-pdbtdel')) { playerDebtDelD(el.getAttribute('data-d-pdbtdel')); return; }
+    if (el.hasAttribute('data-d-pitemnew')) { openPlayerItemD(''); return; }
+    if (el.hasAttribute('data-d-pitemedit')) { openPlayerItemD(el.getAttribute('data-d-pitemedit')); return; }
+    if (el.hasAttribute('data-d-pitemdel')) { playerItemDelD(el.getAttribute('data-d-pitemdel')); return; }
     if (el.hasAttribute('data-d-opencat')) { var name = el.getAttribute('data-d-opencat'); ui.expanded[name] = !ui.expanded[name]; render(); return; }
     if (el.hasAttribute('data-d-additem')) { openNewForm(el.getAttribute('data-d-additem')); return; }
     if (el.hasAttribute('data-d-addchild')) { openNewForm('地理环境', { parent: el.getAttribute('data-d-addchild') }); return; }
@@ -1745,8 +2341,12 @@
     if (el.hasAttribute('data-d-f-lock')) { d.lock = !!el.checked; return; }
   }
   function onModalClick(e) {
-    var el = closestAttr(e, ['data-d-modalclose', 'data-d-rladdok', 'data-d-rlok', 'data-d-rlsame', 'data-d-importok', 'data-d-modal']);
+    var el = closestAttr(e, ['data-d-modalclose', 'data-d-rladdok', 'data-d-rlok', 'data-d-rlsame', 'data-d-importok', 'data-d-modal', 'data-d-pcurok', 'data-d-pacctok', 'data-d-pdbtok', 'data-d-pitemok']);
     if (!el) return;
+    if (el.hasAttribute('data-d-pcurok')) { playerCurOkD(el.getAttribute('data-d-pcurok')); return; }
+    if (el.hasAttribute('data-d-pacctok')) { playerAcctOkD(el.getAttribute('data-d-pacctok')); return; }
+    if (el.hasAttribute('data-d-pdbtok')) { playerDebtOkD(el.getAttribute('data-d-pdbtok')); return; }
+    if (el.hasAttribute('data-d-pitemok')) { playerItemOkD(el.getAttribute('data-d-pitemok')); return; }
     if (el.hasAttribute('data-d-modalclose')) { closeModal(); return; }
     if (el.hasAttribute('data-d-rlsame')) { doRelSame(); return; }
     if (el.hasAttribute('data-d-rladdok')) { confirmRelAdd(); return; }

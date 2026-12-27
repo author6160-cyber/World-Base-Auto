@@ -409,6 +409,8 @@
     const def = catDef(cat);
     if (!def) return null;
     if (it.rel && typeof it.rel === 'object') return normRelItem(it);
+    /* v5.0.0：玩家条目走专用归一（保留 player / playerExt / 衣装；id 固定 player） */
+    if (cat === '角色' && it.player === true) return normPlayerItem(it);
     const title = stripRefs(it.title);
     if (!title.trim()) return null;                   // v2 硬性要求：任何条目必有标题
     const out = { id: it.id || newId(), title };
@@ -1081,7 +1083,8 @@
 
   /* ---------- 2. 把设定渲染成注入文本（v2：字段模板 + 地理树 + 固定关系） ---------- */
   function countItems(base) {
-    return (base.cats || []).reduce((n, c) => n + (c.items ? c.items.length : 0), 0);
+    /* v5.0.0：玩家条目不占 8 类条目数（模板判空 / 导入计数 / 设定统计都不含它） */
+    return (base.cats || []).reduce((n, c) => n + (c.items ? c.items.filter((x) => !isPlayerItem(x)).length : 0), 0);
   }
   function titleOf(base, id) {
     const loc = findItemById(base, id);
@@ -1340,6 +1343,298 @@
     return out;
   }
 
+  /* =====================================================================
+   * 玩家（v5.0.0）：单玩家 = 隐藏「角色·人物」条目（id=player）+ playerExt
+   * 需求 / 方案见 _docs/需求-玩家页.md、_docs/优化方案-玩家页.md
+   * ===================================================================== */
+  const PLAYER_ID = 'player';
+  const PLAYER_FALLBACK_NAME = '玩家';
+  const PLAYER_FIELDS = [
+    { k: '性别', t: 'line' }, { k: '年龄', t: 'line' }, { k: '种族', t: 'line' },
+    { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' }, { k: '爱好', t: 'line' }, { k: '补充', t: 'text' },
+  ];
+  const PLAYER_AI_FIELDS = ['年龄', '种族', '外貌', '衣装', '爱好', '补充'];   // AI 可写；名称 / 性别 禁改
+  const PLAYER_INJECT_KEY = 'sjda_pinject';                                  // 全局开关（默认开；'0' 关）
+
+  function isPlayerItem(it) { return !!(it && it.player === true); }
+  function playerOf(base) {
+    for (const c of ((base && base.cats) || [])) {
+      if (!c || c.name !== '角色') continue;
+      for (const it of (c.items || [])) if (isPlayerItem(it)) return it;
+    }
+    return null;
+  }
+  function playerCatOf(base) { return ((base && base.cats) || []).find((c) => c && c.name === '角色') || null; }
+  function emptyPlayerExt() { return { money: { base: '', currencies: [], accounts: [], debts: [] }, items: [] }; }
+  function playerExtOf(it) {
+    if (!it) return emptyPlayerExt();
+    if (!it.playerExt || typeof it.playerExt !== 'object') it.playerExt = emptyPlayerExt();
+    if (!it.playerExt.money || typeof it.playerExt.money !== 'object') it.playerExt.money = emptyPlayerExt().money;
+    for (const k of ['currencies', 'accounts', 'debts']) if (!Array.isArray(it.playerExt.money[k])) it.playerExt.money[k] = [];
+    if (!Array.isArray(it.playerExt.items)) it.playerExt.items = [];
+    return it.playerExt;
+  }
+  /* 玩家扩展数据归一：非破坏 + 确定性兜底 id（不发随机 id，保重放同构）。 */
+  function normPlayerExt(ext) {
+    const src = (ext && typeof ext === 'object') ? ext : {};
+    const msrc = (src.money && typeof src.money === 'object') ? src.money : {};
+    const money = { base: '', currencies: [], accounts: [], debts: [] };
+    const curIds = {};
+    (Array.isArray(msrc.currencies) ? msrc.currencies : []).forEach((c0, ci) => {
+      if (!c0 || typeof c0 !== 'object') return;
+      const name = String(c0.name == null ? '' : c0.name).trim();
+      if (!name) return;
+      let id = String(c0.id || '').trim() || ('c' + (ci + 1));
+      if (curIds[id]) id = id + '_' + ci;
+      const units = [];
+      (Array.isArray(c0.units) ? c0.units : []).forEach((u0) => {
+        const u = (u0 && typeof u0 === 'object') ? u0 : { name: String(u0 == null ? '' : u0) };
+        const un = String(u.name == null ? '' : u.name).trim();
+        if (!un) return;
+        const step = units.length === 0 ? 1 : Math.max(2, Math.floor(Number(u.step) || 10));
+        units.push({ name: un, step: step });
+      });
+      if (!units.length) units.push({ name: '元', step: 1 });
+      const rateN = Number(c0.rate);
+      const cur = { id, name, symbol: String(c0.symbol == null ? '' : c0.symbol).trim(), units, rate: (Number.isFinite(rateN) && rateN > 0) ? rateN : 1 };
+      curIds[id] = cur;
+      money.currencies.push(cur);
+    });
+    money.base = String(msrc.base || '').trim();
+    if (!curIds[money.base]) money.base = money.currencies.length ? money.currencies[0].id : '';
+    if (curIds[money.base]) curIds[money.base].rate = 1;
+    (Array.isArray(msrc.accounts) ? msrc.accounts : []).forEach((a0, ai) => {
+      if (!a0 || typeof a0 !== 'object') return;
+      const name = String(a0.name == null ? '' : a0.name).trim();
+      if (!name) return;
+      const cur = curIds[String(a0.cur || '')] ? String(a0.cur) : money.base;
+      if (!cur) return;
+      money.accounts.push({ id: String(a0.id || '').trim() || ('a' + (ai + 1)), name, cur, balance: Math.max(0, Math.floor(Number(a0.balance) || 0)) });
+    });
+    (Array.isArray(msrc.debts) ? msrc.debts : []).forEach((d0, di) => {
+      if (!d0 || typeof d0 !== 'object') return;
+      const cred = String(d0.creditor == null ? '' : d0.creditor).trim();
+      const amt = Math.max(0, Math.floor(Number(d0.amount) || 0));
+      if (!cred || amt <= 0) return;
+      const cur = curIds[String(d0.cur || '')] ? String(d0.cur) : money.base;
+      if (!cur) return;
+      const one = { id: String(d0.id || '').trim() || ('d' + (di + 1)), creditor: cred, cur, amount: amt };
+      const ref = String(d0.ref || '').trim(); if (ref) one.ref = ref;
+      const note = String(d0.note == null ? '' : d0.note).trim(); if (note) one.note = note;
+      money.debts.push(one);
+    });
+    const items = [];
+    (Array.isArray(src.items) ? src.items : []).forEach((i0, ii) => {
+      if (!i0 || typeof i0 !== 'object') return;
+      const name = String(i0.name == null ? '' : i0.name).trim();
+      if (!name) return;
+      const one = { id: String(i0.id || '').trim() || ('pi' + (ii + 1)), name, qty: Math.max(1, Math.floor(Number(i0.qty) || 1)), loc: String(i0.loc == null ? '' : i0.loc).trim() };
+      const note = String(i0.note == null ? '' : i0.note).trim(); if (note) one.note = note;
+      const relic = String(i0.relic || '').trim(); if (relic) one.relic = relic;
+      items.push(one);
+    });
+    return { money, items };
+  }
+  function normPlayerItem(it) {
+    const title = String(stripRefs(it && it.title)).trim() || PLAYER_FALLBACK_NAME;
+    const src = (it && it.fields && typeof it.fields === 'object') ? it.fields : {};
+    const fields = {};
+    for (const f of PLAYER_FIELDS) {
+      const v = src[f.k];
+      if (v == null || v === '') continue;
+      fields[f.k] = stripRefs(v);
+    }
+    return { id: PLAYER_ID, title, sub: '人物', player: true, fields, playerExt: normPlayerExt(it && it.playerExt) };
+  }
+  /* 首次打开玩家页且本聊天无玩家 → 建条目（名称取当前 <user> 名，取不到用「玩家」）。读路径绝不调用。 */
+  function ensurePlayer(base) {
+    const pl = playerOf(base);
+    if (pl) return { ok: true, item: pl, created: false };
+    const c = playerCatOf(base);
+    if (!c) return { ok: false, why: '缺少角色分类' };
+    let name = '';
+    try { const w = curPersona(); name = String((w && w.name) || '').trim(); } catch (e) {}
+    if (!name) name = PLAYER_FALLBACK_NAME;
+    const it = { id: PLAYER_ID, title: name, sub: '人物', player: true, fields: {}, playerExt: emptyPlayerExt() };
+    c.items = c.items || [];
+    c.items.push(it);
+    return { ok: true, item: it, created: true };
+  }
+  /* ---------- 金钱换算（最小单位整数运算） ---------- */
+  function curOf(ext, id) { const c = ((ext && ext.money && ext.money.currencies) || []).find((x) => x.id === id); return c || null; }
+  function curFactor(cur) {
+    let f = 1;
+    for (let i = 1; i < ((cur && cur.units) || []).length; i++) f *= (cur.units[i].step || 1);
+    return f;
+  }
+  /* 十进制币种返回小数位数（各级进位均为 10 的幂）；否则 -1（按逐级单位名显示）。 */
+  function curDecimals(cur) {
+    let digits = 0;
+    const us = (cur && cur.units) || [];
+    for (let i = 1; i < us.length; i++) {
+      const s = us[i].step || 1;
+      const lg = Math.log10(s);
+      if (Math.abs(lg - Math.round(lg)) > 1e-9) return -1;
+      digits += Math.round(lg);
+    }
+    return digits;
+  }
+  function fmtMoney(cur, minor) {
+    if (!cur) return String(minor);
+    const m = Math.max(0, Math.floor(Number(minor) || 0));
+    const dig = curDecimals(cur);
+    if (dig >= 0) {
+      const v = m / curFactor(cur);
+      return (dig > 0 ? v.toFixed(dig) : String(Math.round(v))) + cur.units[0].name;
+    }
+    const parts = [];
+    let rem = m;
+    for (let i = 0; i < cur.units.length; i++) {
+      const uf = curFactor({ units: cur.units.slice(i) });
+      const q = Math.floor(rem / uf);
+      rem -= q * uf;
+      if (q) parts.push(q + cur.units[i].name);
+    }
+    return parts.length ? parts.join(' ') : '0' + cur.units[0].name;
+  }
+  /* 金额表达式 → 最小单位整数（失败 null）：`320`、`12.5`、`3银西可`、`2金加隆 3银西可`。 */
+  function parseMoneyExpr(cur, expr) {
+    if (!cur) return null;
+    let s = String(expr == null ? '' : expr).trim();
+    if (!s) return null;
+    s = s.replace(/[，,]/g, ' ').replace(/＋/g, '+').replace(/－/g, '-');
+    if (/^[+-]/.test(s)) s = s.slice(1).trim();
+    if (!s) return null;
+    const f = curFactor(cur);
+    const unitFactor = (idx) => { let x = 1; for (let i = idx + 1; i < cur.units.length; i++) x *= cur.units[i].step; return x; };
+    let total = 0, any = false, pos = 0, m;
+    const re = /(\d+(?:\.\d+)?)\s*([^\d\s+\-]+)?/g;
+    while ((m = re.exec(s))) {
+      if (s.slice(pos, m.index).trim()) return null;
+      pos = re.lastIndex;
+      const num = Number(m[1]);
+      if (!Number.isFinite(num)) return null;
+      const un = m[2] ? String(m[2]).trim() : '';
+      if (un) {
+        const idx = cur.units.findIndex((u) => u.name === un);
+        if (idx < 0) return null;
+        total += Math.round(num * unitFactor(idx));
+      } else {
+        if (!Number.isInteger(num) && curDecimals(cur) < 0) return null;
+        total += Math.round(num * f);
+      }
+      any = true;
+    }
+    if (!any || s.slice(pos).trim()) return null;
+    return total;
+  }
+  function parseSignedMoney(cur, expr) {
+    const s = String(expr == null ? '' : expr).trim().replace(/＋/g, '+').replace(/－/g, '-');
+    const m = s.match(/^([+-])?\s*(.+)$/);
+    if (!m) return null;
+    const minor = parseMoneyExpr(cur, m[2]);
+    if (minor == null) return null;
+    return { sign: (m[1] === '-') ? -1 : 1, minor };
+  }
+  /* 按表达式里的单位名推断币种（用于 `$ 负债｜债主｜+500元` 这类没写币种的写法）。 */
+  function currencyForExpr(money, expr) {
+    const s = String(expr || '').replace(/＋/g, '+').replace(/－/g, '-').replace(/^[+-]\s*/, '');
+    const names = (s.match(/[^\d\s+\-.,，]+/g) || []).map((x) => x.trim()).filter(Boolean);
+    const curs = (money && money.currencies) || [];
+    for (const c of curs) for (const u of (c.units || [])) if (names.indexOf(u.name) >= 0) return c;
+    if (!names.length && curs.length === 1) return curs[0];
+    return null;
+  }
+  function toBaseMinor(cur, baseCur, minor) {
+    if (!cur || !baseCur) return 0;
+    if (cur.id === baseCur.id) return Math.floor(Number(minor) || 0);
+    const f = curFactor(cur), bf = curFactor(baseCur);
+    const rate = Number(cur.rate) > 0 ? Number(cur.rate) : 1;
+    return Math.round((Math.floor(Number(minor) || 0)) / f * rate * bf);
+  }
+  function totalInBase(mny, baseCur, which) {
+    let t = 0;
+    const curs = (mny && mny.currencies) || [];
+    if (which === 'accounts') for (const a of ((mny && mny.accounts) || [])) t += toBaseMinor(curs.find((x) => x.id === a.cur), baseCur, a.balance);
+    else for (const d of ((mny && mny.debts) || [])) t += toBaseMinor(curs.find((x) => x.id === d.cur), baseCur, d.amount);
+    return t;
+  }
+  function creditorName(base, d) {
+    if (d && d.ref) { const loc = findItemById(base, d.ref); if (loc && loc.item && String(loc.item.title || '').trim()) return String(loc.item.title).trim(); }
+    return (d && d.creditor) || '';
+  }
+  function playerInjectOn() {
+    try { const gs = globalStore(); if (!gs) return true; return String(gs.get(PLAYER_INJECT_KEY)) !== '0'; } catch (e) { return true; }
+  }
+  /* 常驻 `【玩家】` 块（放在 <world_auto> 最前；无玩家 / 开关关 → ''）。 */
+  function playerBlockText(full) {
+    if (!full || !playerInjectOn()) return '';
+    const pl = playerOf(full);
+    if (!pl || !isItemOn(pl)) return '';
+    const R = relIndex(full);
+    const F = pl.fields || {};
+    const title = String(pl.title || '').trim() || PLAYER_FALLBACK_NAME;
+    const lines = [];
+    const headBits = [];
+    for (const k of ['性别', '年龄', '种族']) { const v = String(F[k] || '').trim(); if (v) headBits.push(v); }
+    lines.push(title + (headBits.length ? '（' + headBits.join('·') + '）' : '') + '｜玩家');
+    const pushF = (k) => {
+      const v = String(F[k] == null ? '' : F[k]).replace(/\s+$/, '');
+      if (!v.trim()) return;
+      const ps = v.replace(/\r\n?/g, '\n').split('\n');
+      lines.push(k + '：' + ps[0]);
+      for (let i = 1; i < ps.length; i++) lines.push('　' + ps[i]);
+    };
+    pushF('外貌'); pushF('衣装'); pushF('爱好'); pushF('补充');
+    const withLabel = (x) => x.name + (x.label ? '（' + x.label + '）' : '');
+    const aff = (R.affilBy[pl.id] || []).map(withLabel).join('、');
+    if (aff) lines.push('所属：' + aff);
+    const pets = (R.petsOf[pl.id] || []).map((x) => x.name).join('、');
+    if (pets) lines.push('宠物：' + pets);
+    const rels = [], at = {};
+    for (const e of (R.role || [])) {
+      let otherId = '', otherNm = '', role = '';
+      if (e.a === pl.id) { otherId = e.b; otherNm = e.nb; role = e.ba || ''; }
+      else if (e.b === pl.id) { otherId = e.a; otherNm = e.na; role = e.ab || ''; }
+      else continue;
+      if (at[otherId] == null) { at[otherId] = rels.length; rels.push({ nm: otherNm, roles: [] }); }
+      if (role && rels[at[otherId]].roles.indexOf(role) < 0) rels[at[otherId]].roles.push(role);
+    }
+    if (rels.length) lines.push('关系：' + rels.map((x) => x.nm + (x.roles.length ? '（' + x.roles.join('、') + '）' : '')).join('、'));
+    const addr = R.addrBy[pl.id];
+    if (addr) lines.push('常住地址：' + (R.nameMap[addr.id] || addr.name || ''));
+    const ext = normPlayerExt(pl.playerExt);
+    const mny = ext.money;
+    const curById = {}; for (const c of mny.currencies) curById[c.id] = c;
+    const baseCur = curById[mny.base] || mny.currencies[0] || null;
+    if (mny.accounts.length) {
+      const parts = mny.accounts.map((a) => { const c = curById[a.cur]; return a.name + ' ' + (c ? fmtMoney(c, a.balance) : a.balance); });
+      let line = '金钱：' + parts.join('、');
+      if (baseCur && (mny.currencies.length > 1 || mny.accounts.length > 1)) line += '（资产合计 ' + fmtMoney(baseCur, totalInBase(mny, baseCur, 'accounts')) + '）';
+      lines.push(line);
+    }
+    if (mny.debts.length) {
+      const parts = mny.debts.map((d) => { const c = curById[d.cur]; return creditorName(full, d) + ' ' + (c ? fmtMoney(c, d.amount) : d.amount) + (d.note ? '（' + d.note + '）' : ''); });
+      let line = '负债：' + parts.join('、');
+      if (baseCur && mny.currencies.length > 1) line += '（负债合计 ' + fmtMoney(baseCur, totalInBase(mny, baseCur, 'debts')) + '）';
+      lines.push(line);
+    }
+    const eq = ext.items.filter((x) => !x.loc);
+    const oth = ext.items.filter((x) => x.loc);
+    const fmtIt = (x) => x.name + (x.qty > 1 ? '×' + x.qty : '');
+    if (eq.length) lines.push('物品：' + eq.map(fmtIt).join('、'));
+    if (oth.length) lines.push('其他物品：' + oth.map((x) => fmtIt(x) + '（' + x.loc + '）').join('、'));
+    lines.push('【玩家维护】改年龄/种族/外貌/衣装/爱好/补充：~ 角色｜' + title + '｜字段:值；金钱：$ 金钱｜账户｜±金额；负债：$ 负债｜债主｜±金额（须正文写明借贷）；物品：$ 物品｜+名｜随身｜数量:1（- 减 / ~ 改）；名称/性别不可改。');
+    return '【玩家】\n' + lines.join('\n');
+  }
+  /* 注入正文（核心）：【玩家】块置顶 + 设定正文（预览 / 统计 / 真正注入共用）。 */
+  function coreText(base, full) {
+    const fb = full || base;
+    const ptext = playerBlockText(fb);
+    const body = renderText(base, renderCtx(fb));
+    return [ptext, body].filter(Boolean).join('\n\n');
+  }
+
   /* 注入正文（v2）：按 CAT_DEFS 顺序；有二级的按「分类 · 二级」分组；每条必带标题名。 */
   function renderText(base, ctx) {
     const full = (ctx && ctx.full) || base;
@@ -1365,6 +1660,7 @@
         for (const sub of def.subs) {
           const lines = [];
           for (const it of c.items) {
+            if (isPlayerItem(it)) continue;          // v5.0.0：玩家单独走【玩家】块
             const isub = String(it.sub || def.defaultSub || def.subs[0]);
             if (isub !== sub) continue;
             lines.push(...itemRenderLines(it, def.name, sub, full, R, hang, 0));
@@ -1374,7 +1670,7 @@
         continue;
       }
       const lines = [];
-      for (const it of c.items) lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0));
+      for (const it of c.items) { if (isPlayerItem(it)) continue; lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0)); }
       if (lines.length) blocks.push('【' + def.name + '】\n' + lines.join('\n'));
     }
     return blocks.join('\n\n');
@@ -1636,7 +1932,7 @@
     let n = 0;
     for (const c of ((base && base.cats) || [])) {
       if (c.name === REL_CAT_NAME) continue;
-      for (const it of (c.items || [])) if (it && !it.rel) n++;
+      for (const it of (c.items || [])) { if (it && !it.rel) n++; }   // 含玩家条目（注入时占【玩家】块一项）
     }
     return n;
   }
@@ -1944,8 +2240,8 @@
     const full = readBase();
     if (!full || !(full.cats || []).length) return '';
     const base = baseOverride || full;
-    const text = renderText(base, renderCtx(full));
-    if (!text) return '';                 // 空设定 → 注入空串，不污染上下文
+    const text = coreText(base, full);    // v5.0.0：【玩家】块置顶 + 设定正文
+    if (!text) return '';                 // 空设定（且无玩家）→ 注入空串，不污染上下文
     return BEGIN + '\n' + text + '\n' + END;
   }
 
@@ -2306,10 +2602,10 @@
   /* 页签白名单。顺序即 UI 顺序（v3.0.0 删剩四页）：
    *   设定 → 设定方向 → 反馈 → 注入
    * ⚠️ 注入放最后是用户明确要求。 */
-  const TAB_IDS = ['cur', 'dirs', 'fb', 'inj'];
+  const TAB_IDS = ['player', 'cur', 'dirs', 'fb', 'inj'];   // v5.0.0：玩家页在最前
 
   const UI = {
-    tab: 'cur',                // 见 TAB_IDS
+    tab: 'player',             // 见 TAB_IDS（v5.0.0：默认打开玩家页）
     mode: 'read',
     catId: null,
     itemId: null,
@@ -2448,7 +2744,7 @@
       if (c.name === REL_CAT_NAME) continue;
       const catHit = !!ql && String(c.name || '').toLowerCase().indexOf(ql) >= 0;
       for (const it of (c.items || [])) {
-        if (!it || it.rel) continue;
+        if (!it || it.rel || it.player) continue;
         const title = String(it.title == null ? '' : it.title);
         const body = fieldsText(it, c.name, it.sub);
         const trig = Array.isArray(it.trigger) ? it.trigger.join(' ') : '';
@@ -2584,7 +2880,7 @@
 
   function catItemsHtml(base, c) {
     const def = catDef(c.name);
-    const arr = (c.items || []).filter((x) => x && !x.rel);
+    const arr = (c.items || []).filter((x) => x && !x.rel && !x.player);   // v5.0.0：玩家不在设定页列出
     if (!arr.length) return `<div class="sjda-empty">这个分类还没有条目。<br>点上面的「<b>＋</b>」建一条。</div>`;
     const hits = readHits();
     const len = chatLen();
@@ -2596,11 +2892,11 @@
         const list = arr.filter((it) => String(it.sub || def.defaultSub || '') === sub);
         if (!list.length) continue;
         html += `<div class="sjda-subhead">${esc(sub)}<span class="sjda-subn">${list.length}</span></div>`
-          + `<div class="sjda-items">${list.map((it) => itemCardHtml(c, it, c.items, hits, len, dirText)).join('')}</div>`;
+          + `<div class="sjda-items">${list.map((it) => itemCardHtml(c, it, arr, hits, len, dirText)).join('')}</div>`;
       }
       return html;
     }
-    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, c.items, hits, len, dirText)).join('')}</div>`;
+    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len, dirText)).join('')}</div>`;
   }
 
   /* 分类总览：固定 8 行（CAT_DEFS 顺序）；不可增删改名。 */
@@ -2608,7 +2904,7 @@
     const all = base.cats || [];
     const rows = CAT_DEFS.map((def) => {
       const c = all.find((x) => x.name === def.name) || { id: newId('cat|' + def.name), name: def.name, items: [] };
-      const arr = (c.items || []).filter((x) => x && !x.rel);
+      const arr = (c.items || []).filter((x) => x && !x.rel && !x.player);
       const n = arr.length;
       const open = !!UI.catOpen[c.id];
       const nOff = arr.filter((it) => it.on === false).length;
@@ -2647,7 +2943,7 @@
     const L = (label) => '<div class="sjda-formhint">' + label + '</div>';
     if (f.rel === 'affil') {
       const list = R.affilBy[itId] || [];
-      return (list.length ? list.map((x) => rowOf(esc(x.name) + '（' + esc(x.label || '') + '）',
+      return (list.length ? list.map((x) => rowOf(esc(playerTagged(base, x.id, x.name)) + '（' + esc(x.label || '') + '）',
           '<button class="sjda-mini" data-sjda-reledge="' + esc('affil|' + itId + '|' + x.id) + '">改</button>' + delBtn('affil', itId, x.id))).join('')
         : L('还没有所属势力。')) + '<div class="sjda-itemrelacts">' + addBtn('affil', '添加势力') + '</div>';
     }
@@ -2658,44 +2954,44 @@
       const mgHtml = merged.length
         ? '<div class="sjda-formhint">已按地理层级合并：' + merged.map((m) => esc(m.from) + ' → ' + esc(m.to) + (m.toLabel ? '（' + esc(m.toLabel) + '）' : '')).join('；') + '</div>'
         : '';
-      return (list.length ? list.map((x) => rowOf(esc(x.name) + (x.label ? '（' + esc(x.label) + '）' : ''),
+      return (list.length ? list.map((x) => rowOf(esc(playerTagged(base, x.id, x.name)) + (x.label ? '（' + esc(x.label) + '）' : ''),
           editBtn('place', itId, x.id) + delBtn('place', itId, x.id))).join('') : L('还没设位置（所在地 / 校区）。'))
         + mgHtml + '<div class="sjda-itemrelacts">' + addBtn('place', '添加位置') + '</div>';
     }
     if (f.rel === 'own') {
       const list = R.ownBy[itId] || [];
-      return (list.length ? list.map((x) => rowOf(esc(x.name), editBtn('own', itId, x.id) + delBtn('own', x.id, itId))).join('') : L('还没有器物。'))
+      return (list.length ? list.map((x) => rowOf(esc(playerTagged(base, x.id, x.name)), editBtn('own', itId, x.id) + delBtn('own', x.id, itId))).join('') : L('还没有器物。'))
         + '<div class="sjda-itemrelacts">' + addBtn('own', '添加器物') + '</div>';
     }
     if (f.rel === 'addr') {
       const x = R.addrBy[itId];
-      return (x ? rowOf(esc(x.name), editBtn('addr', itId, x.id) + delBtn('addr', itId, x.id)) : L('还没设常住地址。'))
+      return (x ? rowOf(esc(playerTagged(base, x.id, x.name)), editBtn('addr', itId, x.id) + delBtn('addr', itId, x.id)) : L('还没设常住地址。'))
         + (x ? '' : '<div class="sjda-itemrelacts">' + addBtn('addr', '选择常住地址') + '</div>');
     }
     if (f.rel === 'owner') {
       const x = R.ownerOf[itId];
-      return (x ? rowOf(esc(x.name), editBtn('owner', itId, x.id) + delBtn('own', itId, x.id)) : L('还没有主人。'))
+      return (x ? rowOf(esc(playerTagged(base, x.id, x.name)), editBtn('owner', itId, x.id) + delBtn('own', itId, x.id)) : L('还没有主人。'))
         + (x ? '' : '<div class="sjda-itemrelacts">' + addBtn('owner', '选择角色') + '</div>');
     }
     if (f.rel === 'master') {
       const x = R.masterOf[itId];
-      return (x ? rowOf(esc(x.name), editBtn('master', itId, x.id) + delBtn('master', itId, x.id)) : L('还没有主人。'))
+      return (x ? rowOf(esc(playerTagged(base, x.id, x.name)), editBtn('master', itId, x.id) + delBtn('master', itId, x.id)) : L('还没有主人。'))
         + (x ? '' : '<div class="sjda-itemrelacts">' + addBtn('master', '选择主人') + '</div>');
     }
     if (f.rel === 'pet') {
       const list = R.petsOf[itId] || [];
-      return (list.length ? list.map((x) => rowOf(esc(x.name), editBtn('pet', itId, x.id) + delBtn('master', x.id, itId))).join('') : L('没有宠物就空着。'))
+      return (list.length ? list.map((x) => rowOf(esc(playerTagged(base, x.id, x.name)), editBtn('pet', itId, x.id) + delBtn('master', x.id, itId))).join('') : L('没有宠物就空着。'))
         + '<div class="sjda-itemrelacts">' + addBtn('pet', '添加宠物') + '</div>';
     }
     if (f.rel === 'member') {
       const list = R.membersOf[itId] || [];
-      return (list.length ? list.map((x) => rowOf(esc(x.name) + '（' + esc(x.label || '') + '）', editBtn('affil', x.id, itId) + delBtn('affil', x.id, itId))).join('') : L('还没有主要成员。'))
+      return (list.length ? list.map((x) => rowOf(esc(playerTagged(base, x.id, x.name)) + '（' + esc(x.label || '') + '）', editBtn('affil', x.id, itId) + delBtn('affil', x.id, itId))).join('') : L('还没有主要成员。'))
         + '<div class="sjda-itemrelacts">' + addBtn('member', '添加成员') + '</div>';
     }
     if (f.rel === 'aboutRole' || f.rel === 'aboutOrg' || f.rel === 'aboutGeo') {
       const want = FIELD_REL[f.rel].cat;
       const list = (R.aboutOf[itId] || []).filter((x) => x.cat === want);
-      return (list.length ? list.map((x) => rowOf(esc(x.name), editBtn(f.rel, itId, x.id) + delBtn('about', itId, x.id))).join('') : L('空着也行。'))
+      return (list.length ? list.map((x) => rowOf(esc(playerTagged(base, x.id, x.name)), editBtn(f.rel, itId, x.id) + delBtn('about', itId, x.id))).join('') : L('空着也行。'))
         + '<div class="sjda-itemrelacts">' + addBtn(f.rel, '添加') + '</div>';
     }
     return '';
@@ -2796,7 +3092,7 @@
       const rows = edges.map((e) => {
         const isA = e.rel.a === editing.id;
         const otherId = isA ? e.rel.b : e.rel.a;
-        const other = titleOf(base, otherId) || '（已删除）';
+        const other = playerTagged(base, otherId, titleOf(base, otherId) || '（已删除）');
         /* v4.0.2：只显示本方向的称谓（关系不是同词，不拿另一方向的词冒充）；空了就明说「未写称谓」。 */
         const myRole = isA ? (e.rel.ba || '') : (e.rel.ab || '');
         const role = myRole || '未写称谓';
@@ -2876,7 +3172,7 @@
       if (c.name === REL_CAT_NAME) continue;
       const def = catDef(c.name);
       for (const it of (c.items || [])) {
-        if (!isItemOn(it)) continue;
+        if (isPlayerItem(it) || !isItemOn(it)) continue;
         const sub = def && def.subs ? String(it.sub || def.defaultSub || '') : '';
         const chars = itemRenderLines(it, c.name, sub, fullBase, ctx.rel, hang, 0).join('\n').length;
         if (!chars) continue;
@@ -2887,7 +3183,8 @@
       }
     }
     items.sort((a, b) => b.chars - a.chars);
-    return { cats, items, total: renderText(base, ctx).length, sumCats };
+    const ptext = playerBlockText(fullBase);
+    return { cats, items, player: ptext.length, total: coreText(base, fullBase).length, sumCats };
   }
 
   /* 旧结构只读壳（legacy）：不渲染表单 / 树 / 不调 activeBase。 */
@@ -2902,9 +3199,10 @@
 
   function bodyInnerHtml() {
     if (isLegacyChat()) {
-      if (UI.tab === 'cur' || UI.tab === 'dirs' || UI.tab === 'inj') return legacyNoticeHtml();
+      if (UI.tab === 'cur' || UI.tab === 'dirs' || UI.tab === 'inj' || UI.tab === 'player') return legacyNoticeHtml();
     }
     const base = readBase();
+    if (UI.tab === 'player') return playerPageHtml(base);
     if (UI.tab === 'fb') return fbPageHtml();
     if (UI.tab === 'inj') return injPageHtml();
     if (UI.tab === 'dirs') return dirsPageHtml();
@@ -2912,6 +3210,392 @@
     if (v === 'search') return searchResultsHtml(base, searchQuery);
     if (v === 'item') return itemFormHtml(base);
     return personaNoticeHtml() + curToolbarHtml() + curHeadHtml(base) + catsOverviewHtml(base);
+  }
+
+  /* =====================================================================
+   * 玩家页（v5.0.0）：面板第一页签 —— 身份 / 关系（复用 relFieldHtml）/ 金钱 / 物品
+   * 方案见 _docs/优化方案-玩家页.md §7
+   * ===================================================================== */
+  function ensurePlayerForPanel() {
+    if (isLegacyChat()) return;
+    try {
+      const base = readBase();
+      const r = ensurePlayer(base);
+      if (r.ok && r.created) { writeBase(base); inject(); }
+    } catch (e) { warn('创建玩家失败', e); }
+  }
+  function playerMutate(fn, okMsg) {
+    const base = readBase();
+    const pl = playerOf(base);
+    if (!pl) { toast('warning', '还没有玩家。'); return false; }
+    const ext = normPlayerExt(pl.playerExt);
+    const r = fn(base, pl, ext);
+    if (!r || !r.ok) { toast('warning', (r && r.why) || '没保存成功'); return false; }
+    pl.playerExt = ext;
+    writeBase(base); inject(); rerender();
+    if (okMsg) toast('success', okMsg);
+    return true;
+  }
+  function playerSaveIdentity() {
+    const root = panelRoot(); if (!root) return;
+    const base = readBase(); const pl = playerOf(base);
+    if (!pl) { toast('warning', '还没有玩家。'); return; }
+    const val = (k) => { const el = root.querySelector('[data-sjda-pf="' + k + '"]'); return el ? String(el.value || '').trim() : ''; };
+    const name = val('名称');
+    if (!name) { toast('warning', '玩家名称不能为空。'); return; }
+    const c = playerCatOf(base);
+    const dup = c && (c.items || []).find((x) => x && !x.rel && !isPlayerItem(x) && String(x.title || '').trim() === name);
+    if (dup) { toast('warning', '已有同名角色「' + name + '」—— 玩家名不能与角色重名（关系按名字认人）。'); return; }
+    pl.title = name;
+    const F = {};
+    for (const f of PLAYER_FIELDS) { const v = val(f.k); if (v) F[f.k] = v; }
+    pl.fields = F;
+    writeBase(base); inject(); rerender();
+    toast('success', '玩家资料已保存。');
+  }
+  function parseUnitsText(s) {
+    const out = [];
+    for (const raw of String(s || '').split(/[,，、]/)) {
+      const seg = raw.trim(); if (!seg) continue;
+      const m = seg.split(/[:：]/);
+      const nm = String(m[0] || '').trim(); if (!nm) return null;
+      if (out.length === 0) out.push({ name: nm, step: 1 });
+      else {
+        const st = Math.floor(Number(m[1]));
+        if (!Number.isFinite(st) || st < 2) return null;
+        out.push({ name: nm, step: st });
+      }
+    }
+    return out.length ? out : null;
+  }
+  function playerSheetVal(sh, attr) { const el = sh.querySelector('[' + attr + ']'); return el ? String(el.value || '').trim() : ''; }
+  function openPlayerCurSheet(id) {
+    const base = readBase(); const pl = playerOf(base);
+    if (!pl) { toast('warning', '还没有玩家。'); return; }
+    const ext = normPlayerExt(pl.playerExt);
+    const cur = id ? ext.money.currencies.find((c) => c.id === id) : null;
+    if (id && !cur) { toast('warning', '找不到这个币种。'); return; }
+    const isNew = !cur;
+    const isBase = !!cur && ext.money.base === cur.id;
+    const unitsTxt = cur ? cur.units.map((u, i) => (i === 0 ? u.name : (u.name + ':' + u.step))).join(',') : '元,角:10,分:10';
+    openSheet({
+      title: isNew ? '添加币种' : '修改币种',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">单位链：第 1 个是主单位，后面写「名称:进位」（多少个该单位 = 1 个上一级）。例：<b>元,角:10,分:10</b> 或 <b>金加隆,银西可:17,铜纳特:29</b>。十进制（各级进位是 10 的幂）按小数显示，其余按逐级单位名显示。</div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">名称<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-sjda-pc-name value="' + esc(cur ? cur.name : '') + '"></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">符号<span class="sjda-formnote">可空，如 ￥ / $</span></label><input class="sjda-input sjda-finput" data-sjda-pc-sym value="' + esc(cur ? cur.symbol : '') + '"></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">单位链<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-sjda-pc-units value="' + esc(unitsTxt) + '"></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">汇率<span class="sjda-formnote">1 该币种主单位 = ? 基准币种主单位（基准币种固定 1）</span></label><input class="sjda-input sjda-finput" data-sjda-pc-rate value="' + esc(isBase ? '1' : String(cur ? cur.rate : 1)) + '"></div>'
+        + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-pcurok="' + esc(id || '') + '">' + (isNew ? '添加' : '保存') + '</button>',
+    });
+  }
+  function playerCurOk(id) {
+    const sh = sheetEl(); if (!sh) return;
+    const name = playerSheetVal(sh, 'data-sjda-pc-name');
+    if (!name) { relLabelErr('币种名称必填。'); return; }
+    const units = parseUnitsText(playerSheetVal(sh, 'data-sjda-pc-units'));
+    if (!units) { relLabelErr('单位链写不对：如 元,角:10,分:10（第 1 个是主单位，后面每个写「名称:进位」，进位是 ≥2 的整数）。'); return; }
+    const base = readBase(); const pl = playerOf(base); if (!pl) { relLabelErr('还没有玩家。'); return; }
+    const ext = normPlayerExt(pl.playerExt);
+    const cur0 = id ? ext.money.currencies.find((c) => c.id === id) : null;
+    if (id && !cur0) { relLabelErr('找不到这个币种。'); return; }
+    if (ext.money.currencies.some((c) => c.id !== id && c.name === name)) { relLabelErr('已有同名币种「' + name + '」。'); return; }
+    const isBase = !!cur0 && ext.money.base === cur0.id;
+    const rateN = Number(playerSheetVal(sh, 'data-sjda-pc-rate'));
+    const rate = (isBase || (!cur0 && !ext.money.currencies.length)) ? 1 : rateN;
+    if (!(rate > 0)) { relLabelErr('汇率要写正数（1 该币种 = ? 基准币种）。'); return; }
+    if (cur0) { cur0.name = name; cur0.symbol = playerSheetVal(sh, 'data-sjda-pc-sym'); cur0.units = units; cur0.rate = rate; }
+    else {
+      const nc = { id: nextListId(ext.money.currencies, 'c'), name, symbol: playerSheetVal(sh, 'data-sjda-pc-sym'), units, rate: ext.money.currencies.length ? rate : 1 };
+      ext.money.currencies.push(nc);
+      if (!ext.money.base) ext.money.base = nc.id;
+    }
+    pl.playerExt = ext;
+    closeSheet(); writeBase(base); inject(); rerender();
+    toast('success', cur0 ? '已保存币种。' : '已添加币种。');
+  }
+  function playerCurDel(id) {
+    const w = hostWin();
+    if (w && typeof w.confirm === 'function' && !w.confirm('删除这个币种？（用它记的账户 / 负债会一起删除）')) return;
+    playerMutate((base, pl, ext) => {
+      const cur = ext.money.currencies.find((c) => c.id === id);
+      if (!cur) return { ok: false, why: '找不到这个币种。' };
+      if (ext.money.currencies.length <= 1) return { ok: false, why: '至少保留 1 个币种。' };
+      ext.money.currencies = ext.money.currencies.filter((c) => c.id !== id);
+      ext.money.accounts = ext.money.accounts.filter((a) => a.cur !== id);
+      ext.money.debts = ext.money.debts.filter((d) => d.cur !== id);
+      if (ext.money.base === id) { ext.money.base = ext.money.currencies[0].id; ext.money.currencies[0].rate = 1; }
+      return { ok: true };
+    }, '已删除币种。');
+  }
+  function playerCurSetBase(id) {
+    playerMutate((base, pl, ext) => {
+      const cur = ext.money.currencies.find((c) => c.id === id);
+      if (!cur) return { ok: false, why: '找不到这个币种。' };
+      ext.money.base = id; cur.rate = 1;
+      return { ok: true };
+    }, '已设为基准币种。');
+  }
+  function openPlayerAcctSheet(id) {
+    const base = readBase(); const pl = playerOf(base);
+    if (!pl) { toast('warning', '还没有玩家。'); return; }
+    const ext = normPlayerExt(pl.playerExt);
+    if (!ext.money.currencies.length) { toast('warning', '先在「货币设置」里添加一个币种。'); return; }
+    const acct = id ? ext.money.accounts.find((a) => a.id === id) : null;
+    if (id && !acct) { toast('warning', '找不到这个账户。'); return; }
+    const cur = acct ? curOf(ext, acct.cur) : null;
+    const curOpts = ext.money.currencies.map((c) => '<option value="' + esc(c.id) + '"' + ((acct ? acct.cur : ext.money.base) === c.id ? ' selected' : '') + '>' + esc(c.name + '（' + c.units.map((u) => u.name).join('/') + '）') + '</option>').join('');
+    openSheet({
+      title: acct ? '修改账户' : '添加账户',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">账户是资产（余额不能为负）；欠钱请记在「负债」里。金额可写纯数字（按主单位）或带单位（如 2金加隆 3银西可）。</div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">名称<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-sjda-pa-name value="' + esc(acct ? acct.name : '') + '"></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">币种<span class="sjda-freq">*</span></label><select class="sjda-input sjda-finput" data-sjda-pa-cur>' + curOpts + '</select></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">余额<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-sjda-pa-bal value="' + esc(acct && cur ? fmtMoney(cur, acct.balance) : '0') + '"></div>'
+        + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-pacctok="' + esc(id || '') + '">' + (acct ? '保存' : '添加') + '</button>',
+    });
+  }
+  function playerAcctOk(id) {
+    const sh = sheetEl(); if (!sh) return;
+    const name = playerSheetVal(sh, 'data-sjda-pa-name');
+    if (!name) { relLabelErr('账户名称必填。'); return; }
+    const base = readBase(); const pl = playerOf(base); if (!pl) { relLabelErr('还没有玩家。'); return; }
+    const ext = normPlayerExt(pl.playerExt);
+    const curId = playerSheetVal(sh, 'data-sjda-pa-cur');
+    const cur = curOf(ext, curId);
+    if (!cur) { relLabelErr('先选一个币种。'); return; }
+    if (ext.money.accounts.some((a) => a.id !== id && a.name === name)) { relLabelErr('已有同名账户「' + name + '」。'); return; }
+    const bal = parseMoneyExpr(cur, playerSheetVal(sh, 'data-sjda-pa-bal'));
+    if (bal == null || bal < 0) { relLabelErr('余额写不对：如 320元 / 2金加隆 3银西可 / 12.50（按主单位）；余额不能为负（欠钱记「负债」）。'); return; }
+    const acct = id ? ext.money.accounts.find((a) => a.id === id) : null;
+    if (id && !acct) { relLabelErr('找不到这个账户。'); return; }
+    if (acct) { acct.name = name; acct.cur = cur.id; acct.balance = bal; }
+    else ext.money.accounts.push({ id: nextListId(ext.money.accounts, 'a'), name, cur: cur.id, balance: bal });
+    pl.playerExt = ext;
+    closeSheet(); writeBase(base); inject(); rerender();
+    toast('success', acct ? '已保存账户。' : '已添加账户。');
+  }
+  function playerAcctDel(id) {
+    const w = hostWin();
+    if (w && typeof w.confirm === 'function' && !w.confirm('删除这个账户？（余额记录会一起删掉）')) return;
+    playerMutate((base, pl, ext) => {
+      if (!ext.money.accounts.some((a) => a.id === id)) return { ok: false, why: '找不到这个账户。' };
+      ext.money.accounts = ext.money.accounts.filter((a) => a.id !== id);
+      return { ok: true };
+    }, '已删除账户。');
+  }
+  function openPlayerDebtSheet(id) {
+    const base = readBase(); const pl = playerOf(base);
+    if (!pl) { toast('warning', '还没有玩家。'); return; }
+    const ext = normPlayerExt(pl.playerExt);
+    if (!ext.money.currencies.length) { toast('warning', '先在「货币设置」里添加一个币种。'); return; }
+    const dbt = id ? ext.money.debts.find((d) => d.id === id) : null;
+    if (id && !dbt) { toast('warning', '找不到这笔负债。'); return; }
+    const cur = dbt ? curOf(ext, dbt.cur) : null;
+    const curOpts = ext.money.currencies.map((c) => '<option value="' + esc(c.id) + '"' + ((dbt ? dbt.cur : ext.money.base) === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('');
+    const refs = [];
+    for (const cn of ['角色', '势力组织']) {
+      const c = (base.cats || []).find((x) => x.name === cn);
+      for (const it of ((c && c.items) || [])) if (it && !it.rel && !isPlayerItem(it) && String(it.title || '').trim()) refs.push({ id: it.id, txt: String(it.title).trim() + '（' + cn + '）' });
+    }
+    const refOpts = '<option value="">（不关联条目，只写名字）</option>' + refs.map((r) => '<option value="' + esc(r.id) + '"' + (dbt && dbt.ref === r.id ? ' selected' : '') + '>' + esc(r.txt) + '</option>').join('');
+    openSheet({
+      title: dbt ? '修改负债' : '添加负债',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">负债单独记（和手上现金/存款分开）：可以欠多个个人或组织。金额写带单位，如 500元 / 2金加隆；日常增减由 AI 按正文借贷写 $ 行。</div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">债主<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-sjda-pd-cred value="' + esc(dbt ? dbt.creditor : '') + '"></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">关联条目<span class="sjda-formnote">可空（角色 / 势力组织）</span></label><select class="sjda-input sjda-finput" data-sjda-pd-ref>' + refOpts + '</select></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">金额<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-sjda-pd-amt value="' + esc(dbt && cur ? fmtMoney(cur, dbt.amount) : '') + '"></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">币种<span class="sjda-freq">*</span></label><select class="sjda-input sjda-finput" data-sjda-pd-cur>' + curOpts + '</select></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">说明<span class="sjda-formnote">可空，如 赌债</span></label><input class="sjda-input sjda-finput" data-sjda-pd-note value="' + esc(dbt && dbt.note ? dbt.note : '') + '"></div>'
+        + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-pdbtok="' + esc(id || '') + '">' + (dbt ? '保存' : '添加') + '</button>',
+    });
+  }
+  function playerDebtOk(id) {
+    const sh = sheetEl(); if (!sh) return;
+    const base = readBase(); const pl = playerOf(base); if (!pl) { relLabelErr('还没有玩家。'); return; }
+    const ext = normPlayerExt(pl.playerExt);
+    const refId = playerSheetVal(sh, 'data-sjda-pd-ref');
+    let cred = playerSheetVal(sh, 'data-sjda-pd-cred');
+    if (!cred && refId) { const loc = findItemById(base, refId); if (loc && loc.item) cred = String(loc.item.title || '').trim(); }
+    if (!cred) { relLabelErr('债主必填（写名字，或选一个关联条目）。'); return; }
+    const cur = curOf(ext, playerSheetVal(sh, 'data-sjda-pd-cur'));
+    if (!cur) { relLabelErr('先选一个币种。'); return; }
+    const amt = parseMoneyExpr(cur, playerSheetVal(sh, 'data-sjda-pd-amt'));
+    if (amt == null || amt <= 0) { relLabelErr('金额写不对：如 500元 / 2金加隆；金额要大于 0。'); return; }
+    const dbt = id ? ext.money.debts.find((d) => d.id === id) : null;
+    if (id && !dbt) { relLabelErr('找不到这笔负债。'); return; }
+    const note = playerSheetVal(sh, 'data-sjda-pd-note');
+    if (dbt) { dbt.creditor = cred; dbt.cur = cur.id; dbt.amount = amt; if (note) dbt.note = note; else delete dbt.note; if (refId) dbt.ref = refId; else delete dbt.ref; }
+    else { const one = { id: nextListId(ext.money.debts, 'd'), creditor: cred, cur: cur.id, amount: amt }; if (note) one.note = note; if (refId) one.ref = refId; ext.money.debts.push(one); }
+    pl.playerExt = ext;
+    closeSheet(); writeBase(base); inject(); rerender();
+    toast('success', dbt ? '已保存负债。' : '已添加负债。');
+  }
+  function playerDebtDel(id) {
+    const w = hostWin();
+    if (w && typeof w.confirm === 'function' && !w.confirm('删除这笔负债？')) return;
+    playerMutate((base, pl, ext) => {
+      if (!ext.money.debts.some((d) => d.id === id)) return { ok: false, why: '找不到这笔负债。' };
+      ext.money.debts = ext.money.debts.filter((d) => d.id !== id);
+      return { ok: true };
+    }, '已删除负债。');
+  }
+  function openPlayerItemSheet(id) {
+    const base = readBase(); const pl = playerOf(base);
+    if (!pl) { toast('warning', '还没有玩家。'); return; }
+    const ext = normPlayerExt(pl.playerExt);
+    const item = id ? ext.items.find((x) => x.id === id) : null;
+    if (id && !item) { toast('warning', '找不到这个物品。'); return; }
+    const rcat = (base.cats || []).find((c) => c.name === '器物');
+    const relicOpts = '<option value="">（不关联）</option>' + ((rcat && rcat.items) || []).filter((x) => x && !x.rel).map((x) => '<option value="' + esc(x.id) + '"' + (item && item.relic === x.id ? ' selected' : '') + '>' + esc(String(x.title || '')) + '</option>').join('');
+    openSheet({
+      title: item ? '修改物品' : '添加物品',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">「位置」留空 = 随身物品；填了（如 家中 / 储物戒）就归到「其他物品」。同名同位置的物品会自动累加数量。</div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">名称<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-sjda-pi-name value="' + esc(item ? item.name : '') + '"></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">数量<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-sjda-pi-qty type="number" min="1" step="1" value="' + esc(item ? String(item.qty) : '1') + '"></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">位置<span class="sjda-formnote">留空 = 随身；其他物品填自由文本</span></label><input class="sjda-input sjda-finput" data-sjda-pi-loc value="' + esc(item ? item.loc : '') + '"></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">关联器物<span class="sjda-formnote">可空（设定页 · 器物）</span></label><select class="sjda-input sjda-finput" data-sjda-pi-relic>' + relicOpts + '</select></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">说明<span class="sjda-formnote">可空</span></label><input class="sjda-input sjda-finput" data-sjda-pi-note value="' + esc(item && item.note ? item.note : '') + '"></div>'
+        + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-pitemok="' + esc(id || '') + '">' + (item ? '保存' : '添加') + '</button>',
+    });
+  }
+  function playerItemOk(id) {
+    const sh = sheetEl(); if (!sh) return;
+    const name = playerSheetVal(sh, 'data-sjda-pi-name');
+    if (!name) { relLabelErr('物品名称必填。'); return; }
+    const qty = Math.floor(Number(playerSheetVal(sh, 'data-sjda-pi-qty')));
+    if (!Number.isFinite(qty) || qty < 1) { relLabelErr('数量要是正整数。'); return; }
+    const locRaw = playerSheetVal(sh, 'data-sjda-pi-loc');
+    const loc = (locRaw === '随身') ? '' : locRaw;
+    const relic = playerSheetVal(sh, 'data-sjda-pi-relic');
+    const note = playerSheetVal(sh, 'data-sjda-pi-note');
+    const base = readBase(); const pl = playerOf(base); if (!pl) { relLabelErr('还没有玩家。'); return; }
+    const ext = normPlayerExt(pl.playerExt);
+    const item = id ? ext.items.find((x) => x.id === id) : null;
+    if (id && !item) { relLabelErr('找不到这个物品。'); return; }
+    if (item) {
+      item.name = name; item.qty = qty; item.loc = loc;
+      if (note) item.note = note; else delete item.note;
+      if (relic) item.relic = relic; else delete item.relic;
+    } else {
+      const same = ext.items.find((x) => x.name === name && (x.loc || '') === loc);
+      if (same) { same.qty += qty; if (note) same.note = note; if (relic) same.relic = relic; }
+      else {
+        const one = { id: nextListId(ext.items, 'pi'), name, qty, loc };
+        if (note) one.note = note; if (relic) one.relic = relic;
+        ext.items.push(one);
+      }
+    }
+    pl.playerExt = ext;
+    closeSheet(); writeBase(base); inject(); rerender();
+    toast('success', item ? '已保存物品。' : '已添加物品。');
+  }
+  function playerItemDel(id) {
+    const w = hostWin();
+    if (w && typeof w.confirm === 'function' && !w.confirm('删除这个物品？')) return;
+    playerMutate((base, pl, ext) => {
+      if (!ext.items.some((x) => x.id === id)) return { ok: false, why: '找不到这个物品。' };
+      ext.items = ext.items.filter((x) => x.id !== id);
+      return { ok: true };
+    }, '已删除物品。');
+  }
+  function playerRow(txt, acts) {
+    return '<div class="sjda-relrow"><span>' + txt + '</span><span class="sjda-grow"></span>' + acts + '</div>';
+  }
+  function playerPageHtml(base) {
+    const pl = playerOf(base);
+    if (!pl) return '<div class="sjda-empty">还没有玩家。<br>重新打开面板会自动创建。</div>';
+    const F = pl.fields || {};
+    const ext = normPlayerExt(pl.playerExt);
+    const fld = (k) => {
+      const fd = PLAYER_FIELDS.find((x) => x.k === k) || { k, t: 'line' };
+      const v = String(F[k] == null ? '' : F[k]);
+      const inp = fd.t === 'text'
+        ? '<textarea class="sjda-textarea sjda-pinput" data-sjda-pf="' + esc(k) + '">' + esc(v) + '</textarea>'
+        : '<input class="sjda-input sjda-pinput" data-sjda-pf="' + esc(k) + '" value="' + esc(v) + '">';
+      return '<div class="sjda-field" data-sjda-pfield="' + esc(k) + '"><label class="sjda-flabel">' + esc(k) + '</label>' + inp + '</div>';
+    };
+    const nameField = '<div class="sjda-field" data-sjda-pfield="名称"><label class="sjda-flabel">名称<span class="sjda-freq">*</span><span class="sjda-formnote">自动取 &lt;user&gt; 名；改过后不再自动变</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="名称" value="' + esc(pl.title || '') + '"></div>';
+    /* 关系（复用设定页组件；角色关系单独一组用于标注玩家） */
+    const relBlk = (label, f, note) => '<div class="sjda-field" data-sjda-pfield="' + esc(label) + '"><label class="sjda-flabel">' + esc(label) + (note ? '<span class="sjda-formnote">' + esc(note) + '</span>' : '') + '</label>' + relFieldHtml(base, '角色', '人物', f, pl) + '</div>';
+    const roleEdges = itemRelEdges(base, pl.id, 'role');
+    const roleRows = roleEdges.map((e) => {
+      const isA = e.rel.a === pl.id;
+      const otherId = isA ? e.rel.b : e.rel.a;
+      const other = playerTagged(base, otherId, titleOf(base, otherId) || '（已删除）');
+      const myRole = isA ? (e.rel.ba || '') : (e.rel.ab || '');
+      const edgeAttr = esc(['role', e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || '')].join('|'));
+      return playerRow(esc(other) + '（' + esc(myRole || '未写称谓') + '）',
+        '<button class="sjda-mini" data-sjda-reledge="' + edgeAttr + '">改</button>'
+        + '<button class="sjda-mini sjda-mini-danger" data-sjda-reldelr="' + edgeAttr + '">删</button>');
+    }).join('');
+    const roleBlk = '<div class="sjda-field" data-sjda-pfield="角色关系"><label class="sjda-flabel">关系<span class="sjda-formnote">对方是此人的什么（可不设）</span></label>'
+      + (roleRows || '<div class="sjda-formhint">还没有关系。</div>')
+      + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-reladdk="role|' + esc(pl.id) + '">＋ 添加关系</button></div></div>';
+    /* 金钱 */
+    const mny = ext.money;
+    const curById = {}; for (const c of mny.currencies) curById[c.id] = c;
+    const baseCur = curById[mny.base] || mny.currencies[0] || null;
+    const moneySummary = baseCur
+      ? '<div class="sjda-formhint"><b>资产合计</b> ' + esc(fmtMoney(baseCur, totalInBase(mny, baseCur, 'accounts')))
+        + '　<b>负债合计</b> ' + esc(fmtMoney(baseCur, totalInBase(mny, baseCur, 'debts')))
+        + '　<b>净资产</b> ' + esc((() => { const net = totalInBase(mny, baseCur, 'accounts') - totalInBase(mny, baseCur, 'debts'); return net < 0 ? '-' + fmtMoney(baseCur, -net) : fmtMoney(baseCur, net); })())
+        + '（按 ' + esc(baseCur.name) + ' 折算）</div>'
+      : '<div class="sjda-formhint">还没有币种。先在下面「货币设置」里添加一个币种（如 人民币：元,角:10,分:10）。</div>';
+    const curRows = mny.currencies.map((c) => {
+      const isBase = c.id === mny.base;
+      const txt = esc(c.name) + (c.symbol ? '（' + esc(c.symbol) + '）' : '') + ' · 单位链：' + esc(c.units.map((u, i) => (i === 0 ? u.name : (u.name + '=' + u.step + '×' + c.units[i - 1].name))).join('、')) + (isBase ? ' · 基准' : (' · 汇率 1:' + c.rate));
+      return playerRow(txt,
+        (isBase ? '' : '<button class="sjda-mini" data-sjda-pcurbase="' + esc(c.id) + '">设为基准</button>')
+        + '<button class="sjda-mini" data-sjda-pcutedit="' + esc(c.id) + '">改</button>'
+        + '<button class="sjda-mini sjda-mini-danger" data-sjda-pcutdel="' + esc(c.id) + '">删</button>');
+    }).join('');
+    const acctRows = mny.accounts.map((a) => {
+      const c = curById[a.cur];
+      return playerRow(esc(a.name) + ' · ' + esc(c ? fmtMoney(c, a.balance) : String(a.balance)),
+        '<button class="sjda-mini" data-sjda-pacctedit="' + esc(a.id) + '">改</button>'
+        + '<button class="sjda-mini sjda-mini-danger" data-sjda-pacctdel="' + esc(a.id) + '">删</button>');
+    }).join('');
+    const debtRows = mny.debts.map((d) => {
+      const c = curById[d.cur];
+      return playerRow('欠 ' + esc(creditorName(base, d)) + ' · ' + esc(c ? fmtMoney(c, d.amount) : String(d.amount)) + (d.note ? '（' + esc(d.note) + '）' : ''),
+        '<button class="sjda-mini" data-sjda-pdbtedit="' + esc(d.id) + '">改</button>'
+        + '<button class="sjda-mini sjda-mini-danger" data-sjda-pdbtdel="' + esc(d.id) + '">删</button>');
+    }).join('');
+    const moneySec = '<div class="sjda-field" data-sjda-pfield="金钱"><label class="sjda-flabel">金钱</label>' + moneySummary
+      + '<details class="sjda-adv" data-sjda-pmoney="1"><summary>货币设置（币种 / 单位链 / 汇率 / 基准）</summary>'
+      + (curRows || '<div class="sjda-formhint">还没有币种。</div>')
+      + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-pcutnew="1">＋ 币种</button></div>'
+      + '<div class="sjda-formhint">基准币种用于资产 / 负债汇总折算；汇率填「1 该币种主单位 = ? 基准币种主单位」。玩家页随设定模板保存。</div></details>'
+      + '<div class="sjda-subhead">账户<span class="sjda-subn">' + mny.accounts.length + '</span></div>'
+      + (acctRows || '<div class="sjda-formhint">还没有账户（如 现金 / 银行卡）。</div>')
+      + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-pacctnew="1">＋ 账户</button></div>'
+      + '<div class="sjda-subhead">负债<span class="sjda-subn">' + mny.debts.length + '</span></div>'
+      + (debtRows || '<div class="sjda-formhint">没有负债。</div>')
+      + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-pdbtnew="1">＋ 负债</button></div>'
+      + '</div>';
+    /* 物品 */
+    const eq = ext.items.filter((x) => !x.loc);
+    const oth = ext.items.filter((x) => x.loc);
+    const itemRow = (x) => playerRow(esc(x.name) + (x.qty > 1 ? ' ×' + x.qty : '') + (x.loc ? ' · 位置：' + esc(x.loc) : '') + (x.relic ? ' · 关联器物：' + esc((() => { const loc = findItemById(base, x.relic); return loc && loc.item ? String(loc.item.title || '') : ''; })()) : '') + (x.note ? '（' + esc(x.note) + '）' : ''),
+      '<button class="sjda-mini" data-sjda-pitemedit="' + esc(x.id) + '">改</button>'
+      + '<button class="sjda-mini sjda-mini-danger" data-sjda-pitemdel="' + esc(x.id) + '">删</button>');
+    const itemSec = '<div class="sjda-field" data-sjda-pfield="物品"><label class="sjda-flabel">物品</label>'
+      + '<div class="sjda-subhead">随身物品<span class="sjda-subn">' + eq.length + '</span></div>'
+      + (eq.length ? eq.map(itemRow).join('') : '<div class="sjda-formhint">身上没带东西。</div>')
+      + '<div class="sjda-subhead">其他物品（带位置）<span class="sjda-subn">' + oth.length + '</span></div>'
+      + (oth.length ? oth.map(itemRow).join('') : '<div class="sjda-formhint">没有放在别处的物品。</div>')
+      + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-pitemnew="1">＋ 物品</button></div>'
+      + '</div>';
+    return '<div class="sjda-form sjda-formpage sjda-playerpage" data-sjda-player="1">'
+      + '<div class="sjda-detailhead sjda-detailhead-edit"><span class="sjda-detailname">玩家</span><span class="sjda-grow"></span>'
+      + '<button class="sjda-btn sjda-btn-primary" data-sjda-psave="1">保存资料</button></div>'
+      + nameField + fld('性别') + fld('年龄') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('补充')
+      + relBlk('所属势力', { k: '所属势力组织', rel: 'affil' }, '身份 / 职位必填') + relBlk('宠物', { k: '宠物', rel: 'pet' }) + roleBlk + relBlk('常住地址', { k: '常住地址', rel: 'addr' })
+      + moneySec + itemSec
+      + '</div>';
   }
 
   function buildPanelHtml() {
@@ -2930,7 +3614,7 @@
     }
     const base = readBase();
     const ab = activeBase();                 // 只取一次（内部会刷新命中记录，有副作用）
-    const injText = renderText(ab, renderCtx(base));
+    const injText = coreText(ab, base);
     const nChars = injText.length;
     const nInj = countRenderItems(ab);
     const injHint = '本轮真正会发给 AI 的设定正文：' + nInj + ' 条 · ' + nChars + ' 字符'
@@ -2946,6 +3630,7 @@
       <div class="sjda-actions"><button class="sjda-btn sjda-btn-close" data-sjda-close="1">关闭</button></div>
     </div>
     <div class="sjda-tabs" role="tablist">
+      <button class="sjda-tab${on('player')}" data-sjda-tab="player" role="tab" aria-selected="${UI.tab === 'player'}">玩家</button>
       <button class="sjda-tab${on('cur')}" data-sjda-tab="cur" role="tab" aria-selected="${UI.tab === 'cur'}">设定</button>
       <button class="sjda-tab${on('dirs')}" data-sjda-tab="dirs" role="tab" aria-selected="${UI.tab === 'dirs'}">设定方向</button>
       <button class="sjda-tab${on('fb')}" data-sjda-tab="fb" role="tab" aria-selected="${UI.tab === 'fb'}">反馈${nFb ? '<span class="sjda-tabbadge">' + nFb + '</span>' : ''}</button>
@@ -3494,6 +4179,11 @@
     if (op.sym === '#') {
       const t = p.join(' ').trim();
       return { sym: '#', cat: '', title: t, brief: '# 分类 ' + t, body: '' };
+    }
+    if (op.sym === '$') {
+      const k = String(p[0] || '').trim();
+      const t = p.slice(1).join('｜');
+      return { sym: '$', cat: '', title: t || k, brief: '$ 玩家·' + k + ' ' + t.slice(0, 24), body: t };
     }
     return { sym: op.sym || '·', cat: '', title: String(fallbackTitle || ''), brief: String(raw || '').slice(0, 32), body: '' };
   }
@@ -4758,6 +5448,11 @@
     return geoAncestors(base, it).map((x) => String(x.title || '').trim()).filter(Boolean)
       .concat([String(it.title || '').trim()]).join(' > ');
   }
+  /* 关系里给玩家条目加标注（候选 / 关系行显示用；注入文本里不加，免 AI 把「（玩家）」当名字一部分）。 */
+  function playerTagged(base, id, txt) {
+    const loc = findItemById(base, id);
+    return String(txt == null ? '' : txt) + ((loc && isPlayerItem(loc.item)) ? '（玩家）' : '');
+  }
   function relPickCands(base, spec, selfId) {
     const c = (base.cats || []).find((x) => x.name === spec.cat);
     const def = catDef(spec.cat);
@@ -4773,7 +5468,7 @@
     relAddDlg = { key: key, spec: spec, selfId: selfItem.id, oldTargetId: oldT, oldLabel: oldLb };
     const selfName = titleOf(base, selfItem.id) || '';
     const opts = '<option value="">（从下面选一个）</option>' + cands.map((it) => {
-      const txt = spec.cat === '地理环境' ? relGeoPath(base, it) : String(it.title || '');
+      const txt = spec.cat === '地理环境' ? relGeoPath(base, it) : (String(it.title || '') + (isPlayerItem(it) ? '（玩家）' : ''));
       return '<option value="' + esc(it.id) + '"' + (it.id === oldT ? ' selected' : '') + '>' + esc(txt) + '</option>';
     }).join('');
     let labHtml = '';
@@ -5323,12 +6018,142 @@
   /* --- 导出 / 导入（v2 便携格式）---
    * 导出：{ 版本:2, 分类:[{名称, 条目:[{标题, 二级?, 上级?, 字段{…}, 触发词?, 粘性?, 跟随?, 停用?, 锁定?}]}], 关系:[…] }
    * 导入：只收 版本 2（v1 → 报错并指路桌面编辑器）；全有或全无（任一错误拒收并列出全部错误）。 */
+  /* 玩家 → 便携 `玩家` 对象（v5.0.0）：身份字段 + 金钱（币种/账户/负债，金额用可读表达式）+ 物品；关系仍在 关系 数组里按名称引用 */
+  function playerToPortable(base, pl) {
+    const ext = normPlayerExt(pl.playerExt);
+    const o = { 名称: String(pl.title || '').trim() || PLAYER_FALLBACK_NAME };
+    const F = pl.fields || {};
+    for (const k of ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充']) {
+      const v = String(F[k] == null ? '' : F[k]);
+      if (v.trim()) o[k] = v;
+    }
+    const m = ext.money;
+    const curById = {}; for (const c of m.currencies) curById[c.id] = c;
+    const baseCur = curById[m.base] || m.currencies[0] || null;
+    if (m.currencies.length) {
+      const mo = { 币种: m.currencies.map((c) => {
+        const co = { 名称: c.name, 单位: c.units.map((u) => ({ 名称: u.name, 进位: u.step })) };
+        if (c.symbol) co.符号 = c.symbol;
+        if (!baseCur || c.id !== baseCur.id) co.汇率 = c.rate;
+        return co;
+      }) };
+      if (baseCur) mo.基准币种 = baseCur.name;
+      if (m.accounts.length) mo.账户 = m.accounts.map((a) => { const c = curById[a.cur]; return { 名称: a.name, 币种: c ? c.name : '', 余额: c ? fmtMoney(c, a.balance) : String(a.balance) }; });
+      if (m.debts.length) mo.负债 = m.debts.map((d) => {
+        const c = curById[d.cur]; const one = { 债主: d.creditor, 金额: c ? fmtMoney(c, d.amount) : String(d.amount) };
+        if (c) one.币种 = c.name;
+        if (d.ref) { const loc = findItemById(base, d.ref); if (loc && loc.item) one.债主条目 = String(loc.item.title || ''); }
+        if (d.note) one.说明 = d.note;
+        return one;
+      });
+      o.金钱 = mo;
+    }
+    if (ext.items.length) o.物品 = ext.items.map((x) => {
+      const io = { 名称: x.name, 数量: x.qty };
+      if (x.loc) io.位置 = x.loc;
+      if (x.note) io.说明 = x.note;
+      if (x.relic) { const loc = findItemById(base, x.relic); if (loc && loc.item) io.器物 = String(loc.item.title || ''); }
+      return io;
+    });
+    return o;
+  }
+  /* 便携 `玩家` 对象 → 玩家条目（塞进 base 角色分类；先于关系解析；出错记入 errors） */
+  function playerFromPortable(base, obj, errors) {
+    const W = '玩家';
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { errors.push('[' + W + '] 必须是对象'); return null; }
+    const name = String(obj.名称 != null ? obj.名称 : '').trim();
+    if (!name) { errors.push('[' + W + '] 缺必填「名称」'); return null; }
+    const fields = {};
+    for (const k of ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充']) {
+      if (obj[k] != null && String(obj[k]) !== '') fields[k] = String(obj[k]);
+    }
+    const ext = emptyPlayerExt();
+    const moneyIn = (obj.金钱 && typeof obj.金钱 === 'object') ? obj.金钱 : null;
+    const curByName = {};
+    if (moneyIn && Array.isArray(moneyIn.币种)) {
+      moneyIn.币种.forEach((c, ci) => {
+        if (!c || typeof c !== 'object') return;
+        const nm = String(c.名称 == null ? '' : c.名称).trim();
+        if (!nm) { errors.push('[' + W + '·金钱] 币种缺「名称」'); return; }
+        const units = [];
+        (Array.isArray(c.单位) ? c.单位 : []).forEach((u) => {
+          const un = String(u && u.名称 != null ? u.名称 : (u == null ? '' : u)).trim();
+          if (!un) return;
+          const st = units.length === 0 ? 1 : Math.max(2, Math.floor(Number(u && u.进位) || 10));
+          units.push({ name: un, step: st });
+        });
+        if (!units.length) units.push({ name: '元', step: 1 });
+        const rateN = Number(c.汇率);
+        const cur = { id: 'c' + (ci + 1), name: nm, symbol: String(c.符号 == null ? '' : c.符号).trim(), units, rate: (Number.isFinite(rateN) && rateN > 0) ? rateN : 1 };
+        curByName[nm] = cur;
+        ext.money.currencies.push(cur);
+      });
+      const baseName = String(moneyIn.基准币种 == null ? '' : moneyIn.基准币种).trim();
+      ext.money.base = (curByName[baseName] && curByName[baseName].id) || (ext.money.currencies[0] ? ext.money.currencies[0].id : '');
+      if (curByName[baseName]) curByName[baseName].rate = 1;
+      const curOfName = (nm2, where) => { const c = curByName[String(nm2 == null ? '' : nm2).trim()]; if (!c) errors.push('[' + where + '] 币种「' + (nm2 || '(空)') + '」未定义'); return c || null; };
+      (Array.isArray(moneyIn.账户) ? moneyIn.账户 : []).forEach((a, ai) => {
+        if (!a || typeof a !== 'object') return;
+        const an = String(a.名称 == null ? '' : a.名称).trim();
+        if (!an) { errors.push('[' + W + '·金钱] 账户缺「名称」'); return; }
+        const c = curOfName(a.币种, W + '·金钱 › ' + an);
+        if (!c) return;
+        const bal = parseMoneyExpr(c, a.余额 == null ? '0' : a.余额);
+        if (bal == null || bal < 0) { errors.push('[' + W + '·金钱 › ' + an + '] 余额「' + a.余额 + '」解析失败'); return; }
+        ext.money.accounts.push({ id: 'a' + (ai + 1), name: an, cur: c.id, balance: bal });
+      });
+      (Array.isArray(moneyIn.负债) ? moneyIn.负债 : []).forEach((d, di) => {
+        if (!d || typeof d !== 'object') return;
+        const cred = String(d.债主 == null ? '' : d.债主).trim();
+        if (!cred) { errors.push('[' + W + '·金钱] 负债缺「债主」'); return; }
+        const amtStr = d.金额 == null ? '' : String(d.金额);
+        const c = (d.币种 != null && String(d.币种).trim()) ? curOfName(d.币种, W + '·金钱 › 负债 ' + cred) : currencyForExpr(ext.money, amtStr);
+        if (!c) { errors.push('[' + W + '·金钱 › 负债 ' + cred + '] 看不出币种（金额要带单位或写「币种」）'); return; }
+        const amt = parseMoneyExpr(c, amtStr);
+        if (amt == null || amt <= 0) { errors.push('[' + W + '·金钱 › 负债 ' + cred + '] 金额「' + amtStr + '」解析失败'); return; }
+        const one = { id: 'd' + (di + 1), creditor: cred, cur: c.id, amount: amt };
+        const refName = String(d.债主条目 == null ? '' : d.债主条目).trim();
+        if (refName) {
+          for (const c2 of (base.cats || [])) {
+            if (c2.name !== '角色' && c2.name !== '势力组织') continue;
+            const hit = (c2.items || []).find((x) => x && !x.rel && String(x.title || '').trim() === refName);
+            if (hit) { one.ref = hit.id; break; }
+          }
+          if (!one.ref) errors.push('[' + W + '·金钱 › 负债 ' + cred + '] 找不到债主条目「' + refName + '」');
+        }
+        if (d.说明 != null && String(d.说明).trim()) one.note = String(d.说明).trim();
+        ext.money.debts.push(one);
+      });
+    }
+    (Array.isArray(obj.物品) ? obj.物品 : []).forEach((x, ii) => {
+      if (!x || typeof x !== 'object') return;
+      const nm = String(x.名称 == null ? '' : x.名称).trim();
+      if (!nm) { errors.push('[' + W + '·物品] 有物品缺「名称」'); return; }
+      const qty = Math.floor(Number(x.数量 == null ? 1 : x.数量));
+      if (!Number.isFinite(qty) || qty < 1) { errors.push('[' + W + '·物品 › ' + nm + '] 数量要是正整数'); return; }
+      const one = { id: 'pi' + (ii + 1), name: nm, qty, loc: String(x.位置 == null ? '' : x.位置).trim() };
+      if (x.说明 != null && String(x.说明).trim()) one.note = String(x.说明).trim();
+      const relicName = String(x.器物 == null ? '' : x.器物).trim();
+      if (relicName) {
+        const rcat = (base.cats || []).find((c) => c.name === '器物');
+        const hit = rcat && (rcat.items || []).find((y) => y && !y.rel && String(y.title || '').trim() === relicName);
+        if (hit) one.relic = hit.id; else errors.push('[' + W + '·物品 › ' + nm + '] 找不到器物「' + relicName + '」');
+      }
+      ext.items.push(one);
+    });
+    const c = playerCatOf(base);
+    if (!c) { errors.push('[' + W + '] 缺少角色分类'); return null; }
+    c.items = c.items || [];
+    const pi = { id: PLAYER_ID, title: name, sub: '人物', player: true, fields, playerExt: ext };
+    c.items.push(pi);
+    return pi;
+  }
   function portableOfBase(base) {
     const cats = (base.cats || []).filter((c) => c.name !== REL_CAT_NAME).map((c) => {
       const def = catDef(c.name);
       return {
         名称: c.name,
-        条目: (c.items || []).map((it) => {
+        条目: (c.items || []).filter((it) => it && !isPlayerItem(it)).map((it) => {
           const o = { 标题: it.title };
           if (def && def.subs) o.二级 = String(it.sub || def.defaultSub || '');
           if (def && def.tree) {
@@ -5391,7 +6216,10 @@
     for (const aId of Object.keys(R.aboutOf || {})) {
       for (const e of (R.aboutOf[aId] || [])) rels.push({ 类型: '关联', 历史: nm(aId), 对象: nm(e.id) });
     }
-    return { 版本: 2, 分类: cats, 关系: rels };
+    const out = { 版本: 2, 分类: cats, 关系: rels };
+    const pl = playerOf(base);
+    if (pl) out.玩家 = playerToPortable(base, pl);
+    return out;
   }
   function exportText() {
     return JSON.stringify(portableOfBase(readBase()), null, 2);
@@ -5539,6 +6367,8 @@
         if (bad || n > geoItems.length) errors.push('[地理环境 › ' + it.title + '] 上级成环');
       }
     }
+    /* v5.0.0：玩家（可选，顶层 `玩家` 对象）——先建玩家条目，关系数组里按玩家名可绑定；重名检测一并覆盖 */
+    if (port.玩家 != null) playerFromPortable(base, port.玩家, errors);
     /* 重名检测（按判重键） */
     for (const c of base.cats) {
       if (c.name === REL_CAT_NAME) continue;
@@ -5738,7 +6568,10 @@
         + '<div class="sjda-setrow" data-sjda-diaglog="1">'
         + '<span class="sjda-setmain">诊断日志<span class="sjda-setsub"> · ' + nLog + ' 条</span></span>'
         + '<span class="sjda-setarr">›</span></div>'
-        + '<div class="sjda-sheetnote" style="margin-top:4px">最近几十轮的 AI 写入结果（哪行生效、哪行被挡及原因）、注入字数与警告。出问题时进来复制给我，不用截图。</div>',
+        + '<div class="sjda-sheetnote" style="margin-top:4px">最近几十轮的 AI 写入结果（哪行生效、哪行被挡及原因）、注入字数与警告。出问题时进来复制给我，不用截图。</div>'
+        + '<label class="sjda-setrow" style="cursor:pointer"><span class="sjda-setmain">注入玩家状态<span class="sjda-setsub"> · 把【玩家】块放在注入最前（常驻）</span></span>'
+        + '<input type="checkbox" data-sjda-pswitch="1"' + (playerInjectOn() ? ' checked' : '') + ' style="flex:0 0 auto"></label>'
+        + '<div class="sjda-sheetnote" style="margin-top:4px">关闭后不注入【玩家】块（玩家页照常可用）；该开关是全局设置，不随设定导出。</div>',
       foot: '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
     });
   }
@@ -6128,6 +6961,8 @@
     /* 旧版自动建的 <mind_now> 隐藏正则：留在设置里是"幽灵配置"，顺手清掉。幂等。 */
     try { cleanupMindNowRegex(); } catch (e) { /* 清不掉也无妨 */ }
     UI.catId = null; UI.itemId = null; UI.mode = 'read'; UI.expanded = {}; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = '';
+    /* v5.0.0：默认停在玩家页；本聊天还没有玩家 → 首次自动建（名称取 <user> 名；之后不再自动同步） */
+    if (!isLegacyChat() && UI.tab === 'player') ensurePlayerForPanel();
 
     const D = doc;
     const root = D.createElement('div');
@@ -6327,6 +7162,20 @@
         'data-sjda-rlsame':     () => relLabelSame(),
         'data-sjda-rlok':       () => relLabelOk(),
         'data-sjda-rladdok':    () => relAddOk(),
+        /* ---- v5.0.0 玩家页浮层 ---- */
+        'data-sjda-pcurok':     (v) => playerCurOk(v),
+        'data-sjda-pacctok':    (v) => playerAcctOk(v),
+        'data-sjda-pdbtok':     (v) => playerDebtOk(v),
+        'data-sjda-pitemok':    (v) => playerItemOk(v),
+        'data-sjda-pswitch':    () => {
+          const gs = globalStore();
+          const next = !playerInjectOn();
+          if (gs) gs.set(PLAYER_INJECT_KEY, next ? '1' : '0');
+          inject();
+          try { rerender(); } catch (e) {}
+          try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
+          toast('info', next ? '已开启：注入【玩家】块。' : '已关闭：不注入【玩家】块（玩家页照常可用）。');
+        },
         'data-sjda-pickfile':   (v) => pickImportFile(v),
         'data-sjda-tpl':        () => doTemplates(),
         'data-sjda-tplsave':    () => tplStoreCurrent(),
@@ -6430,6 +7279,7 @@
           UI.tab = nx;
           searchQuery = '';             // 搜索是「当前设定」页的临时状态，切走就清
           plotEdit = null;              // 切页时退出方向的编辑态，避免下次进来停在半截表单
+          if (nx === 'player') ensurePlayerForPanel();   // v5.0.0：首次进玩家页自动建
           rerender({ top: true });      // 换页 = 换内容 → 回到顶部（而不是沿用上页的滚动位置）
           /* 导航栏横向滚动：当前项要自动滚进可视区，否则点完末尾的页它可能还在屏幕外。 */
           try {
@@ -6452,6 +7302,21 @@
           paintTrashSheet();          // v1.12：记录在浮层里，恢复后要重绘浮层（面板同步 rerender）
           toast(r.ok ? 'success' : 'warning', r.msg);
         },
+        /* ---- v5.0.0 玩家页 ---- */
+        'data-sjda-psave':      () => playerSaveIdentity(),
+        'data-sjda-pcutnew':    () => openPlayerCurSheet(''),
+        'data-sjda-pcutedit':   (v) => openPlayerCurSheet(v),
+        'data-sjda-pcutdel':    (v) => playerCurDel(v),
+        'data-sjda-pcurbase':   (v) => playerCurSetBase(v),
+        'data-sjda-pacctnew':   () => openPlayerAcctSheet(''),
+        'data-sjda-pacctedit':  (v) => openPlayerAcctSheet(v),
+        'data-sjda-pacctdel':   (v) => playerAcctDel(v),
+        'data-sjda-pdbtnew':    () => openPlayerDebtSheet(''),
+        'data-sjda-pdbtedit':   (v) => openPlayerDebtSheet(v),
+        'data-sjda-pdbtdel':    (v) => playerDebtDel(v),
+        'data-sjda-pitemnew':   () => openPlayerItemSheet(''),
+        'data-sjda-pitemedit':  (v) => openPlayerItemSheet(v),
+        'data-sjda-pitemdel':   (v) => playerItemDel(v),
       };
       // 命中即执行并返回 true；没命中返回 false（让后面的 if 链继续）
       const runActions = (table) => {
@@ -6676,10 +7541,10 @@
   function weParseLine(raw) {
     const line = String(raw == null ? '' : raw).trim();
     if (!line) return null;
-    const m = line.match(/^([+\-~＝=＃#？?！!＋－～])\s*(.*)$/);
+    const m = line.match(/^([+\-~＝=＃#？?！!＋－～$＄])\s*(.*)$/);
     if (!m) return null;
     const sym = m[1].replace(/[＋]/g, '+').replace(/[－]/g, '-').replace(/[～]/g, '~')
-      .replace(/[＝]/g, '=').replace(/[＃]/g, '#').replace(/[？]/g, '?').replace(/[！]/g, '!');
+      .replace(/[＝]/g, '=').replace(/[＃]/g, '#').replace(/[？]/g, '?').replace(/[！]/g, '!').replace(/[＄]/g, '$');
     /* 竖线家族全认：`｜`(全角) `|` `丨`(竖笔画) `∣` `¦` `│` `‖`。空格分隔不认。 */
     let parts = String(m[2] || '').split(/\s*[｜|丨∣¦│‖]\s*/).map((x) => String(x || '').trim());
     parts = parts.filter((x, i) => i === 0 || x !== '');
@@ -6728,6 +7593,7 @@
     }
     for (const k of Object.keys(FIELD_ALIAS)) s.add(k);
     for (const k of Object.values(FIELD_ALIAS)) s.add(k);
+    for (const f of PLAYER_FIELDS) s.add(f.k);     // v5.0.0：玩家独有字段（衣装）也要能被字段扫描器认成新段
     return s;
   })();
 
@@ -7015,6 +7881,7 @@
       }
     }
     if (hit) {
+      if (isPlayerItem(hit)) return { ok: false, why: '「' + title + '」是玩家条目：改年龄/种族/外貌/衣装/爱好/补充用 ~ 角色｜玩家名｜字段:值；金钱物品用 $ 行（不要用 +）' };
       if (hit.lock === true) return { ok: false, why: '「' + title + '」已锁定，AI 不可修改' };
       const draft = JSON.parse(JSON.stringify(hit));
       draft.fields = Object.assign({}, draft.fields || {}, fields);
@@ -7033,7 +7900,7 @@
     }
     const miss = weCheckRequired(cat, sub, fields);
     if (miss.length) return { ok: false, why: '缺必填字段：' + miss.join('、') + '（拿不准写「不详」）' };
-    if (items.filter((x) => x && !x.rel).length >= MAX_ITEMS) return { ok: false, why: '「' + cat + '」条目已达上限 ' + MAX_ITEMS + ' 条' };
+    if (items.filter((x) => x && !x.rel && !x.player).length >= MAX_ITEMS) return { ok: false, why: '「' + cat + '」条目已达上限 ' + MAX_ITEMS + ' 条' };
     if (ctx.canAdd === false) {
       return { ok: false, quota: true, why: '超过本轮新增上限 ' + (ctx.maxNew || WE_BASE_NEW) + ' 条' + (ctx.allowAdd ? '' : '（加一条「设定方向」可放宽到 ' + WE_MAX_NEW + ' 条）') };
     }
@@ -7062,6 +7929,7 @@
     const loc = weLocateItem(base, cat, parts[1], weCatExplicitSub(parts[0]) ? rc.sub : '');
     if (!loc.ok) return loc;
     const it = loc.item;
+    if (isPlayerItem(it)) return weUpdV2Player(it, parts);
     if (it.lock === true) return { ok: false, why: '「' + it.title + '」已锁定，AI 不可修改' };
     const segs = weScanKV(parts, 2);
     const oldSub = def.subs ? String(it.sub || def.defaultSub || '') : '';
@@ -7169,6 +8037,7 @@
     const loc = weLocateItem(base, cat, parts[1], weCatExplicitSub(parts[0]) ? rc.sub : '');
     if (!loc.ok) return loc;
     const it = loc.item;
+    if (isPlayerItem(it)) return { ok: false, why: '玩家条目不能删除（可在玩家页修改）' };
     const c = (base.cats || []).find((x) => x.name === cat);
     const kill = [it];
     if (cat === '地理环境') {
@@ -7192,6 +8061,165 @@
       deadIds.add(String(k.id));
     }
     return { ok: true, title: it.title, cat: cat, removed: kill.length, group: dry ? '' : gid };
+  }
+
+  /* 玩家条目：AI 只允许改 年龄/种族/外貌/衣装/爱好/补充（v5.0.0）；名称 / 性别 与其它控制键挡下。 */
+  function weUpdV2Player(it, parts) {
+    const segs = weScanKV(parts, 2);
+    const draft = JSON.parse(JSON.stringify(it));
+    draft.fields = draft.fields || {};
+    let touched = 0;
+    for (const s of segs) {
+      if (!s.k) {
+        if (s.v) return { ok: false, why: '字段要写成「字段名:值」（玩家可改：' + PLAYER_AI_FIELDS.join('、') + '）' };
+        continue;
+      }
+      const k = s.k, v = s.v;
+      if (k === '标题' || k === '名称') return { ok: false, why: '玩家名称由玩家自己维护，AI 不能改' };
+      if (k === '性别') return { ok: false, why: '玩家「性别」由玩家维护，AI 不能改' };
+      if (/^(类型|类别|二级|上级|触发|触发词|粘性|跟随|跟随关系|锁定|停用)$/.test(k)) return { ok: false, why: '玩家条目不支持「' + k + '」' };
+      if (k === '关系') return { ok: false, why: '关系不写在 ~ 行：建用 = 行，删用 - = 行' };
+      if (k === '正文') return { ok: false, why: '玩家条目没有自由正文；AI 可改：' + PLAYER_AI_FIELDS.join('、') };
+      if (PLAYER_AI_FIELDS.indexOf(k) < 0) return { ok: false, why: '玩家不能改「' + k + '」；AI 可改：' + PLAYER_AI_FIELDS.join('、') + '（名称 / 性别 不可改）' };
+      if (v === '') { delete draft.fields[k]; touched++; } else { draft.fields[k] = String(v); touched++; }
+    }
+    if (!touched) return { ok: false, why: '没有可识别的字段（玩家可改：' + PLAYER_AI_FIELDS.join('、') + '）' };
+    for (const k of Object.keys(it)) delete it[k];
+    Object.assign(it, draft);
+    return { ok: true, title: draft.title, cat: '角色', updated: true };
+  }
+  function nextListId(list, prefix) {
+    const has = {};
+    for (const x of (list || [])) if (x && x.id) has[x.id] = 1;
+    let n = (list || []).length + 1, id = prefix + n;
+    while (has[id]) { n++; id = prefix + n; }
+    return id;
+  }
+  /* `$` 行：玩家动态项（金钱 / 负债 / 物品）—— 见 _docs/优化方案-玩家页.md §4.2。 */
+  function wePlayerOp(base, parts, ctx) {
+    const pl = playerOf(base);
+    if (!pl) return { ok: false, why: '还没有玩家（先在面板「玩家」页创建）' };
+    const kind = String(parts[0] || '').trim();
+    const ext = normPlayerExt(pl.playerExt);
+    const mny = ext.money;
+    const curById = {}; for (const c of mny.currencies) curById[c.id] = c;
+    const save = () => { pl.playerExt = ext; };
+    if (kind === '金钱') {
+      const acctName = String(parts[1] || '').trim();
+      const expr = String(parts[2] || '').trim();
+      if (!acctName || !expr) return { ok: false, why: '金钱行写成：$ 金钱｜账户名｜±金额（如 $ 金钱｜现金｜-30元）' };
+      const acct = mny.accounts.find((a) => a.name === acctName);
+      if (!acct) return { ok: false, why: '没有账户「' + acctName + '」（现有：' + (mny.accounts.map((a) => a.name).join('、') || '无') + '）' };
+      const cur = curById[acct.cur];
+      if (!cur) return { ok: false, why: '账户「' + acctName + '」的币种不存在' };
+      const ps = parseSignedMoney(cur, expr);
+      if (!ps) return { ok: false, why: '金额写不对：「' + expr + '」（如 -30元 / +2金加隆 3银西可 / +500）' };
+      const nb = acct.balance + ps.sign * ps.minor;
+      if (nb < 0) return { ok: false, why: '余额不足：' + acctName + ' 只有 ' + fmtMoney(cur, acct.balance) + '，不能支付 ' + fmtMoney(cur, ps.minor) };
+      acct.balance = nb;
+      save();
+      return { ok: true, title: '金钱 ' + acctName + ' ' + expr, player: true };
+    }
+    if (kind === '负债') {
+      const cred = String(parts[1] || '').trim();
+      const expr = String(parts[2] || '').trim();
+      let note = '';
+      for (let i = 3; i < parts.length; i++) { const kv = weKV(parts[i]); if (kv && /^(说明|备注|原因)$/.test(kv.k)) note = kv.v; }
+      if (!cred || !expr) return { ok: false, why: '负债行写成：$ 负债｜债主｜±金额（可加 ｜说明:…）' };
+      const cur = currencyForExpr(mny, expr);
+      if (!cur) return { ok: false, why: '看不出用哪种币种：请在金额里带单位（现有：' + (mny.currencies.map((c) => c.name).join('、') || '无') + '）' };
+      const ps = parseSignedMoney(cur, expr);
+      if (!ps) return { ok: false, why: '金额写不对：「' + expr + '」' };
+      if (ps.sign > 0) {
+        const d = mny.debts.find((x) => x.creditor === cred && x.cur === cur.id);
+        if (d) { d.amount += ps.minor; if (note) d.note = note; }
+        else {
+          const one = { id: nextListId(mny.debts, 'd'), creditor: cred, cur: cur.id, amount: ps.minor };
+          if (note) one.note = note;
+          mny.debts.push(one);
+        }
+      } else {
+        const mine = mny.debts.filter((x) => x.creditor === cred && x.cur === cur.id);
+        if (!mine.length) return { ok: false, why: '没有欠「' + cred + '」的「' + cur.name + '」负债' };
+        const total = mine.reduce((n, x) => n + x.amount, 0);
+        if (ps.minor > total) return { ok: false, why: '还款超过欠款：' + cred + ' 共欠 ' + fmtMoney(cur, total) };
+        let left = ps.minor;
+        for (const x of mine) { if (left <= 0) break; const cut = Math.min(x.amount, left); x.amount -= cut; left -= cut; }
+        mny.debts = mny.debts.filter((x) => x.amount > 0);
+      }
+      save();
+      return { ok: true, title: '负债 ' + cred + ' ' + expr, player: true };
+    }
+    if (kind === '物品') {
+      const m = String(parts[1] || '').trim().match(/^([+\-~＋－～])\s*(.+)$/);
+      if (!m) return { ok: false, why: '物品行写成：$ 物品｜+ 名称｜随身｜数量:1（- 扣减 / ~ 修改）' };
+      const op = m[1].replace('＋', '+').replace('－', '-').replace('～', '~');
+      const name = m[2].trim();
+      if (!name) return { ok: false, why: '物品名称不能为空' };
+      const kv = {};
+      let locTok = null;
+      for (let i = 2; i < parts.length; i++) {
+        const seg = String(parts[i] || '').trim();
+        if (!seg) continue;
+        if (seg === '随身') { locTok = ''; continue; }
+        const p = weKV(seg);
+        if (p) kv[p.k] = p.v;
+      }
+      const has = (k) => Object.prototype.hasOwnProperty.call(kv, k);
+      const locGiven = (locTok !== null) || has('位置') || has('随身');
+      let locVal = '';
+      if (has('位置')) { const s = String(kv['位置'] || '').trim(); locVal = (s === '随身') ? '' : s; }
+      let relicId = null;
+      if (has('器物')) {
+        const t = String(kv['器物'] || '').trim();
+        if (t) {
+          const c = ((base.cats || []).find((x) => x.name === '器物') || { items: [] });
+          const hit = (c.items || []).find((x) => x && !x.rel && String(x.title || '').trim() === t);
+          if (!hit) return { ok: false, why: '找不到器物「' + t + '」（设定页 · 器物里没有这一条）' };
+          relicId = hit.id;
+        } else relicId = '';
+      }
+      const items = ext.items;
+      if (op === '+' || op === '-') {
+        let qty = 1;
+        if (has('数量')) { qty = Math.floor(Number(kv['数量'])); if (!Number.isFinite(qty) || qty < 1) return { ok: false, why: '数量要是正整数' }; }
+        if (op === '+') {
+          const loc = locGiven ? locVal : '';
+          const hit = items.find((x) => x.name === name && (x.loc || '') === loc);
+          if (hit) hit.qty += qty;
+          else {
+            const one = { id: nextListId(items, 'pi'), name, qty, loc };
+            if (relicId) one.relic = relicId;
+            if (has('说明') && String(kv['说明'] || '').trim()) one.note = String(kv['说明']).trim();
+            items.push(one);
+          }
+          save();
+          return { ok: true, title: '物品 + ' + name + '×' + qty, player: true };
+        }
+        let cands = items.filter((x) => x.name === name);
+        if (locGiven) cands = cands.filter((x) => (x.loc || '') === locVal);
+        if (!cands.length) return { ok: false, why: '没有物品「' + name + '」' + (locGiven ? '（位置：' + (locVal || '随身') + '）' : '') };
+        if (cands.length > 1) return { ok: false, why: '有 ' + cands.length + ' 件同名物品「' + name + '」，请写 位置:… 指定哪一件（随身 / 位置文本）' };
+        const it0 = cands[0];
+        if (qty >= it0.qty) ext.items = items.filter((x) => x !== it0); else it0.qty -= qty;
+        save();
+        return { ok: true, title: '物品 - ' + name + '×' + qty, player: true };
+      }
+      let cands = items.filter((x) => x.name === name);
+      if (has('原位置')) { const s = String(kv['原位置'] || '').trim(); const ol = (s === '随身') ? '' : s; cands = cands.filter((x) => (x.loc || '') === ol); }
+      if (!cands.length) return { ok: false, why: '没有物品「' + name + '」' };
+      if (cands.length > 1) return { ok: false, why: '有 ' + cands.length + ' 件同名物品「' + name + '」，请写 原位置:… 指定哪一件' };
+      const it0 = cands[0];
+      let changed = 0;
+      if (has('数量')) { const q = Math.floor(Number(kv['数量'])); if (!Number.isFinite(q) || q < 1) return { ok: false, why: '数量要是正整数（删物品用 -）' }; it0.qty = q; changed++; }
+      if (locGiven) { it0.loc = locVal; changed++; }
+      if (has('说明')) { const s = String(kv['说明'] || '').trim(); if (s) it0.note = s; else delete it0.note; changed++; }
+      if (has('器物')) { if (relicId) it0.relic = relicId; else delete it0.relic; changed++; }
+      if (!changed) return { ok: false, why: '没有要改的内容（可用 数量 / 位置 / 说明 / 器物 / 原位置）' };
+      save();
+      return { ok: true, title: '物品 ~ ' + name, player: true };
+    }
+    return { ok: false, why: '不认的玩家行「' + kind + '」（可用：金钱 / 负债 / 物品，如 $ 金钱｜现金｜-30元）' };
   }
 
   /* 关系类型词判定：返回 { kind, swap? } 或 { why }。 */
@@ -7402,6 +8430,7 @@
           }
         }
         else if (op.sym === '!') r = weGoalDone(op.parts, { noFx: noFx, silent: silent });
+        else if (op.sym === '$') r = wePlayerOp(base, op.parts, ctx);
         else r = { ok: false, why: '不认识的符号' };
       } catch (e) {
         r = { ok: false, why: '应用出错：' + ((e && e.message) || e) };
@@ -8379,7 +9408,9 @@
    * 给它加参数会牵动那条守卫；而这里只需要"结构相同、但更窄"的一套映射，单独写清楚更安全。 */
   function tplPortableOf(base) {
     const p = portableOfBase(normBase(JSON.parse(JSON.stringify(base || {}))));
-    return { 分类: p.分类, 关系: p.关系 };
+    const out = { 分类: p.分类, 关系: p.关系 };
+    if (p.玩家) out.玩家 = p.玩家;      // v5.0.0：玩家随基础模板保存 / 复用
+    return out;
   }
   /* 旧版（版本 1）便携格式 → 内部 v1 结构（旧模板只读保留 / 导出用） */
   function legacyBaseFromPortable(p) {

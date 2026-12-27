@@ -756,6 +756,149 @@ console.log('\n=== 16. 地理环境「位置」改可空（v4.0.15） ===');
   check('无上级、无位置、只有介绍的顶级地理条目也可建', !!itemOf(h, '地理环境', '朝阳区') && itemOf(h, '地理环境', '朝阳区').fields['介绍'] === '城区', JSON.stringify(itemOf(h, '地理环境', '朝阳区')));
 }
 
+console.log('\n=== 17. 玩家页引擎：数据 / 注入 / AI 维护 / 回退（v5.0.0） ===');
+{
+  const mkPlayer = (fields, ext) => ({ title: '林知夏', player: true, fields: fields || {}, playerExt: ext || {} });
+  const seed = () => v2Seed([
+    { name: '角色', items: [
+      mkPlayer({ '性别': '女', '年龄': '17', '种族': '人类', '外貌': '短发', '衣装': '校服', '爱好': '看书' }, {
+        money: {
+          base: 'c1',
+          currencies: [
+            { id: 'c1', name: '人民币', units: [{ name: '元', step: 1 }, { name: '角', step: 10 }, { name: '分', step: 10 }] },
+            { id: 'c2', name: '金加隆', units: [{ name: '金加隆', step: 1 }, { name: '银西可', step: 17 }, { name: '铜纳特', step: 29 }] },
+          ],
+          accounts: [{ id: 'a1', name: '现金', cur: 'c1', balance: 32000 }, { id: 'a2', name: '钱包', cur: 'c2', balance: 1080 }],
+          debts: [{ id: 'd1', creditor: '青龙会', cur: 'c1', amount: 50000, note: '赌债' }],
+        },
+        items: [{ id: 'pi1', name: '钥匙', qty: 2, loc: '' }, { id: 'pi2', name: '旧日记', qty: 1, loc: '家中' }],
+      }),
+      roleSpec('沈砚', {}, { id: 'r2' }),
+      animalSpec('旺财', {}, { id: 'a_pet' }),
+    ] },
+    { name: '势力组织', items: [orgSpec('青龙会', '协会', {}, { id: 'o1' })] },
+    { name: '地理环境', items: [geoSpec('北京', {}, { id: 'g1' })] },
+    { name: '器物', items: [{ title: '青锋剑', fields: { '介绍': '一把剑' }, id: 'it1' }] },
+    { name: '人物关系', items: [
+      { rel: { kind: 'affil', a: 'player', b: 'o1', ab: '成员' } },
+      { rel: { kind: 'role', a: 'player', b: 'r2', ab: '同学', ba: '同学' } },
+      { rel: { kind: 'addr', a: 'player', b: 'g1' } },
+      { rel: { kind: 'master', a: 'a_pet', b: 'player' } },
+    ] },
+  ]);
+  const h = makeHarness();
+  h.meta.sjda_base = seed();
+  run(h);
+  fire(h, 'GENERATION_AFTER_COMMANDS');
+  const plOf = () => itemOf(h, '角色', '林知夏');
+  const openProbs = () => fbItems(h).filter((x) => x.state === 'open').map((x) => String(x.problem || ''));
+  {
+    const v = autoOnly(h);
+    check('注入：【玩家】块在 <world_auto> 最前（任何分类之前）', v.startsWith('<world_auto>\n【玩家】\n'), v.slice(0, 60));
+    check('玩家头行：名称（性别·年龄·种族）｜玩家', v.includes('林知夏（女·17·人类）｜玩家'), v.slice(0, 120));
+    check('玩家块含 衣装 / 所属 / 宠物 / 关系 / 常住地址', v.includes('衣装：校服') && v.includes('所属：青龙会（成员）') && v.includes('宠物：旺财') && v.includes('关系：沈砚（同学）') && v.includes('常住地址：北京'), v.slice(0, 400));
+    check('金钱：元角分小数显示 + 非十进制逐级显示（2金加隆 3银西可 7铜纳特）', v.includes('现金 320.00元') && v.includes('钱包 2金加隆 3银西可 7铜纳特') && v.includes('资产合计'), v.slice(0, 500));
+    check('负债单独一行（债主 + 金额 + 说明）', v.includes('负债：青龙会 500.00元（赌债）'), v.slice(0, 500));
+    check('物品：随身（钥匙×2）+ 其他物品（旧日记（家中））', v.includes('物品：钥匙×2') && v.includes('其他物品：旧日记（家中）'), v.slice(0, 500));
+    check('玩家维护指引在块内（~ / $ / 不可改）', v.includes('【玩家维护】') && v.includes('$ 金钱｜账户｜±金额') && v.includes('名称/性别不可改'));
+    check('玩家不进【角色 · 人物】分组（不重复注入）', !/- 林知夏\n/.test(v) && v.includes('【角色 · 人物】\n- 沈砚'), v.slice(0, 600));
+  }
+  /* AI `~`：可改 年龄/种族/外貌/衣装/爱好/补充；禁改 名称/性别；+ / - 挡下 */
+  aiWrite(h, ['~ 角色｜林知夏｜年龄:18｜衣装:风衣｜种族:精灵｜补充:左眼角有痣']);
+  check('~ 可改 年龄/衣装/种族/补充（种族 v2 确认可改）', plOf().fields['年龄'] === '18' && plOf().fields['衣装'] === '风衣' && plOf().fields['种族'] === '精灵' && plOf().fields['补充'] === '左眼角有痣', JSON.stringify(plOf().fields));
+  aiWrite(h, ['~ 角色｜林知夏｜性别:男']);
+  check('~ 改「性别」被挡（进反馈，字段不变）', plOf().fields['性别'] === '女' && openProbs().some((x) => /玩家「性别」由玩家维护/.test(x)), JSON.stringify(openProbs().slice(-1)));
+  aiWrite(h, ['~ 角色｜林知夏｜名称:别人']);
+  check('~ 改玩家名称被挡', plOf().title === '林知夏' && openProbs().some((x) => /玩家名称由玩家自己维护/.test(x)), JSON.stringify(openProbs().slice(-1)));
+  aiWrite(h, ['+ 角色｜林知夏｜年龄:20']);
+  check('+ 撞玩家条目被挡（提示用 ~ / $）', openProbs().some((x) => /是玩家条目/.test(x) && /\$/.test(x)), JSON.stringify(openProbs().slice(-1)));
+  aiWrite(h, ['- 角色｜林知夏']);
+  check('- 删玩家条目被挡', !!plOf() && openProbs().some((x) => /玩家条目不能删除/.test(x)), JSON.stringify(openProbs().slice(-1)));
+  /* `$ 金钱` */
+  aiWrite(h, ['$ 金钱｜现金｜-30元']);
+  check('$ 金钱：现金 -30元 → 290.00元', plOf().playerExt.money.accounts.find((a) => a.name === '现金').balance === 29000, JSON.stringify(plOf().playerExt.money.accounts));
+  aiWrite(h, ['$ 金钱｜钱包｜-1银西可']);
+  check('$ 金钱：非十进制扣款（1 银西可 = 29 铜纳特）→ 1080-29=1051', plOf().playerExt.money.accounts.find((a) => a.name === '钱包').balance === 1051, JSON.stringify(plOf().playerExt.money.accounts));
+  aiWrite(h, ['$ 金钱｜现金｜-99999元']);
+  check('$ 金钱：余额不足 → 挡下（不自动透支 / 不记负债）', plOf().playerExt.money.accounts.find((a) => a.name === '现金').balance === 29000 && openProbs().some((x) => /余额不足/.test(x)) && plOf().playerExt.money.debts.length === 1, JSON.stringify(openProbs().slice(-1)));
+  aiWrite(h, ['$ 金钱｜零钱通｜+50元']);
+  check('$ 金钱：账户不存在 → 挡下（不能新建账户）', openProbs().some((x) => /没有账户「零钱通」/.test(x)) && plOf().playerExt.money.accounts.length === 2, JSON.stringify(openProbs().slice(-1)));
+  aiWrite(h, ['$ 金钱｜现金｜+2金加隆']);
+  check('$ 金钱：单位不属于该账户币种 → 挡下', openProbs().some((x) => /金额写不对/.test(x)), JSON.stringify(openProbs().slice(-1)));
+  /* `$ 负债` */
+  aiWrite(h, ['$ 负债｜青龙会｜+200元｜说明:加注']);
+  check('$ 负债：同债主累加（500+200=700元，说明更新）', (() => { const d = plOf().playerExt.money.debts.find((x) => x.creditor === '青龙会'); return d && d.amount === 70000 && d.note === '加注'; })(), JSON.stringify(plOf().playerExt.money.debts));
+  aiWrite(h, ['$ 负债｜张三｜+100元']);
+  check('$ 负债：新增债主（多债主分别记）', plOf().playerExt.money.debts.some((x) => x.creditor === '张三' && x.amount === 10000), JSON.stringify(plOf().playerExt.money.debts));
+  aiWrite(h, ['$ 负债｜张三｜-100元']);
+  check('$ 负债：还清后删除该条', !plOf().playerExt.money.debts.some((x) => x.creditor === '张三') && plOf().playerExt.money.debts.length === 1, JSON.stringify(plOf().playerExt.money.debts));
+  aiWrite(h, ['$ 负债｜青龙会｜-800元']);
+  check('$ 负债：还款超过欠款 → 挡下', plOf().playerExt.money.debts.find((x) => x.creditor === '青龙会').amount === 70000 && openProbs().some((x) => /还款超过欠款/.test(x)), JSON.stringify(openProbs().slice(-1)));
+  aiWrite(h, ['$ 负债｜钱庄｜+5金加隆']);
+  check('$ 负债：按金额单位推断币种（金加隆 5 = 2465 铜纳特）', (() => { const d = plOf().playerExt.money.debts.find((x) => x.creditor === '钱庄'); return d && d.cur === 'c2' && d.amount === 2465; })(), JSON.stringify(plOf().playerExt.money.debts));
+  /* `$ 物品` */
+  aiWrite(h, ['$ 物品｜+ 钥匙｜随身｜数量:1', '$ 物品｜+ 青锋剑｜随身｜器物:青锋剑']);
+  check('$ 物品：同名同位置累加数量（钥匙×3）；新增并关联器物', (() => { const its = plOf().playerExt.items; const k = its.find((x) => x.name === '钥匙'); const s = its.find((x) => x.name === '青锋剑'); return k && k.qty === 3 && s && s.relic === 'it1' && !s.loc; })(), JSON.stringify(plOf().playerExt.items));
+  aiWrite(h, ['$ 物品｜- 钥匙｜数量:2']);
+  check('$ 物品：扣减数量（3-2=1）', plOf().playerExt.items.find((x) => x.name === '钥匙').qty === 1, JSON.stringify(plOf().playerExt.items));
+  aiWrite(h, ['$ 物品｜~ 钥匙｜数量:2｜位置:储物戒']);
+  {
+    const k = plOf().playerExt.items.find((x) => x.name === '钥匙');
+    check('$ 物品：~ 改数量与位置（移到「储物戒」）', k && k.qty === 2 && k.loc === '储物戒', JSON.stringify(plOf().playerExt.items));
+  }
+  aiWrite(h, ['$ 物品｜- 旧日记｜数量:1']);
+  check('$ 物品：扣到 0 删除（旧日记）', !plOf().playerExt.items.some((x) => x.name === '旧日记'), JSON.stringify(plOf().playerExt.items));
+  aiWrite(h, ['$ 物品｜+ 假剑｜随身｜器物:不存在']);
+  check('$ 物品：关联器物不存在 → 挡下', openProbs().some((x) => /找不到器物「不存在」/.test(x)) && !plOf().playerExt.items.some((x) => x.name === '假剑'), JSON.stringify(openProbs().slice(-1)));
+  aiWrite(h, ['$ 物品｜~ 不存在｜位置:家中']);
+  check('$ 物品：改不存在的物品 → 挡下', openProbs().some((x) => /没有物品「不存在」/.test(x)), JSON.stringify(openProbs().slice(-1)));
+  {
+    const v = autoOnly(h);
+    check('注入更新：年龄/衣装/种族 + 其他物品（钥匙×2 在储物戒）+ 负债两笔', v.includes('林知夏（女·18·精灵）｜玩家') && v.includes('衣装：风衣') && v.includes('钥匙×2（储物戒）') && v.includes('负债：青龙会 700.00元（加注）、钱庄 5金加隆'), v.slice(0, 800));
+  }
+  /* 重放同构：上面的多次 aiWrite 每次都「重放到本层之前」再应用，若 `$` / `~` 重放不一致，余额/数量会漂移 —— 断言汇总值 */
+  check('重放同构（多轮 aiWrite 后余额/数量未漂移）', plOf().playerExt.money.accounts.find((a) => a.name === '现金').balance === 29000 && plOf().playerExt.items.find((x) => x.name === '钥匙').qty === 2, JSON.stringify({ a: plOf().playerExt.money.accounts, it: plOf().playerExt.items }));
+
+  /* 多币种折算（美元汇率 7.2 → 基准人民币） */
+  const h2 = makeHarness();
+  h2.meta.sjda_base = v2Seed([
+    { name: '角色', items: [mkPlayer({ '性别': '男', '年龄': '25', '种族': '人类', '外貌': '高' }, {
+      money: {
+        base: 'c1',
+        currencies: [
+          { id: 'c1', name: '人民币', units: [{ name: '元', step: 1 }, { name: '角', step: 10 }, { name: '分', step: 10 }] },
+          { id: 'c2', name: '美元', symbol: '$', rate: 7.2, units: [{ name: '美元', step: 1 }, { name: '美分', step: 100 }] },
+        ],
+        accounts: [{ id: 'a1', name: '现金', cur: 'c1', balance: 32000 }, { id: 'a2', name: '银行卡', cur: 'c2', balance: 10000 }],
+        debts: [{ id: 'd1', creditor: '房东', cur: 'c2', amount: 5000 }],
+      },
+      items: [],
+    })] },
+  ]);
+  run(h2);
+  fire(h2, 'GENERATION_AFTER_COMMANDS');
+  {
+    const v = autoOnly(h2);
+    check('多币种：账户按各自币种显示（320.00元 / 100.00美元）+ 资产合计折算基准（1040.00元）', v.includes('现金 320.00元') && v.includes('银行卡 100.00美元') && v.includes('资产合计 1040.00元'), v.slice(0, 400));
+    check('多币种：负债按原币种显示（50.00美元）+ 负债合计折算（360.00元）', v.includes('负债：房东 50.00美元（负债合计 360.00元）'), v.slice(0, 400));
+  }
+  h2.ctx.chat.push({ is_user: false, mes: '正文。\n<world_edit>\n$ 金钱｜银行卡｜-12.50美元\n</world_edit>' });
+  fire(h2, 'message_received');
+  check('十进制外币带小数扣款（100.00 - 12.50 = 87.50 美元）', itemOf(h2, '角色', '林知夏').playerExt.money.accounts.find((a) => a.name === '银行卡').balance === 8750 && autoOnly(h2).includes('银行卡 87.50美元'), JSON.stringify(itemOf(h2, '角色', '林知夏').playerExt.money.accounts));
+
+  /* 无玩家：注入与旧流程一致；`$` 被挡 */
+  const h0 = makeHarness();
+  h0.meta.sjda_base = v2Seed([{ name: '世界规则', items: [{ title: '宵禁', fields: { '适用范围': '全城', '规则内容': '入夜后不得上街。' }, id: 'w1' }] }]);
+  run(h0);
+  aiWrite(h0, ['$ 金钱｜现金｜-10元']);
+  fire(h0, 'GENERATION_AFTER_COMMANDS');
+  {
+    const v = autoOnly(h0);
+    check('无玩家：不注入【玩家】块，只有设定正文', !v.includes('【玩家】') && v.includes('【世界规则】'), v.slice(0, 200));
+    check('无玩家：$ 行被挡（提示先创建玩家）', openProbs().some((x) => /还没有玩家/.test(x)) || fbItems(h0).filter((x) => x.state === 'open').some((x) => /还没有玩家/.test(String(x.problem || ''))), JSON.stringify(fbItems(h0).filter((x) => x.state === 'open').slice(-1)));
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

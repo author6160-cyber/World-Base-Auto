@@ -51,6 +51,7 @@ const ctx = {
   extension_prompt_types: { NONE: -1, IN_CHAT: 1, BEFORE_PROMPT: 2 },
   eventSource: { on(e, cb) { (listeners[e] = listeners[e] || []).push(cb); }, removeListener() {} },
   setExtensionPrompt(k, v, p, d) { injections[k] = { value: v, pos: p, depth: d }; },
+  accountStorage: (() => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); } }; })(),
   saveMetadata() {},
 };
 const toastLog = [];
@@ -662,6 +663,217 @@ openCur(); openCat('地理环境'); click(P().querySelector('[data-sjda-edititem
   check('地理环境（参与 R2/R7/R8）仍保留「跟随关系」', !!adv && !!adv.querySelector('[data-sjda-f-follow]') && /跟随关系/.test(adv.querySelector('summary').textContent));
 }
 closeP();
+
+/* ---------- 5k. 玩家页（v5.0.0）：默认页签 / 自动创建 / 身份 / 关系 / 金钱 / 物品 / 注入 / 开关 ---------- */
+console.log('\n=== 5k. 玩家页（自动创建 / 身份 / 关系 / 金钱 / 物品 / 注入 / 开关） ===');
+meta.sjda_base = v2Seed([
+  { name: '势力组织', items: [orgSpec('青藤中学', '学校', {}, { id: 'o1' })] },
+  { name: '地理环境', items: [geoSpec('北京', {}, { id: 'g1' })] },
+  { name: '角色', items: [roleSpec('沈砚', {}, { id: 'r1' }), animalSpec('旺财', {}, { id: 'a1' })] },
+  { name: '器物', items: [{ title: '青锋剑', fields: { '介绍': '一把剑' }, id: 'it1' }] },
+]);
+ctx.name1 = '林知夏';
+const injTxt = () => { const o = injections['sjda_base'] || {}; return (o.value != null) ? o.value : (o['value'] || ''); };
+btnHandlers['编辑世界基底（自动）']();
+if (!P().querySelector('[data-sjda-player]')) click(P().querySelector('[data-sjda-tab="player"]'));
+{
+  const tabs = Array.from(P().querySelectorAll('[data-sjda-tab]')).map((b) => b.textContent.trim());
+  check('页签顺序：玩家在最前（玩家｜设定｜设定方向｜反馈｜注入）', tabs.slice(0, 5).join('|') === '玩家|设定|设定方向|反馈|注入', tabs.join('|'));
+  const pl = itemOf('角色', '林知夏');
+  check('首次打开玩家页自动创建玩家（id=player、player:true、名称取 <user> 名）', !!pl && pl.player === true && pl.id === 'player' && pl.sub === '人物', JSON.stringify(pl));
+  check('玩家页渲染：身份字段（名称* / 性别 / 年龄 / 种族 / 外貌 / 衣装 / 爱好 / 补充）', (() => {
+    const names = Array.from(P().querySelectorAll('[data-sjda-player] [data-sjda-pfield]')).map((el) => el.getAttribute('data-sjda-pfield'));
+    return ['名称', '性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '所属势力', '宠物', '角色关系', '常住地址', '金钱', '物品'].every((k) => names.indexOf(k) >= 0) && P().querySelector('[data-sjda-pf="名称"]').value === '林知夏';
+  })());
+}
+/* 改名后切 persona 不再自动同步 */
+setInput(P().querySelector('[data-sjda-pf="名称"]'), '林夏');
+setInput(P().querySelector('[data-sjda-pf="性别"]'), '女');
+setInput(P().querySelector('[data-sjda-pf="年龄"]'), '17');
+setInput(P().querySelector('[data-sjda-pf="种族"]'), '人类');
+setInput(P().querySelector('[data-sjda-pf="外貌"]'), '短发');
+setInput(P().querySelector('[data-sjda-pf="衣装"]'), '校服');
+setInput(P().querySelector('[data-sjda-pf="爱好"]'), '看书');
+setInput(P().querySelector('[data-sjda-pf="补充"]'), '左眼角有痣');
+click(P().querySelector('[data-sjda-psave]'));
+{
+  const pl = itemOf('角色', '林夏');
+  check('保存资料：名称 + 玩家独有字段 衣装 + 其余字段落库', !!pl && pl.player === true && pl.fields['衣装'] === '校服' && pl.fields['年龄'] === '17' && pl.fields['补充'] === '左眼角有痣', JSON.stringify(pl && pl.fields));
+}
+{
+  ctx.name1 = '别人';
+  closeP();
+  btnHandlers['编辑世界基底（自动）']();
+  const pl = itemOf('角色', '林夏');
+  check('切换 persona 后再开面板：玩家名不自动变（仍是 林夏）', !!pl && pl.title === '林夏' && !itemOf('角色', '别人'), JSON.stringify(catOf('角色').items.map((x) => x.title)));
+}
+/* 重名校验 */
+setInput(P().querySelector('[data-sjda-pf="名称"]'), '沈砚');
+click(P().querySelector('[data-sjda-psave]'));
+check('玩家名与已有角色重名 → 拦下', !!itemOf('角色', '林夏') && toastLog.some((t) => /同名角色/.test(t[1])), JSON.stringify(toastLog.slice(-1)));
+setInput(P().querySelector('[data-sjda-pf="名称"]'), '林夏');
+/* 关系：所属势力 / 角色关系 / 宠物 */
+click(P().querySelector('[data-sjda-reladdk="affil|player"]'));
+{
+  const d = P().querySelector('.sjda-sheet');
+  d.querySelector('[data-sjda-rl-target]').value = 'o1';
+  d.querySelector('[data-sjda-rl-one]').value = '学生';
+  click(d.querySelector('[data-sjda-rladdok]'));
+}
+check('玩家 · 所属势力（R4 隶属）：青藤中学（学生）落库并显示', (((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items || []).some((e) => e.rel.kind === 'affil' && e.rel.a === 'player' && e.rel.b === 'o1' && e.rel.ab === '学生') && /青藤中学（学生）/.test(P().querySelector('[data-sjda-pfield="所属势力"]').textContent));
+click(P().querySelector('[data-sjda-reladdk="role|player"]'));
+{
+  const d = P().querySelector('.sjda-sheet');
+  d.querySelector('[data-sjda-rl-target]').value = 'r1';
+  d.querySelector('[data-sjda-rl-my]').value = '同学';
+  d.querySelector('[data-sjda-rl-back]').value = '同学';
+  click(d.querySelector('[data-sjda-rladdok]'));
+}
+check('玩家 · 角色关系（R1）：与沈砚 同学落库并显示', /沈砚（同学）/.test(P().querySelector('[data-sjda-pfield="角色关系"]').textContent));
+click(P().querySelector('[data-sjda-reladdk="pet|player"]'));
+{
+  const d = P().querySelector('.sjda-sheet');
+  d.querySelector('[data-sjda-rl-target]').value = 'a1';
+  click(d.querySelector('[data-sjda-rladdok]'));
+}
+check('玩家 · 宠物（R6 主人 = 玩家）：旺财落库并显示', (((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items || []).some((e) => e.rel.kind === 'master' && e.rel.a === 'a1' && e.rel.b === 'player') && /旺财/.test(P().querySelector('[data-sjda-pfield="宠物"]').textContent));
+/* 金钱：币种 → 账户 → 负债 */
+click(P().querySelector('[data-sjda-pcutnew]'));
+{
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-pc-name]').value = '人民币';
+  sh.querySelector('[data-sjda-pc-sym]').value = '¥';
+  sh.querySelector('[data-sjda-pc-units]').value = '元,角:10,分:10';
+  click(sh.querySelector('[data-sjda-pcurok]'));
+}
+check('货币设置：添加币种 人民币（元,角:10,分:10）→ 自动成为基准', (() => { const m = itemOf('角色', '林夏').playerExt.money; return m.currencies.length === 1 && m.currencies[0].name === '人民币' && m.currencies[0].units.length === 3 && m.base === m.currencies[0].id; })(), JSON.stringify(itemOf('角色', '林夏').playerExt.money));
+click(P().querySelector('[data-sjda-pcutnew]'));
+{
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-pc-name]').value = '美元';
+  sh.querySelector('[data-sjda-pc-units]').value = '美元,美分:100';
+  sh.querySelector('[data-sjda-pc-rate]').value = '7.2';
+  click(sh.querySelector('[data-sjda-pcurok]'));
+}
+click(P().querySelector('[data-sjda-pacctnew]'));
+{
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-pa-name]').value = '现金';
+  sh.querySelector('[data-sjda-pa-bal]').value = '320元';
+  click(sh.querySelector('[data-sjda-pacctok]'));
+}
+click(P().querySelector('[data-sjda-pacctnew]'));
+{
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-pa-name]').value = '银行卡';
+  const c2 = itemOf('角色', '林夏').playerExt.money.currencies.find((c) => c.name === '美元').id;
+  sh.querySelector('[data-sjda-pa-cur]').value = c2;
+  sh.querySelector('[data-sjda-pa-bal]').value = '100美元';
+  click(sh.querySelector('[data-sjda-pacctok]'));
+}
+{
+  const m = itemOf('角色', '林夏').playerExt.money;
+  check('账户落库：现金 320.00元（32000 分）+ 银行卡 100.00美元（10000 美分）', m.accounts.length === 2 && m.accounts[0].balance === 32000 && m.accounts[1].balance === 10000, JSON.stringify(m.accounts));
+  check('汇总：资产合计折算基准币 1040.00元', /资产合计\s*1040\.00元/.test(P().querySelector('[data-sjda-pfield="金钱"]').textContent), P().querySelector('[data-sjda-pfield="金钱"]').textContent.slice(0, 200));
+}
+click(P().querySelector('[data-sjda-pdbtnew]'));
+{
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-pd-cred]').value = '房东';
+  sh.querySelector('[data-sjda-pd-amt]').value = '50美元';
+  const c2 = itemOf('角色', '林夏').playerExt.money.currencies.find((c) => c.name === '美元').id;
+  sh.querySelector('[data-sjda-pd-cur]').value = c2;
+  sh.querySelector('[data-sjda-pd-note]').value = '房租';
+  click(sh.querySelector('[data-sjda-pdbtok]'));
+}
+{
+  const m = itemOf('角色', '林夏').playerExt.money;
+  check('负债落库（房东 50.00美元 · 房租）+ 汇总 负债合计 360.00元 / 净资产 680.00元', m.debts.length === 1 && m.debts[0].creditor === '房东' && m.debts[0].amount === 5000 && /负债合计\s*360\.00元/.test(P().querySelector('[data-sjda-pfield="金钱"]').textContent) && /净资产\s*680\.00元/.test(P().querySelector('[data-sjda-pfield="金钱"]').textContent), JSON.stringify(m.debts));
+}
+/* 账户「改」：余额 320元 → 250元 */
+click(pickAttr('[data-sjda-pacctedit]', 'data-sjda-pacctedit', ''));
+{
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-pa-bal]').value = '250元';
+  click(sh.querySelector('[data-sjda-pacctok]'));
+}
+check('账户改余额：现金 → 250.00元（资产合计 970.00元）', itemOf('角色', '林夏').playerExt.money.accounts[0].balance === 25000 && /资产合计\s*970\.00元/.test(P().querySelector('[data-sjda-pfield="金钱"]').textContent), P().querySelector('[data-sjda-pfield="金钱"]').textContent.slice(0, 120));
+/* 物品 */
+click(P().querySelector('[data-sjda-pitemnew]'));
+{
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-pi-name]').value = '钥匙';
+  sh.querySelector('[data-sjda-pi-qty]').value = '2';
+  click(sh.querySelector('[data-sjda-pitemok]'));
+}
+click(P().querySelector('[data-sjda-pitemnew]'));
+{
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-pi-name]').value = '旧日记';
+  sh.querySelector('[data-sjda-pi-qty]').value = '1';
+  sh.querySelector('[data-sjda-pi-loc]').value = '家中';
+  click(sh.querySelector('[data-sjda-pitemok]'));
+}
+click(P().querySelector('[data-sjda-pitemnew]'));
+{
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-pi-name]').value = '青锋剑';
+  sh.querySelector('[data-sjda-pi-qty]').value = '1';
+  sh.querySelector('[data-sjda-pi-relic]').value = 'it1';
+  click(sh.querySelector('[data-sjda-pitemok]'));
+}
+{
+  const its = itemOf('角色', '林夏').playerExt.items;
+  check('物品落库：钥匙×2（随身）/ 旧日记（家中）/ 青锋剑（关联器物）', its.length === 3 && its.find((x) => x.name === '钥匙').qty === 2 && its.find((x) => x.name === '旧日记').loc === '家中' && its.find((x) => x.name === '青锋剑').relic === 'it1', JSON.stringify(its));
+  const t = P().querySelector('[data-sjda-pfield="物品"]').textContent;
+  check('物品区：随身显示 钥匙 ×2；其他物品显示 位置：家中；关联器物显示 青锋剑', /钥匙 ×2/.test(t) && /旧日记 · 位置：家中/.test(t) && /关联器物：青锋剑/.test(t), t);
+}
+/* 物品「改」：钥匙 → 数量 3、位置 储物戒 */
+{
+  const k = itemOf('角色', '林夏').playerExt.items.find((x) => x.name === '钥匙');
+  click(P().querySelector('[data-sjda-pitemedit="' + k.id + '"]'));
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-pi-qty]').value = '3';
+  sh.querySelector('[data-sjda-pi-loc]').value = '储物戒';
+  click(sh.querySelector('[data-sjda-pitemok]'));
+}
+check('物品改数量 / 位置：钥匙 ×3 → 其他物品（储物戒）', (() => { const k = itemOf('角色', '林夏').playerExt.items.find((x) => x.name === '钥匙'); const t = P().querySelector('[data-sjda-pfield="物品"]').textContent; return k.qty === 3 && k.loc === '储物戒' && /钥匙 ×3 · 位置：储物戒/.test(t); })(), P().querySelector('[data-sjda-pfield="物品"]').textContent);
+/* 注入块：玩家页改动后已刷新 */
+{
+  const v = injTxt();
+  check('注入：【玩家】块置顶，含 名称 / 衣装 / 所属 / 宠物 / 关系 / 金钱 / 负债 / 物品 / 维护指引', v.indexOf('<world_auto>\n【玩家】') >= 0 && v.includes('林夏（女·17·人类）｜玩家') && v.includes('衣装：校服') && v.includes('所属：青藤中学（学生）') && v.includes('宠物：旺财') && v.includes('关系：沈砚（同学）') && v.includes('现金 250.00元') && v.includes('银行卡 100.00美元') && v.includes('负债：房东 50.00美元（房租）') && v.includes('钥匙×3（储物戒）') && v.includes('【玩家维护】'), v.slice(0, 600));
+}
+/* 设定页隐身 + 关系里标注（玩家） */
+click(P().querySelector('[data-sjda-tab="cur"]'));
+{
+  const roleRow = Array.from(P().querySelectorAll('.sjda-catrow')).find((c) => c.querySelector('.sjda-cardname').textContent === '角色');
+  check('设定页角色计数不含玩家（2 条：沈砚 / 旺财）', roleRow && roleRow.querySelector('.sjda-badge').textContent === '2', roleRow ? roleRow.querySelector('.sjda-badge').textContent : 'no row');
+  openCat('角色');
+  check('设定页角色列表不显示玩家条目', !Array.from(P().querySelectorAll('.sjda-itemtitle')).some((x) => x.textContent === '林夏'));
+  click(P().querySelector('[data-sjda-edititem="r1"]'));
+  check('NPC 的角色关系里玩家标注「（玩家）」', /林夏（玩家）/.test(P().querySelector('.sjda-field[data-sjda-field="关系"]').textContent), P().querySelector('.sjda-field[data-sjda-field="关系"]').textContent);
+}
+closeP();
+/* 设置里「注入玩家状态」开关 */
+openCur();
+click(P().querySelector('[data-sjda-settings]'));
+{
+  const cb = P().querySelector('[data-sjda-pswitch]');
+  check('设置浮层有「注入玩家状态」开关（默认开）', !!cb && cb.checked === true);
+  click(cb);
+}
+{
+  const o = injections['sjda_base'] || {};
+  const v = (o.value != null) ? o.value : (o['value'] || '');
+  check('关闭开关后不再注入【玩家】块（设定正文仍在）', v.indexOf('【玩家】') < 0 && v.includes('【角色'), v.slice(0, 120));
+  click(P().querySelector('.sjda-sheet [data-sjda-pswitch]'));
+  const o2 = injections['sjda_base'] || {};
+  const v2 = (o2.value != null) ? o2.value : (o2['value'] || '');
+  check('再点开关恢复注入【玩家】块', v2.indexOf('【玩家】') >= 0, v2.slice(0, 80));
+  click(P().querySelector('.sjda-sheet [data-sjda-sheetclose]'));
+}
+closeP();
+ctx.name1 = '';
 
 /* ---------- 6. 搜索：显示分类路径 ---------- */
 console.log('\n=== 6. 搜索：匹配字段内容 + 显示分类路径 ===');

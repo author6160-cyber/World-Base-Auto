@@ -30,7 +30,7 @@ check('新建页关系区有「＋ 添加势力」按钮（不再写「保存这
 
 click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'affil|'));
 check('必填没填就点关系按钮 → 不保存、不弹选条目框',
-  (catOf('角色').items || []).length === 1 && !P().querySelector('.sjda-sheet'), JSON.stringify((catOf('角色').items || []).map((x) => x.title)));
+  (catOf('角色').items || []).filter((x) => !x.player).length === 1 && !P().querySelector('.sjda-sheet'), JSON.stringify((catOf('角色').items || []).map((x) => x.title)));
 
 (() => {
   const q = (s) => P().querySelector(s);

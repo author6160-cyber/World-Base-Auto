@@ -68,6 +68,12 @@ function mkItemSpec(cat, sub, it) {
     fields[BODY_FIELD[cat === '角色' ? cat + '|' + s : cat]] = String(it.body);
   }
   o.fields = fields;
+  /* v5.0.0：玩家条目（隐藏角色·人物）——保留 player 标记与 playerExt（金钱 / 物品） */
+  if (it.player === true) {
+    o.sub = '人物';
+    o.player = true;
+    if (it.playerExt && typeof it.playerExt === 'object') o.playerExt = it.playerExt;
+  }
   if (it.parent) o.parent = it.parent;
   if (it.trigger != null) o.trigger = it.trigger;
   if (it.sticky != null) o.sticky = it.sticky;

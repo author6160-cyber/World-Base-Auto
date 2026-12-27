@@ -771,6 +771,150 @@ console.log('\n=== 9b. 位置按地理树归并（v4.0.14）：写时归一 / �
   check('（收尾）恢复原设定（林知夏 / 青龙会 / 青锋剑 在场）', !!findIt('角色', '林知夏') && !!findIt('势力组织', '青龙会') && !!findIt('器物', '青锋剑'), msg());
 }
 
+console.log('\n=== 9c. 玩家页（v5.0.0）：页签 / 身份 / 关系 / 金钱 / 物品 / 导出导入 ===');
+{
+  if (formOpen()) back();
+  click(doc.getElementById('newClearBtn'));
+  quickAdd('势力组织', '青藤中学', { 介绍: '市重点' }, { sub: '学校' });
+  quickAdd('地理环境', '北京', { 位置: '华北', 介绍: '首府' });
+  quickAdd('角色', '沈砚', { 性别: '男', 年龄: '20', 性格: '冷', 种族: '人类', 外貌: '高' });
+  quickAdd('角色', '旺财', { 性别: '雄', 种族: '犬' }, { sub: '动物' });
+  quickAdd('器物', '青锋剑', { 介绍: '一把剑' });
+  const tabBtn = doc.querySelector('[data-d-tab="player"]');
+  check('桌面编辑器顶部有「玩家｜设定」两个页签', !!tabBtn && !!doc.querySelector('[data-d-tab="set"]') && tabBtn.textContent === '玩家' && doc.querySelector('[data-d-tab="set"]').textContent === '设定');
+  click(tabBtn);
+  const plOf = () => (st().cats['角色'] || []).filter((x) => x && x.player)[0] || null;
+  check('切到玩家页：自动创建玩家条目（id=player、player:true）', !!plOf() && plOf().id === 'player' && !!doc.querySelector('[data-d-player]'));
+  const pf = (k, v) => { const el = doc.querySelector('[data-d-pf="' + k + '"]'); el.value = v; fire(el, 'input'); };
+  pf('名称', '林知夏'); pf('性别', '女'); pf('年龄', '17'); pf('种族', '人类'); pf('外貌', '短发'); pf('衣装', '校服'); pf('爱好', '看书');
+  click(doc.querySelector('[data-d-psave]'));
+  check('保存玩家资料（名称 + 衣装 + 性别 / 年龄 / 种族 / 外貌 / 爱好）', plOf().title === '林知夏' && plOf().fields['衣装'] === '校服' && plOf().fields['性别'] === '女' && plOf().fields['年龄'] === '17', JSON.stringify(plOf().fields));
+  /* 关系：复用选条目 + 双栏称谓 / 单栏 */
+  pickRel('affil');
+  finishRel('青藤中学', { one: '学生' });
+  check('玩家 · 所属势力（R4）：青藤中学（学生）', st().rels.some((e) => e.kind === 'affil' && e.a === 'player' && e.ab === '学生') && /青藤中学（学生）/.test(doc.querySelector('[data-d-pfield="所属势力"]').textContent));
+  pickRel('role');
+  finishRel('沈砚', { my: '同学', back: '同学' });
+  check('玩家 · 角色关系（R1）：沈砚（同学）', st().rels.some((e) => e.kind === 'role' && ((e.a === 'player' && e.b === findIt('角色', '沈砚').id) || (e.b === 'player' && e.a === findIt('角色', '沈砚').id))) && /沈砚（同学）/.test(doc.querySelector('[data-d-pfield="角色关系"]').textContent));
+  pickRel('pet');
+  finishRel('旺财', {});
+  check('玩家 · 宠物（R6 主人 = 玩家）：旺财', st().rels.some((e) => e.kind === 'master' && e.a === findIt('角色', '旺财').id && e.b === 'player') && /旺财/.test(doc.querySelector('[data-d-pfield="宠物"]').textContent));
+  /* 金钱：币种 → 账户 → 负债 */
+  click(doc.querySelector('[data-d-pcutnew]'));
+  {
+    const box = modalBox();
+    box.querySelector('[data-d-pc-name]').value = '人民币';
+    box.querySelector('[data-d-pc-units]').value = '元,角:10,分:10';
+    click(box.querySelector('[data-d-pcurok]'));
+  }
+  click(doc.querySelector('[data-d-pcutnew]'));
+  {
+    const box = modalBox();
+    box.querySelector('[data-d-pc-name]').value = '美元';
+    box.querySelector('[data-d-pc-units]').value = '美元,美分:100';
+    box.querySelector('[data-d-pc-rate]').value = '7.2';
+    click(box.querySelector('[data-d-pcurok]'));
+  }
+  {
+    const m = plOf().playerExt.money;
+    check('币种落库：人民币（基准）+ 美元（汇率 7.2、单位链 美元/美分）', m.currencies.length === 2 && m.base === m.currencies[0].id && m.currencies[1].rate === 7.2 && m.currencies[1].units[1].step === 100, JSON.stringify(m.currencies));
+  }
+  click(doc.querySelector('[data-d-pacctnew]'));
+  {
+    const box = modalBox();
+    box.querySelector('[data-d-pa-name]').value = '现金';
+    box.querySelector('[data-d-pa-bal]').value = '320元';
+    click(box.querySelector('[data-d-pacctok]'));
+  }
+  click(doc.querySelector('[data-d-pacctnew]'));
+  {
+    const box = modalBox();
+    const c2 = plOf().playerExt.money.currencies[1].id;
+    box.querySelector('[data-d-pa-name]').value = '银行卡';
+    box.querySelector('[data-d-pa-cur]').value = c2;
+    box.querySelector('[data-d-pa-bal]').value = '100美元';
+    click(box.querySelector('[data-d-pacctok]'));
+  }
+  check('账户落库 + 资产合计折算 1040.00元', plOf().playerExt.money.accounts.length === 2 && plOf().playerExt.money.accounts[0].balance === 32000 && plOf().playerExt.money.accounts[1].balance === 10000 && /资产合计\s*1040\.00元/.test(doc.querySelector('[data-d-pfield="金钱"]').textContent), doc.querySelector('[data-d-pfield="金钱"]').textContent.slice(0, 120));
+  click(doc.querySelector('[data-d-pdbtnew]'));
+  {
+    const box = modalBox();
+    const c2 = plOf().playerExt.money.currencies[1].id;
+    box.querySelector('[data-d-pd-cred]').value = '房东';
+    box.querySelector('[data-d-pd-amt]').value = '50美元';
+    box.querySelector('[data-d-pd-cur]').value = c2;
+    box.querySelector('[data-d-pd-note]').value = '房租';
+    click(box.querySelector('[data-d-pdbtok]'));
+  }
+  check('负债落库（房东 50.00美元 · 房租）+ 负债合计 360.00元 / 净资产 680.00元', plOf().playerExt.money.debts.length === 1 && plOf().playerExt.money.debts[0].amount === 5000 && /负债合计\s*360\.00元/.test(doc.querySelector('[data-d-pfield="金钱"]').textContent) && /净资产\s*680\.00元/.test(doc.querySelector('[data-d-pfield="金钱"]').textContent), doc.querySelector('[data-d-pfield="金钱"]').textContent.slice(0, 140));
+  /* 物品 */
+  click(doc.querySelector('[data-d-pitemnew]'));
+  {
+    const box = modalBox();
+    box.querySelector('[data-d-pi-name]').value = '钥匙';
+    box.querySelector('[data-d-pi-qty]').value = '2';
+    click(box.querySelector('[data-d-pitemok]'));
+  }
+  click(doc.querySelector('[data-d-pitemnew]'));
+  {
+    const box = modalBox();
+    box.querySelector('[data-d-pi-name]').value = '旧日记';
+    box.querySelector('[data-d-pi-qty]').value = '1';
+    box.querySelector('[data-d-pi-loc]').value = '家中';
+    click(box.querySelector('[data-d-pitemok]'));
+  }
+  click(doc.querySelector('[data-d-pitemnew]'));
+  {
+    const box = modalBox();
+    box.querySelector('[data-d-pi-name]').value = '青锋剑';
+    box.querySelector('[data-d-pi-qty]').value = '1';
+    box.querySelector('[data-d-pi-relic]').value = findIt('器物', '青锋剑').id;
+    click(box.querySelector('[data-d-pitemok]'));
+  }
+  {
+    const its = plOf().playerExt.items;
+    const t = doc.querySelector('[data-d-pfield="物品"]').textContent;
+    check('物品落库：钥匙 ×2（随身）/ 旧日记（家中）/ 青锋剑（关联器物）', its.length === 3 && its.find((x) => x.name === '钥匙').qty === 2 && its.find((x) => x.name === '旧日记').loc === '家中' && its.find((x) => x.name === '青锋剑').relic === findIt('器物', '青锋剑').id && /钥匙 ×2/.test(t) && /旧日记 · 位置：家中/.test(t) && /关联器物：青锋剑/.test(t), t);
+  }
+  /* 导出便携 / 模板：带 玩家；分类不含玩家条目 */
+  click(doc.getElementById('exportPortableBtn'));
+  let portPlayer = null;
+  {
+    const port = JSON.parse(doc.getElementById('outArea').value);
+    portPlayer = port;
+    const roleCat = port['分类'].find((c) => c['名称'] === '角色');
+    check('导出便携：顶层含「玩家」（名称 / 衣装 / 金钱 / 物品），分类里不含玩家条目', !!port['玩家'] && port['玩家']['名称'] === '林知夏' && port['玩家']['衣装'] === '校服' && port['玩家']['金钱']['账户'].length === 2 && port['玩家']['物品'].length === 3 && port['玩家']['金钱']['负债'][0]['债主'] === '房东' && !(roleCat['条目'] || []).some((x) => x['标题'] === '林知夏'), JSON.stringify(port['玩家']).slice(0, 260));
+    const cw = runCheckWorld(port);
+    check('导出便携（含玩家）通过 check-world（0 错误）', cw.code === 0, cw.out);
+    check('模板备份导出：inner 设定带 玩家', (() => { click(doc.getElementById('exportBtn')); const out = JSON.parse(doc.getElementById('outArea').value); const s = out['基础模板'][0]['设定']; return !!s['玩家'] && s['玩家']['名称'] === '林知夏' && !s['分类'].some((c) => (c['条目'] || []).some((x) => x['标题'] === '林知夏' && c['名称'] === '角色')); })());
+  }
+  /* 清空 → 导入便携 → 玩家还原 */
+  click(doc.getElementById('newClearBtn'));
+  check('清空：玩家与设定一起归零', totalItems() === 0 && !plOf());
+  click(doc.getElementById('importNewBtn'));
+  {
+    const box = modalBox();
+    box.querySelector('[data-d-importtext]').value = JSON.stringify(portPlayer);
+    click(box.querySelector('[data-d-importok]'));
+  }
+  {
+    const pl = plOf();
+    check('导入含玩家的便携：玩家还原（名称 / 衣装 / 2 账户 / 1 负债 / 3 物品）+ 关系重绑', !!pl && pl.title === '林知夏' && pl.fields['衣装'] === '校服' && pl.playerExt.money.accounts.length === 2 && pl.playerExt.money.debts.length === 1 && pl.playerExt.items.length === 3 && st().rels.some((e) => e.kind === 'affil' && e.a === 'player' && e.ab === '学生'), JSON.stringify(pl && pl.playerExt && pl.playerExt.money));
+    click(doc.querySelector('[data-d-tab="player"]'));
+    check('导入后玩家页显示：衣装 / 资产合计 / 物品', /衣装/.test(doc.querySelector('[data-d-player]').textContent) && /资产合计\s*1040\.00元/.test(doc.querySelector('[data-d-pfield="金钱"]').textContent) && /钥匙 ×2/.test(doc.querySelector('[data-d-pfield="物品"]').textContent));
+  }
+  /* 恢复 §9 的模板备份，后续 §10/§11 仍用原设定 */
+  if (typeof exportedTemplateText === 'string' && exportedTemplateText) {
+    if (doc.querySelector('[data-d-formback]')) back();
+    click(doc.querySelector('[data-d-tab="set"]'));
+    click(doc.getElementById('importNewBtn'));
+    const box = modalBox();
+    box.querySelector('[data-d-importtext]').value = exportedTemplateText;
+    click(box.querySelector('[data-d-importok]'));
+  }
+  check('（收尾）恢复原设定（林知夏 / 青龙会 / 青锋剑 在场，无玩家）', !!findIt('角色', '林知夏') && !!findIt('器物', '青锋剑') && !plOf(), msg());
+}
+
 console.log('\n=== 10. 校验器（validate / parsePortable）边界 ===');
 {
   const base = () => ({

@@ -23,7 +23,7 @@ fire('G');
 
 openCur();
 const pill = P().querySelector('.sjda-count');
-check('页头胶囊显示注入条数与字数（注入 2 条 = 常驻 宵禁 + 命中 林知夏）', !!pill && /注入 2 条 · \d+ 字/.test(pill.textContent), pill && pill.textContent);
+check('页头胶囊显示注入条数与字数（注入 3 条 = 常驻 宵禁 + 命中 林知夏 + 玩家块）', !!pill && /注入 3 条 · \d+ 字/.test(pill.textContent), pill && pill.textContent);
 
 openCat('世界规则');
 openCat('角色');
@@ -39,7 +39,7 @@ check('常驻条目卡：写明「常驻（每轮都注入）」且无 未命中
 click(P().querySelector('[data-sjda-tab="inj"]'));
 const injPage = P().querySelector('.sjda-body-wrap').textContent;
 check('注入页有「注入原文」且含 <world_auto> 与条目内容', /注入原文/.test(injPage) && /<world_auto>/.test(injPage) && /林知夏/.test(injPage));
-check('注入页有「体量分布」与常驻/触发计数', /体量分布/.test(injPage) && /常驻 1 · 触发 1/.test(injPage), injPage.slice(0, 200));
+check('注入页有「体量分布」与常驻/触发计数', /体量分布/.test(injPage) && /常驻 2 · 触发 1/.test(injPage), injPage.slice(0, 200));
 check('命中记录：林知夏 第 2 楼 · 粘性剩', /命中记录/.test(injPage) && /林知夏/.test(injPage) && /第 2 楼 · 粘性剩/.test(injPage), injPage.slice(-300));
 
 closeP();

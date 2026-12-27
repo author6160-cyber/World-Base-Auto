@@ -109,7 +109,7 @@ if (Array.isArray(raw.cats) && !Array.isArray(raw.分类)) {
     版本: 2,
     分类: raw.cats.filter((c) => c.name !== REL_CAT).map((c) => ({
       名称: c.name,
-      条目: (c.items || []).filter((x) => x && !x.rel).map((it) => {
+      条目: (c.items || []).filter((x) => x && !x.rel && x.player !== true).map((it) => {
         const o = { 标题: it.title, 字段: it.fields || {} };
         if (SUBS[c.name]) o.二级 = it.sub;
         if (c.name === '地理环境' && it.parent) { const p = pathOf(it); p.pop(); o.上级 = p.join('/'); }
@@ -138,9 +138,57 @@ if (Array.isArray(raw.cats) && !Array.isArray(raw.分类)) {
     else if (e.rel.kind === 'master') port.关系.push({ 类型: k, 动物: a, 角色: b });
     else if (e.rel.kind === 'about') port.关系.push({ 类型: k, 历史: a, 对象: b });
   }
+  /* v5.0.0：内部结构里的玩家条目 → 便携 `玩家`（简化：名称 + 字段 + 物品；金钱不反向转换） */
+  for (const c of raw.cats) for (const it of (c.items || [])) {
+    if (!it || it.player !== true) continue;
+    const pw = Object.assign({ 名称: String(it.title || '').trim() || '玩家' }, it.fields || {});
+    const ext = (it.playerExt && typeof it.playerExt === 'object') ? it.playerExt : {};
+    if (Array.isArray(ext.items) && ext.items.length) {
+      pw.物品 = ext.items.map((x) => { const o = { 名称: x.name, 数量: x.qty || 1 }; if (x.loc) o.位置 = x.loc; if (x.note) o.说明 = x.note; return o; });
+    }
+    port.玩家 = pw;
+  }
 }
 
 if (!Array.isArray(port.分类)) { console.error('结构不对：缺少「分类」数组。'); process.exit(1); }
+
+/* ---------- 玩家（可选，v5.0.0）：顶层 `玩家` 对象 ---------- */
+if (port.玩家 != null) {
+  const pw = port.玩家;
+  if (!pw || typeof pw !== 'object' || Array.isArray(pw)) E('玩家: 必须是对象');
+  else {
+    if (!String(pw.名称 || '').trim()) E('玩家: 缺必填「名称」');
+    const allowF = ['名称', '金钱', '物品', '性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充'];
+    for (const k of Object.keys(pw)) if (allowF.indexOf(k) < 0) W('玩家: 未知字段「' + k + '」（请检查是不是写错键名）');
+    if (pw.金钱 != null) {
+      if (!pw.金钱 || typeof pw.金钱 !== 'object' || Array.isArray(pw.金钱)) E('玩家·金钱: 必须是对象');
+      else {
+        const names = {};
+        for (const c of (Array.isArray(pw.金钱.币种) ? pw.金钱.币种 : [])) {
+          const n = String((c && c.名称) || '').trim();
+          if (!n) { E('玩家·金钱: 币种缺「名称」'); continue; }
+          names[n] = 1;
+        }
+        for (const a of (Array.isArray(pw.金钱.账户) ? pw.金钱.账户 : [])) {
+          const an = String((a && a.名称) || '').trim();
+          if (!an) { E('玩家·金钱: 账户缺「名称」'); continue; }
+          if (!names[String((a && a.币种) || '').trim()]) E('玩家·金钱 › ' + an + ': 币种「' + ((a && a.币种) || '(空)') + '」未在「币种」里定义');
+          if (String((a && a.余额) == null ? '' : a.余额).trim() === '') E('玩家·金钱 › ' + an + ': 缺「余额」');
+        }
+        for (const d of (Array.isArray(pw.金钱.负债) ? pw.金钱.负债 : [])) {
+          const cr = String((d && d.债主) || '').trim();
+          if (!cr) E('玩家·金钱: 负债缺「债主」');
+          if (String((d && d.金额) == null ? '' : d.金额).trim() === '') E('玩家·金钱 › 负债 ' + (cr || '(空)') + ': 缺「金额」');
+        }
+      }
+    }
+    for (const x of (Array.isArray(pw.物品) ? pw.物品 : [])) {
+      const nm = String((x && x.名称) || '').trim();
+      if (!nm) { E('玩家·物品: 有物品缺「名称」'); continue; }
+      if (x && x.数量 != null) { const q = Number(x.数量); if (!Number.isFinite(q) || q < 1 || Math.floor(q) !== q) E('玩家·物品 › ' + nm + ': 数量要是正整数'); }
+    }
+  }
+}
 
 /* ---------- 分类 / 条目 / 字段 ---------- */
 const items = [];   // { cat, sub, title, item, fields }
@@ -239,6 +287,12 @@ for (const x of items) {
   seenKey[key] = 1;
 }
 
+/* v5.0.0：便携「玩家」也是关系端点（角色·人物），按名称参与关系绑定 */
+if (port.玩家 && typeof port.玩家 === 'object' && String(port.玩家.名称 || '').trim()) {
+  const nmP = String(port.玩家.名称).trim();
+  if (items.some((x) => x.cat === '角色' && x.sub === '人物' && x.title === nmP)) W('玩家: 与角色「' + nmP + '」同名（插件导入时会被判重名）');
+  items.push({ cat: '角色', sub: '人物', title: nmP, it: port.玩家, fields: port.玩家 });
+}
 /* ---------- 关系 ---------- */
 const byTitle = new Map();
 for (const x of items) {
