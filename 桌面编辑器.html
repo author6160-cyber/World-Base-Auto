@@ -209,13 +209,13 @@
     { name: '角色', subs: ['人物', '动物'], defaultSub: '人物', subFields: {
       '人物': [
         { k: '性别', req: true, t: 'line' }, { k: '年龄', req: true, t: 'line' }, { k: '性格', req: true, t: 'line' },
-        { k: '种族', req: true, t: 'line' }, { k: '外貌', req: true, t: 'text' },
+        { k: '种族', req: true, t: 'line' }, { k: '外貌', req: true, t: 'text' }, { k: '衣装', t: 'text' },
         { k: '所属势力组织', t: 'rel', rel: 'affil' }, { k: '器物', t: 'rel', rel: 'own', agg: true },
         { k: '爱好', t: 'line' }, { k: '宠物', t: 'rel', rel: 'pet', agg: true },
         { k: '补充', t: 'text' }, { k: '当前状态', t: 'text' } ],
       '动物': [
         { k: '性别', req: true, t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' },
-        { k: '种族', req: true, t: 'line' }, { k: '主人', t: 'rel', rel: 'master' },
+        { k: '种族', req: true, t: 'line' }, { k: '衣装', t: 'text' }, { k: '主人', t: 'rel', rel: 'master' },
         { k: '补充', t: 'text' }, { k: '当前状态', t: 'text' } ] } },
     { name: '器物', fields: [ { k: '介绍', req: true, t: 'text' }, { k: '特殊功能', t: 'text' }, { k: '属于', t: 'rel', rel: 'owner' } ] },
     { name: '历史', fields: [ { k: '历史内容', req: true, t: 'text' },

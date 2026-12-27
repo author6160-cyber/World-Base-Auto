@@ -591,6 +591,18 @@ console.log('\n=== 13. 角色「补充」字段（v4.0.12：标准模板以外�
   aiWrite(h, ['~ 角色｜林知夏｜状态:躲在钟楼顶层，等人来接应']);
   check('字段别名：~ 角色｜名｜状态:… 归一为「当前状态」', itemOf(h, '角色', '林知夏').fields['当前状态'] === '躲在钟楼顶层，等人来接应', JSON.stringify(itemOf(h, '角色', '林知夏').fields));
   check('主 AI 动态规则写明：角色处境或下一步打算变了 → ~ 角色｜名｜当前状态:… 覆盖', /角色处境或下一步打算变了用 ~ 角色｜名｜当前状态:… 覆盖/.test(vNow), vNow.slice(-400));
+
+  /* v5.2.2 衣装：从玩家独有扩为所有角色（人物 / 动物）可空字段 */
+  aiWrite(h, ['~ 角色｜林知夏｜衣装:黑色风衣', '~ 角色｜旺财｜衣装:红色小背心', '+ 角色｜莫莉·韦斯莱｜性别:女｜年龄:45｜性格:严厉｜种族:人类｜外貌:微胖｜衣装:碎花家居长裙｜类别:人物']);
+  check('~ 可写普通人物 衣装（字段级，不动其它字段）', itemOf(h, '角色', '林知夏').fields['衣装'] === '黑色风衣' && itemOf(h, '角色', '林知夏').fields['性别'] === '女', JSON.stringify(itemOf(h, '角色', '林知夏').fields));
+  check('动物也可写 衣装', itemOf(h, '角色', '旺财').fields['衣装'] === '红色小背心', JSON.stringify(itemOf(h, '角色', '旺财').fields));
+  check('+ 新建人物可带 衣装（非必填，不写照样建）', itemOf(h, '角色', '莫莉·韦斯莱').fields['衣装'] === '碎花家居长裙', JSON.stringify(itemOf(h, '角色', '莫莉·韦斯莱').fields));
+  aiWrite(h, ['~ 角色｜林知夏｜服装:灰色雨披']);
+  check('字段别名：服装 / 穿着 → 衣装（仅角色，走 normFieldKey）', itemOf(h, '角色', '林知夏').fields['衣装'] === '灰色雨披', JSON.stringify(itemOf(h, '角色', '林知夏').fields));
+  const vOutfit = injBase(h);
+  check('注入：衣装按模板顺序排在 外貌 之后、补充 之前（爱好为空省略）',
+    vOutfit.includes('  外貌：黑发\n  衣装：灰色雨披\n  补充：左眼角有颗泪痣，擅长短刀'), vOutfit);
+  check('注入：动物 衣装 排在 补充 之前', /- 旺财\n[\s\S]*?  衣装：红色小背心\n  补充：爱追蝴蝶/.test(vOutfit), vOutfit.slice(0, 600));
 }
 
 console.log('\n=== 14. 势力组织：二级扩充 + 位置 R8（v4.0.13） ===');
@@ -1771,16 +1783,18 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
   /* F7. 管理员玩家维护：衣装 / 年龄 / $ 金钱账户 / $ 物品 同批生效 + 删楼回退（提示词有【玩家】专段） */
   {
     const h = mkMgr();
-    const cc = mkCC(['<world_edit>\n~ 角色｜<user>｜年龄:18｜衣装:黑色风衣｜当前状态:在教室等人，准备回家\n~ 角色｜姚曦｜当前状态:在客厅招呼客人，准备开饭\n$ 金钱｜现金｜-30元\n$ 物品｜+ 铜钥匙｜随身｜数量:2\n</world_edit>']);
+    const cc = mkCC(['<world_edit>\n~ 角色｜<user>｜年龄:18｜衣装:黑色风衣｜当前状态:在教室等人，准备回家\n~ 角色｜姚曦｜当前状态:在客厅招呼客人，准备开饭｜衣装:墨绿色长袍\n$ 金钱｜现金｜-30元\n$ 物品｜+ 铜钥匙｜随身｜数量:2\n</world_edit>']);
     h.ctx.ChatCompletionService = cc.svc;
     const r = await h.win.__sjdaMgrNow();
     const sys = String(((cc.calls[0] || {}).msgs[0] || {}).content || '');
     const usr = String(((cc.calls[0] || {}).msgs[1] || {}).content || '');
     const pl = itemOf(h, '角色', '<user>');
     const itm = ((pl && pl.playerExt && pl.playerExt.items) || []).find((x) => x.name === '铜钥匙');
-    check('管理员规则含【玩家】专段：可改字段含衣装 / 换装必须更新衣装 / $ 金钱账户可新建·改名·删除且余额必须转入 / 不写换衣过程',
+    check('管理员规则含【玩家】专段 +【衣装（所有角色 · 玩家）】段：换装必须用通用写法更新衣装（示例含 莫莉·韦斯莱 / 玩家）/ 不写换衣过程 / 不把衣服写进外貌 / $ 金钱账户规则',
       /【玩家（特殊条目/.test(sys) && /年龄、种族、外貌、衣装、爱好、补充、当前状态/.test(sys)
-      && /必须用 ~ 角色｜玩家名｜衣装:当前穿戴 更新/.test(sys) && /不要写「换了衣服」这种过程/.test(sys)
+      && /【衣装（所有角色 · 玩家）】/.test(sys) && /必须用 ~ 分类｜标题｜衣装:当前穿戴 更新/.test(sys)
+      && /~ 角色｜莫莉·韦斯莱｜衣装:碎花家居长裙/.test(sys) && /不要把衣服写进 外貌/.test(sys)
+      && /不要写「换了衣服」这种过程/.test(sys)
       && /账户新建：正文明确开户/.test(sys) && /账户改名：正文明确把某账户改名/.test(sys)
       && /账户删除：正文明确销户/.test(sys) && /余额不为 0 必须写 转入/.test(sys) && /不能虚空删/.test(sys)
       && /\$ 金钱｜\+ 账户名｜币种｜余额:金额/.test(sys) && /\$ 金钱｜~ 旧账户名｜改名:新账户名/.test(sys) && /\$ 金钱｜- 账户名｜转入:目标账户/.test(sys),
@@ -1791,16 +1805,16 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
       && /新建角色时正文写了当前处境 \/ 打算就带上 当前状态/.test(sys) && /玩家写 ~ 角色｜玩家名｜当前状态:…/.test(sys)
       && /~ 角色｜沈砚｜当前状态:在巷口等接应/.test(sys),
       sys.slice(0, 200));
-    check('管理员上下文目录：玩家条目带「可改…衣装…$ 行」标注；【玩家】块含账户余额 + 独立的【玩家 · 金钱账户与币种】节，任务行点名衣装 / 当前状态与账户操作',
+    check('管理员上下文目录：玩家条目带「可改…衣装…$ 行」标注；【玩家】块含账户余额 + 独立的【玩家 · 金钱账户与币种】节，任务行点名换装 / 当前状态与账户操作',
       /\[i\d+\] 角色·人物｜<user>/.test(usr) && /可改 年龄\/种族\/外貌\/衣装\/爱好\/补充\/当前状态/.test(usr)
       && /金钱：现金 100\.00元/.test(usr) && /【玩家 · 金钱账户与币种（\$ 金钱 行用）】/.test(usr)
       && /币种：人民币（元\/角\/分）/.test(usr) && /账户：现金（人民币 100\.00元）/.test(usr)
-      && /【任务】/.test(usr) && /玩家换装写 ~ 角色｜玩家名｜衣装:当前穿戴/.test(usr) && /角色或玩家的处境 \/ 下一步打算变了写 ~ 分类｜标题｜当前状态:此刻处境\+下一步打算/.test(usr) && /开户写 \$ 金钱｜\+ 账户名｜币种｜余额:金额/.test(usr),
+      && /【任务】/.test(usr) && /有人换装写 ~ 分类｜标题｜衣装:当前穿戴/.test(usr) && /角色或玩家的处境 \/ 下一步打算变了写 ~ 分类｜标题｜当前状态:此刻处境\+下一步打算/.test(usr) && /开户写 \$ 金钱｜\+ 账户名｜币种｜余额:金额/.test(usr),
       usr.slice(0, 300));
     const yao1 = itemOf(h, '角色', '姚曦');
-    check('管理员同批落地玩家维护：年龄 17→18、衣装「黑色风衣」、玩家当前状态写入、姚曦当前状态写入、现金 100→70 元、物品 +铜钥匙×2（随身）',
+    check('管理员同批落地玩家 / 角色维护：玩家年龄 17→18、衣装「黑色风衣」、当前状态写入；姚曦当前状态「在客厅招呼客人，准备开饭」+ 衣装「墨绿色长袍」写入；现金 100→70 元、物品 +铜钥匙×2（随身）',
       r && r.ok === true && pl.fields['年龄'] === '18' && pl.fields['衣装'] === '黑色风衣' && pl.fields['当前状态'] === '在教室等人，准备回家'
-      && !!yao1 && yao1.fields['当前状态'] === '在客厅招呼客人，准备开饭'
+      && !!yao1 && yao1.fields['当前状态'] === '在客厅招呼客人，准备开饭' && yao1.fields['衣装'] === '墨绿色长袍'
       && cashOf(h) === 7000 && !!itm && itm.qty === 2 && itm.loc === '',
       JSON.stringify({ r, f: pl && pl.fields, yao: yao1 && yao1.fields, cash: cashOf(h), items: pl && pl.playerExt && pl.playerExt.items }));
     const o1 = JSON.parse(h.meta.sjda_ops || '{}');
@@ -1809,9 +1823,9 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     fire(h, 'message_deleted');
     const pl2 = itemOf(h, '角色', '<user>');
     const yao2 = itemOf(h, '角色', '姚曦');
-    check('玩家 / 角色当前状态与 $ 行同批入楼层 patch（4 行），删楼回退：衣装与两处当前状态消失、年龄回 17、现金回 100 元、物品消失',
+    check('玩家 / 角色当前状态、衣装与 $ 行同批入楼层 patch（4 行），删楼回退：衣装与两处当前状态消失、年龄回 17、现金回 100 元、物品消失',
       !!key1 && o1.patches[key1].lines.length === 4
-      && pl2.fields['年龄'] === '17' && !pl2.fields['衣装'] && !pl2.fields['当前状态'] && !(yao2 && yao2.fields['当前状态']) && cashOf(h) === 10000
+      && pl2.fields['年龄'] === '17' && !pl2.fields['衣装'] && !pl2.fields['当前状态'] && !(yao2 && yao2.fields['当前状态']) && !(yao2 && yao2.fields['衣装']) && cashOf(h) === 10000
       && !((pl2.playerExt && pl2.playerExt.items) || []).some((x) => x.name === '铜钥匙'),
       JSON.stringify({ key1, lines: key1 && o1.patches[key1].lines.length, f: pl2.fields, yao: yao2 && yao2.fields, cash: cashOf(h) }));
   }

@@ -126,14 +126,17 @@ const inpGender = fGender.querySelector('[data-sjda-f="性别"]');
 check('输入框 placeholder 不含字段名', (inpGender.getAttribute('placeholder') || '') === '');
 check('必填字段带 * 标记', !!fGender.querySelector('.sjda-freq'));
 const fieldNames = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
-check('人物字段全渲染：直填字段在上（性别…外貌、爱好、补充），关系字段在下（所属势力组织、器物、宠物、常住地址、关系）',
-  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|爱好|补充|当前状态|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
+check('人物字段全渲染：直填字段在上（性别…外貌、衣装、爱好、补充、当前状态），关系字段在下（所属势力组织、器物、宠物、常住地址、关系）',
+  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|爱好|补充|当前状态|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
 check('「补充」字段可空（没带必填 *）且排在关系字段上方',
   !!P().querySelector('.sjda-field[data-sjda-field="补充"] [data-sjda-f="补充"]') && !P().querySelector('.sjda-field[data-sjda-field="补充"] .sjda-freq')
   && fieldNames.indexOf('补充') < fieldNames.indexOf('所属势力组织'));
 check('「当前状态」字段可空（没带必填 *），紧跟在「补充」下面、关系字段上方',
   !!P().querySelector('.sjda-field[data-sjda-field="当前状态"] [data-sjda-f="当前状态"]') && !P().querySelector('.sjda-field[data-sjda-field="当前状态"] .sjda-freq')
   && fieldNames.indexOf('当前状态') === fieldNames.indexOf('补充') + 1 && fieldNames.indexOf('当前状态') < fieldNames.indexOf('所属势力组织'));
+check('「衣装」字段可空（没带必填 *），排在「外貌」之后、关系字段上方',
+  !!P().querySelector('.sjda-field[data-sjda-field="衣装"] [data-sjda-f="衣装"]') && !P().querySelector('.sjda-field[data-sjda-field="衣装"] .sjda-freq')
+  && fieldNames.indexOf('衣装') === fieldNames.indexOf('外貌') + 1 && fieldNames.indexOf('衣装') < fieldNames.indexOf('所属势力组织'));
 check('字段标签在输入框上方（DOM 顺序：label 在 input 前）', (() => {
   const f = P().querySelector('.sjda-field[data-sjda-field="性格"]');
   if (!f) return false;
@@ -157,7 +160,7 @@ openCat('角色');
 click(P().querySelector('[data-sjda-edititem="a1"]'));
 {
   const fieldNamesA = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
-  check('动物表单分区：性别|年龄|性格|种族|补充 在 主人 上方', fieldNamesA.join('|') === '二级|标题|性别|年龄|性格|种族|补充|当前状态|主人', fieldNamesA.join('|'));
+  check('动物表单分区：性别|年龄|性格|种族|衣装|补充|当前状态 在 主人 上方', fieldNamesA.join('|') === '二级|标题|性别|年龄|性格|种族|衣装|补充|当前状态|主人', fieldNamesA.join('|'));
 }
 click(P().querySelector('[data-sjda-canceledit="1"]'));
 
