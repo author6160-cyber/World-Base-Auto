@@ -247,9 +247,16 @@
   /* v2.0：反馈清单。存**本聊天**（不是全局）—— 反馈针对的是「这份聊天的设定 + 这份聊天的正文」，
    * 换个聊天不该把上一本的待办带过去。 */
   const FB_KEY         = 'sjda_feedback';
+  /* v4.0.7 诊断日志（本聊天 ring buffer）：每轮 <world_edit> 消费结果 / 注入体量变化 / 警告。
+   * 设置 → 诊断日志：可读、复制、导出；不注入，不随设定导出。 */
+  const DIAG_KEY       = 'sjda_diaglog';
+  const DIAG_MAX       = 60;
 
   const log  = (...a) => console.log(TAG, ...a);
-  const warn = (...a) => console.warn(TAG, ...a);
+  const warn = (...a) => {
+    console.warn(TAG, ...a);
+    try { diagPushWarn(a.map((x) => (x && x.message) ? x.message : String(x)).join(' ')); } catch (e) {}
+  };
 
 
 
@@ -1303,6 +1310,47 @@
     return { v: 1, at: Number(o.at) || 0, runs: Number(o.runs) || 0, items: Array.isArray(o.items) ? o.items : [] };
   }
   function writeFb(o) { fbSlot.write(o); }
+
+  /* ---------- 诊断日志（v4.0.7）----------
+   * 出问题时用户只能口述/截图，脚本内部「读到了什么 / 哪行被挡 / 注入了多少字」看不到。
+   * 存本聊天 meta（ring buffer，最多 DIAG_MAX 条）；条目三类：
+   *   { k:'r', f 楼层, n 读到行数, ok 生效, sk 跳过, ch 是否有改动, rb 回退标记, d:[生效简述], s:[{r 原文,w 原因}] }
+   *   { k:'i', c 注入字数, n 条数, g 是否有设定方向 }
+   *   { k:'w', m 警告文本 } */
+  const diagSlot = kvSlot(DIAG_KEY, () => ({ v: 1, list: [] }),
+    (o) => (o && typeof o === 'object' && Array.isArray(o.list)) ? o : null,
+    (v) => !v || !(v.list || []).length);
+  function readDiag() {
+    const o = diagSlot.read();
+    return { v: 1, list: Array.isArray(o.list) ? o.list : [] };
+  }
+  function diagPush(entry) {
+    try {
+      const d = readDiag();
+      d.list.push(Object.assign({ t: Date.now() }, entry));
+      if (d.list.length > DIAG_MAX) d.list = d.list.slice(d.list.length - DIAG_MAX);
+      diagSlot.write(d);
+    } catch (e) {}
+  }
+  let diagWarnLast = { m: '', at: 0 };
+  function diagPushWarn(msg) {
+    const m = String(msg || '').slice(0, 200);
+    if (!m) return;
+    const now = Date.now();
+    if (m === diagWarnLast.m && now - diagWarnLast.at < 3000) return;
+    diagWarnLast = { m: m, at: now };
+    diagPush({ k: 'w', m: m });
+  }
+  let diagInjSig = '';
+  function diagPushInject(chars, n, goal) {
+    const sig = chars + '|' + n + '|' + (goal ? 1 : 0);
+    if (sig === diagInjSig) return;
+    diagInjSig = sig;
+    diagPush({ k: 'i', c: Number(chars) || 0, n: Number(n) || 0, g: goal ? 1 : 0 });
+  }
+  function clearDiag() {
+    try { const m = meta(); delete m[DIAG_KEY]; schedulePersist(); } catch (e) {}
+  }
   function fbOpenItems() { return readFb().items.filter((x) => x && x.state === 'open'); }
   function fbKeyOf(x) { return String(x && x.kind || '') + '|' + String(x && x.title || ''); }
   function fbSetState(id, st) {
@@ -1772,7 +1820,13 @@
       }
       /* 设定：IN_CHAT depth 1 —— 2026-10-11 实测出来的位置（再远就压不住聊天历史惯性）。 */
       const v = injectView();
-      c.setExtensionPrompt(TAG_INJECT, injectCore(v), posChat, INJECT_DEPTH, false);
+      const injTxt = injectCore(v);
+      c.setExtensionPrompt(TAG_INJECT, injTxt, posChat, INJECT_DEPTH, false);
+      try {
+        let nInj0 = 0;
+        try { nInj0 = countRenderItems(v && v.base); } catch (e2) {}
+        diagPushInject(String(injTxt || '').length, nInj0, goalActive());
+      } catch (e2) {}
       /* v2.1.0：BEFORE_PROMPT 单槽（原 sjda_plot / sjda_goal / sjda_next 三槽合一，见 TAG_BEFORE 注释）。
        * 为什么每次都要设（哪怕为空）：不设会残留上一轮的内容 —— 清空的唯一方式是写入空串。
        * 空内容时 setExtensionPrompt 传空串，ST 不会为它占位，等于没有。 */
@@ -3821,6 +3875,10 @@
 #${PANEL_ID} .sjda-trashlist{display:flex;flex-direction:column;gap:6px;margin-top:8px;}
 #${PANEL_ID} .sjda-trashrow{display:flex;align-items:flex-start;gap:8px;padding:9px 10px;border:1px solid var(--sjda-border-soft);border-radius:9px;background:var(--sjda-bg);flex-wrap:wrap;}
 #${PANEL_ID} .sjda-trashrow+.sjda-trashrow{margin-top:7px;}
+#${PANEL_ID} .sjda-logrow{padding:7px 0;border-top:1px solid var(--sjda-border-soft);font-size:12px;line-height:1.6;color:var(--sjda-text-2);overflow-wrap:anywhere;}
+#${PANEL_ID} .sjda-logrow:first-child{border-top:none;}
+#${PANEL_ID} .sjda-logsub{margin-top:2px;white-space:pre-wrap;color:var(--sjda-muted);}
+#${PANEL_ID} .sjda-logbad{color:var(--sjda-danger);}
 #${PANEL_ID} .sjda-trashrow-all{background:var(--sjda-warn-bg);border-color:var(--sjda-warn-bd);border-left:3px solid var(--sjda-warn);}
 #${PANEL_ID} .sjda-trashtime{font-size:11px;color:var(--sjda-faint);flex:0 0 auto;min-width:52px;}
 #${PANEL_ID} .sjda-trashwhat{flex:1 1 auto;min-width:0;color:var(--sjda-text-2);word-break:break-word;}
@@ -5360,6 +5418,7 @@
    * 这个浮层只做三件事：把"选人 + 选称谓"变成几下点击、集中看一眼、处理失效端点。 */
   function openSettingsSheet() {
     const nTrash = readTrash().length;
+    const nLog = readDiag().list.length;
     const bk = tplLoadLib(), bi = itplLoadLib();
     const nTpl = (((bk.lib && bk.lib.list) || []).length) + (((bi.lib && bi.lib.list) || []).length);
     openSheet({
@@ -5372,7 +5431,11 @@
         + '<div class="sjda-setrow" data-sjda-trash="1">'
         + '<span class="sjda-setmain">最近删除<span class="sjda-setsub"> · ' + nTrash + ' 条</span></span>'
         + '<span class="sjda-setarr">›</span></div>'
-        + '<div class="sjda-sheetnote" style="margin-top:4px">整体替换、删条目（含地理子树）、删关系都会留一份，可以恢复。</div>',
+        + '<div class="sjda-sheetnote" style="margin-top:4px">整体替换、删条目（含地理子树）、删关系都会留一份，可以恢复。</div>'
+        + '<div class="sjda-setrow" data-sjda-diaglog="1">'
+        + '<span class="sjda-setmain">诊断日志<span class="sjda-setsub"> · ' + nLog + ' 条</span></span>'
+        + '<span class="sjda-setarr">›</span></div>'
+        + '<div class="sjda-sheetnote" style="margin-top:4px">最近几十轮的 AI 写入结果（哪行生效、哪行被挡及原因）、注入字数与警告。出问题时进来复制给我，不用截图。</div>',
       foot: '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
     });
   }
@@ -5438,6 +5501,73 @@
     const root = panelRoot();
     const box = root && root.querySelector ? root.querySelector('.sjda-sheet .sjda-sheetbody') : null;
     if (box) box.innerHTML = trashSheetBodyHtml();
+  }
+
+  /* ---------- 诊断日志浮层（v4.0.7）---------- */
+  function diagTime(t) {
+    const d = new Date(t || Date.now());
+    const p = (n) => (n < 10 ? '0' + n : '' + n);
+    return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+  function diagEntryLines(e) {
+    if (!e) return [];
+    if (e.k === 'i') return ['[' + diagTime(e.t) + '] [注入] ' + Number(e.n || 0) + ' 条 · ' + Number(e.c || 0) + ' 字' + (e.g ? ' · 有设定方向' : '')];
+    if (e.k === 'w') return ['[' + diagTime(e.t) + '] [警告] ' + String(e.m || '')];
+    const head = '[' + diagTime(e.t) + '] [写入] 第' + Number(e.f || 0) + '楼 · 读' + Number(e.n || 0) + '行 · 生效' + Number(e.ok || 0) + ' · 跳过' + Number(e.sk || 0)
+      + (e.rb === 2 ? ' · 没写区块（已退回上一层）' : (e.rb ? ' · 已重放到本层之前' : ''));
+    const out = [head];
+    for (const x of (e.d || [])) out.push('  ✓ ' + String(x));
+    for (const x of (e.s || [])) out.push('  ✗ ' + String(x.r || '') + ' ← ' + String(x.w || ''));
+    return out;
+  }
+  function diagPlainText() {
+    const d = readDiag();
+    const lines = [];
+    lines.push('世界基底（自动）· 诊断日志');
+    lines.push('版本 ' + VERSION + ' ｜ 结构 ' + (isLegacyChat() ? 'v1（旧结构只读）' : 'v2') + ' ｜ 条目 ' + countItems(readBase()) + ' ｜ 记录 ' + d.list.length + ' 条');
+    lines.push('导出时间 ' + new Date().toLocaleString());
+    lines.push('────────────────────');
+    for (const e of d.list) for (const ln of diagEntryLines(e)) lines.push(ln);
+    if (!d.list.length) lines.push('（还没有日志）');
+    return lines.join('\n');
+  }
+  function diagSheetBodyHtml() {
+    const d = readDiag();
+    const head = '<div class="sjda-sheetnote" style="margin-top:0">'
+      + '版本 v' + VERSION + ' · ' + (isLegacyChat() ? '旧结构只读' : 'v2') + ' · 条目 ' + countItems(readBase()) + ' 条 · 日志 ' + d.list.length + ' 条（只存在本聊天，不注入、不随设定导出）</div>';
+    if (!d.list.length) {
+      return head + '<div class="sjda-relempty">还没有日志。<br>AI 在正文末尾写了 &lt;world_edit&gt; 并被执行后，这里会记下每轮生效 / 被挡的行与原因、注入字数、脚本警告。</div>';
+    }
+    const rows = d.list.slice().reverse().map((e) => {
+      const ls = diagEntryLines(e);
+      const cls = e.k === 'w' ? ' sjda-logbad' : '';
+      return '<div class="sjda-logrow' + cls + '">' + esc(ls[0])
+        + (ls.length > 1 ? '<div class="sjda-logsub">' + esc(ls.slice(1).join('\n')) + '</div>' : '') + '</div>';
+    }).join('');
+    return head + '<div class="sjda-loglist">' + rows + '</div>';
+  }
+  function openDiagLogSheet() {
+    openSheet({
+      title: '诊断日志',
+      body: diagSheetBodyHtml(),
+      foot: '<button class="sjda-btn" data-sjda-logcopy="1">复制日志</button>'
+        + '<button class="sjda-btn" data-sjda-logexport="1">保存为文件</button>'
+        + '<button class="sjda-btn" data-sjda-logclear="1" style="color:#b3261e;border-color:#e8c9c6">清空</button>'
+        + '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
+    });
+  }
+  function paintDiagSheet() {
+    const root = panelRoot();
+    const box = root && root.querySelector ? root.querySelector('.sjda-sheet .sjda-sheetbody') : null;
+    if (box) box.innerHTML = diagSheetBodyHtml();
+  }
+  function diagCopy() {
+    const ok = copyText(diagPlainText());
+    toast(ok ? 'success' : 'warning', ok ? '诊断日志已复制，可直接粘给我。' : '复制失败：请点日志区手动全选复制（或「保存为文件」）。');
+  }
+  function diagExport() {
+    const ok = saveTextFile('世界基底-诊断日志-' + stamp() + '.txt', diagPlainText());
+    toast(ok ? 'success' : 'warning', ok ? '已触发下载。' : '当前环境不支持下载文件，请用「复制日志」。');
   }
 
   function sheetErr(msg) {
@@ -5883,6 +6013,13 @@
         'data-sjda-trash':      () => { closeSheet(); openTrashSheet(); },
         'data-sjda-sheetok':    () => doImportCommit(false),
         'data-sjda-sheetmerge': () => doImportCommit(true),
+        'data-sjda-diaglog':    () => openDiagLogSheet(),
+        'data-sjda-logcopy':    () => diagCopy(),
+        'data-sjda-logexport':  () => diagExport(),
+        'data-sjda-logclear':   () => {
+          if (hostWin().confirm && !hostWin().confirm('清空本聊天的诊断日志？（不影响设定）')) return;
+          clearDiag(); paintDiagSheet(); toast('info', '已清空诊断日志。');
+        },
         'data-sjda-rlsame':     () => relLabelSame(),
         'data-sjda-rlok':       () => relLabelOk(),
         'data-sjda-rladdok':    () => relAddOk(),
@@ -7207,7 +7344,10 @@
       /* 没有任何区块。**这里不能直接 return** —— 重新生成后 AI 没写区块是常见情形，
        * 此时必须把设定退回"上一层"的状态，否则上一轮的改动就永久留下了（v1.8.0 的缺陷）。 */
       const st = weRebuild(idx, o);
-      if (st && st.used) { weCommit(st); try { inject(); } catch (e) {} try { rerender(); } catch (e) {} }
+      if (st && st.used) {
+        weCommit(st); try { inject(); } catch (e) {} try { rerender(); } catch (e) {}
+        try { diagPush({ k: 'r', f: idx + 1, n: 0, ok: 0, sk: 0, ch: 1, rb: 2, d: [], s: [] }); } catch (e2) {}
+      }
       return;
     }
 
@@ -7240,6 +7380,23 @@
       lines: lines,
     };
     writeOps(o);
+
+    /* v4.0.7：写诊断日志（本轮读过什么、哪几行生效、哪几行被挡及原因） */
+    try {
+      if (ops.length || r.changed || nSkip || (st && st.used)) {
+        const briefs = [];
+        for (const x of r.done) {
+          const b = weFormatOpLabel(x.raw, x.title, x.updated).brief;
+          if (b && briefs.indexOf(b) < 0) briefs.push(b);
+        }
+        diagPush({
+          k: 'r', f: idx + 1, n: ops.length, ok: nDone, sk: nSkip, ch: r.changed ? 1 : 0,
+          rb: (st && st.used) ? 1 : 0,
+          d: briefs.slice(0, 6).map((x) => String(x).slice(0, 80)),
+          s: r.skip.slice(0, 6).map((x) => ({ r: String(x.raw || '').slice(0, 90), w: String(x.why || '').slice(0, 140) })),
+        });
+      }
+    } catch (e2) {}
 
     if (r.changed) {
       try { inject(); } catch (e) {}

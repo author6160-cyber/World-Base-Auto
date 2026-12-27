@@ -481,6 +481,33 @@ const rawAfter = JSON.parse(meta.sjda_base);
 check('打开旧结构面板不改写数据（仍 v1）', rawAfter.v === 1 && rawAfter.cats[0].items.length === 1);
 closeP();
 
+/* ---------- 8. 设置 → 诊断日志（v4.0.7） ---------- */
+console.log('\n=== 8. 设置 → 诊断日志：列出写入/注入/警告，可清空 ===');
+meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] }]);
+fire('G');
+openCur();
+meta.sjda_diaglog = JSON.stringify({ v: 1, list: [
+  { t: Date.now() - 5000, k: 'r', f: 3, n: 2, ok: 1, sk: 1, ch: 1, rb: 0, d: ['~ 角色·人物 林知夏'], s: [{ r: '+ 未知分类｜x｜y:z', w: '分类固定为 8 类…' }] },
+  { t: Date.now() - 1000, k: 'i', c: 123, n: 4, g: 0 },
+  { t: Date.now() - 500, k: 'w', m: '示例警告' },
+] });
+click(P().querySelector('[data-sjda-settings]'));
+check('设置浮层有「诊断日志」入口（带条数）', !!P().querySelector('[data-sjda-diaglog]') && /诊断日志/.test(P().querySelector('[data-sjda-diaglog]').textContent) && /3 条/.test(P().querySelector('[data-sjda-diaglog]').textContent), P().querySelector('[data-sjda-diaglog]') && P().querySelector('[data-sjda-diaglog]').textContent);
+click(P().querySelector('[data-sjda-diaglog]'));
+const dlgLg = P().querySelector('.sjda-sheet');
+const txtLg = dlgLg ? dlgLg.textContent : '';
+check('诊断日志浮层：写入行（第3楼 · 读2行 · 生效1 · 跳过1）+ 原因 + 注入 + 警告',
+  /第3楼 · 读2行 · 生效1 · 跳过1/.test(txtLg) && /分类固定/.test(txtLg) && /\[注入\] 4 条 · 123 字/.test(txtLg) && /示例警告/.test(txtLg), txtLg.slice(0, 260));
+check('有复制 / 保存 / 清空按钮', !!dlgLg.querySelector('[data-sjda-logcopy]') && !!dlgLg.querySelector('[data-sjda-logexport]') && !!dlgLg.querySelector('[data-sjda-logclear]'));
+click(dlgLg.querySelector('[data-sjda-logclear]'));
+{
+  let left = 0;
+  try { left = (JSON.parse(meta.sjda_diaglog || '{"v":1,"list":[]}').list || []).length; } catch (e) { left = -1; }
+  check('清空后：日志清空且浮层重绘为「还没有日志」', left === 0 && /还没有日志/.test(P().querySelector('.sjda-sheet').textContent), String(left));
+}
+click(P().querySelector('.sjda-sheet [data-sjda-sheetclose]'));
+closeP();
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

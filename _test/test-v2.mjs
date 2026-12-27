@@ -539,6 +539,23 @@ console.log('\n=== 11. 跟随关系唤醒（v4 回归：器物/势力/历史随�
   check('跟随唤醒每轮最多 3 条', got.length === 3, got.join(','));
 }
 
+console.log('\n=== 12. 诊断日志（sjda_diaglog）：每轮写入结果 / 注入体量 / 警告 ===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] })] }]);
+  run(h);
+  const diagOf = () => { try { return JSON.parse(h.meta.sjda_diaglog || '{"v":1,"list":[]}').list || []; } catch (e) { return []; } };
+  aiWrite(h, ['~ 角色｜林知夏｜性格:开朗', '+ 未知分类｜x｜y:z']);
+  const r = diagOf().filter((e) => e.k === 'r').pop();
+  check('写入日志：读 2 行 · 生效 1 · 跳过 1 · 有改动', !!r && r.n === 2 && r.ok === 1 && r.sk === 1 && r.ch === 1, JSON.stringify(r));
+  check('写入日志带生效简述（含 林知夏）', !!r && (r.d || []).some((x) => /林知夏/.test(x)), JSON.stringify(r && r.d));
+  check('写入日志带被挡原因（分类固定）', !!r && (r.s || []).some((x) => /分类固定/.test(x.w)), JSON.stringify(r && r.s));
+  h.ctx.chat.push({ is_user: true, mes: '林知夏来了。' });
+  fire(h, 'GENERATION_AFTER_COMMANDS');
+  const i = diagOf().filter((e) => e.k === 'i').pop();
+  check('注入日志：记条数与字数（>0）', !!i && i.c > 0 && i.n >= 1, JSON.stringify(i));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
