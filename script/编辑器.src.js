@@ -2422,6 +2422,11 @@
       return (list.length ? list.map((x) => rowOf(esc(x.name), editBtn('own', itId, x.id) + delBtn('own', x.id, itId))).join('') : L('还没有器物。'))
         + '<div class="sjda-itemrelacts">' + addBtn('own', '添加器物') + '</div>';
     }
+    if (f.rel === 'addr') {
+      const x = R.addrBy[itId];
+      return (x ? rowOf(esc(x.name), editBtn('addr', itId, x.id) + delBtn('addr', itId, x.id)) : L('还没设常住地址。'))
+        + (x ? '' : '<div class="sjda-itemrelacts">' + addBtn('addr', '选择常住地址') + '</div>');
+    }
     if (f.rel === 'owner') {
       const x = R.ownerOf[itId];
       return (x ? rowOf(esc(x.name), editBtn('owner', itId, x.id) + delBtn('own', itId, x.id)) : L('还没有主人。'))
@@ -2527,8 +2532,15 @@
           ${input}
         </div>`;
     }).join('');
-    /* R1 角色关系 / R5 势力关系：不是模板字段，以「关系」区追加在字段后 */
+    /* R1 角色关系 / R2 常住地址 / R5 势力关系：不是模板字段，以「关系」区追加在字段后 */
     let extraRel = '';
+    if (c.name === '角色' && sub === '人物') {
+      extraRel += `
+        <div class="sjda-field" data-sjda-field="常住地址">
+          <label class="sjda-flabel">常住地址<span class="sjda-formnote">角色的常住地点（可不设）</span></label>
+          ${relFieldHtml(base, c.name, sub, { k: '常住地址', rel: 'addr' }, editing)}
+        </div>`;
+    }
     if ((c.name === '角色' && sub === '人物') || c.name === '势力组织') {
       const kind = c.name === '角色' ? 'role' : 'orgrel';
       const asked = c.name === '角色' ? '关系' : '势力关系';
@@ -2545,7 +2557,7 @@
           + '<button class="sjda-mini" data-sjda-reledge="' + edgeAttr + '">改</button>'
           + '<button class="sjda-mini sjda-mini-danger" data-sjda-reldelr="' + edgeAttr + '">删</button></div>';
       }).join('');
-      extraRel = `
+      extraRel += `
         <div class="sjda-field" data-sjda-field="${asked}">
           <label class="sjda-flabel">${asked}<span class="sjda-formnote">对方是此人的什么（可不设）</span></label>
           ${rows || '<div class="sjda-formhint">还没有' + asked + '。</div>'}
@@ -4475,6 +4487,7 @@
     aboutOrg:  { kind: 'about',  cat: '势力组织', sub: '',     first: 'self',   labels: 0, title: '关联势力',     editTitle: '更改关联势力' },
     aboutGeo:  { kind: 'about',  cat: '地理环境', sub: '',     first: 'self',   labels: 0, title: '关联地理环境', editTitle: '更改关联地理环境' },
     role:      { kind: 'role',   cat: '角色',     sub: '人物', first: 'target', labels: 2, title: '添加角色关系' },
+    addr:      { kind: 'addr',   cat: '地理环境', sub: '',     first: 'self',   labels: 0, title: '选择常住地址', editTitle: '更换常住地址' },
     orgrel:    { kind: 'orgrel', cat: '势力组织', sub: '',     first: 'target', labels: 2, title: '添加势力关系' },
   };
   let relAddDlg = null;

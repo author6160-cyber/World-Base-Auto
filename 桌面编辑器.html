@@ -3,52 +3,155 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>世界基底（自动） · 桌面编辑器（旧数据迁移）</title>
+<title>世界基底（自动）· 桌面编辑器</title>
 <style>
-  :root { --bg:#f5f7f9; --card:#ffffff; --bd:#e3e7ec; --tx:#181c20; --tx2:#3f4854; --mu:#667080; --ac:#0f6e56; --warn:#8a5a00; --err:#b42318; --ok:#1a7f37; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--tx); font:14px/1.6 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
-  header { padding:14px 18px; background:var(--card); border-bottom:1px solid var(--bd); position:sticky; top:0; z-index:5; }
-  header h1 { margin:0 0 4px; font-size:16px; }
-  header p { margin:0; color:var(--mu); font-size:12px; }
-  main { display:flex; gap:12px; padding:12px; align-items:flex-start; flex-wrap:wrap; }
-  .col { flex:1 1 420px; min-width:0; }
-  .card { background:var(--card); border:1px solid var(--bd); border-radius:8px; padding:12px; margin-bottom:12px; }
-  .card h2 { margin:0 0 8px; font-size:14px; }
-  .hint { color:var(--mu); font-size:12px; margin:4px 0 8px; }
-  label.btn, button { display:inline-flex; align-items:center; gap:4px; padding:5px 12px; border:1px solid var(--bd); background:#fff; color:var(--tx); border-radius:6px; cursor:pointer; font-size:13px; }
+  :root {
+    --bg:#f5f7f9; --card:#ffffff; --bd:#e3e7ec; --bdsoft:#eef1f4; --bdstrong:#cfd6df;
+    --tx:#181c20; --tx2:#3f4854; --mu:#667080; --faint:#8d96a3;
+    --ac:#0f6e56; --ach:#0b5845; --acbg:#e6f5f0; --acsoft:#f2fbf8; --acbd:#b5e2d3;
+    --info:#1a5fb4; --infobg:#eef6ff; --infobd:#c8dff8;
+    --warn:#8a5a00; --warnbg:#fdf4df; --warnbd:#efd7a0;
+    --danger:#b42318; --dangerbg:#fdf2f2; --dangerbd:#ecc9c6;
+    --ok:#1a7f37;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--tx); font:14px/1.6 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  header { padding:12px 18px; background:var(--card); border-bottom:1px solid var(--bd); position:sticky; top:0; z-index:20; }
+  header h1 { margin:0 0 3px; font-size:16px; }
+  header p { margin:0; color:var(--mu); font-size:12px; line-height:1.6; }
+  main.split { display:flex; gap:12px; padding:12px; align-items:flex-start; }
+  .pane-old { flex:0 0 380px; min-width:0; position:sticky; top:76px; max-height:calc(100vh - 88px); overflow:auto; }
+  .pane-new { flex:1 1 auto; min-width:0; }
+  @media (max-width:960px) {
+    main.split { flex-direction:column; }
+    .pane-old { flex:1 1 auto; position:static; max-height:none; width:100%; }
+    .pane-new { width:100%; }
+  }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:10px; padding:12px 14px; margin-bottom:12px; }
+  .card h2 { margin:0 0 6px; font-size:14px; }
+  .hint { color:var(--mu); font-size:12px; margin:4px 0 6px; line-height:1.6; }
+  button, label.btn { display:inline-flex; align-items:center; gap:4px; padding:5px 12px; border:1px solid var(--bd); background:#fff; color:var(--tx); border-radius:6px; cursor:pointer; font-size:13px; font-family:inherit; line-height:1.4; }
+  button:hover, label.btn:hover { background:#f2f5f8; }
   button.primary { background:var(--ac); border-color:var(--ac); color:#fff; }
+  button.primary:hover { background:var(--ach); }
   button:disabled { opacity:.5; cursor:not-allowed; }
-  textarea { width:100%; min-height:130px; border:1px solid var(--bd); border-radius:6px; padding:8px; font:12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; resize:vertical; background:#fff; color:var(--tx); }
-  #newArea { min-height:320px; }
+  input[type=text] { border:1px solid var(--bd); border-radius:6px; padding:5px 8px; font-size:13px; font-family:inherit; }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0; }
-  input[type=text] { border:1px solid var(--bd); border-radius:6px; padding:5px 8px; font-size:13px; }
+  #oldArea { width:100%; min-height:110px; border:1px solid var(--bd); border-radius:6px; padding:8px; font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace; resize:vertical; background:#fff; color:var(--tx); }
+  #outArea { width:100%; min-height:150px; border:1px solid var(--bd); border-radius:6px; padding:8px; font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace; resize:vertical; background:#fff; color:var(--tx); }
   .old-group h3 { font-size:13px; margin:10px 0 4px; color:var(--tx2); }
   .old-item { border:1px solid var(--bd); border-radius:6px; padding:6px 8px; margin:5px 0; }
   .old-item .t { font-weight:600; }
   .old-item .b { white-space:pre-wrap; color:var(--tx2); font-size:13px; margin-top:2px; overflow-wrap:anywhere; }
   .meta { color:var(--mu); font-size:12px; margin-top:3px; overflow-wrap:anywhere; }
   .rel-list .rel { padding:3px 0; border-bottom:1px dashed var(--bd); font-size:13px; overflow-wrap:anywhere; }
-  ul.err { margin:6px 0 0; padding-left:18px; color:var(--err); font-size:13px; white-space:pre-wrap; }
+  ul.err { margin:6px 0 0; padding-left:18px; color:var(--danger); font-size:13px; white-space:pre-wrap; }
   ul.err li { margin:2px 0; }
-  .okbox { color:var(--ok); font-size:13px; margin-top:6px; font-weight:600; }
-  details summary { cursor:pointer; color:var(--ac); font-size:13px; }
-  pre.code { background:#0f172a; color:#e2e8f0; border-radius:6px; padding:8px; font:12px/1.5 ui-monospace, Consolas, monospace; overflow:auto; max-height:280px; }
   .tag { display:inline-block; padding:0 6px; border-radius:9px; background:#eef1f4; color:var(--tx2); font-size:11px; margin-right:4px; }
-  .tag.off { background:#fdf2f2; color:var(--err); }
+  .tag.off { background:#fdf2f2; color:var(--danger); }
   .tag.lock { background:#fdf4df; color:var(--warn); }
+  .toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:6px 0 8px; }
+  .toolbar label.tl { font-size:12px; color:var(--mu); }
+  #tplName { width:170px; }
+  #editorStats { font-size:12px; color:var(--mu); margin-left:auto; }
+
+  /* ============ ② 新模板编辑器：与插件面板同一套视觉与控件（sjda-*） ============ */
+  .sjda-cards { display:flex; flex-direction:column; gap:7px; }
+  .sjda-card { border:1px solid var(--bd); border-radius:11px; overflow:hidden; background:var(--card); }
+  .sjda-cardhead { display:flex; align-items:center; gap:8px; padding:9px 12px; background:#f8fafb; flex-wrap:nowrap; min-width:0; }
+  .sjda-catrow-open .sjda-cardhead { background:var(--acsoft); border-bottom:1px solid var(--bdsoft); }
+  .sjda-cardinfo { display:flex; align-items:center; gap:6px; flex:1 1 auto; min-width:0; cursor:pointer; }
+  .sjda-catcaret { font-size:11px; color:var(--mu); flex:0 0 auto; }
+  .sjda-cardname { font-size:14px; font-weight:600; color:var(--tx); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sjda-cardinfo:hover .sjda-cardname { color:var(--ac); }
+  .sjda-catprev { display:block; font-style:normal; font-size:11.5px; color:var(--faint); flex:1 1 30px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sjda-badge { font-size:11px; font-weight:500; color:var(--mu); background:#f8fafb; border:1px solid var(--bdsoft); border-radius:999px; padding:1px 7px; flex:0 0 auto; }
+  .sjda-cardbody { padding:8px 10px 10px; }
+  .sjda-empty { font-size:13px; color:var(--mu); padding:20px 12px; text-align:center; line-height:1.9; }
+  .sjda-items { display:flex; flex-direction:column; gap:7px; }
+  .sjda-subhead { display:flex; align-items:center; gap:6px; margin:10px 0 5px; font-weight:700; font-size:12px; color:var(--mu); letter-spacing:.02em; }
+  .sjda-subhead:first-child { margin-top:2px; }
+  .sjda-subn { display:inline-block; min-width:16px; text-align:center; font-size:11px; font-weight:600; padding:0 5px; border-radius:9px; background:#eff3f6; color:var(--tx2); }
+  .sjda-mini { border:1px solid var(--bdstrong); background:var(--card); color:var(--tx2); border-radius:7px; padding:3px 9px; font-size:12px; font-family:inherit; cursor:pointer; white-space:nowrap; flex:0 0 auto; }
+  .sjda-mini:hover { background:#f2f5f8; }
+  .sjda-mini-danger { color:var(--danger); border-color:var(--dangerbd); }
+  .sjda-mini-ai { color:var(--info); border-color:var(--infobd); background:var(--infobg); }
+  .sjda-btn { border:1px solid var(--bdstrong); background:var(--card); color:var(--tx); border-radius:8px; padding:5px 12px; font-size:13px; font-weight:500; font-family:inherit; cursor:pointer; white-space:nowrap; flex:0 0 auto; }
+  .sjda-btn:hover { background:#f2f5f8; }
+  .sjda-btn-primary { background:var(--ac); color:#fff; border-color:var(--ac); }
+  .sjda-btn-primary:hover { background:var(--ach); }
+  .sjda-item { border:1px solid var(--bd); border-radius:10px; padding:9px 11px; background:var(--card); }
+  .sjda-itemhead { display:flex; align-items:center; gap:6px; margin-bottom:4px; flex-wrap:wrap; }
+  .sjda-itemtitle { font-size:13.5px; font-weight:600; color:var(--tx); word-break:break-word; flex:1 1 auto; min-width:0; }
+  .sjda-item-off .sjda-itemtitle { color:var(--faint); font-weight:500; }
+  .sjda-item-off .sjda-itembody { color:var(--faint); }
+  .sjda-itembody { font-size:13px; color:var(--tx2); line-height:1.7; white-space:pre-wrap; word-break:break-word; }
+  .sjda-itemsum { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+  .sjda-itemmeta { font-size:11px; color:var(--faint); margin-top:4px; word-break:break-word; }
+  .sjda-itemacts { display:none; align-items:center; gap:6px; flex-wrap:wrap; margin-top:8px; padding-top:7px; border-top:1px dashed var(--bdsoft); }
+  .sjda-item-open .sjda-itemacts { display:flex; }
+  .sjda-itemfields { margin:2px 0 4px; padding:4px 8px; border-left:2px solid var(--bd); background:#f8fafb; border-radius:4px; display:flex; flex-direction:column; gap:2px; }
+  .sjda-fv { font-size:13px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--tx); }
+  .sjda-fk { color:var(--mu); font-weight:600; }
+  .sjda-kind { font-size:10.5px; color:var(--ac); background:var(--acbg); border:1px solid var(--acbd); border-radius:999px; padding:0 6px; line-height:18px; flex:0 0 auto; }
+  .sjda-offbadge { font-size:10.5px; color:var(--mu); background:#f8fafb; border:1px solid var(--bd); border-radius:999px; padding:0 7px; line-height:18px; flex:0 0 auto; }
+  .sjda-lockbadge { font-size:11px; line-height:1; opacity:.85; flex:0 0 auto; }
+  .sjda-grow { flex:1 1 auto; min-width:0; }
+  .sjda-geotree { display:flex; flex-direction:column; gap:2px; }
+  .sjda-georow { border-bottom:1px solid var(--bdsoft); padding-top:3px; padding-bottom:3px; min-width:0; }
+  .sjda-geohead { display:flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; }
+  .sjda-geotitle { font-weight:600; font-size:13px; color:var(--tx); overflow-wrap:anywhere; }
+  .sjda-item-off .sjda-geotitle { color:var(--faint); font-weight:500; }
+  .sjda-geofields { margin:2px 0 4px; padding:4px 8px; border-left:2px solid var(--bd); background:#f8fafb; border-radius:4px; display:flex; flex-direction:column; gap:2px; }
+
+  .sjda-detailhead { display:flex; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap; }
+  .sjda-detailname { font-size:15px; font-weight:600; }
+  .sjda-formpage { border:1px solid var(--bd); background:var(--card); padding:14px; border-radius:11px; }
+  .sjda-field { display:block; margin:10px 0 0; }
+  .sjda-flabel { display:block; font-weight:600; font-size:13px; color:var(--tx2); margin:0 0 4px; line-height:1.4; overflow-wrap:anywhere; }
+  .sjda-freq { color:var(--danger); margin-left:3px; font-weight:700; }
+  .sjda-formnote { display:block; font-weight:400; font-size:11px; color:var(--mu); margin-top:2px; }
+  .sjda-input, .sjda-textarea { width:100%; box-sizing:border-box; border:1px solid var(--bdstrong); border-radius:8px; padding:8px 10px; font-size:15px; font-family:inherit; background:#fbfcfd; color:var(--tx); }
+  .sjda-input:focus, .sjda-textarea:focus { outline:none; border-color:var(--ac); background:#fff; }
+  .sjda-textarea { min-height:110px; line-height:1.65; resize:vertical; }
+  .sjda-field .sjda-finput { width:100%; box-sizing:border-box; }
+  .sjda-field-miss .sjda-flabel { color:var(--danger); }
+  .sjda-field-miss .sjda-finput { border-color:var(--danger); }
+  .sjda-adv { margin-top:10px; border-top:1px dashed var(--bd); padding-top:9px; }
+  .sjda-adv summary { cursor:pointer; color:var(--ac); font-size:13px; font-weight:600; }
+  .sjda-frow { display:flex; gap:8px; margin-top:6px; flex-wrap:wrap; }
+  .sjda-frow .sjda-input { flex:1 1 auto; min-width:120px; }
+  .sjda-secrow { display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-top:8px; font-size:12.5px; color:var(--tx2); line-height:1.6; cursor:pointer; }
+  .sjda-secrow input { flex:0 0 auto; margin:0; width:15px; height:15px; accent-color:var(--ac); }
+  .sjda-formhint { margin-top:6px; font-size:12px; line-height:1.65; color:var(--mu); }
+  .sjda-formdel { width:100%; margin-top:14px; color:var(--danger); border-color:var(--dangerbd); background:var(--dangerbg); justify-content:center; }
+  .sjda-relrow { display:flex; align-items:center; gap:6px; padding:3px 0; font-size:13px; overflow-wrap:anywhere; border-bottom:1px dashed var(--bdsoft); }
+  .sjda-itemrelacts { margin-top:4px; }
+  .sjda-msg { margin:6px 0 8px; padding:8px 10px; border-radius:8px; font-size:13px; line-height:1.6; border:1px solid transparent; overflow-wrap:anywhere; white-space:pre-wrap; }
+  .sjda-msg-ok { background:#e9f7ef; color:var(--ok); border-color:#bfe5cb; }
+  .sjda-msg-warn { background:var(--warnbg); color:var(--warn); border-color:var(--warnbd); }
+  .sjda-msg-bad { background:var(--dangerbg); color:var(--danger); border-color:var(--dangerbd); }
+
+  .sjda-sheet { position:fixed; inset:0; background:rgba(15,23,42,.48); z-index:100; display:flex; align-items:center; justify-content:center; padding:20px; backdrop-filter:blur(2px); }
+  .sjda-sheetbox { background:var(--card); color:var(--tx); border:1px solid var(--bd); border-radius:14px; box-shadow:0 16px 48px rgba(15,23,42,.26); width:min(640px,100%); max-height:86vh; display:flex; flex-direction:column; overflow:hidden; min-width:0; }
+  .sjda-sheettitle { font-size:15px; font-weight:600; padding:13px 16px; border-bottom:1px solid var(--bd); flex:0 0 auto; }
+  .sjda-sheetbody { padding:14px 16px; overflow:auto; flex:1 1 auto; font-size:13px; line-height:1.75; color:var(--tx2); }
+  .sjda-sheetnote { margin-top:8px; font-size:12px; line-height:1.7; color:var(--mu); }
+  .sjda-sheetarea { width:100%; box-sizing:border-box; min-height:180px; border:1px solid var(--bdstrong); border-radius:9px; padding:9px 11px; margin-top:9px; font-family:ui-monospace,Consolas,monospace; font-size:13px; line-height:1.6; background:#fbfcfd; color:var(--tx); resize:vertical; display:block; }
+  .sjda-sheetfoot { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; padding:12px 16px; border-top:1px solid var(--bd); flex:0 0 auto; }
+  .sjda-sheeterr { display:none; margin-top:9px; font-size:12px; line-height:1.7; color:var(--danger); background:var(--dangerbg); border:1px solid var(--dangerbd); border-radius:8px; padding:8px 10px; word-break:break-word; white-space:pre-wrap; }
 </style>
 </head>
 <body>
 <header>
-  <h1>世界基底（自动）· 桌面编辑器（旧数据迁移）</h1>
-  <p>离线单文件、不联网、不上传。只做两件事：① 只读展示旧导出里的全部条目与关系；② 校验并导出「新模板（版本 2）」。<b>不会自动转换、不会猜分类</b>——内容由你手动复制粘贴 / 改写。</p>
+  <h1>世界基底（自动）· 桌面编辑器</h1>
+  <p>离线单文件，不联网、不上传。左边「① 旧数据」只读展示你导入的旧导出（旧样式）；右边「② 新模板」按插件的新样式（固定 8 类 · 字段模板 · 地理树 · 固定关系）编辑条目，完成后导出新模板 / 设定给插件导入。</p>
 </header>
-<main>
-  <div class="col">
+<main class="split">
+  <section class="pane-old">
     <div class="card">
-      <h2>① 读入旧数据（只读展示）</h2>
-      <div class="hint">支持两种旧数据：插件「当前设定 → 导出」（版本 1 便携格式）、「设置 → 模板备份」（版本 1 备份，含基础模板 / 条目模板）。可粘贴，或选文件。</div>
+      <h2>① 旧数据（只读展示 · 旧样式）</h2>
+      <div class="hint">支持两种旧数据：插件「当前设定 → 导出」（版本 1 便携格式）、「设置 → 模板备份」（版本 1 备份，含基础模板 / 条目模板）。可粘贴，或选文件。只展示、不自动转换；照着它在右边新建即可。</div>
       <div class="row">
         <label class="btn">选择 .json 文件…<input id="fileInput" type="file" accept=".json,application/json" hidden></label>
         <button id="parseBtn">解析并展示</button>
@@ -59,112 +162,250 @@
       <div id="oldView" class="old-group"></div>
       <div id="relView" class="rel-list"></div>
     </div>
-  </div>
+  </section>
 
-  <div class="col">
+  <section class="pane-new">
     <div class="card">
-      <h2>② 写新模板（版本 2）</h2>
-      <div class="hint">把左边看中的内容按新结构抄进来：固定 8 类 · 二级 · 上级（地理路径，如「中国/北京」）· 字段对象 · 关系数组。字段名要照抄模板（见下方示例）。</div>
-      <textarea id="newArea" spellcheck="false"></textarea>
-      <div class="row">
-        <input id="tplName" type="text" value="迁移模板" style="width:180px" placeholder="模板名称">
-        <button id="validateBtn">校验</button>
-        <button id="exportBtn" class="primary" disabled>导出新模板</button>
-        <label class="btn">载入示例<input id="sampleInput" type="file" accept=".json,application/json" hidden></label>
+      <h2>② 新模板（新样式编辑 · 与插件一致）</h2>
+      <div class="toolbar">
+        <label class="tl" for="tplName">模板名称</label>
+        <input id="tplName" type="text" value="迁移模板">
+        <button id="importNewBtn">导入新格式…</button>
+        <button id="newClearBtn">清空</button>
+        <button id="exportBtn" class="primary">导出新模板</button>
+        <button id="exportPortableBtn">导出便携设定</button>
+        <span id="editorStats"></span>
       </div>
+      <div class="hint">固定 8 类，不能增删改名；点分类右侧「＋」新建条目，点条目「改 / ⋯ / ＋子」编辑或展开。字段名显示在输入框上方，带 <b style="color:#b42318">*</b> 的是必填（拿不准写「不详」）。关系只能从对应分类里选已有条目。</div>
+      <div id="newMsg" style="display:none"></div>
       <div id="errBox"></div>
-      <div id="okBox"></div>
+      <div id="editor"></div>
       <div id="outWrap" style="display:none">
-        <div class="hint" style="margin-top:8px">导出结果（已可被插件「设置 → 模板备份」或「导入设定」接受；模板备份里点「导入备份」，或把「设定」对象直接粘到「导入设定」也可）：</div>
-        <textarea id="outArea" readonly style="min-height:150px"></textarea>
+        <div class="hint" id="outHint" style="margin-top:8px"></div>
+        <textarea id="outArea" readonly></textarea>
         <div class="row">
           <button id="copyOut">复制结果</button>
           <button id="saveOut">保存为文件</button>
         </div>
       </div>
-      <details style="margin-top:10px">
-        <summary>字段模板与示例（可复制）</summary>
-        <div class="hint">8 类字段：世界规则（适用范围、规则内容）｜力量体系（体系内容、适用范围）｜地理环境（位置、介绍；可写 上级）｜律法制度（内容、适用范围）｜势力组织（介绍；二级：国家/协会/宗门帮派/教会/公司/其他）｜角色（二级：人物/动物；人物：性别、年龄、性格、种族、外貌、爱好；动物：性别、年龄、性格、种族）｜器物（介绍、特殊功能）｜历史（历史内容）。<br>关系型字段不写进「字段」：所属势力组织 / 器物 / 宠物 / 主人 / 属于 / 主要成员 / 关联人物 / 关联势力 / 关联地理环境 → 写进「关系」数组。必填项缺了校验会报出来；拿不准填「不详」。</div>
-        <pre class="code" id="sampleCode"></pre>
-        <button id="copySample">复制示例</button>
-      </details>
     </div>
-  </div>
+  </section>
 </main>
+<div id="modalRoot"></div>
 <script>
 (function () {
   'use strict';
-  var CAT_NAMES = ['世界规则', '力量体系', '地理环境', '律法制度', '势力组织', '角色', '器物', '历史'];
-  var SUBS = { '势力组织': ['国家', '协会', '宗门帮派', '教会', '公司', '其他'], '角色': ['人物', '动物'] };
-  var DEFAULT_SUB = { '势力组织': '其他', '角色': '人物' };
-  var FIELDS = {
-    '世界规则': [ { k: '适用范围', req: true }, { k: '规则内容', req: true } ],
-    '力量体系': [ { k: '体系内容', req: true }, { k: '适用范围', req: true } ],
-    '地理环境': [ { k: '位置', req: true }, { k: '介绍', req: true } ],
-    '律法制度': [ { k: '内容', req: true }, { k: '适用范围', req: true } ],
-    '势力组织': [ { k: '介绍', req: true }, { k: '主要成员', rel: 'member' } ],
-    '角色': {
-      '人物': [ { k: '性别', req: true }, { k: '年龄', req: true }, { k: '性格', req: true }, { k: '种族', req: true }, { k: '外貌', req: true },
-        { k: '所属势力组织', rel: 'affil' }, { k: '器物', rel: 'own' }, { k: '爱好' }, { k: '宠物', rel: 'pet' } ],
-      '动物': [ { k: '性别', req: true }, { k: '年龄' }, { k: '性格' }, { k: '种族', req: true }, { k: '主人', rel: 'master' } ]
-    },
-    '器物': [ { k: '介绍', req: true }, { k: '特殊功能' }, { k: '属于', rel: 'owner' } ],
-    '历史': [ { k: '历史内容', req: true }, { k: '关联人物', rel: 'aboutRole' }, { k: '关联势力', rel: 'aboutOrg' }, { k: '关联地理环境', rel: 'aboutGeo' } ]
+
+  /* ============================================================
+   * Schema：与插件 script/编辑器.src.js 保持一致（test-desktop 有防漂移断言）
+   * ============================================================ */
+  var CAT_DEFS = [
+    { name: '世界规则', fields: [ { k: '适用范围', req: true, t: 'line' }, { k: '规则内容', req: true, t: 'text' } ] },
+    { name: '力量体系', fields: [ { k: '体系内容', req: true, t: 'text' }, { k: '适用范围', req: true, t: 'line' } ] },
+    { name: '地理环境', tree: true, fields: [ { k: '位置', req: true, t: 'line' }, { k: '介绍', req: true, t: 'text' } ] },
+    { name: '律法制度', fields: [ { k: '内容', req: true, t: 'text' }, { k: '适用范围', req: true, t: 'line' } ] },
+    { name: '势力组织', subs: ['国家', '协会', '宗门帮派', '教会', '公司', '其他'], defaultSub: '其他', fields: [
+      { k: '介绍', req: true, t: 'text' }, { k: '主要成员', t: 'rel', rel: 'member', agg: true } ] },
+    { name: '角色', subs: ['人物', '动物'], defaultSub: '人物', subFields: {
+      '人物': [
+        { k: '性别', req: true, t: 'line' }, { k: '年龄', req: true, t: 'line' }, { k: '性格', req: true, t: 'line' },
+        { k: '种族', req: true, t: 'line' }, { k: '外貌', req: true, t: 'text' },
+        { k: '所属势力组织', t: 'rel', rel: 'affil' }, { k: '器物', t: 'rel', rel: 'own', agg: true },
+        { k: '爱好', t: 'line' }, { k: '宠物', t: 'rel', rel: 'pet', agg: true } ],
+      '动物': [
+        { k: '性别', req: true, t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' },
+        { k: '种族', req: true, t: 'line' }, { k: '主人', t: 'rel', rel: 'master' } ] } },
+    { name: '器物', fields: [ { k: '介绍', req: true, t: 'text' }, { k: '特殊功能', t: 'text' }, { k: '属于', t: 'rel', rel: 'owner' } ] },
+    { name: '历史', fields: [ { k: '历史内容', req: true, t: 'text' },
+      { k: '关联人物', t: 'rel', rel: 'aboutRole' }, { k: '关联势力', t: 'rel', rel: 'aboutOrg' }, { k: '关联地理环境', t: 'rel', rel: 'aboutGeo' } ] }
+  ];
+  var CAT_NAMES = CAT_DEFS.map(function (c) { return c.name; });
+
+  var REL_DEFS = {
+    role:   { kind: 'role',   label: '角色关系', ends: [{ cat: '角色', sub: '人物' }, { cat: '角色', sub: '人物' }], labelMode: 'ab/ba', multi: true },
+    addr:   { kind: 'addr',   label: '常住地址', ends: [{ cat: '角色', sub: '人物' }, { cat: '地理环境' }], labelMode: 'none', perA: 1 },
+    own:    { kind: 'own',    label: '归属',     ends: [{ cat: '器物' }, { cat: '角色', sub: '人物' }], labelMode: 'none', perA: 1 },
+    affil:  { kind: 'affil',  label: '隶属',     ends: [{ cat: '角色', sub: '人物' }, { cat: '势力组织' }], labelMode: 'a', perPair: 1 },
+    orgrel: { kind: 'orgrel', label: '势力关系', ends: [{ cat: '势力组织' }, { cat: '势力组织' }], labelMode: 'ab/ba', multi: true },
+    master: { kind: 'master', label: '主人',     ends: [{ cat: '角色', sub: '动物' }, { cat: '角色', sub: '人物' }], labelMode: 'none', perA: 1 },
+    about:  { kind: 'about',  label: '关联',     ends: [{ cat: '历史' }, { anyOf: [{ cat: '地理环境' }, { cat: '角色', sub: '人物' }, { cat: '势力组织' }] }], labelMode: 'none', multi: true }
   };
-  var RELS = {
-    '角色关系': { kind: 'role', a: { cat: '角色', sub: '人物' }, b: { cat: '角色', sub: '人物' }, label: 'ab' },
-    '常住地址': { kind: 'addr', a: { cat: '角色', sub: '人物' }, b: { cat: '地理环境' }, perA: 1 },
-    '归属': { kind: 'own', a: { cat: '器物' }, b: { cat: '角色', sub: '人物' }, perA: 1 },
-    '属于': { kind: 'own', a: { cat: '器物' }, b: { cat: '角色', sub: '人物' }, perA: 1 },
-    '隶属': { kind: 'affil', a: { cat: '角色', sub: '人物' }, b: { cat: '势力组织' }, label: 'a', perPair: 1 },
-    '势力关系': { kind: 'orgrel', a: { cat: '势力组织' }, b: { cat: '势力组织' }, label: 'ab' },
-    '主人': { kind: 'master', a: { cat: '角色', sub: '动物' }, b: { cat: '角色', sub: '人物' }, perA: 1 },
-    '关联': { kind: 'about', a: { cat: '历史' }, bAny: [{ cat: '地理环境' }, { cat: '角色', sub: '人物' }, { cat: '势力组织' }] },
-    '有关': { kind: 'about', a: { cat: '历史' }, bAny: [{ cat: '地理环境' }, { cat: '角色', sub: '人物' }, { cat: '势力组织' }] }
+  var FIELD_REL = {
+    member:  { kind: 'affil', end: 'b', agg: true },
+    affil:   { kind: 'affil', end: 'a' },
+    own:     { kind: 'own',   end: 'b', agg: true },
+    owner:   { kind: 'own',   end: 'a' },
+    pet:     { kind: 'master', end: 'b', agg: true },
+    master:  { kind: 'master', end: 'a' },
+    aboutRole: { kind: 'about', end: 'a', cat: '角色' },
+    aboutOrg:  { kind: 'about', end: 'a', cat: '势力组织' },
+    aboutGeo:  { kind: 'about', end: 'a', cat: '地理环境' }
   };
+  var REL_PICK_SPEC = {
+    affil:     { kind: 'affil',  cat: '势力组织', sub: '',     first: 'self',   labels: 1, title: '添加所属势力', lab: '身份 / 职位', labHint: '必填，如 学生 / 成员' },
+    member:    { kind: 'affil',  cat: '角色',     sub: '人物', first: 'target', labels: 1, title: '添加主要成员', lab: '身份 / 职位', labHint: '必填，如 学生 / 成员' },
+    own:       { kind: 'own',    cat: '器物',     sub: '',     first: 'target', labels: 0, title: '添加器物',     editTitle: '更换器物' },
+    owner:     { kind: 'own',    cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '选择归属角色', editTitle: '更换归属角色' },
+    master:    { kind: 'master', cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '选择主人',     editTitle: '更换主人' },
+    pet:       { kind: 'master', cat: '角色',     sub: '动物', first: 'target', labels: 0, title: '添加宠物',     editTitle: '更换宠物' },
+    aboutRole: { kind: 'about',  cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '关联人物',     editTitle: '更改关联人物' },
+    aboutOrg:  { kind: 'about',  cat: '势力组织', sub: '',     first: 'self',   labels: 0, title: '关联势力',     editTitle: '更改关联势力' },
+    aboutGeo:  { kind: 'about',  cat: '地理环境', sub: '',     first: 'self',   labels: 0, title: '关联地理环境', editTitle: '更改关联地理环境' },
+    role:      { kind: 'role',   cat: '角色',     sub: '人物', first: 'target', labels: 2, title: '添加角色关系' },
+    addr:      { kind: 'addr',   cat: '地理环境', sub: '',     first: 'self',   labels: 0, title: '选择常住地址', editTitle: '更换常住地址' },
+    orgrel:    { kind: 'orgrel', cat: '势力组织', sub: '',     first: 'target', labels: 2, title: '添加势力关系' }
+  };
+  var REL_ADD_TXT = { affil: '添加势力', member: '添加成员', own: '添加器物', owner: '选择角色', master: '选择主人', pet: '添加宠物', aboutRole: '添加', aboutOrg: '添加', aboutGeo: '添加', addr: '选择常住地址' };
+  var REL_ORDER = ['role', 'addr', 'own', 'affil', 'orgrel', 'master', 'about'];
+  var REL_LABEL_TO_KIND = { '角色关系': 'role', '常住地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '势力关系': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
+  var TPL_BK_FMT = '世界基底-自动-模板备份';
+
+  /* ============================================================
+   * 小工具
+   * ============================================================ */
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function catDef(name) { var n = String(name == null ? '' : name).trim(); for (var i = 0; i < CAT_DEFS.length; i++) if (CAT_DEFS[i].name === n) return CAT_DEFS[i]; return null; }
   function fieldsOf(cat, sub) {
-    if (cat === '角色') return FIELDS['角色'][sub || '人物'] || FIELDS['角色']['人物'];
-    return FIELDS[cat] || [];
+    var d = catDef(cat); if (!d) return [];
+    if (d.subFields) { var s = String(sub == null ? '' : sub).trim() || d.defaultSub || ''; return (d.subFields[s] || d.subFields[d.defaultSub] || []).slice(); }
+    return (d.fields || []).slice();
   }
-  function lineOf(text, needle) {
-    if (!needle) return 1;
-    var i = text.indexOf(needle);
-    if (i < 0) return 1;
-    return text.slice(0, i).split('\n').length;
+  function requiredOf(cat, sub) { return fieldsOf(cat, sub).filter(function (f) { return f.req; }).map(function (f) { return f.k; }); }
+  function defaultSubOf(cat) { var d = catDef(cat); return (d && d.defaultSub) || (d && d.subs ? d.subs[0] : '') || ''; }
+  function normTriggerList(v) {
+    var raw = Array.isArray(v) ? v : (typeof v === 'string' ? v.split(/[,，、]/) : []);
+    var out = [];
+    raw.forEach(function (x) { var t = String(x == null ? '' : x).trim(); if (t && out.indexOf(t) < 0) out.push(t); });
+    return out;
+  }
+  function hasEjsRisk(it) {
+    var vals = [it.title || ''].concat(Object.keys(it.fields || {}).map(function (k) { return it.fields[k]; }));
+    for (var i = 0; i < vals.length; i++) if (String(vals[i]).indexOf('<%') >= 0) return true;
+    return false;
+  }
+  function askConfirm(msg) {
+    try { if (typeof window.confirm === 'function') { var r = window.confirm(msg); return r !== false; } } catch (e) {}
+    return true;
+  }
+  function stamp() { var d = new Date(); var p = function (n) { return n < 10 ? '0' + n : '' + n; }; return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()); }
+
+  /* ============================================================
+   * 状态
+   * ============================================================ */
+  function emptyState() { var st = { cats: {}, rels: [], seq: 0 }; CAT_NAMES.forEach(function (n) { st.cats[n] = []; }); return st; }
+  var state = emptyState();
+  var ui = { expanded: {}, openItems: {}, form: null, modal: null, msg: null, errs: {}, outShown: false, outKind: '' };
+
+  function newIdIn(st) { st.seq += 1; return 'i' + st.seq; }
+  function newId() { return newIdIn(state); }
+  function itemsOfCat(cat) { return state.cats[cat] || []; }
+  function locateIn(st, id) {
+    if (!id) return null;
+    for (var i = 0; i < CAT_NAMES.length; i++) {
+      var arr = st.cats[CAT_NAMES[i]] || [];
+      for (var j = 0; j < arr.length; j++) if (arr[j].id === id) return { cat: CAT_NAMES[i], item: arr[j] };
+    }
+    return null;
+  }
+  function findItem(id) { return locateIn(state, id); }
+  function itemOf(id) { var l = findItem(id); return l ? l.item : null; }
+  function titleOf(id) { var it = itemOf(id); return it ? String(it.title || '') : ''; }
+
+  /* ---------- 地理树 ---------- */
+  function geoAncBy(st, it) {
+    var out = [], cur = it, g = 0;
+    while (cur && cur.parent && g++ < 500) { var p = locateIn(st, cur.parent); if (!p) break; out.unshift(p.item); cur = p.item; }
+    return out;
+  }
+  function geoAncestors(it) { return geoAncBy(state, it); }
+  function geoDescendants(it) {
+    var arr = itemsOfCat('地理环境'), seen = {}, out = [], changed = true;
+    seen[it.id] = 1;
+    while (changed) {
+      changed = false;
+      for (var i = 0; i < arr.length; i++) {
+        var x = arr[i];
+        if (!x || seen[x.id]) continue;
+        if (x.parent && seen[x.parent]) { seen[x.id] = 1; out.push(x); changed = true; }
+      }
+    }
+    return out;
+  }
+  function geoPathLabel(it) { return geoAncestors(it).concat([it]).map(function (x) { return String(x.title || '').trim(); }).filter(Boolean).join(' > '); }
+  function geoPathLabelBy(st, it) { return geoAncBy(st, it).concat([it]).map(function (x) { return String(x.title || '').trim(); }).filter(Boolean).join(' > '); }
+
+  /* ---------- 固定关系（R1–R7） ---------- */
+  function relEndMatches(end, cat, sub) {
+    if (!end) return false;
+    if (end.anyOf) return end.anyOf.some(function (e) { return relEndMatches(e, cat, sub); });
+    if (cat !== end.cat) return false;
+    if (end.sub && String(sub || '') !== end.sub) return false;
+    return true;
+  }
+  function relEndsOkIn(st, kind, aId, bId) {
+    var def = REL_DEFS[kind]; var A = locateIn(st, aId), B = locateIn(st, bId);
+    if (!def || !A || !B) return false;
+    return relEndMatches(def.ends[0], A.cat, A.item.sub || '') && relEndMatches(def.ends[1], B.cat, B.item.sub || '');
+  }
+  function addRelIn(st, kind, aId, bId, ab, ba) {
+    var def = REL_DEFS[kind];
+    if (!def) return { ok: false, why: '未知的关系类型' };
+    if (!aId || !bId) return { ok: false, why: '关系两端必须都存在' };
+    if (aId === bId) return { ok: false, why: '不能与自己建立关系' };
+    var A = locateIn(st, aId), B = locateIn(st, bId);
+    if (!A || !B) return { ok: false, why: '关系端点条目不存在' };
+    if (!relEndsOkIn(st, kind, aId, bId)) return { ok: false, why: '「' + String(A.item.title || '') + '」与「' + String(B.item.title || '') + '」之间不允许「' + def.label + '」关系' };
+    var x = String(ab == null ? '' : ab).trim(), y = String(ba == null ? '' : ba).trim();
+    if (def.labelMode === 'none') { x = ''; y = ''; }
+    else if (def.labelMode === 'a') { y = ''; if (!x) return { ok: false, why: '身份/职位必填，如 学生' }; }
+    else if (!x && !y) return { ok: false, why: '称谓必填：如 同学 / 盟友' };
+    if (def.perA) {
+      var ea = null;
+      for (var i = 0; i < st.rels.length; i++) if (st.rels[i].kind === kind && st.rels[i].a === aId) { ea = st.rels[i]; break; }
+      if (ea) { ea.b = bId; ea.ab = x; ea.ba = y; return { ok: true, id: ea.id, updated: true }; }
+    }
+    if (def.perPair) {
+      var ep = null;
+      for (var j = 0; j < st.rels.length; j++) {
+        var e = st.rels[j];
+        if (e.kind === kind && ((e.a === aId && e.b === bId) || (e.a === bId && e.b === aId))) { ep = e; break; }
+      }
+      if (ep) {
+        if (ep.a === aId) { ep.ab = x; ep.ba = y; } else { ep.ab = y; ep.ba = x; }
+        return { ok: true, id: ep.id, updated: true };
+      }
+    }
+    if (def.multi) {
+      var dup = null;
+      for (var q = 0; q < st.rels.length; q++) {
+        var e2 = st.rels[q];
+        if (e2.kind !== kind) continue;
+        var same = (e2.a === aId && e2.b === bId) || (e2.a === bId && e2.b === aId);
+        if (!same) continue;
+        if (kind === 'role' || kind === 'orgrel') {
+          if (e2.a === aId ? (e2.ab === x && e2.ba === y) : (e2.ab === y && e2.ba === x)) { dup = e2; break; }
+        } else { dup = e2; break; }
+      }
+      if (dup) return { ok: true, id: dup.id, existed: true };
+    }
+    var rec = { id: newIdIn(st), kind: kind, a: aId, b: bId, ab: x, ba: y };
+    st.rels.push(rec);
+    return { ok: true, id: rec.id, created: true };
+  }
+  function addRel(kind, aId, bId, ab, ba) { return addRelIn(state, kind, aId, bId, ab, ba); }
+  function delRel(id) {
+    for (var i = 0; i < state.rels.length; i++) if (state.rels[i].id === id) { state.rels.splice(i, 1); return true; }
+    return false;
+  }
+  function candidatesFor(spec, selfId) {
+    var dsub = defaultSubOf(spec.cat);
+    return itemsOfCat(spec.cat).filter(function (it) { return it && it.id !== selfId && (!spec.sub || String(it.sub || dsub) === spec.sub); });
   }
 
-  var SKELETON = JSON.stringify({
-    '分类': CAT_NAMES.map(function (n) { return { '名称': n, '条目': [] }; }),
-    '关系': []
-  }, null, 2);
-  var SAMPLE = {
-    '分类': [
-      { '名称': '角色', '条目': [
-        { '标题': '林知夏', '二级': '人物', '字段': { '性别': '女', '年龄': '17', '性格': '沉静', '种族': '人类', '外貌': '短发', '爱好': '读书' }, '触发词': ['林知夏'] },
-        { '标题': '旺财', '二级': '动物', '字段': { '性别': '雄', '年龄': '2', '性格': '温顺', '种族': '犬' }, '触发词': ['旺财'] }
-      ] },
-      { '名称': '势力组织', '条目': [ { '标题': '青龙会', '二级': '宗门帮派', '字段': { '介绍': '盘踞城东的帮会。' } } ] },
-      { '名称': '地理环境', '条目': [
-        { '标题': '中国', '字段': { '位置': '亚洲东部', '介绍': '东方大国' }, '触发词': ['华夏'] },
-        { '标题': '北京', '上级': '中国', '字段': { '位置': '华北', '介绍': '首府' }, '触发词': ['北京'] },
-        { '标题': '海淀区', '上级': '中国/北京', '字段': { '位置': '北京西北部', '介绍': '科教区' }, '触发词': ['海淀'] }
-      ] },
-      { '名称': '器物', '条目': [ { '标题': '青锋剑', '字段': { '介绍': '一柄长剑。', '特殊功能': '剑身泛青' } } ] },
-      { '名称': '历史', '条目': [ { '标题': '三年前的大火', '字段': { '历史内容': '烧了半座城。' } } ] }
-    ],
-    '关系': [
-      { '类型': '常住地址', '角色': '林知夏', '地点': '北京' },
-      { '类型': '归属', '器物': '青锋剑', '角色': '林知夏' },
-      { '类型': '隶属', '角色': '林知夏', '势力': '青龙会', '称谓': '学生' },
-      { '类型': '主人', '动物': '旺财', '角色': '林知夏' },
-      { '类型': '关联', '历史': '三年前的大火', '对象': ['林知夏', '北京'] }
-    ]
-  };
-  $('sampleCode').textContent = JSON.stringify(SAMPLE, null, 2);
-
-  /* ---------- ① 旧数据只读展示 ---------- */
+  /* ============================================================
+   * ① 旧数据只读展示（旧样式，不自动转换）
+   * ============================================================ */
   function renderOld(raw) {
     var groups = [];
     var rels = [];
@@ -182,8 +423,8 @@
         pushGroup(c['名称'] || '（未命名分类）', c['条目'] || []);
         grabRelations(c['条目'] || []);
       }
-    } else if (raw && (Array.isArray(raw['基础模板']) || Array.isArray(raw['条目模板']))) {
-      /* 模板备份（v1）：基础模板 / 条目模板 各自带 设定 */
+    } else if (raw && (Array.isArray(raw['基础模板']) || Array.isArray(raw['条目模板']) || Array.isArray(raw['旧模板备份']))) {
+      /* 模板备份（v1/v2）：基础模板 / 条目模板 各自带 设定；旧模板备份是原对象 */
       function fromTpl(arr, kind) {
         for (var k = 0; k < arr.length; k++) {
           var t = arr[k] || {};
@@ -206,6 +447,25 @@
       }
       fromTpl(raw['基础模板'] || [], '基础模板');
       fromTpl(raw['条目模板'] || [], '条目模板');
+      /* 旧模板备份（v2 备份里带的 v1 原对象） */
+      var olds = Array.isArray(raw['旧模板备份']) ? raw['旧模板备份'] : [];
+      for (var oi = 0; oi < olds.length; oi++) {
+        var ot = olds[oi] || {};
+        var ob = ot['原对象'];
+        if (!ob || typeof ob !== 'object') continue;
+        if (Array.isArray(ob['分类'])) {
+          for (var oj = 0; oj < ob['分类'].length; oj++) {
+            var oc = ob['分类'][oj] || {};
+            pushGroup('[旧模板备份·' + (ot['类别'] || '基础模板') + '] ' + (ot['名称'] || '（未命名）') + ' · ' + (oc['名称'] || '（未命名分类）'), oc['条目'] || []);
+            grabRelations(oc['条目'] || []);
+          }
+        } else if (Array.isArray(ob.cats)) {
+          for (var oj2 = 0; oj2 < ob.cats.length; oj2++) {
+            var oc2 = ob.cats[oj2] || {};
+            pushGroup('[旧模板备份·' + (ot['类别'] || '基础模板') + '] ' + (ot['名称'] || '（未命名）') + ' · ' + (oc2.name || '（未命名分类）'), oc2.items || []);
+          }
+        }
+      }
     } else {
       return { ok: false, error: '这不像旧版设定导出或模板备份：既没有「分类」数组，也没有「基础模板 / 条目模板」。' };
     }
@@ -248,262 +508,1148 @@
     return { ok: true, groups: groups.length, total: total, rels: rels.length };
   }
 
-  /* ---------- ② 新模板校验（与插件 / check-world 同规则） ---------- */
-  function validate(text) {
+  /* ============================================================
+   * ② 新模板：渲染（总览 / 条目列表 / 表单）
+   * ============================================================ */
+  function itemFieldLines(cat, it) {
+    var out = [];
+    fieldsOf(cat, it && it.sub).forEach(function (f) {
+      if (f.t === 'rel') return;
+      var v = String(((it && it.fields) || {})[f.k] == null ? '' : it.fields[f.k]);
+      if (v.trim() !== '') out.push({ k: f.k, v: v });
+    });
+    return out;
+  }
+  function itemSummary(cat, it) {
+    var parts = itemFieldLines(cat, it).map(function (x) { return String(x.v).trim(); });
+    return parts.join('；') || '（还没填字段）';
+  }
+  function charCount(cat, it) {
+    var n = String((it && it.title) || '').length;
+    fieldsOf(cat, it && it.sub).forEach(function (f) { if (f.t === 'rel') return; n += String(((it && it.fields) || {})[f.k] || '').length; });
+    return n;
+  }
+  function fieldLinesHtml(cat, it) {
+    return itemFieldLines(cat, it).map(function (x) {
+      return '<div class="sjda-fv"><span class="sjda-fk">' + esc(x.k) + '：</span>' + esc(x.v) + '</div>';
+    }).join('');
+  }
+  function badgesHtml(it) {
+    var on = it.off !== true;
+    var hasTrig = Array.isArray(it.trigger) && it.trigger.length;
+    return (it.lock === true ? '<span class="sjda-lockbadge" title="已锁定：AI 不能改或删这一条">🔒</span>' : '')
+      + (on ? '' : '<span class="sjda-offbadge">已停用</span>')
+      + (on && hasTrig ? '<span class="sjda-kind">触发</span>' : '')
+      + (on && it.follow === true ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : '');
+  }
+
+  function itemCardHtml(catName, it, arr) {
+    var on = it.off !== true;
+    var open = !!ui.openItems[it.id];
+    var hasTrig = Array.isArray(it.trigger) && it.trigger.length;
+    var ii = arr.indexOf(it);
+    var fl = open ? fieldLinesHtml(catName, it) : '';
+    return '<div class="sjda-item' + (on ? '' : ' sjda-item-off') + (open ? ' sjda-item-open' : '') + '" data-d-item="' + esc(it.id) + '">'
+      + '<div class="sjda-itemhead">'
+      + '<span class="sjda-itemtitle">' + esc(it.title || '（无标题）') + '</span>'
+      + badgesHtml(it)
+      + '<button class="sjda-mini sjda-more" data-d-openitem="' + esc(it.id) + '" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? '收起：只留标题与摘要' : '看全部字段与操作') + '">' + (open ? '收起' : '⋯') + '</button>'
+      + '</div>'
+      + (open && fl ? '<div class="sjda-itemfields">' + fl + '</div>' : '<div class="sjda-itembody sjda-itemsum">' + esc(itemSummary(catName, it)) + '</div>')
+      + '<div class="sjda-itemmeta">' + charCount(catName, it) + ' 字 · ' + (on ? (hasTrig ? '触发：' + esc(it.trigger.join('、')) : '常驻（每轮都注入）') : '停用（不注入）') + '</div>'
+      + '<div class="sjda-itemacts">'
+      + '<button class="sjda-mini" data-d-toggleitem="' + esc(it.id) + '" title="' + (on ? '这一条会注入给 AI。点一下停用（内容保留，随时开回来）' : '已停用：不注入给 AI。点一下启用') + '">' + (on ? '开' : '关') + '</button>'
+      + '<button class="sjda-mini" data-d-itemup="' + esc(it.id) + '"' + (ii === 0 ? ' disabled' : '') + ' title="上移">↑</button>'
+      + '<button class="sjda-mini" data-d-itemdown="' + esc(it.id) + '"' + (ii === arr.length - 1 ? ' disabled' : '') + ' title="下移">↓</button>'
+      + '<button class="sjda-mini" data-d-edititem="' + esc(it.id) + '">改</button>'
+      + '<button class="sjda-mini sjda-mini-danger" data-d-delitem="' + esc(it.id) + '">删</button>'
+      + '</div></div>';
+  }
+
+  function geoRowHtml(it, depth) {
+    var on = it.off !== true;
+    var open = !!ui.openItems[it.id];
+    var fl = open ? fieldLinesHtml('地理环境', it) : '';
+    var ind = Math.min(depth, 6) * 16;
+    return '<div class="sjda-georow' + (on ? '' : ' sjda-item-off') + '" style="padding-left:' + ind + 'px" data-d-item="' + esc(it.id) + '">'
+      + '<div class="sjda-geohead">'
+      + '<span class="sjda-geotitle">' + esc(it.title || '（无标题）') + '</span>'
+      + badgesHtml(it)
+      + '<span class="sjda-grow"></span>'
+      + '<button class="sjda-mini" data-d-openitem="' + esc(it.id) + '" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? '收起' : '看位置 / 介绍') + '">' + (open ? '收起' : '⋯') + '</button>'
+      + '<button class="sjda-mini" data-d-addchild="' + esc(it.id) + '" title="在「' + esc(it.title || '') + '」下面新建子条目">＋子</button>'
+      + '<button class="sjda-mini" data-d-edititem="' + esc(it.id) + '">改</button>'
+      + '<button class="sjda-mini sjda-mini-danger" data-d-delitem="' + esc(it.id) + '">删</button>'
+      + '</div>'
+      + (fl ? '<div class="sjda-geofields">' + fl + '</div>' : '')
+      + '</div>';
+  }
+
+  function geoTreeHtml() {
+    var items = itemsOfCat('地理环境');
+    if (!items.length) return '<div class="sjda-empty">这个分类还没有条目。<br>点上面的「<b>＋</b>」建一条。</div>';
+    var byId = {}; items.forEach(function (it) { byId[it.id] = it; });
+    var children = {}, roots = [];
+    items.forEach(function (it) {
+      var p = (it.parent && byId[it.parent] && it.parent !== it.id) ? it.parent : null;
+      if (p) (children[p] = children[p] || []).push(it); else roots.push(it);
+    });
+    var seen = {};
+    var row = function (it, depth) {
+      if (seen[it.id]) return '';
+      seen[it.id] = 1;
+      return geoRowHtml(it, depth) + (children[it.id] || []).map(function (ch) { return row(ch, depth + 1); }).join('');
+    };
+    var html = roots.map(function (r) { return row(r, 0); }).join('');
+    items.forEach(function (it) { if (!seen[it.id]) html += row(it, 0); });
+    return '<div class="sjda-geotree">' + html + '</div>';
+  }
+
+  function catItemsHtml(catName) {
+    var def = catDef(catName);
+    var arr = itemsOfCat(catName);
+    if (!arr.length) return '<div class="sjda-empty">这个分类还没有条目。<br>点上面的「<b>＋</b>」建一条。</div>';
+    if (def.tree) return geoTreeHtml();
+    if (def.subs) {
+      var html = '';
+      def.subs.forEach(function (sub) {
+        var list = arr.filter(function (it) { return String(it.sub || def.defaultSub || '') === sub; });
+        if (!list.length) return;
+        html += '<div class="sjda-subhead">' + esc(sub) + '<span class="sjda-subn">' + list.length + '</span></div>'
+          + '<div class="sjda-items">' + list.map(function (it) { return itemCardHtml(catName, it, arr); }).join('') + '</div>';
+      });
+      return html;
+    }
+    return '<div class="sjda-items">' + arr.map(function (it) { return itemCardHtml(catName, it, arr); }).join('') + '</div>';
+  }
+
+  function catsOverviewHtml() {
+    var rows = CAT_DEFS.map(function (def) {
+      var arr = itemsOfCat(def.name);
+      var n = arr.length, open = !!ui.expanded[def.name];
+      var prev = '（空分类）';
+      if (n) {
+        if (def.subs) prev = def.subs.map(function (s) { return s + ' ' + arr.filter(function (it) { return String(it.sub || def.defaultSub || '') === s; }).length; }).join(' · ');
+        else prev = arr.slice(0, 3).map(function (it) { return String(it.title || '').trim(); }).filter(Boolean).join(' · ') + (n > 3 ? ' …' : '');
+      }
+      return '<div class="sjda-card sjda-catrow' + (open ? ' sjda-catrow-open' : '') + '" data-d-cat="' + esc(def.name) + '">'
+        + '<div class="sjda-cardhead">'
+        + '<span class="sjda-cardinfo" data-d-opencat="' + esc(def.name) + '" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? '收起' : '展开') + '「' + esc(def.name) + '」">'
+        + '<span class="sjda-catcaret">' + (open ? '▾' : '▸') + '</span>'
+        + '<b class="sjda-cardname">' + esc(def.name) + '</b>'
+        + (open ? '' : '<em class="sjda-catprev">' + esc(prev) + '</em>')
+        + '</span>'
+        + '<span class="sjda-badge">' + n + '</span>'
+        + '<button class="sjda-mini sjda-additem" data-d-additem="' + esc(def.name) + '" title="在「' + esc(def.name) + '」里新建一条">＋</button>'
+        + '</div>'
+        + '<div class="sjda-cardbody"' + (open ? '' : ' style="display:none"') + '>' + (open ? catItemsHtml(def.name) : '') + '</div>'
+        + '</div>';
+    }).join('');
+    return '<div class="sjda-cards">' + rows + '</div>';
+  }
+
+  /* ---------- 关系字段（表单内） ---------- */
+  function otherLabelById(id) {
+    var l = findItem(id);
+    if (!l) return '（已删除）';
+    return l.cat === '地理环境' ? geoPathLabel(l.item) : String(l.item.title || '');
+  }
+  function relRowHtml(edge, otherText, roleText, editKey) {
+    var role = roleText ? '（' + esc(roleText) + '）' : '';
+    return '<div class="sjda-relrow"><span>' + esc(otherText) + role + '</span><span class="sjda-grow"></span>'
+      + '<button class="sjda-mini" data-d-reledge="' + esc(editKey + '|' + edge.id) + '">改</button>'
+      + '<button class="sjda-mini sjda-mini-danger" data-d-reldel="' + esc(edge.id) + '">删</button></div>';
+  }
+  function relFieldHtml(key, selfId) {
+    var spec = REL_PICK_SPEC[key]; if (!spec) return '';
+    var rows = [], hint = '';
+    var edges = state.rels;
+    if (key === 'affil') {
+      if (selfId) edges.forEach(function (e) { if (e.kind === 'affil' && e.a === selfId) rows.push(relRowHtml(e, otherLabelById(e.b), e.ab || '', 'affil')); });
+      hint = '还没有所属势力。';
+    } else if (key === 'member') {
+      if (selfId) edges.forEach(function (e) { if (e.kind === 'affil' && e.b === selfId) rows.push(relRowHtml(e, otherLabelById(e.a), e.ab || '', 'affil')); });
+      hint = '还没有主要成员。';
+    } else if (key === 'own') {
+      if (selfId) edges.forEach(function (e) { if (e.kind === 'own' && e.b === selfId) rows.push(relRowHtml(e, otherLabelById(e.a), '', 'own')); });
+      hint = '还没有器物。';
+    } else if (key === 'owner') {
+      if (selfId) edges.forEach(function (e) { if (e.kind === 'own' && e.a === selfId) rows.push(relRowHtml(e, otherLabelById(e.b), '', 'owner')); });
+      hint = '还没有主人。';
+    } else if (key === 'master') {
+      if (selfId) edges.forEach(function (e) { if (e.kind === 'master' && e.a === selfId) rows.push(relRowHtml(e, otherLabelById(e.b), '', 'master')); });
+      hint = '还没有主人。';
+    } else if (key === 'pet') {
+      if (selfId) edges.forEach(function (e) { if (e.kind === 'master' && e.b === selfId) rows.push(relRowHtml(e, otherLabelById(e.a), '', 'pet')); });
+      hint = '没有宠物就空着。';
+    } else if (key === 'addr') {
+      if (selfId) edges.forEach(function (e) { if (e.kind === 'addr' && e.a === selfId) rows.push(relRowHtml(e, otherLabelById(e.b), '', 'addr')); });
+      hint = '还没设常住地址。';
+    } else if (key === 'aboutRole' || key === 'aboutOrg' || key === 'aboutGeo') {
+      var want = FIELD_REL[key].cat;
+      if (selfId) edges.forEach(function (e) {
+        if (e.kind !== 'about' || e.a !== selfId) return;
+        var l = findItem(e.b);
+        if (l && l.cat === want) rows.push(relRowHtml(e, otherLabelById(e.b), '', key));
+      });
+      hint = '空着也行。';
+    }
+    var singleFull = (key === 'owner' || key === 'master' || key === 'addr') && rows.length > 0;
+    var addLabel = REL_ADD_TXT[key] || '添加';
+    return (rows.length ? rows.join('') : '<div class="sjda-formhint">' + esc(hint) + '</div>')
+      + (singleFull ? '' : '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-reladdk="' + esc(key) + '">＋ ' + esc(addLabel) + '</button></div>');
+  }
+  function extraRelRowsHtml(kind, selfId) {
+    if (!selfId) return '';
+    var rows = state.rels.filter(function (e) { return e.kind === kind && (e.a === selfId || e.b === selfId); });
+    return rows.map(function (e) {
+      var isA = e.a === selfId;
+      var otherId = isA ? e.b : e.a;
+      var other = otherLabelById(otherId);
+      var myRole = isA ? (e.ba || '') : (e.ab || '');
+      var role = myRole || '未写称谓';
+      return '<div class="sjda-relrow"><span>' + esc(other) + '（' + esc(role) + '）</span><span class="sjda-grow"></span>'
+        + '<button class="sjda-mini" data-d-reledge="' + esc(kind + '|' + e.id) + '">改</button>'
+        + '<button class="sjda-mini sjda-mini-danger" data-d-reldel="' + esc(e.id) + '">删</button></div>';
+    }).join('');
+  }
+
+  function itemFormHtml() {
+    var f = ui.form;
+    var def = catDef(f.cat);
+    var editing = f.id ? itemOf(f.id) : null;
+    var d = f.draft;
+    var miss = f.miss || [];
+    var sub = def.subs ? String(d.sub || def.defaultSub || '') : '';
+    var subSel = def.subs ? '<div class="sjda-field" data-d-field="二级"><label class="sjda-flabel">' + (f.cat === '角色' ? '类别' : '类型') + '<span class="sjda-freq">*</span></label>'
+      + '<select class="sjda-input sjda-finput" data-d-f-sub>' + def.subs.map(function (s) { return '<option value="' + esc(s) + '"' + (s === sub ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '</select></div>' : '';
+
+    var parentSel = '';
+    if (def.tree) {
+      var banned = {};
+      if (editing) { banned[editing.id] = 1; geoDescendants(editing).forEach(function (x) { banned[x.id] = 1; }); }
+      var arr = itemsOfCat('地理环境');
+      var byId = {}; arr.forEach(function (it) { byId[it.id] = it; });
+      var kids = {}, roots = [];
+      arr.forEach(function (it) {
+        var p = (it.parent && byId[it.parent]) ? it.parent : null;
+        if (p) (kids[p] = kids[p] || []).push(it); else roots.push(it);
+      });
+      var curParent = String(d.parent || '');
+      var opts = ['<option value="">（顶级）</option>'];
+      var seen = {};
+      var walk = function (it, depth) {
+        if (banned[it.id] || seen[it.id]) return;
+        seen[it.id] = 1;
+        opts.push('<option value="' + esc(it.id) + '"' + (it.id === curParent ? ' selected' : '') + '>' + '　'.repeat(Math.min(depth + 1, 6)) + esc(it.title || '（无标题）') + '</option>');
+        (kids[it.id] || []).forEach(function (ch) { walk(ch, depth + 1); });
+      };
+      roots.forEach(function (r) { walk(r, 0); });
+      arr.forEach(function (it) { if (!seen[it.id] && !banned[it.id]) walk(it, 0); });
+      parentSel = '<div class="sjda-field" data-d-field="上级"><label class="sjda-flabel">上级<span class="sjda-formnote">「位置」写相对上级的位置；不选 = 顶级</span></label>'
+        + '<select class="sjda-input sjda-finput" data-d-f-parent>' + opts.join('') + '</select></div>';
+    }
+
+    var fields = fieldsOf(f.cat, sub);
+    var selfId = f.id || '';
+    var fieldHtml = fields.map(function (fd) {
+      var req = fd.req ? '<span class="sjda-freq">*</span>' : '';
+      if (fd.t === 'rel') {
+        return '<div class="sjda-field" data-d-field="' + esc(fd.k) + '"><label class="sjda-flabel">' + esc(fd.k) + '</label>' + relFieldHtml(fd.rel, selfId) + '</div>';
+      }
+      var val = d.fields[fd.k] != null ? String(d.fields[fd.k]) : '';
+      var input = fd.t === 'text'
+        ? '<textarea class="sjda-textarea sjda-finput" data-d-f="' + esc(fd.k) + '">' + esc(val) + '</textarea>'
+        : '<input class="sjda-input sjda-finput" data-d-f="' + esc(fd.k) + '" value="' + esc(val) + '">';
+      return '<div class="sjda-field' + (miss.indexOf(fd.k) >= 0 ? ' sjda-field-miss' : '') + '" data-d-field="' + esc(fd.k) + '">'
+        + '<label class="sjda-flabel">' + esc(fd.k) + req + '</label>' + input + '</div>';
+    }).join('');
+
+    var extraRel = '';
+    if (f.cat === '角色' && sub === '人物') {
+      extraRel += '<div class="sjda-field" data-d-field="常住地址"><label class="sjda-flabel">常住地址<span class="sjda-formnote">角色的常住地点（可不设）</span></label>' + relFieldHtml('addr', selfId) + '</div>';
+      extraRel += '<div class="sjda-field" data-d-field="关系"><label class="sjda-flabel">关系<span class="sjda-formnote">对方是此人的什么（可不设）</span></label>'
+        + (extraRelRowsHtml('role', selfId) || '<div class="sjda-formhint">还没有关系。</div>')
+        + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-reladdk="role">＋ 添加关系</button></div></div>';
+    }
+    if (f.cat === '势力组织') {
+      extraRel += '<div class="sjda-field" data-d-field="势力关系"><label class="sjda-flabel">势力关系<span class="sjda-formnote">对方是此势力的什么（可不设）</span></label>'
+        + (extraRelRowsHtml('orgrel', selfId) || '<div class="sjda-formhint">还没有势力关系。</div>')
+        + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-reladdk="orgrel">＋ 添加势力关系</button></div></div>';
+    }
+    var relFollowNote = (f.cat === '角色' || f.cat === '势力组织' || f.cat === '器物' || f.cat === '历史')
+      ? '<div class="sjda-formhint sjda-relfollowhint">想让它跟着关系里的对方出现（主人在场 → 器物也来；成员在场 → 势力也来；相关人物在场 → 旧事也来）？展开下面「高级」勾<b>跟随关系</b>并填<b>触发词</b>。</div>'
+      : '';
+    var advOpen = editing && (String(d.sticky || '') !== '' || String(d.trigger || '').trim() !== '' || d.follow === true);
+    return '<div class="sjda-detailhead sjda-detailhead-edit">'
+      + '<button class="sjda-mini" data-d-formback="1">‹ 返回</button>'
+      + '<span class="sjda-detailname">' + (editing ? esc(editing.title || '（无标题）') : '新建条目') + '</span>'
+      + '<span class="sjda-grow"></span>'
+      + '<button class="sjda-btn sjda-btn-primary" data-d-saveitem="1">' + (editing ? '保存' : '添加') + '</button>'
+      + '</div>'
+      + '<div class="sjda-form sjda-formpage">'
+      + subSel
+      + '<div class="sjda-field' + (miss.indexOf('标题') >= 0 ? ' sjda-field-miss' : '') + '" data-d-field="标题"><label class="sjda-flabel">标题<span class="sjda-freq">*</span><span class="sjda-formnote">条目名，会原样注入给 AI</span></label>'
+      + '<input class="sjda-input sjda-finput" data-d-f-title value="' + esc(d.title || '') + '"></div>'
+      + parentSel
+      + fieldHtml
+      + extraRel
+      + relFollowNote
+      + '<details class="sjda-adv"' + (advOpen ? ' open' : '') + '>'
+      + '<summary>高级：触发词 / 粘性 / 跟随关系 / 锁定</summary>'
+      + '<div class="sjda-frow">'
+      + '<input class="sjda-input sjda-f-trigger" data-d-f-trigger placeholder="触发词（留空 = 常驻）" value="' + esc(d.trigger || '') + '">'
+      + '<input class="sjda-input sjda-f-sticky" data-d-f-sticky type="number" min="0" max="9" inputmode="numeric" placeholder="粘性轮数" value="' + esc(d.sticky || '') + '">'
+      + '</div>'
+      + '<div class="sjda-formhint"><b>留空 = 常驻</b>（每轮都注入）。填了<b>触发词</b>（逗号分隔）→ 这条只在最近几条消息里出现该词、或还在<b>粘性轮数</b>内时才注入。地理子条目新建时默认用标题作触发词。</div>'
+      + '<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-d-f-follow' + (d.follow === true ? ' checked' : '') + '> 跟随关系'
+      + '<span>勾上后：<b>与它有关系的条目在场时（主人 / 所属势力 / 关联人物 / 关联地点…），这条没被点名也会一起注入</b>（只拉一跳、每轮最多 3 条）。<b>必须先填触发词</b>，否则本来就常驻，勾了没用。</span></label>'
+      + '<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-d-f-lock' + (d.lock === true ? ' checked' : '') + '> 锁定'
+      + '<span><b>AI 不能改、不能删这一条。</b>你自己仍可随时改。</span></label>'
+      + '</details>'
+      + (editing ? '<button class="sjda-btn sjda-formdel" data-d-delitem="' + esc(editing.id) + '">删除这一条</button>' : '')
+      + '</div>';
+  }
+
+  function setMsg(kind, text) {
+    ui.msg = text ? { kind: kind || 'ok', text: String(text) } : null;
+    renderMsg();
+  }
+  function renderMsg() {
+    var m = $('newMsg'); if (!m) return;
+    if (!ui.msg) { m.innerHTML = ''; m.style.display = 'none'; return; }
+    m.style.display = '';
+    m.innerHTML = '<div class="sjda-msg sjda-msg-' + esc(ui.msg.kind) + '">' + esc(ui.msg.text) + '</div>';
+  }
+  function setErrs(errors) {
+    ui.errs = Array.isArray(errors) ? errors.slice() : [];
+    var box = $('errBox'); if (!box) return;
+    if (!ui.errs.length) { box.innerHTML = ''; return; }
+    box.innerHTML = '<ul class="err">' + ui.errs.slice(0, 60).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'
+      + (ui.errs.length > 60 ? '<div class="hint">…还有 ' + (ui.errs.length - 60) + ' 处</div>' : '');
+  }
+  function hideOut() {
+    ui.outShown = false; ui.outKind = '';
+    var w = $('outWrap'); if (w) w.style.display = 'none';
+    var ta = $('outArea'); if (ta) ta.value = '';
+    var h = $('outHint'); if (h) h.textContent = '';
+  }
+  function render() {
+    var ed = $('editor'); if (!ed) return;
+    if (ui.outShown) hideOut();
+    ed.innerHTML = ui.form ? itemFormHtml() : catsOverviewHtml();
+    var stats = $('editorStats');
+    if (stats) {
+      var n = 0; CAT_NAMES.forEach(function (cn) { n += itemsOfCat(cn).length; });
+      stats.textContent = '共 ' + n + ' 条 · 关系 ' + state.rels.length + ' 条';
+    }
+    renderMsg();
+  }
+
+  /* ============================================================
+   * ② 新模板：表单操作
+   * ============================================================ */
+  function draftFromItem(it) {
+    return {
+      title: String(it.title || ''),
+      sub: String(it.sub || ''),
+      parent: String(it.parent || ''),
+      fields: Object.assign({}, it.fields || {}),
+      trigger: Array.isArray(it.trigger) ? it.trigger.join('，') : '',
+      sticky: (it.sticky != null && it.sticky !== '') ? String(it.sticky) : '',
+      follow: it.follow === true,
+      lock: it.lock === true
+    };
+  }
+  function openNewForm(catName, opts) {
+    var def = catDef(catName); if (!def) return;
+    opts = opts || {};
+    ui.form = {
+      cat: catName, id: null, miss: [],
+      draft: { title: '', sub: def.subs ? (def.defaultSub || def.subs[0]) : '', parent: opts.parent || '', fields: {}, trigger: '', sticky: '', follow: false, lock: false }
+    };
+    setErrs([]); setMsg('', '');
+    render();
+  }
+  function openEditForm(id) {
+    var loc = findItem(id); if (!loc) return;
+    ui.form = { cat: loc.cat, id: id, draft: draftFromItem(loc.item), miss: [] };
+    setErrs([]); setMsg('', '');
+    render();
+  }
+  function formErr(msg) { setMsg('warn', msg); render(); }
+
+  function saveForm(opts) {
+    opts = opts || {};
+    var f = ui.form; if (!f) return null;
+    var def = catDef(f.cat); if (!def) { formErr('分类固定为 8 类：这个分类不认识了。'); return null; }
+    var d = f.draft;
+    var title = String(d.title || '').trim();
+    if (!title) { formErr('标题不能为空 —— 每个条目都要有名字（注入必带标题）。'); return null; }
+    var sub = '';
+    if (def.subs) {
+      sub = String(d.sub || '').trim();
+      if (def.subs.indexOf(sub) < 0) { formErr('二级只能是：' + def.subs.join(' / ')); return null; }
+    }
+    var fields = {};
+    fieldsOf(f.cat, sub).forEach(function (fd) {
+      if (fd.t === 'rel') return;
+      var v = d.fields[fd.k];
+      if (v != null && String(v).trim() !== '') fields[fd.k] = String(v);
+    });
+    var miss = requiredOf(f.cat, sub).filter(function (k) { return !fields[k] || !String(fields[k]).trim(); });
+    if (miss.length) { f.miss = miss; formErr('缺必填字段：' + miss.join('、') + '（拿不准写「不详」）'); return null; }
+    f.miss = [];
+    var editing = f.id ? (findItem(f.id) || {}).item : null;
+    var parent = '';
+    if (def.tree) {
+      parent = String(d.parent || '');
+      var arr0 = itemsOfCat(f.cat);
+      if (parent) {
+        if (!arr0.some(function (x) { return x.id === parent; })) { formErr('上级不存在（可能刚被删了）。'); return null; }
+        if (editing && (parent === editing.id || geoDescendants(editing).some(function (x) { return x.id === parent; }))) { formErr('不能把条目挂到自己或自己的下级下面。'); return null; }
+      }
+    }
+    var arr = itemsOfCat(f.cat);
+    if (def.tree) {
+      var dup = arr.find(function (x) { return x.id !== (editing && editing.id) && String(x.title || '').trim() === title && String(x.parent || '') === parent; });
+      if (dup) { formErr('同一上级下已有同名「' + title + '」（重名请改标题）'); return null; }
+    } else {
+      var dup2 = arr.find(function (x) { return x.id !== (editing && editing.id) && String(x.title || '').trim() === title && String(x.sub || '') === sub; });
+      if (dup2) { formErr('「' + f.cat + (def.subs ? '·' + sub : '') + '」里已有同名「' + title + '」'); return null; }
+    }
+    var trig = normTriggerList(d.trigger);
+    var stickyNum = null;
+    { var n = Math.floor(Number(d.sticky)); if (String(d.sticky || '').trim() !== '' && isFinite(n) && n >= 0) stickyNum = Math.min(n, 9); }
+    var item;
+    if (editing) {
+      item = editing;
+      item.title = title;
+      item.sub = sub;
+      item.fields = fields;
+      if (def.tree) { if (parent) item.parent = parent; else delete item.parent; }
+      if (trig.length) item.trigger = trig; else delete item.trigger;
+      if (stickyNum != null) item.sticky = stickyNum; else delete item.sticky;
+      if (d.follow) item.follow = true; else delete item.follow;
+      if (d.lock) item.lock = true; else delete item.lock;
+    } else {
+      item = { id: newId(), title: title, sub: sub, fields: fields };
+      if (def.tree && parent) item.parent = parent;
+      if (trig.length) item.trigger = trig;
+      else if (def.tree && parent) item.trigger = [title];     // 地理子条目默认触发词 = 标题
+      if (stickyNum != null) item.sticky = stickyNum;
+      if (d.follow) item.follow = true;
+      if (d.lock) item.lock = true;
+      arr.push(item);
+    }
+    var ejsWarn = hasEjsRisk(item);
+    var ejsMsg = '这一条含「<%」：装 Prompt Template 插件时可能被当成模板执行。原文没有改，请自行确认。';
+    if (opts.keepOpen) {
+      f.id = item.id;
+      f.draft = draftFromItem(item);
+      f.miss = [];
+      setMsg(ejsWarn ? 'warn' : '', ejsWarn ? ejsMsg : '');
+      return item;
+    }
+    ui.form = null;
+    ui.expanded[f.cat] = true;
+    setMsg(ejsWarn ? 'warn' : 'ok', ejsWarn ? ejsMsg : (editing ? '已保存修改。' : '已添加设定。'));
+    render();
+    return item;
+  }
+
+  function deleteItem(id) {
+    var loc = findItem(id); if (!loc) return;
+    var extra = loc.cat === '地理环境' ? geoDescendants(loc.item).length : 0;
+    var msg = '删除「' + String(loc.item.title || '') + '」？' + (extra ? '连同 ' + extra + ' 个下级条目一起删除；' : '') + '与它相关的关系统统删掉。';
+    if (!askConfirm(msg)) return;
+    var kill = {}; kill[id] = 1;
+    if (loc.cat === '地理环境') geoDescendants(loc.item).forEach(function (x) { kill[x.id] = 1; });
+    state.cats[loc.cat] = itemsOfCat(loc.cat).filter(function (x) { return !kill[x.id]; });
+    state.rels = state.rels.filter(function (e) { return !kill[e.a] && !kill[e.b]; });
+    if (ui.form && ui.form.id && kill[ui.form.id]) ui.form = null;
+    render();
+    setMsg('ok', '已删除「' + String(loc.item.title || '') + '」。');
+  }
+  function moveItem(id, dir) {
+    var loc = findItem(id); if (!loc) return;
+    var def = catDef(loc.cat);
+    var arr = itemsOfCat(loc.cat);
+    var i = arr.indexOf(loc.item), j = i + dir;
+    if (i < 0 || j < 0 || j >= arr.length) return;
+    if (def && def.subs && String(arr[j].sub || '') !== String(loc.item.sub || '')) return;
+    arr.splice(i, 1); arr.splice(j, 0, loc.item);
+    render();
+  }
+
+  /* ============================================================
+   * ② 新模板：关系对话框（选条目 + 称谓）
+   * ============================================================ */
+  function modalShellHtml(title, bodyHtml, footHtml) {
+    return '<div class="sjda-sheet" data-d-modal="mask"><div class="sjda-sheetbox">'
+      + '<div class="sjda-sheettitle">' + esc(title) + '</div>'
+      + '<div class="sjda-sheetbody">' + bodyHtml + '</div>'
+      + '<div class="sjda-sheetfoot">' + footHtml + '</div>'
+      + '</div></div>';
+  }
+  function relModalHtml() {
+    var m = ui.modal; var spec = REL_PICK_SPEC[m.key];
+    var oldEdge = m.oldEdgeId ? state.rels.filter(function (e) { return e.id === m.oldEdgeId; })[0] : null;
+    var self = itemOf(m.selfId);
+    var selfName = self ? String(self.title || '') : '';
+    var cands = candidatesFor(spec, m.selfId);
+    var opts = '<option value="">（从下面选一个）</option>' + cands.map(function (it) {
+      var txt = spec.cat === '地理环境' ? geoPathLabel(it) : String(it.title || '');
+      return '<option value="' + esc(it.id) + '"' + (it.id === m.oldTargetId ? ' selected' : '') + '>' + esc(txt) + '</option>';
+    }).join('');
+    var labHtml = '';
+    if (spec.labels === 1) {
+      labHtml = '<div class="sjda-field"><label class="sjda-flabel">' + esc(spec.lab) + '<span class="sjda-freq">*</span><span class="sjda-formnote">' + esc(spec.labHint || '') + '</span></label>'
+        + '<input class="sjda-input sjda-finput" data-d-rl-one value=""></div>';
+    } else if (spec.labels === 2) {
+      labHtml = '<div class="sjda-field"><label class="sjda-flabel">对方是此人的什么<span class="sjda-freq">*</span><span class="sjda-formnote">如 同学 / 盟友</span></label>'
+        + '<input class="sjda-input sjda-finput" data-d-rl-my value=""></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">此人是对方的什么<span class="sjda-freq">*</span><span class="sjda-formnote">如 同桌 / 盟友；相同就点「同词」</span></label>'
+        + '<div class="sjda-frow"><input class="sjda-input sjda-finput" data-d-rl-back value=""><button class="sjda-btn" data-d-rlsame="1">同词</button></div></div>';
+    }
+    var subTxt = spec.cat + (spec.sub ? ' · ' + spec.sub : '');
+    var title = oldEdge ? (spec.editTitle || ('改' + spec.title)) : spec.title;
+    var note = (oldEdge ? '改「' : '给「') + esc(selfName) + '」' + (oldEdge ? '的这条关系' : '添加关系') + '：只列出「' + esc(subTxt) + '」里已有的条目（要去别处先建）。';
+    var body = '<div class="sjda-sheetnote" style="margin-top:0">' + note + '</div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">选择条目<span class="sjda-freq">*</span></label>'
+      + '<select class="sjda-input sjda-finput" data-d-rl-target>' + opts + '</select></div>'
+      + labHtml
+      + '<div class="sjda-sheeterr" data-d-rlerr="1"></div>';
+    var foot = '<button class="sjda-btn" data-d-modalclose="1">取消</button>'
+      + '<button class="sjda-btn sjda-btn-primary" data-d-rladdok="1">' + (oldEdge ? '保存' : '添加') + '</button>';
+    return modalShellHtml(title, body, foot);
+  }
+  function labelModalHtml() {
+    var m = ui.modal;
+    var edge = state.rels.filter(function (e) { return e.id === m.edgeId; })[0];
+    if (!edge) return '';
+    var errBox = '<div class="sjda-sheeterr" data-d-rlerr="1"></div>';
+    if (m.kind === 'affil') {
+      return modalShellHtml('身份 / 职位（必填）',
+        '<div class="sjda-sheetnote" style="margin-top:0">「' + esc(titleOf(edge.a)) + '」在「' + esc(titleOf(edge.b)) + '」的身份 / 职位。</div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">身份 / 职位<span class="sjda-freq">*</span><span class="sjda-formnote">必填，如 学生 / 成员</span></label>'
+        + '<input class="sjda-input sjda-finput" data-d-lm-one value="' + esc(edge.ab || '') + '"></div>'
+        + errBox,
+        '<button class="sjda-btn" data-d-modalclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-d-rlok="1">保存</button>');
+    }
+    var selfId = ui.form && ui.form.id;
+    var isA = selfId === edge.a;
+    var other = titleOf(isA ? edge.b : edge.a);
+    var myLabel = isA ? (edge.ba || '') : (edge.ab || '');
+    var backLabel = isA ? (edge.ab || '') : (edge.ba || '');
+    var title = m.kind === 'role' ? '改角色关系' : '改势力关系';
+    var body = '<div class="sjda-sheetnote" style="margin-top:0">改「' + esc(titleOf(selfId)) + '」与「' + esc(other) + '」的关系：两个方向各填一个称谓（可以不同）。</div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">对方是此人的什么<span class="sjda-freq">*</span><span class="sjda-formnote">如 同学 / 盟友</span></label>'
+      + '<input class="sjda-input sjda-finput" data-d-lm-my value="' + esc(myLabel) + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">此人是对方的什么<span class="sjda-freq">*</span><span class="sjda-formnote">如 同桌 / 盟友；相同就点「同词」</span></label>'
+      + '<div class="sjda-frow"><input class="sjda-input sjda-finput" data-d-lm-back value="' + esc(backLabel) + '"><button class="sjda-btn" data-d-rlsame="1">同词</button></div></div>'
+      + errBox;
+    return modalShellHtml(title, body, '<button class="sjda-btn" data-d-modalclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-d-rlok="1">保存</button>');
+  }
+  function importModalHtml() {
+    return modalShellHtml('导入新格式（版本 2）',
+      '<div class="sjda-sheetnote" style="margin-top:0">粘贴插件导出的「设定（版本 2 便携）」或「模板备份（版本 2，取第一套基础模板）」。载入会<b>替换</b>右侧当前的新模板内容。</div>'
+      + '<textarea class="sjda-sheetarea" data-d-importtext placeholder="把版本 2 的 JSON 粘到这里…"></textarea>'
+      + '<div class="sjda-sheeterr" data-d-rlerr="1"></div>',
+      '<button class="sjda-btn" data-d-modalclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-d-importok="1">载入</button>');
+  }
+  function renderModal() {
+    var root = $('modalRoot'); if (!root) return;
+    if (!ui.modal) { root.innerHTML = ''; return; }
+    if (ui.modal.type === 'reladd') root.innerHTML = relModalHtml();
+    else if (ui.modal.type === 'label') root.innerHTML = labelModalHtml();
+    else if (ui.modal.type === 'import') root.innerHTML = importModalHtml();
+  }
+  function closeModal() { ui.modal = null; renderModal(); }
+  function dlgErr(msg) {
+    var root = $('modalRoot'); if (!root) return;
+    var e = root.querySelector('[data-d-rlerr]'); if (!e) return;
+    e.textContent = msg || ''; e.style.display = msg ? 'block' : 'none';
+  }
+  function doRelSame() {
+    var root = $('modalRoot');
+    var a = root.querySelector('[data-d-rl-my]') || root.querySelector('[data-d-lm-my]');
+    var b = root.querySelector('[data-d-rl-back]') || root.querySelector('[data-d-lm-back]');
+    if (!a || !b) return;
+    var v = String(a.value || '').trim();
+    if (!v) { dlgErr('先填上面那栏。'); return; }
+    b.value = v;
+  }
+  function openRelModal(key, selfId, oldEdgeId) {
+    var spec = REL_PICK_SPEC[key]; if (!spec) return;
+    var oldEdge = oldEdgeId ? state.rels.filter(function (e) { return e.id === oldEdgeId; })[0] : null;
+    var oldTargetId = oldEdge ? (spec.first === 'target' ? oldEdge.a : oldEdge.b) : '';
+    ui.modal = { type: 'reladd', key: key, selfId: selfId, oldEdgeId: oldEdgeId || '', oldTargetId: oldTargetId };
+    renderModal();
+  }
+  function onRelAddClick(key) {
+    if (!ui.form) return;
+    if (!REL_PICK_SPEC[key]) return;
+    if (!ui.form.id) {
+      var saved = saveForm({ keepOpen: true });
+      if (!saved) return;
+      render();
+    }
+    var selfId = ui.form.id;
+    var spec = REL_PICK_SPEC[key];
+    var cands = candidatesFor(spec, selfId);
+    if (!cands.length) {
+      setMsg('warn', '还没有可选的「' + spec.cat + (spec.sub ? ' · ' + spec.sub : '') + '」条目 —— 先去建一个，再回来加关系。');
+      return;
+    }
+    openRelModal(key, selfId);
+  }
+  function confirmRelAdd() {
+    if (!ui.modal || ui.modal.type !== 'reladd') return;
+    var m = ui.modal, spec = REL_PICK_SPEC[m.key];
+    var root = $('modalRoot');
+    var sel = root.querySelector('[data-d-rl-target]');
+    var targetId = sel ? String(sel.value || '') : '';
+    if (!targetId) { dlgErr('先从列表里选一个条目。'); return; }
+    var oneEl = root.querySelector('[data-d-rl-one]');
+    var myEl = root.querySelector('[data-d-rl-my]');
+    var bkEl = root.querySelector('[data-d-rl-back]');
+    var one = String((oneEl && oneEl.value) || '').trim();
+    var my = String((myEl && myEl.value) || '').trim();
+    var back = String((bkEl && bkEl.value) || '').trim();
+    if (spec.labels === 1 && !one) { dlgErr('「' + spec.lab + '」必填，如 学生 / 成员'); return; }
+    if (spec.labels === 2) {
+      if (!my) { dlgErr('第一栏必填：对方是此人的什么（如 同学 / 盟友）'); return; }
+      if (!back) { dlgErr('第二栏也要填：此人是对方的什么（相同就点「同词」）'); return; }
+    }
+    if (m.oldTargetId && targetId === m.oldTargetId) { dlgErr('选的还是原来那一个；要删请点「删」。'); return; }
+    var aId = spec.first === 'target' ? targetId : m.selfId;
+    var bId = spec.first === 'target' ? m.selfId : targetId;
+    if (!relEndsOkIn(state, spec.kind, aId, bId)) {
+      dlgErr('这两个条目之间不允许「' + ((REL_DEFS[spec.kind] && REL_DEFS[spec.kind].label) || spec.kind) + '」关系。');
+      return;
+    }
+    if (m.oldEdgeId) delRel(m.oldEdgeId);
+    var ab = spec.labels === 1 ? one : (spec.labels === 2 ? my : '');
+    var ba = spec.labels === 2 ? back : '';
+    var r = addRel(spec.kind, aId, bId, ab, ba);
+    if (!r || !r.ok) { dlgErr((r && r.why) || '关系没保存成功'); return; }
+    closeModal();
+    render();
+    setMsg('ok', m.oldEdgeId ? '已更改关系。' : (r.existed ? '这条关系已经有了。' : '关系已保存。'));
+  }
+  function confirmLabelModal() {
+    if (!ui.modal || ui.modal.type !== 'label') return;
+    var m = ui.modal;
+    var edge = state.rels.filter(function (e) { return e.id === m.edgeId; })[0];
+    if (!edge) { dlgErr('没找到这条关系（可能已被删除）。'); return; }
+    var root = $('modalRoot');
+    if (edge.kind === 'affil') {
+      var oneEl = root.querySelector('[data-d-lm-one]');
+      var one = String((oneEl && oneEl.value) || '').trim();
+      if (!one) { dlgErr('身份 / 职位必填，如 学生'); return; }
+      edge.ab = one; edge.ba = '';
+    } else {
+      var myEl = root.querySelector('[data-d-lm-my]');
+      var bkEl = root.querySelector('[data-d-lm-back]');
+      var my = String((myEl && myEl.value) || '').trim();
+      var back = String((bkEl && bkEl.value) || '').trim();
+      if (!my) { dlgErr('第一栏必填：对方是此人的什么（如 同学 / 盟友）'); return; }
+      if (!back) { dlgErr('第二栏也要填：此人是对方的什么（相同就点「同词」）'); return; }
+      var selfId = ui.form && ui.form.id;
+      var isA = selfId === edge.a;
+      edge.ab = isA ? back : my;
+      edge.ba = isA ? my : back;
+    }
+    closeModal();
+    render();
+    setMsg('ok', '已更新关系称谓。');
+  }
+  function onRelEdit(key, edgeId) {
+    var edge = state.rels.filter(function (e) { return e.id === edgeId; })[0];
+    if (!edge) { setMsg('warn', '这条关系已失效（可能刚被删）。'); return; }
+    if (key === 'affil') { ui.modal = { type: 'label', kind: 'affil', edgeId: edgeId }; renderModal(); return; }
+    if (key === 'role' || key === 'orgrel') { ui.modal = { type: 'label', kind: key, edgeId: edgeId }; renderModal(); return; }
+    if (REL_PICK_SPEC[key]) {
+      if (!ui.form || !ui.form.id) return;
+      openRelModal(key, ui.form.id, edgeId);
+      return;
+    }
+    setMsg('warn', '这一种关系请删掉后重加。');
+  }
+  function openImportModal() {
+    ui.modal = { type: 'import' };
+    renderModal();
+  }
+
+  /* ============================================================
+   * ② 新模板：导出 / 导入 / 校验（版本 2）
+   * ============================================================ */
+  function portableOfState(st) {
+    st = st || state;
+    var loc = {};
+    CAT_NAMES.forEach(function (cn) { (st.cats[cn] || []).forEach(function (it) { loc[it.id] = { cat: cn, item: it }; }); });
+    var geoMap = {};
+    (st.cats['地理环境'] || []).forEach(function (it) { geoMap[it.id] = it; });
+    function geoAnc(it) {
+      var out = [], cur = it, g = 0;
+      while (cur && cur.parent && geoMap[cur.parent] && g++ < 500) { var p = geoMap[cur.parent]; out.unshift(p); cur = p; }
+      return out;
+    }
+    function titleIn(id) { return loc[id] ? String(loc[id].item.title || '') : ''; }
+    var cats = CAT_DEFS.map(function (def) {
+      return {
+        名称: def.name,
+        条目: (st.cats[def.name] || []).map(function (it) {
+          var o = { 标题: it.title };
+          if (def.subs) o.二级 = String(it.sub || def.defaultSub || '');
+          if (def.tree) {
+            var anc = geoAnc(it);
+            if (it.parent && anc.length) o.上级 = anc.map(function (x) { return String(x.title || '').trim(); }).join('/');
+          }
+          var f = {};
+          fieldsOf(def.name, it.sub).forEach(function (fd) {
+            if (fd.t === 'rel') return;
+            var v = (it.fields || {})[fd.k];
+            if (v != null && String(v) !== '') f[fd.k] = String(v);
+          });
+          if (Object.keys(f).length) o.字段 = f;
+          if (it.off === true) o.停用 = true;
+          if (Array.isArray(it.trigger) && it.trigger.length) o.触发词 = it.trigger.slice();
+          if (it.sticky != null && it.sticky !== '') o.粘性 = it.sticky;
+          if (it.follow === true) o.跟随 = true;
+          if (it.lock === true) o.锁定 = true;
+          return o;
+        })
+      };
+    });
+    var rels = [];
+    REL_ORDER.forEach(function (kind) {
+      st.rels.forEach(function (e) {
+        if (e.kind !== kind) return;
+        var na = titleIn(e.a), nb = titleIn(e.b);
+        if (kind === 'role') {
+          var r = { 类型: '角色关系', 甲: na, 乙: nb };
+          if (e.ab) r.甲称 = e.ab; if (e.ba) r.乙称 = e.ba;
+          rels.push(r);
+        } else if (kind === 'addr') rels.push({ 类型: '常住地址', 角色: na, 地点: nb });
+        else if (kind === 'own') rels.push({ 类型: '归属', 器物: na, 角色: nb });
+        else if (kind === 'affil') rels.push({ 类型: '隶属', 角色: na, 势力: nb, 称谓: e.ab || '' });
+        else if (kind === 'orgrel') {
+          var r2 = { 类型: '势力关系', 甲: na, 乙: nb };
+          if (e.ab) r2.甲称 = e.ab; if (e.ba) r2.乙称 = e.ba;
+          rels.push(r2);
+        } else if (kind === 'master') rels.push({ 类型: '主人', 角色: nb, 动物: na });
+        else if (kind === 'about') rels.push({ 类型: '关联', 历史: na, 对象: nb });
+      });
+    });
+    return { 版本: 2, 分类: cats, 关系: rels };
+  }
+
+  /* 解析 + 校验便携 v2（不动全局 state）；返回 {ok, errors, state}。 */
+  function parsePortable(port) {
     var errors = [];
+    if (!port || typeof port !== 'object' || Array.isArray(port)) return { ok: false, errors: ['顶层必须是对象：{ "分类": [...], "关系": [...] }'] };
+    if (port.版本 != null && Number(port.版本) !== 2) return { ok: false, errors: ['只收版本 2（拿到的是版本 ' + port.版本 + '）'] };
+    if (!Array.isArray(port.分类)) return { ok: false, errors: ['缺少「分类」数组（新格式内层设定是 { "分类":[…], "关系":[…] }）'] };
+    var st = emptyState();
+    var seenCat = {};
+    var geoItems = [], geoPending = [];
+    for (var ci = 0; ci < port.分类.length; ci++) {
+      var c = port.分类[ci] || {};
+      var cname = String(c.名称 != null ? c.名称 : '').trim();
+      var def = catDef(cname);
+      if (!def) { errors.push('分类「' + (cname || '(空)') + '」不在固定 8 类里（' + CAT_NAMES.join(' / ') + '）'); continue; }
+      if (seenCat[cname]) { errors.push('分类「' + cname + '」出现多次'); continue; }
+      seenCat[cname] = 1;
+      var list = Array.isArray(c.条目) ? c.条目 : [];
+      for (var ii = 0; ii < list.length; ii++) {
+        var it = list[ii] || {};
+        var title = String(it.标题 != null ? it.标题 : '').trim();
+        var where = cname + ' › ' + (title || '(无标题)');
+        if (!title) { errors.push('[' + cname + '] 有条目缺「标题」'); continue; }
+        var sub = '';
+        if (def.subs) {
+          sub = def.defaultSub || def.subs[0];
+          if (it.二级 != null && String(it.二级).trim() !== '') {
+            var s0 = String(it.二级).trim();
+            if (def.subs.indexOf(s0) < 0) { errors.push('[' + where + '] 二级「' + s0 + '」不合法（只能是：' + def.subs.join(' / ') + '）'); continue; }
+            sub = s0;
+          }
+        }
+        var fs = fieldsOf(cname, sub);
+        var fin = (it.字段 && typeof it.字段 === 'object') ? it.字段 : {};
+        var fields = {}; var bad = false;
+        for (var k in fin) {
+          if (!Object.prototype.hasOwnProperty.call(fin, k)) continue;
+          var fd = null;
+          for (var q = 0; q < fs.length; q++) if (fs[q].k === k) { fd = fs[q]; break; }
+          if (!fd) {
+            var relField = fs.some(function (x) { return x.t === 'rel' && x.k === k; });
+            errors.push('[' + where + '] ' + (relField ? '「' + k + '」是关系型字段，请写在「关系」里' : '字段「' + k + '」不在模板里'));
+            bad = true; continue;
+          }
+          if (fd.t === 'rel') { errors.push('[' + where + '] 「' + k + '」是关系型字段，请写在「关系」里'); bad = true; continue; }
+          var v = fin[k];
+          if (v != null && String(v) !== '') fields[k] = String(v);
+        }
+        if (bad) continue;
+        var miss = requiredOf(cname, sub).filter(function (k2) { return !fields[k2] || !String(fields[k2]).trim(); });
+        if (miss.length) { errors.push('[' + where + '] 缺必填字段：' + miss.join('、')); continue; }
+        var item = { id: newIdIn(st), title: title, sub: sub, parent: '', fields: fields };
+        var tr = normTriggerList(it.触发词); if (tr.length) item.trigger = tr;
+        if (it.粘性 != null && it.粘性 !== '') { var sn = Math.floor(Number(it.粘性)); if (isFinite(sn) && sn >= 0) item.sticky = Math.min(sn, 9); }
+        if (it.跟随 === true) item.follow = true;
+        if (it.锁定 === true) item.lock = true;
+        if (it.停用 === true) item.off = true;
+        st.cats[cname].push(item);
+        if (def.tree) {
+          geoItems.push(item);
+          if (it.上级 != null && String(it.上级).trim() !== '') {
+            var pp = String(it.上级).trim();
+            if (pp.split(/\s*[\/／>＞›]\s*/).some(function (x) { return !x; })) { errors.push('[' + where + '] 上级路径有空段：' + pp); continue; }
+            geoPending.push({ item: item, path: pp, where: where });
+          }
+        }
+      }
+    }
+    /* 上级路径解析（多轮，条目顺序任意） */
+    function geoByPath(st0, pathStr) {
+      var segs = pathStr.split(/\s*[\/／>＞›]\s*/).map(function (x) { return x.trim(); });
+      var items = st0.cats['地理环境'] || [];
+      var cur = null;
+      for (var si = 0; si < segs.length; si++) {
+        var want = segs[si], wantParent = (si === 0) ? '' : cur.id;
+        var cands = items.filter(function (g) {
+          return String(g.title || '').trim() === want && (si === 0 ? !g.parent : g.parent === wantParent);
+        });
+        if (cands.length !== 1) return null;
+        cur = cands[0];
+      }
+      return cur;
+    }
+    var guard = 0;
+    while (geoPending.length && guard++ <= geoItems.length + 2) {
+      var next = [];
+      for (var pi = 0; pi < geoPending.length; pi++) {
+        var gp = geoPending[pi];
+        var hit = geoByPath(st, gp.path);
+        if (hit && hit !== gp.item) gp.item.parent = hit.id; else next.push(gp);
+      }
+      if (next.length === geoPending.length) break;
+      geoPending = next;
+    }
+    for (var pj = 0; pj < geoPending.length; pj++) errors.push('[' + geoPending[pj].where + '] 上级「' + geoPending[pj].path + '」不存在（或同级重名，请写全路径）');
+    /* 环检测 */
+    var geoMap = {}; geoItems.forEach(function (it) { geoMap[it.id] = it; });
+    geoItems.forEach(function (it) {
+      var cur = it, n = 0, bad = false;
+      while (cur && cur.parent && n++ <= geoItems.length) {
+        if (cur.parent === it.id) { bad = true; break; }
+        cur = geoMap[cur.parent];
+      }
+      if (bad || n > geoItems.length) errors.push('[地理环境 › ' + it.title + '] 上级成环');
+    });
+    /* 重名检测 */
+    CAT_NAMES.forEach(function (cn) {
+      var def = catDef(cn); var see = {};
+      (st.cats[cn] || []).forEach(function (x) {
+        var key = def.tree ? String(x.parent || '') + '\u0001' + String(x.title || '').trim()
+          : (def.subs ? String(x.sub || '') : '') + '\u0001' + String(x.title || '').trim();
+        if (see[key]) errors.push('[' + cn + ' › ' + x.title + '] 同名条目重复（同一级 / 同一二级下标题只能有一个；地理不同上级下可同名）');
+        see[key] = 1;
+      });
+    });
+    /* 关系：按名字解析（支持地理路径）→ addRelIn 统一校验端点 / 称谓 / 基数 */
+    var findByName = function (name, where) {
+      var n0 = String(name == null ? '' : name).trim();
+      if (!n0) { errors.push('[' + where + '] 缺条目名'); return null; }
+      if (/[\/／>＞›]/.test(n0)) {
+        var segs = n0.split(/\s*[\/／>＞›]\s*/).map(function (x) { return x.trim(); });
+        var want = segs.join('/');
+        var hitsG = (st.cats['地理环境'] || []).filter(function (g) {
+          var p = geoAncBy(st, g).concat([g]).map(function (x) { return String(x.title || '').trim(); }).join('/');
+          return p === want;
+        });
+        if (hitsG.length === 1) return { cat: '地理环境', item: hitsG[0] };
+        errors.push('[' + where + '] 找不到地理路径「' + n0 + '」');
+        return null;
+      }
+      var hits = [];
+      CAT_NAMES.forEach(function (cn) { (st.cats[cn] || []).forEach(function (it) { if (String(it.title || '').trim() === n0) hits.push({ cat: cn, item: it }); }); });
+      if (hits.length === 1) return hits[0];
+      if (!hits.length) errors.push('[' + where + '] 找不到「' + n0 + '」');
+      else errors.push('[' + where + '] 「' + n0 + '」重名（' + hits.map(function (x) { return x.cat + (x.item.sub ? '·' + x.item.sub : ''); }).join('、') + '），无法按名字绑定');
+      return null;
+    };
+    var relsIn = Array.isArray(port.关系) ? port.关系 : [];
+    for (var ri = 0; ri < relsIn.length; ri++) {
+      var r = relsIn[ri] || {};
+      var whereR = '关系#' + (ri + 1);
+      var tw = String(r.类型 || '').trim();
+      var kind = REL_LABEL_TO_KIND[tw];
+      if (!kind) { errors.push('[' + whereR + '] 不认的关系类型「' + (tw || '(空)') + '」（可用：角色关系 / 常住地址 / 归属 / 隶属 / 势力关系 / 主人 / 关联）'); continue; }
+      var aN = '', bN = '', ab = '', ba = '';
+      if (kind === 'role' || kind === 'orgrel') { aN = r.甲; bN = r.乙; ab = String(r.甲称 || '').trim(); ba = String(r.乙称 || '').trim(); }
+      else if (kind === 'addr') { aN = r.角色; bN = (r.地点 != null ? r.地点 : r.目标); }
+      else if (kind === 'own') { aN = r.器物; bN = r.角色; }
+      else if (kind === 'affil') { aN = r.角色; bN = r.势力; ab = String(r.称谓 != null ? r.称谓 : (r.甲称 || '')).trim(); }
+      else if (kind === 'master') { aN = r.动物; bN = r.角色; }
+      else if (kind === 'about') { aN = r.历史; }
+      var A = findByName(aN, whereR);
+      if (!A) continue;
+      var targets = [];
+      if (kind === 'about') {
+        targets = Array.isArray(r.对象) ? r.对象 : (r.对象 != null ? [r.对象] : (r.目标 != null ? [r.目标] : []));
+        if (!targets.length) { errors.push('[' + whereR + '] 关联缺「对象」'); continue; }
+      } else targets = [bN];
+      for (var ti = 0; ti < targets.length; ti++) {
+        var B = findByName(targets[ti], whereR);
+        if (!B) continue;
+        if (A.item.id === B.item.id) { errors.push('[' + whereR + '] 关系两端不能是同一条'); continue; }
+        if (REL_DEFS[kind].perA) {
+          var exA = st.rels.filter(function (e) { return e.kind === kind && e.a === A.item.id; })[0];
+          if (exA) { errors.push('[' + whereR + '] 「' + A.item.title + '」已有「' + REL_DEFS[kind].label + '」（每个角色 1 个地址 / 每件器物 1 个主人 / 每只动物 1 个主人）'); continue; }
+        }
+        if (REL_DEFS[kind].perPair) {
+          var exP = st.rels.filter(function (e) { return e.kind === kind && ((e.a === A.item.id && e.b === B.item.id) || (e.a === B.item.id && e.b === A.item.id)); })[0];
+          if (exP) { errors.push('[' + whereR + '] 「' + A.item.title + '」与「' + B.item.title + '」的「' + REL_DEFS[kind].label + '」重复'); continue; }
+        }
+        var up = addRelIn(st, kind, A.item.id, B.item.id, ab, ba);
+        if (!up.ok) errors.push('[' + whereR + '] ' + up.why);
+      }
+    }
+    if (errors.length) return { ok: false, errors: errors };
+    return { ok: true, errors: [], state: st };
+  }
+
+  function validate(text) {
     var raw;
-    try { raw = JSON.parse(text); }
+    try { raw = JSON.parse(String(text == null ? '' : text)); }
     catch (e) {
       var m = String((e && e.message) || e);
       var mm = m.match(/position\s+(\d+)/i);
       var ln = 1;
-      if (mm) ln = text.slice(0, Number(mm[1])).split('\n').length;
+      if (mm) ln = String(text).slice(0, Number(mm[1])).split('\n').length;
       return { ok: false, errors: ['JSON 解析失败（第 ' + ln + ' 行附近）：' + m] };
     }
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, errors: ['顶层必须是对象：{ "分类": [...], "关系": [...] }'] };
-    if (Array.isArray(raw['分类']) === false && raw.v !== 2) {
-      return { ok: false, errors: ['缺少「分类」数组（新模板内层设定是 { "分类":[…], "关系":[…] }，不要写「版本」）'] };
+    var port = raw;
+    if (raw && typeof raw === 'object' && !Array.isArray(raw) && Array.isArray(raw.基础模板)) {
+      var t0 = raw.基础模板[0];
+      port = t0 && t0.设定;
+      if (typeof port === 'string') { try { port = JSON.parse(port); } catch (e2) { port = null; } }
     }
-    var cats = Array.isArray(raw['分类']) ? raw['分类'] : [];
-    var items = [];
-    var seenCat = {};
-    for (var i = 0; i < cats.length; i++) {
-      var c = cats[i] || {};
-      var cname = String(c['名称'] || '').trim();
-      if (CAT_NAMES.indexOf(cname) < 0) { errors.push('第 ' + lineOf(text, '"名称": "' + cname + '"') + ' 行：分类「' + (cname || '(空)') + '」不在固定 8 类里（' + CAT_NAMES.join(' / ') + '）'); continue; }
-      if (seenCat[cname]) { errors.push('分类「' + cname + '」出现多次'); continue; }
-      seenCat[cname] = 1;
-      var list = Array.isArray(c['条目']) ? c['条目'] : [];
-      for (var j = 0; j < list.length; j++) {
-        var it = list[j] || {};
-        var title = String(it['标题'] || '').trim();
-        var where = cname + ' › ' + (title || '(无标题)');
-        var ln = lineOf(text, '"标题": "' + title + '"');
-        if (!title) { errors.push('第 ' + ln + ' 行：[' + cname + '] 有条目缺「标题」'); continue; }
-        var sub = '';
-        if (SUBS[cname]) {
-          sub = DEFAULT_SUB[cname];
-          if (it['二级'] != null && String(it['二级']).trim() !== '') {
-            sub = String(it['二级']).trim();
-            if (SUBS[cname].indexOf(sub) < 0) { errors.push('第 ' + ln + ' 行：[' + where + '] 二级「' + sub + '」不合法（只能是：' + SUBS[cname].join(' / ') + '）'); continue; }
-          }
-        }
-        var fs0 = fieldsOf(cname, sub);
-        var fin = (it['字段'] && typeof it['字段'] === 'object') ? it['字段'] : {};
-        var fields = {};
-        var bad = false;
-        for (var k in fin) {
-          if (!Object.prototype.hasOwnProperty.call(fin, k)) continue;
-          var fd = null;
-          for (var q = 0; q < fs0.length; q++) if (fs0[q].k === k) fd = fs0[q];
-          if (!fd) {
-            var relField = false;
-            for (var q2 = 0; q2 < fs0.length; q2++) if (fs0[q2].rel && fs0[q2].k === k) relField = true;
-            errors.push('第 ' + ln + ' 行：[' + where + '] ' + (relField ? '「' + k + '」是关系型字段，请写在「关系」数组里' : '字段「' + k + '」不在模板里'));
-            bad = true; continue;
-          }
-          if (fd.rel) { errors.push('第 ' + ln + ' 行：[' + where + '] 「' + k + '」是关系型字段，请写在「关系」数组里'); bad = true; continue; }
-          if (fin[k] != null && String(fin[k]) !== '') fields[k] = String(fin[k]);
-        }
-        if (bad) continue;
-        var miss = [];
-        for (var f2 = 0; f2 < fs0.length; f2++) if (fs0[f2].req && (!fields[fs0[f2].k] || !String(fields[fs0[f2].k]).trim())) miss.push(fs0[f2].k);
-        if (miss.length) { errors.push('第 ' + ln + ' 行：[' + where + '] 缺必填字段：' + miss.join('、')); continue; }
-        items.push({ cat: cname, sub: sub, title: title, it: it, fields: fields, line: ln });
-      }
-    }
-    /* 地理上级解析（多轮）+ 成环 */
-    var geo = items.filter(function (x) { return x.cat === '地理环境'; });
-    geo.forEach(function (x) { x._up = x.it['上级'] != null ? String(x.it['上级']).trim() : ''; x._resolved = false; x.parentRef = null; });
-    function pathOf(x) { var p = []; var cur = x; var g = 0; while (cur && cur.parentRef && g++ < 200) { p.unshift(cur.title); cur = cur.parentRef; } p.unshift(cur ? cur.title : x.title); return p.join('/'); }
-    var guard = 0;
-    while (guard++ <= geo.length + 1) {
-      var moved = false;
-      for (var gi = 0; gi < geo.length; gi++) {
-        var x = geo[gi];
-        if (x._resolved) continue;
-        if (!x._up) { x._resolved = true; x.parentRef = null; continue; }
-        var segs = x._up.split(/\s*[\/／>＞›]\s*/).map(function (s) { return s.trim(); });
-        if (segs.some(function (s) { return !s; })) { errors.push('第 ' + x.line + ' 行：[地理环境 › ' + x.title + '] 上级路径有空段：' + x._up); x._resolved = true; continue; }
-        var cur = null, ok = true;
-        for (var si = 0; si < segs.length; si++) {
-          var cand = geo.filter(function (g) {
-            return g.title === segs[si] && (si === 0 ? (!g.parentRef && (g._resolved || !g._up)) : (cur && g.parentRef === cur));
-          });
-          if (cand.length !== 1) { ok = false; break; }
-          cur = cand[0];
-        }
-        if (ok) { x.parentRef = cur; x._resolved = true; moved = true; }
-      }
-      if (!moved) break;
-    }
-    geo.forEach(function (x) { if (!x._resolved && x._up) errors.push('第 ' + x.line + ' 行：[地理环境 › ' + x.title + '] 上级「' + x._up + '」不存在（或同级重名，请写全路径）'); });
-    geo.forEach(function (x) {
-      var cur = x, n = 0, cyc = false;
-      while (cur && cur.parentRef && n++ <= geo.length) { if (cur.parentRef === x) { cyc = true; break; } cur = cur.parentRef; }
-      if (cyc) errors.push('第 ' + x.line + ' 行：[地理环境 › ' + x.title + '] 上级成环');
-    });
-    /* 重名 */
-    var seenKey = {};
-    items.forEach(function (x) {
-      var key = x.cat === '地理环境'
-        ? 'geo|' + (x.parentRef ? pathOf(x.parentRef) : '') + '|' + x.title
-        : x.cat + '|' + (SUBS[x.cat] ? x.sub : '') + '|' + x.title;
-      if (seenKey[key]) errors.push('第 ' + x.line + ' 行：[' + x.cat + ' › ' + x.title + '] 同名条目重复（同一级 / 同一二级下标题只能有一个；地理不同上级下可同名）');
-      seenKey[key] = 1;
-    });
-    /* 关系 */
-    var byTitle = {};
-    items.forEach(function (x) { (byTitle[x.title] = byTitle[x.title] || []).push(x); });
-    function matchEnd(def, x) { return !!(def && x && def.cat === x.cat && (!def.sub || (x.sub || '') === def.sub)); }
-    function findOne(name, where, ln) {
-      var n0 = String(name == null ? '' : name).trim();
-      if (!n0) { errors.push('第 ' + ln + ' 行：[' + where + '] 缺条目名'); return null; }
-      if (/[\/／>＞›]/.test(n0)) {
-        var segs = n0.split(/\s*[\/／>＞›]\s*/);
-        var hit = geo.filter(function (g) { return pathOf(g) === segs.join('/'); });
-        if (hit.length === 1) return hit[0];
-        errors.push('第 ' + ln + ' 行：[' + where + '] 找不到地理路径「' + n0 + '」');
-        return null;
-      }
-      var arr = byTitle[n0] || [];
-      if (arr.length === 1) return arr[0];
-      if (!arr.length) errors.push('第 ' + ln + ' 行：[' + where + '] 找不到「' + n0 + '」');
-      else errors.push('第 ' + ln + ' 行：[' + where + '] 「' + n0 + '」重名（' + arr.map(function (x) { return x.cat + (x.sub ? '·' + x.sub : ''); }).join('、') + '），无法按名字绑定');
-      return null;
-    }
-    var rels = Array.isArray(raw['关系']) ? raw['关系'] : [];
-    var perA = {}, seenRel = {};
-    var line0 = lineOf(text, '"关系":');
-    for (var ri = 0; ri < rels.length; ri++) {
-      var r = rels[ri] || {};
-      var where = '关系#' + (ri + 1);
-      var lnR = line0 + ri;
-      var tw = String(r['类型'] || '').trim();
-      var def = RELS[tw];
-      if (!def) { errors.push('第 ' + lnR + ' 行：[' + where + '] 不认的关系类型「' + (tw || '(空)') + '」（可用：角色关系 / 常住地址 / 归属 / 隶属 / 势力关系 / 主人 / 关联）'); continue; }
-      var aN = '', bN = '', ab = '', ba = '';
-      if (def.kind === 'role' || def.kind === 'orgrel') { aN = r['甲']; bN = r['乙']; ab = String(r['甲称'] || '').trim(); ba = String(r['乙称'] || '').trim(); }
-      else if (def.kind === 'addr') { aN = r['角色']; bN = r['地点'] != null ? r['地点'] : r['目标']; }
-      else if (def.kind === 'own') { aN = r['器物']; bN = r['角色']; }
-      else if (def.kind === 'affil') { aN = r['角色']; bN = r['势力']; ab = String(r['称谓'] != null ? r['称谓'] : (r['甲称'] || '')).trim(); }
-      else if (def.kind === 'master') { aN = r['动物']; bN = r['角色']; }
-      else if (def.kind === 'about') { aN = r['历史']; }
-      var A = findOne(aN, where, lnR);
-      if (!A) continue;
-      var targets = def.kind === 'about'
-        ? (Array.isArray(r['对象']) ? r['对象'] : (r['对象'] != null ? [r['对象']] : (r['目标'] != null ? [r['目标']] : [])))
-        : [bN];
-      if (!targets.length) { errors.push('第 ' + lnR + ' 行：[' + where + '] 关联缺「对象」'); continue; }
-      for (var ti = 0; ti < targets.length; ti++) {
-        var B = findOne(targets[ti], where, lnR);
-        if (!B) continue;
-        if (A === B) { errors.push('第 ' + lnR + ' 行：[' + where + '] 关系两端不能是同一条'); continue; }
-        if (!matchEnd(def.a, A)) { errors.push('第 ' + lnR + ' 行：[' + where + '] 「' + tw + '」的主语端不能是「' + A.cat + (A.sub ? '·' + A.sub : '') + ' › ' + A.title + '」'); continue; }
-        var bOk = def.bAny ? def.bAny.some(function (d) { return matchEnd(d, B); }) : matchEnd(def.b, B);
-        if (!bOk) { errors.push('第 ' + lnR + ' 行：[' + where + '] 「' + tw + '」的宾语端不能是「' + B.cat + (B.sub ? '·' + B.sub : '') + ' › ' + B.title + '」'); continue; }
-        if (def.label === 'a' && !ab) { errors.push('第 ' + lnR + ' 行：[' + where + '] 「' + tw + '」缺身份/职位（称谓）'); continue; }
-        if (def.label === 'ab' && !ab && !ba) { errors.push('第 ' + lnR + ' 行：[' + where + '] 「' + tw + '」缺称谓（甲称 / 乙称至少一个）'); continue; }
-        if (def.perA) {
-          var kA = def.kind + '|' + A.title;
-          if (perA[kA]) { errors.push('第 ' + lnR + ' 行：[' + where + '] 「' + A.title + '」已有「' + tw + '」（每角色 1 个地址 / 每器物 1 个主人 / 每只动物 1 个主人）'); continue; }
-          perA[kA] = 1;
-        }
-        if (def.perPair) {
-          var kP = def.kind + '|' + A.title + '|' + B.title;
-          if (seenRel[kP]) { errors.push('第 ' + lnR + ' 行：[' + where + '] 「' + A.title + '」与「' + B.title + '」的「' + tw + '」重复'); continue; }
-          seenRel[kP] = 1;
-        }
-      }
-    }
-    if (errors.length) return { ok: false, errors: errors };
-    return { ok: true, data: { '分类': cats, '关系': rels } };
+    if (port && typeof port === 'object' && !Array.isArray(port) && port.设定 && !port.分类) port = port.设定;
+    if (!port || typeof port !== 'object' || Array.isArray(port)) return { ok: false, errors: ['顶层必须是对象：{ "分类": [...], "关系": [...] }'] };
+    var pr = parsePortable(port);
+    if (!pr.ok) return { ok: false, errors: pr.errors };
+    var p = portableOfState(pr.state);
+    return { ok: true, errors: [], data: { 分类: p.分类, 关系: p.关系 } };
   }
 
-  /* ---------- UI 绑定 ---------- */
-  var lastOk = null;
-  $('parseBtn').addEventListener('click', function () {
-    var text = $('oldArea').value.trim();
-    if (!text) { $('oldStats').textContent = '先把旧 JSON 粘贴进来。'; return; }
+  function loadFromText(text) {
     var raw;
-    try { raw = JSON.parse(text); } catch (e) { $('oldStats').textContent = '解析失败：不是合法 JSON（' + ((e && e.message) || e) + '）'; return; }
-    var r = renderOld(raw);
-    if (!r.ok) { $('oldStats').textContent = r.error; $('oldView').innerHTML = ''; $('relView').innerHTML = ''; }
-  });
-  $('clearBtn').addEventListener('click', function () {
-    $('oldArea').value = ''; $('oldStats').textContent = ''; $('oldView').innerHTML = ''; $('relView').innerHTML = '';
-  });
-  $('fileInput').addEventListener('change', function (e) {
-    var f = e.target.files && e.target.files[0];
-    if (!f) return;
-    var fr = new FileReader();
-    fr.onload = function () { $('oldArea').value = String(fr.result || ''); $('parseBtn').click(); };
-    fr.readAsText(f, 'utf-8');
-  });
-  $('validateBtn').addEventListener('click', function () {
-    var r = validate($('newArea').value);
-    $('okBox').textContent = '';
-    $('outWrap').style.display = 'none';
-    lastOk = null;
-    if (!r.ok) {
-      $('errBox').innerHTML = '<ul class="err">' + r.errors.slice(0, 60).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'
-        + (r.errors.length > 60 ? '<div class="hint">…还有 ' + (r.errors.length - 60) + ' 处</div>' : '');
-      $('exportBtn').disabled = true;
+    try { raw = JSON.parse(String(text == null ? '' : text).trim()); }
+    catch (e) { return { ok: false, error: '不是合法的 JSON：' + String((e && e.message) || e) }; }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: '顶层必须是对象。' };
+    var port = raw, nm = '';
+    if (raw.版本 != null && Number(raw.版本) !== 2) return { ok: false, error: '只收版本 2（拿到的是版本 ' + raw.版本 + '）。旧版请用左边只读展示后手工迁移。' };
+    if (Array.isArray(raw.基础模板)) {
+      var t0 = raw.基础模板[0];
+      if (!t0) return { ok: false, error: '模板备份里没有基础模板。' };
+      nm = String(t0.名称 || '');
+      port = t0.设定;
+      if (typeof port === 'string') { try { port = JSON.parse(port); } catch (e2) { port = null; } }
+    }
+    if (port && typeof port === 'object' && !Array.isArray(port) && port.设定 && !port.分类) port = port.设定;
+    if (!port || typeof port !== 'object' || Array.isArray(port)) return { ok: false, error: '这份数据里没有可载入的设定（缺「分类」）。' };
+    if (port.版本 != null && Number(port.版本) !== 2) return { ok: false, error: '只收版本 2（内层设定拿到版本 ' + port.版本 + '）。' };
+    var pr = parsePortable(port);
+    if (!pr.ok) {
+      return { ok: false, error: '载入失败（' + pr.errors.length + ' 处）：\n' + pr.errors.slice(0, 20).map(function (x, i) { return (i + 1) + '. ' + x; }).join('\n') + (pr.errors.length > 20 ? '\n…还有 ' + (pr.errors.length - 20) + ' 处' : '') };
+    }
+    state = pr.state;
+    ui.form = null; ui.expanded = {}; ui.openItems = {}; ui.modal = null;
+    if (nm) $('tplName').value = nm;
+    return { ok: true, name: nm };
+  }
+
+  function confirmImportModal() {
+    var root = $('modalRoot');
+    var ta = root.querySelector('[data-d-importtext]');
+    var text = ta ? String(ta.value || '').trim() : '';
+    if (!text) { dlgErr('先把版本 2 的 JSON 粘贴进来。'); return; }
+    var r = loadFromText(text);
+    if (!r.ok) { dlgErr(String(r.error || '载入失败')); return; }
+    closeModal();
+    hideOut();
+    render();
+    setMsg('ok', '已载入新格式（版本 2）。');
+  }
+
+  function doExport(kind) {
+    setErrs([]);
+    var port = portableOfState(state);
+    var pr = parsePortable(port);
+    if (!pr.ok) {
+      hideOut();
+      setErrs(pr.errors);
+      setMsg('bad', '导出前校验未通过（' + pr.errors.length + ' 处），请先按下面列表修好。');
       return;
     }
-    $('errBox').innerHTML = '';
-    lastOk = r.data;
-    var n = 0;
-    r.data['分类'].forEach(function (c) { n += (c['条目'] || []).length; });
-    $('okBox').textContent = '校验通过：' + r.data['分类'].length + ' 个分类 / ' + n + ' 条 / ' + (r.data['关系'] || []).length + ' 条关系。可以导出新模板了。';
-    $('exportBtn').disabled = false;
-  });
-  $('exportBtn').addEventListener('click', function () {
-    if (!lastOk) { $('okBox').textContent = '先点「校验」，通过后才能导出。'; return; }
-    var name = String($('tplName').value || '').trim() || '迁移模板';
-    var out = {
-      '版本': 2,
-      '基础模板': [ { '名称': name, '设定': lastOk } ],
-      '条目模板': []
-    };
+    var name = String(($('tplName') || {}).value || '').trim() || '迁移模板';
+    var out, hint;
+    if (kind === 'portable') {
+      out = port;
+      hint = '已生成「设定（版本 2 便携）」。复制后可粘贴到插件「当前设定 → 导入」；也能在桌面编辑器「导入新格式」里再次载入。';
+    } else {
+      out = {
+        格式: TPL_BK_FMT, 版本: 2, 导出时间: stamp(), 默认模板: '',
+        基础模板: [{ 名称: name, 设定: { 分类: port.分类, 关系: port.关系 }, 更新时间: '' }],
+        条目模板: []
+      };
+      hint = '已生成「新模板（版本 2）」。点「保存为文件」存成 .json，再到插件「设置 → 模板备份 → 导入备份」里选择它（内层「设定」也可直接粘到「导入设定」）。';
+    }
     var txt = JSON.stringify(out, null, 2);
+    ui.outShown = true; ui.outKind = kind;
+    $('outHint').textContent = hint;
     $('outArea').value = txt;
     $('outWrap').style.display = '';
-  });
-  $('copyOut').addEventListener('click', function () {
-    var ta = $('outArea');
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(ta.value).then(function () { $('okBox').textContent = '已复制导出结果。'; }, function () { ta.select(); });
-    } else { ta.select(); try { document.execCommand('copy'); } catch (e) {} }
-  });
-  $('saveOut').addEventListener('click', function () {
-    var blob = new Blob([$('outArea').value], { type: 'application/json;charset=utf-8' });
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = '世界基底-自动-迁移模板.json';
-    document.body.appendChild(a); a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); if (a.remove) a.remove(); }, 1500);
-  });
-  $('sampleInput').addEventListener('change', function (e) {
-    var f = e.target.files && e.target.files[0];
-    if (!f) return;
-    var fr = new FileReader();
-    fr.onload = function () {
-      try {
-        var o = JSON.parse(String(fr.result || '{}'));
-        var s = o['基础模板'] && o['基础模板'][0] && o['基础模板'][0]['设定'];
-        if (s) { $('newArea').value = JSON.stringify(s, null, 2); $('exportBtn').disabled = true; $('okBox').textContent = '已载入示例（记得点校验）。'; }
-      } catch (err) {}
-    };
-    fr.readAsText(f, 'utf-8');
-  });
-  $('copySample').addEventListener('click', function () {
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText($('sampleCode').textContent);
-  });
+    setMsg('ok', '校验通过：' + port.分类.reduce(function (n, c) { return n + (c.条目 || []).length; }, 0) + ' 条 / ' + port.关系.length + ' 条关系。');
+  }
 
-  $('newArea').value = SKELETON;
-  /* 供自动化测试使用（也方便人工在控制台调） */
-  window.__wbaDesktop = { validate: validate, renderOld: renderOld, SKELETON: SKELETON, SAMPLE: SAMPLE };
+  /* ============================================================
+   * 事件
+   * ============================================================ */
+  function closestAttr(e, names) {
+    var el = e.target;
+    if (el && el.nodeType === 3) el = el.parentElement;
+    while (el && el.nodeType === 1) {
+      if (el.getAttribute) for (var i = 0; i < names.length; i++) if (el.hasAttribute(names[i])) return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+  function onEditorClick(e) {
+    var el = closestAttr(e, ['data-d-opencat', 'data-d-additem', 'data-d-addchild', 'data-d-edititem', 'data-d-delitem', 'data-d-openitem', 'data-d-toggleitem', 'data-d-itemup', 'data-d-itemdown', 'data-d-formback', 'data-d-saveitem', 'data-d-reladdk', 'data-d-reledge', 'data-d-reldel']);
+    if (!el) return;
+    if (el.hasAttribute('data-d-opencat')) { var name = el.getAttribute('data-d-opencat'); ui.expanded[name] = !ui.expanded[name]; render(); return; }
+    if (el.hasAttribute('data-d-additem')) { openNewForm(el.getAttribute('data-d-additem')); return; }
+    if (el.hasAttribute('data-d-addchild')) { openNewForm('地理环境', { parent: el.getAttribute('data-d-addchild') }); return; }
+    if (el.hasAttribute('data-d-edititem')) { openEditForm(el.getAttribute('data-d-edititem')); return; }
+    if (el.hasAttribute('data-d-delitem')) { deleteItem(el.getAttribute('data-d-delitem')); return; }
+    if (el.hasAttribute('data-d-openitem')) { var oid = el.getAttribute('data-d-openitem'); ui.openItems[oid] = !ui.openItems[oid]; render(); return; }
+    if (el.hasAttribute('data-d-toggleitem')) {
+      var tid = el.getAttribute('data-d-toggleitem'); var it = itemOf(tid);
+      if (it) { if (it.off === true) delete it.off; else it.off = true; render(); }
+      return;
+    }
+    if (el.hasAttribute('data-d-itemup')) { moveItem(el.getAttribute('data-d-itemup'), -1); return; }
+    if (el.hasAttribute('data-d-itemdown')) { moveItem(el.getAttribute('data-d-itemdown'), 1); return; }
+    if (el.hasAttribute('data-d-formback')) { ui.form = null; ui.errs = []; setMsg('', ''); render(); return; }
+    if (el.hasAttribute('data-d-saveitem')) { saveForm({}); return; }
+    if (el.hasAttribute('data-d-reladdk')) { onRelAddClick(el.getAttribute('data-d-reladdk')); return; }
+    if (el.hasAttribute('data-d-reledge')) {
+      var v = el.getAttribute('data-d-reledge'); var k = v.indexOf('|');
+      onRelEdit(v.slice(0, k), v.slice(k + 1)); return;
+    }
+    if (el.hasAttribute('data-d-reldel')) {
+      var did = el.getAttribute('data-d-reldel');
+      if (delRel(did)) { render(); setMsg('ok', '已删除关系。'); }
+      return;
+    }
+  }
+  function onEditorInput(e) {
+    if (!ui.form) return;
+    var el = e.target; if (!el || !el.getAttribute) return;
+    var d = ui.form.draft;
+    if (el.hasAttribute('data-d-f-title')) { d.title = el.value; return; }
+    if (el.hasAttribute('data-d-f-sub')) { var v = el.value; if (d.sub !== v) { d.sub = v; render(); } return; }
+    if (el.hasAttribute('data-d-f-parent')) { d.parent = el.value; return; }
+    if (el.hasAttribute('data-d-f')) { d.fields[el.getAttribute('data-d-f')] = el.value; return; }
+    if (el.hasAttribute('data-d-f-trigger')) { d.trigger = el.value; return; }
+    if (el.hasAttribute('data-d-f-sticky')) { d.sticky = el.value; return; }
+    if (el.hasAttribute('data-d-f-follow')) { d.follow = !!el.checked; return; }
+    if (el.hasAttribute('data-d-f-lock')) { d.lock = !!el.checked; return; }
+  }
+  function onModalClick(e) {
+    var el = closestAttr(e, ['data-d-modalclose', 'data-d-rladdok', 'data-d-rlok', 'data-d-rlsame', 'data-d-importok', 'data-d-modal']);
+    if (!el) return;
+    if (el.hasAttribute('data-d-modalclose')) { closeModal(); return; }
+    if (el.hasAttribute('data-d-rlsame')) { doRelSame(); return; }
+    if (el.hasAttribute('data-d-rladdok')) { confirmRelAdd(); return; }
+    if (el.hasAttribute('data-d-rlok')) { confirmLabelModal(); return; }
+    if (el.hasAttribute('data-d-importok')) { confirmImportModal(); return; }
+    if (el.hasAttribute('data-d-modal')) { if (e.target === el) closeModal(); return; }
+  }
+
+  function bind() {
+    $('parseBtn').addEventListener('click', function () {
+      var text = $('oldArea').value.trim();
+      if (!text) { $('oldStats').textContent = '先把旧 JSON 粘贴进来。'; return; }
+      var raw;
+      try { raw = JSON.parse(text); } catch (e) { $('oldStats').textContent = '解析失败：不是合法 JSON（' + ((e && e.message) || e) + '）'; return; }
+      var r = renderOld(raw);
+      if (!r.ok) { $('oldStats').textContent = r.error; $('oldView').innerHTML = ''; $('relView').innerHTML = ''; }
+    });
+    $('clearBtn').addEventListener('click', function () {
+      $('oldArea').value = ''; $('oldStats').textContent = ''; $('oldView').innerHTML = ''; $('relView').innerHTML = '';
+    });
+    $('fileInput').addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0]; if (!f) return;
+      var fr = new FileReader();
+      fr.onload = function () { $('oldArea').value = String(fr.result || ''); $('parseBtn').click(); };
+      fr.readAsText(f, 'utf-8');
+    });
+    $('importNewBtn').addEventListener('click', function () {
+      var n = 0; CAT_NAMES.forEach(function (cn) { n += itemsOfCat(cn).length; });
+      if (n > 0 && !askConfirm('导入会替换右侧当前新模板里的 ' + n + ' 条内容，继续？')) return;
+      openImportModal();
+    });
+    $('newClearBtn').addEventListener('click', function () {
+      var n = 0; CAT_NAMES.forEach(function (cn) { n += itemsOfCat(cn).length; });
+      if (n > 0 && !askConfirm('清空右侧新模板的全部条目与关系？')) return;
+      state = emptyState();
+      ui.form = null; ui.expanded = {}; ui.openItems = {}; ui.modal = null; closeModal();
+      hideOut(); setErrs([]); setMsg('', '');
+      render();
+    });
+    $('exportBtn').addEventListener('click', function () { doExport('template'); });
+    $('exportPortableBtn').addEventListener('click', function () { doExport('portable'); });
+    $('copyOut').addEventListener('click', function () {
+      var ta = $('outArea');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(ta.value).then(function () { setMsg('ok', '已复制导出结果。'); }, function () { ta.select(); });
+      } else { ta.select(); try { document.execCommand('copy'); } catch (e) {} }
+    });
+    $('saveOut').addEventListener('click', function () {
+      var blob = new Blob([$('outArea').value], { type: 'application/json;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = ui.outKind === 'portable' ? '世界基底-自动-设定-v2.json' : '世界基底-自动-迁移模板.json';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); if (a.remove) a.remove(); }, 1500);
+    });
+    $('editor').addEventListener('click', onEditorClick);
+    $('editor').addEventListener('input', onEditorInput);
+    $('editor').addEventListener('change', onEditorInput);
+    $('modalRoot').addEventListener('click', onModalClick);
+  }
+
+  bind();
+  render();
+
+  /* 供自动化测试与人工控制台使用 */
+  window.__wbaDesktop = {
+    renderOld: renderOld,
+    validate: validate,
+    parsePortable: parsePortable,
+    portableOfState: portableOfState,
+    loadFromText: loadFromText,
+    getState: function () { return state; },
+    getUI: function () { return ui; },
+    schema: { CAT_DEFS: CAT_DEFS, REL_DEFS: REL_DEFS, FIELD_REL: FIELD_REL, REL_PICK_SPEC: REL_PICK_SPEC }
+  };
 })();
 </script>
 </body>

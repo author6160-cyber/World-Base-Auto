@@ -453,6 +453,38 @@ click(dlgPet.querySelector('[data-sjda-rladdok]'));
 }
 closeP();
 
+/* ---------- 5f. 角色·常住地址（R2）：面板选地理（带路径）+ 单选 + 改 ---------- */
+console.log('\n=== 5f. 角色·常住地址：只列地理并带路径 / 单选 / 可改 ===');
+meta.sjda_base = v2Seed([
+  { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] },
+  { name: '地理环境', items: [geoSpec('中国', {}, { id: 'g1' }), geoSpec('北京', {}, { id: 'g2', parent: 'g1' }), geoSpec('上海', {}, { id: 'g3', parent: 'g1' })] },
+]);
+fire('G'); openCur(); openCat('角色'); click(P().querySelector('[data-sjda-edititem="r1"]'));
+check('人物表单有「常住地址」字段（可不设）', !!P().querySelector('.sjda-formpage .sjda-field[data-sjda-field="常住地址"]'));
+click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'addr|'));
+const dlgAddr = P().querySelector('.sjda-sheet');
+{
+  const texts = dlgAddr ? Array.from(dlgAddr.querySelectorAll('[data-sjda-rl-target] option')).map((o) => o.textContent) : [];
+  check('常住地址弹框只列地理环境，且带路径标签', texts.indexOf('中国 > 北京') >= 0 && texts.indexOf('中国 > 上海') >= 0 && texts.indexOf('林知夏') < 0, JSON.stringify(texts));
+  dlgAddr.querySelector('[data-sjda-rl-target]').value = 'g2';
+  click(dlgAddr.querySelector('[data-sjda-rladdok]'));
+}
+{
+  const e = ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.find((x) => x.rel.kind === 'addr');
+  check('常住地址落库（林知夏 → 北京）', !!e && e.rel.a === 'r1' && e.rel.b === 'g2', JSON.stringify(e));
+}
+check('面板显示「北京」且单槽位已满不再显示添加按钮', /北京/.test(P().querySelector('.sjda-formpage .sjda-field[data-sjda-field="常住地址"]').textContent) && !pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'addr|'));
+click(pickAttr('[data-sjda-reledge]', 'data-sjda-reledge', 'addr|r1|g2'));
+const dlgAddrE = P().querySelector('.sjda-sheet');
+check('常住地址「改」预选当前北京', !!dlgAddrE && dlgAddrE.querySelector('[data-sjda-rl-target]').value === 'g2');
+dlgAddrE.querySelector('[data-sjda-rl-target]').value = 'g3';
+click(dlgAddrE.querySelector('[data-sjda-rladdok]'));
+{
+  const es = ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.filter((x) => x.rel.kind === 'addr');
+  check('常住地址已改成上海（仍只有 1 条）', es.length === 1 && es[0].rel.b === 'g3', JSON.stringify(es));
+}
+closeP();
+
 /* ---------- 6. 搜索：显示分类路径 ---------- */
 console.log('\n=== 6. 搜索：匹配字段内容 + 显示分类路径 ===');
 meta.sjda_base = v2Seed([

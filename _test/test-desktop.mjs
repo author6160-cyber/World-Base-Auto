@@ -1,6 +1,10 @@
 /* ============================================================
  * 世界基底（自动） · 桌面编辑器回归（离线单文件 HTML · jsdom）
- * 覆盖：旧数据只读展示（设定导出 v1 / 模板备份 v1）、v2 校验（分类/必填/上级/关系）、导出新模板结构（版本 2）
+ * 覆盖：
+ *   ① 旧数据只读展示（旧设定导出 v1 / 旧模板备份 v1 / v2 备份里的旧模板）
+ *   ② 新模板「新样式」可视化编辑：8 类固定 / Schema 表单 / 二级 / 地理树 / 固定关系（R1–R7）/
+ *      必填与重名校验 / 新建时直接加关系 / 级联删除 / 导出（模板备份 + 便携设定）/ 导入 v2
+ *   ③ Schema 与插件 script/编辑器.src.js 逐项防漂移
  * 跑法： node _test/test-desktop.mjs
  * ============================================================ */
 import fs from 'node:fs';
@@ -31,6 +35,7 @@ let JSDOM;
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HTML = fs.readFileSync(path.join(ROOT, '桌面编辑器.html'), 'utf8');
+const PLUGIN_SRC = fs.readFileSync(path.join(ROOT, 'script', '编辑器.src.js'), 'utf8');
 
 let pass = 0, fail = 0;
 const check = (n, c, e) => c ? (pass++, console.log('  PASS  ' + n)) : (fail++, console.log('  FAIL  ' + n + (e ? '  >> ' + e : '')));
@@ -38,8 +43,96 @@ const check = (n, c, e) => c ? (pass++, console.log('  PASS  ' + n)) : (fail++, 
 const dom = new JSDOM(HTML, { runScripts: 'dangerously', url: 'http://localhost/desktop.html' });
 const win = dom.window;
 const doc = win.document;
+win.confirm = () => true;
 const api = win.__wbaDesktop;
-check('页面脚本已加载（__wbaDesktop 存在）', !!(api && api.validate && api.renderOld));
+check('页面脚本已加载（__wbaDesktop：旧展示 / 校验 / 新编辑器 API）', !!(api && api.renderOld && api.validate && api.schema && api.getState && api.portableOfState));
+
+/* ---------- DOM 驱动小工具 ---------- */
+const click = (el) => { if (!el) throw new Error('click null'); el.dispatchEvent(new win.MouseEvent('click', { bubbles: true })); };
+const fire = (el, type) => el.dispatchEvent(new win.Event(type, { bubbles: true }));
+const setVal = (el, v) => { el.value = v; fire(el, 'input'); fire(el, 'change'); };
+const st = () => api.getState();
+const itemsOf = (cat) => (st().cats[cat] || []);
+const findIt = (cat, title) => itemsOf(cat).find((x) => x.title === title);
+const totalItems = () => Object.keys(st().cats).reduce((n, c) => n + st().cats[c].length, 0);
+const catRow = (name) => Array.from(doc.querySelectorAll('.sjda-catrow')).find((c) => c.querySelector('.sjda-cardname').textContent === name);
+const openCat = (name) => {
+  const c = catRow(name);
+  const body = c.querySelector('.sjda-cardbody');
+  if (!body || body.style.display === 'none') click(c.querySelector('[data-d-opencat]'));
+};
+const formOpen = () => !!doc.querySelector('.sjda-formpage');
+const msg = () => doc.getElementById('newMsg').textContent;
+const setT = (v) => setVal(doc.querySelector('[data-d-f-title]'), v);
+const setF = (k, v) => {
+  const el = doc.querySelector('.sjda-field[data-d-field="' + k + '"] [data-d-f]');
+  if (!el) throw new Error('no field ' + k);
+  setVal(el, v);
+};
+const save = () => click(doc.querySelector('[data-d-saveitem]'));
+const back = () => click(doc.querySelector('[data-d-formback]'));
+const openAdd = (name) => click(catRow(name).querySelector('[data-d-additem]'));
+const editItem = (cat, title) => {
+  if (formOpen()) back();
+  openCat(cat);
+  const row = catRow(cat);
+  const el = Array.from(row.querySelectorAll('[data-d-item]')).find((x) => {
+    const t = x.querySelector('.sjda-itemtitle, .sjda-geotitle');
+    return t && t.textContent === title;
+  });
+  if (!el) throw new Error('no item ' + cat + ' › ' + title);
+  click(el.querySelector('[data-d-edititem]'));
+};
+const modalBox = () => doc.querySelector('#modalRoot .sjda-sheetbox');
+const pickRel = (btnKey) => {
+  const b = Array.from(doc.querySelectorAll('[data-d-reladdk="' + btnKey + '"]'));
+  if (!b.length) throw new Error('no relation add button: ' + btnKey);
+  click(b[0]);
+};
+const finishRel = (text, labels) => {
+  const box = modalBox();
+  if (!box) throw new Error('no relation modal');
+  const sel = box.querySelector('[data-d-rl-target]');
+  const opt = Array.from(sel.options).find((o) => o.textContent.trim() === text);
+  if (!opt) throw new Error('no option 「' + text + '」 in: ' + Array.from(sel.options).map((o) => o.textContent.trim()).join(' | '));
+  sel.value = opt.value;
+  fire(sel, 'change');
+  if (labels) {
+    if (labels.one != null) setVal(box.querySelector('[data-d-rl-one]'), labels.one);
+    if (labels.my != null) setVal(box.querySelector('[data-d-rl-my]'), labels.my);
+    if (labels.back != null) setVal(box.querySelector('[data-d-rl-back]'), labels.back);
+  }
+  click(box.querySelector('[data-d-rladdok]'));
+};
+const quickAdd = (cat, title, fields, opts) => {
+  if (formOpen()) back();
+  openAdd(cat);
+  if (opts && opts.sub) {
+    const s = doc.querySelector('[data-d-f-sub]');
+    s.value = opts.sub;
+    fire(s, 'change');
+  }
+  setT(title);
+  Object.keys(fields || {}).forEach((k) => setF(k, fields[k]));
+  save();
+  const got = findIt(cat, title);
+  if (!got) throw new Error('quickAdd failed: ' + cat + ' › ' + title + ' — ' + msg());
+  return got;
+};
+const formText = () => (doc.querySelector('.sjda-formpage') || doc.body).textContent;
+const tmpJson = (name, obj) => {
+  const p = path.join(os.tmpdir(), 'wba-desktop-' + name + '-' + Date.now() + '.json');
+  fs.writeFileSync(p, JSON.stringify(obj, null, 2));
+  return p;
+};
+const runCheckWorld = (obj) => {
+  const tmp = tmpJson('cw', obj);
+  let out = '', code = 0;
+  try { out = execFileSync(process.execPath, [path.join(ROOT, '_test', 'check-world.mjs'), tmp, '--quiet'], { encoding: 'utf8' }); }
+  catch (e) { code = 1; out = String((e && e.stdout) || (e && e.message) || ''); }
+  try { fs.unlinkSync(tmp); } catch (e) { /* ignore */ }
+  return { code, out };
+};
 
 console.log('\n=== 1. 旧设定导出（版本 1 便携格式）只读展示 ===');
 {
@@ -55,15 +148,13 @@ console.log('\n=== 1. 旧设定导出（版本 1 便携格式）只读展示 ===
   };
   const r = api.renderOld(oldPortable);
   check('解析成功（2 组 / 3 条 / 1 条旧关系）', r.ok && r.groups === 2 && r.total === 3 && r.rels === 1, JSON.stringify(r));
-  doc.getElementById('oldView').innerHTML = doc.getElementById('oldView').innerHTML; // noop 保持
-  api.renderOld(oldPortable);
   const view = doc.getElementById('oldView').textContent;
   const rel = doc.getElementById('relView').textContent;
-  check('展示标题 / 正文 / 触发词 / 粘性 / 停用', /林知夏/.test(view) && /17 岁，学生。/.test(view) && /触发词：林知夏/.test(view) && /粘性 2/.test(view) && /停用/.test(view), view);
+  check('旧样式展示标题 / 正文 / 触发词 / 粘性 / 停用', /林知夏/.test(view) && /17 岁，学生。/.test(view) && /触发词：林知夏/.test(view) && /粘性 2/.test(view) && /停用/.test(view), view);
   check('关系清单带两端分类与称谓', /林知夏（人物） ↔ 沈砚（人物）/.test(rel) && /甲称：同学/.test(rel), rel);
 }
 
-console.log('\n=== 2. 旧模板备份（版本 1）只读展示 ===');
+console.log('\n=== 2. 旧模板备份（版本 1 / 版本 2 里的旧模板）只读展示 ===');
 {
   const backup = {
     格式: '世界基底-自动-模板备份', 版本: 1,
@@ -71,66 +162,582 @@ console.log('\n=== 2. 旧模板备份（版本 1）只读展示 ===');
     条目模板: [],
   };
   const r = api.renderOld(backup);
-  check('模板备份解析成功（1 组 / 1 条）', r.ok && r.groups === 1 && r.total === 1, JSON.stringify(r));
+  check('模板备份 v1 解析成功（1 组 / 1 条）', r.ok && r.groups === 1 && r.total === 1, JSON.stringify(r));
   check('展示带模板名与分类', /\[基础模板\] 云港 · 世界规则/.test(doc.getElementById('oldView').textContent));
+  const backup2 = {
+    格式: '世界基底-自动-模板备份', 版本: 2,
+    基础模板: [{ 名称: '新港', 设定: { 分类: [{ 名称: '器物', 条目: [{ 标题: '断水刀', 字段: { 介绍: '一把刀。' } }] }], 关系: [] } }],
+    旧模板备份: [{ 类别: '基础模板', 名称: '旧港', 原对象: { 版本: 1, 分类: [{ 名称: '人物', 条目: [{ 标题: '旧人', 内容: '旧正文。' }] }] } }],
+  };
+  const r2 = api.renderOld(backup2);
+  check('版本 2 备份：也能只读展示旧模板备份', r2.ok && /\[旧模板备份·基础模板\] 旧港 · 人物/.test(doc.getElementById('oldView').textContent) && /旧正文。/.test(doc.getElementById('oldView').textContent), doc.getElementById('oldView').textContent.slice(0, 200));
 }
 
-console.log('\n=== 3. 新模板校验（v2 规则） ===');
+console.log('\n=== 3. Schema 防漂移：桌面编辑器与插件逐项一致 ===');
 {
-  check('初始骨架（8 类空 + 关系[]）校验通过', api.validate(api.SKELETON).ok, JSON.stringify(api.validate(api.SKELETON).errors));
-  const okR = api.validate(JSON.stringify(api.SAMPLE));
-  check('完整示例校验通过（含地理三级 / 关系 5 条）', okR.ok, JSON.stringify(okR.errors && okR.errors.slice(0, 3)));
-  const bad1 = JSON.parse(JSON.stringify(api.SAMPLE)); bad1['分类'][0]['名称'] = '服装';
-  const v1 = api.validate(JSON.stringify(bad1, null, 2));
-  check('未知分类 → 报错并带行号', !v1.ok && v1.errors.some((x) => /第 \d+ 行/.test(x) && /服装/.test(x) && /8 类/.test(x)), JSON.stringify(v1.errors));
-  const bad2 = JSON.parse(JSON.stringify(api.SAMPLE));
-  delete bad2['分类'][0]['条目'][0]['字段']['外貌'];
-  const v2r = api.validate(JSON.stringify(bad2, null, 2));
-  check('缺必填字段 → 报错写明字段', !v2r.ok && v2r.errors.some((x) => /缺必填字段/.test(x) && /外貌/.test(x)), JSON.stringify(v2r.errors));
-  const bad3 = JSON.parse(JSON.stringify(api.SAMPLE)); bad3['分类'][2]['条目'][2]['上级'] = '火星';
-  const v3 = api.validate(JSON.stringify(bad3, null, 2));
-  check('上级路径不存在 → 报错', !v3.ok && v3.errors.some((x) => /上级「火星」不存在/.test(x)), JSON.stringify(v3.errors));
-  const bad4 = JSON.parse(JSON.stringify(api.SAMPLE)); bad4['分类'][2]['条目'][0]['上级'] = '中国/北京/海淀区';
-  const v4 = api.validate(JSON.stringify(bad4, null, 2));
-  check('上级成环 / 自指 → 报错', !v4.ok && v4.errors.some((x) => /成环|不存在/.test(x)), JSON.stringify(v4.errors));
-  const bad5 = JSON.parse(JSON.stringify(api.SAMPLE));
-  bad5['关系'] = [{ 类型: '常住地址', 角色: '林知夏', 地点: '北京' }, { 类型: '常住地址', 角色: '林知夏', 地点: '中国' }];
-  const v5 = api.validate(JSON.stringify(bad5, null, 2));
-  check('同一角色两个常住地址 → 报错（每角色 1 个）', !v5.ok && v5.errors.some((x) => /已有「常住地址」/.test(x)), JSON.stringify(v5.errors));
-  const bad6 = JSON.parse(JSON.stringify(api.SAMPLE)); bad6['关系'][2] = { 类型: '隶属', 角色: '林知夏', 势力: '青龙会' };
-  const v6 = api.validate(JSON.stringify(bad6, null, 2));
-  check('隶属缺称谓 → 报错（身份/职位必填）', !v6.ok && v6.errors.some((x) => /缺身份\/职位/.test(x)), JSON.stringify(v6.errors));
-  const bad7 = JSON.parse(JSON.stringify(api.SAMPLE)); bad7['关系'].push({ 类型: '归属', 器物: '青锋剑', 角色: '旺财' });
-  const v7 = api.validate(JSON.stringify(bad7, null, 2));
-  check('关系端点类别不符 → 报错（旺财 是动物不是人物）', !v7.ok && v7.errors.some((x) => /宾语端不能是/.test(x)), JSON.stringify(v7.errors));
-  const badJson = '{\n  "分类": [\n    {oops}\n  ]\n}';
-  const v8 = api.validate(badJson);
-  check('JSON 语法错误 → 报错带行号', !v8.ok && v8.errors.some((x) => /第 \d+ 行/.test(x)), JSON.stringify(v8.errors));
+  const pickArr = (name) => {
+    const m = PLUGIN_SRC.match(new RegExp('const\\s+' + name + '\\s*=\\s*(\\[[\\s\\S]*?\\n  \\]);'));
+    if (!m) throw new Error('插件找不到 ' + name);
+    return new Function('return ' + m[1])();
+  };
+  const pickObj = (name) => {
+    const m = PLUGIN_SRC.match(new RegExp('const\\s+' + name + '\\s*=\\s*(\\{[\\s\\S]*?\\n  \\});'));
+    if (!m) throw new Error('插件找不到 ' + name);
+    return new Function('return ' + m[1])();
+  };
+  const pCats = pickArr('CAT_DEFS');
+  const pRels = pickObj('REL_DEFS');
+  const pFrel = pickObj('FIELD_REL');
+  const pSpec = pickObj('REL_PICK_SPEC');
+  check('CAT_DEFS（8 类字段 / 二级 / 必填 / 关系字段）完全一致', JSON.stringify(pCats) === JSON.stringify(api.schema.CAT_DEFS),
+    '\n插件=' + JSON.stringify(pCats) + '\n桌面=' + JSON.stringify(api.schema.CAT_DEFS));
+  check('REL_DEFS（R1–R7 端点 / 基数 / 称谓模式）完全一致', JSON.stringify(pRels) === JSON.stringify(api.schema.REL_DEFS),
+    '\n插件=' + JSON.stringify(pRels) + '\n桌面=' + JSON.stringify(api.schema.REL_DEFS));
+  check('FIELD_REL（关系型字段 → 关系）完全一致', JSON.stringify(pFrel) === JSON.stringify(api.schema.FIELD_REL));
+  check('REL_PICK_SPEC（关系添加规格 / 候选分类）完全一致', JSON.stringify(pSpec) === JSON.stringify(api.schema.REL_PICK_SPEC),
+    '\n插件=' + JSON.stringify(Object.keys(pSpec)) + '\n桌面=' + JSON.stringify(Object.keys(api.schema.REL_PICK_SPEC)));
 }
 
-console.log('\n=== 4. 页面交互：校验 → 导出新模板 ===');
+console.log('\n=== 4. 新样式编辑器：8 类总览 + Schema 表单 + 必填 / 重名 / 开关 / 排序 ===');
 {
-  doc.getElementById('newArea').value = JSON.stringify(api.SAMPLE);
-  doc.getElementById('validateBtn').click();
-  check('校验通过提示', /校验通过/.test(doc.getElementById('okBox').textContent), doc.getElementById('okBox').textContent);
-  check('导出按钮启用', doc.getElementById('exportBtn').disabled === false);
-  doc.getElementById('exportBtn').click();
-  const outText = doc.getElementById('outArea').value;
-  check('导出结果非空', !!outText && doc.getElementById('outWrap').style.display !== 'none');
-  const out = JSON.parse(outText);
-  check('导出物结构：版本 2 + 基础模板[{名称, 设定:{分类, 关系}}]', out['版本'] === 2 && Array.isArray(out['基础模板']) && out['基础模板'].length === 1
-    && typeof out['基础模板'][0]['名称'] === 'string' && out['基础模板'][0]['设定'] && Array.isArray(out['基础模板'][0]['设定']['分类'])
-    && Array.isArray(out['基础模板'][0]['设定']['关系']), outText.slice(0, 160));
-  check('内层「设定」没有 版本 键（由插件 tplBackupParse 接受）', !('版本' in out['基础模板'][0]['设定']));
-  /* 兼容性：把内层设定补上 版本 2 交给 check-world（与插件同规则）→ 0 错误 */
-  const inner = Object.assign({ '版本': 2 }, out['基础模板'][0]['设定']);
-  const tmp = path.join(os.tmpdir(), 'wba-desktop-export-' + Date.now() + '.json');
-  fs.writeFileSync(tmp, JSON.stringify(inner, null, 2));
-  let cwOut = '', cwCode = 0;
-  try { cwOut = execFileSync(process.execPath, [path.join(ROOT, '_test', 'check-world.mjs'), tmp, '--quiet'], { encoding: 'utf8' }); }
-  catch (e) { cwCode = 1; cwOut = String((e && e.stdout) || (e && e.message) || ''); }
-  try { fs.unlinkSync(tmp); } catch (e) {}
-  check('导出设定通过 check-world 体检（0 错误）', cwCode === 0, cwOut);
+  const rows = Array.from(doc.querySelectorAll('.sjda-catrow'));
+  check('初始渲染固定 8 类（顺序锁死）', rows.map((c) => c.querySelector('.sjda-cardname').textContent).join('|') === '世界规则|力量体系|地理环境|律法制度|势力组织|角色|器物|历史',
+    rows.map((c) => c.querySelector('.sjda-cardname').textContent).join('|'));
+  check('右侧新模板初始为空（统计 0 条 / 0 关系）', /共 0 条 · 关系 0 条/.test(doc.getElementById('editorStats').textContent), doc.getElementById('editorStats').textContent);
+
+  openAdd('世界规则');
+  const fieldKeys = Array.from(doc.querySelectorAll('.sjda-field[data-d-field]')).map((x) => x.getAttribute('data-d-field'));
+  check('新表单字段顺序：二级? / 标题 / Schema 字段（世界规则：适用范围、规则内容）', fieldKeys.join('|') === '标题|适用范围|规则内容', fieldKeys.join('|'));
+  check('字段标签在输入框上方（.sjda-flabel 独立标签，placeholder 为空不冒充字段名）', doc.querySelectorAll('.sjda-flabel').length >= 3 && doc.querySelector('[data-d-f="适用范围"]').getAttribute('placeholder') == null);
+  check('必填字段带 * 号（适用范围 / 规则内容 各 1 个）', Array.from(doc.querySelectorAll('.sjda-field[data-d-field="适用范围"] .sjda-freq, .sjda-field[data-d-field="规则内容"] .sjda-freq')).length === 2);
+
+  save();
+  check('标题空 → 不保存并提示「标题不能为空」', /标题不能为空/.test(msg()) && itemsOf('世界规则').length === 0, msg());
+  setT('宵禁');
+  save();
+  check('缺必填 → 提示缺「适用范围、规则内容」且不保存', /缺必填字段：适用范围、规则内容/.test(msg()) && itemsOf('世界规则').length === 0, msg());
+  check('缺必填字段标红（sjda-field-miss）', doc.querySelectorAll('.sjda-field-miss').length === 2);
+  setF('适用范围', '全城'); setF('规则内容', '入夜后不得上街。');
+  save();
+  check('填全 → 保存成功并回到总览（分类已展开）', /已添加设定。/.test(msg()) && itemsOf('世界规则').length === 1 && !formOpen() && !!catRow('世界规则').querySelector('.sjda-item'), msg());
+  const item1 = findIt('世界规则', '宵禁');
+  check('数据落库（字段 / 无 body / sub 空）', item1 && item1.fields['适用范围'] === '全城' && item1.fields['规则内容'] === '入夜后不得上街。' && !('body' in item1) && item1.sub === '', JSON.stringify(item1));
+
+  // 顺手建第二条（临时，用于排序与删除）
+  quickAdd('世界规则', '夜巡', { 适用范围: '全城', 规则内容: '三更巡街。' });
+  openCat('世界规则');
+  {
+    const arr = itemsOf('世界规则');
+    check('列表按分类内顺序显示两条', arr.map((x) => x.title).join('|') === '宵禁|夜巡', arr.map((x) => x.title).join('|'));
+    const cards = Array.from(catRow('世界规则').querySelectorAll('.sjda-item'));
+    const card2 = cards.find((c) => c.querySelector('.sjda-itemtitle').textContent === '夜巡');
+    click(card2.querySelector('[data-d-openitem]'));
+    const openCard = Array.from(catRow('世界规则').querySelectorAll('.sjda-item')).find((c) => c.querySelector('.sjda-itemtitle').textContent === '夜巡');
+    check('点「⋯」展开显示全部字段与控制按钮', /三更巡街。/.test(openCard.textContent) && !!openCard.querySelector('[data-d-edititem]') && !!openCard.querySelector('[data-d-delitem]') && /2 字/.test(openCard.textContent) === false && /\d+ 字/.test(openCard.textContent), openCard.textContent.slice(0, 120));
+    click(openCard.querySelector('[data-d-toggleitem]'));
+    check('点「开/关」停用该条（off=true，列表标记已停用）', findIt('世界规则', '夜巡').off === true && /已停用/.test(catRow('世界规则').textContent));
+    const card2b = Array.from(catRow('世界规则').querySelectorAll('.sjda-item')).find((c) => c.querySelector('.sjda-itemtitle').textContent === '夜巡');
+    click(card2b.querySelector('[data-d-toggleitem]'));
+    check('再点恢复启用', !findIt('世界规则', '夜巡').off);
+    const card2c = Array.from(catRow('世界规则').querySelectorAll('.sjda-item')).find((c) => c.querySelector('.sjda-itemtitle').textContent === '夜巡');
+    click(card2c.querySelector('[data-d-itemup]'));
+    check('上移：顺序变为 夜巡 → 宵禁', itemsOf('世界规则').map((x) => x.title).join('|') === '夜巡|宵禁', itemsOf('世界规则').map((x) => x.title).join('|'));
+    const cardYx = Array.from(catRow('世界规则').querySelectorAll('.sjda-item')).find((c) => c.querySelector('.sjda-itemtitle').textContent === '夜巡');
+    click(cardYx.querySelector('[data-d-itemdown]'));
+    check('下移：恢复 宵禁 → 夜巡', itemsOf('世界规则').map((x) => x.title).join('|') === '宵禁|夜巡', itemsOf('世界规则').map((x) => x.title).join('|'));
+  }
+  // 重名拦截
+  openAdd('世界规则');
+  setT('宵禁'); setF('适用范围', '全城'); setF('规则内容', '另一份。');
+  save();
+  check('同分类同名 → 拦下并提示已有同名', /已有同名「宵禁」/.test(msg()) && itemsOf('世界规则').length === 2, msg());
+  back();
+  // 停用 / 触发的旧项保留兼容（用导出校对，见 §9）
+}
+
+console.log('\n=== 5. 角色二级与模板切换（人物 / 动物 / 势力组织） ===');
+{
+  openAdd('角色');
+  const subOpts = Array.from(doc.querySelector('[data-d-f-sub]').options).map((o) => o.textContent);
+  check('角色二级固定：人物 / 动物（默认人物）', subOpts.join('|') === '人物|动物' && doc.querySelector('[data-d-f-sub]').value === '人物', subOpts.join('|'));
+  const keys = Array.from(doc.querySelectorAll('.sjda-field[data-d-field]')).map((x) => x.getAttribute('data-d-field'));
+  check('人物字段按模板顺序（含关系型字段与 常住地址 / 关系 区）', keys.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|所属势力组织|器物|爱好|宠物|常住地址|关系', keys.join('|'));
+  check('人物 5 个必填栏位（性别/年龄/性格/种族/外貌）都带 *', ['性别', '年龄', '性格', '种族', '外貌'].every((k) => doc.querySelector('.sjda-field[data-d-field="' + k + '"] .sjda-freq')));
+  const s = doc.querySelector('[data-d-f-sub]');
+  s.value = '动物'; fire(s, 'change');
+  const keysA = Array.from(doc.querySelectorAll('.sjda-field[data-d-field]')).map((x) => x.getAttribute('data-d-field'));
+  check('切到动物：字段换成 性别|年龄|性格|种族|主人（无 外貌 / 所属势力组织 / 宠物 / 常住地址 / 关系）', keysA.join('|') === '二级|标题|性别|年龄|性格|种族|主人', keysA.join('|'));
+  setT('旺财'); setF('性别', '雄'); setF('种族', '犬');
+  save();
+  const pet = findIt('角色', '旺财');
+  check('动物保存成功（sub=动物，只存已填字段，未填可空字段省略）', pet && pet.sub === '动物' && pet.fields['性别'] === '雄' && pet.fields['种族'] === '犬' && !('年龄' in pet.fields || '性格' in pet.fields), JSON.stringify(pet));
+
+  quickAdd('角色', '林知夏', { 性别: '女', 年龄: '17', 性格: '沉静', 种族: '人类', 外貌: '短发', 爱好: '读书' });
+
+  openAdd('势力组织');
+  const orgSubs = Array.from(doc.querySelector('[data-d-f-sub]').options).map((o) => o.textContent);
+  check('势力组织二级固定 6 项，默认「其他」', orgSubs.join('|') === '国家|协会|宗门帮派|教会|公司|其他' && doc.querySelector('[data-d-f-sub]').value === '其他', orgSubs.join('|'));
+  const orgKeys = Array.from(doc.querySelectorAll('.sjda-field[data-d-field]')).map((x) => x.getAttribute('data-d-field'));
+  check('势力组织字段：类型 / 标题 / 介绍 / 主要成员（关系型）/ 势力关系（关系区）', orgKeys.join('|') === '二级|标题|介绍|主要成员|势力关系', orgKeys.join('|'));
+  setT('青龙会'); setF('介绍', '盘踞城东的帮会。');
+  const s2 = doc.querySelector('[data-d-f-sub]'); s2.value = '宗门帮派'; fire(s2, 'change');
+  save();
+  check('势力组织保存成功（二级=宗门帮派）', findIt('势力组织', '青龙会') && findIt('势力组织', '青龙会').sub === '宗门帮派');
+}
+
+console.log('\n=== 6. 地理环境：条目树 / 上级下拉 / 默认触发词 / 级联删除 ===');
+{
+  quickAdd('地理环境', '中国', { 位置: '亚洲东部', 介绍: '东方大国。' });
+  openCat('地理环境');
+  check('新顶级地理条目：无默认触发词（常驻）', !findIt('地理环境', '中国').trigger);
+  const rowChina = Array.from(catRow('地理环境').querySelectorAll('.sjda-georow')).find((r) => r.querySelector('.sjda-geotitle').textContent === '中国');
+  click(rowChina.querySelector('[data-d-addchild]'));
+  check('点「＋子」：新建表单上级预选「中国」', doc.querySelector('[data-d-f-parent]').value === findIt('地理环境', '中国').id && /新建条目/.test(doc.querySelector('.sjda-detailname').textContent));
+  setT('北京'); setF('位置', '华北'); setF('介绍', '首府。');
+  save();
+  const bj = findIt('地理环境', '北京');
+  check('子条目挂到 中国 下，且默认触发词 = 标题', bj && bj.parent === findIt('地理环境', '中国').id && JSON.stringify(bj.trigger) === '["北京"]', JSON.stringify(bj));
+  {
+    const r2 = Array.from(catRow('地理环境').querySelectorAll('.sjda-georow')).find((r) => r.querySelector('.sjda-geotitle').textContent === '北京');
+    click(r2.querySelector('[data-d-addchild]'));
+    setT('海淀区'); setF('位置', '北京西北部'); setF('介绍', '科教区。');
+    save();
+  }
+  quickAdd('地理环境', '上海', { 位置: '华东', 介绍: '港口城市。' });
+  // 把 上海 挂到 中国 下（用编辑表单改上级）
+  editItem('地理环境', '上海');
+  {
+    const sel = doc.querySelector('[data-d-f-parent]');
+    const optChina = Array.from(sel.options).find((o) => o.textContent.trim() === '中国');
+    const rawOpts = Array.from(sel.options).map((o) => o.textContent);
+    check('编辑表单上级下拉只列合法候选（顶级 / 树缩进；排除自己）', !!optChina && rawOpts.join('|') === '（顶级）|　中国|　　北京|　　　海淀区', rawOpts.join('|'));
+    sel.value = optChina.value; fire(sel, 'change');
+    save();
+    check('改上级：上海 移到 中国 下', findIt('地理环境', '上海').parent === findIt('地理环境', '中国').id);
+  }
+  // 树缩进与顺序
+  {
+    const rows = Array.from(catRow('地理环境').querySelectorAll('.sjda-georow'));
+    const info = rows.map((r) => [r.querySelector('.sjda-geotitle').textContent, r.style.paddingLeft]);
+    check('地理树渲染：中国(0) → 北京(16) → 海淀区(32) → 上海(16)', info.map((x) => x[0] + ':' + x[1]).join(' | ') === '中国:0px | 北京:16px | 海淀区:32px | 上海:16px', info.map((x) => x[0] + ':' + x[1]).join(' | '));
+  }
+  // 编辑 中国 / 北京 时的上级候选（排除自己与后代）
+  editItem('地理环境', '中国');
+  check('编辑 中国：上级候选只有「（顶级）」（排除自己与后代）', Array.from(doc.querySelector('[data-d-f-parent]').options).map((o) => o.textContent).join('|') === '（顶级）');
+  back();
+  editItem('地理环境', '北京');
+  check('编辑 北京：上级候选 顶级/中国/上海（排除自己与下级 海淀区）', Array.from(doc.querySelector('[data-d-f-parent]').options).map((o) => o.textContent).join('|') === '（顶级）|　中国|　　上海', Array.from(doc.querySelector('[data-d-f-parent]').options).map((o) => o.textContent).join('|'));
+  back();
+  // 同一上级下重名拦截
+  openCat('地理环境');
+  {
+    const rChina = Array.from(catRow('地理环境').querySelectorAll('.sjda-georow')).find((r) => r.querySelector('.sjda-geotitle').textContent === '中国');
+    click(rChina.querySelector('[data-d-addchild]'));
+    setT('北京'); setF('位置', 'x'); setF('介绍', 'y');
+    save();
+    check('同一上级下重名 → 拦下', /同一上级下已有同名「北京」/.test(msg()) && itemsOf('地理环境').filter((x) => x.title === '北京').length === 1, msg());
+    back();
+  }
+  // 级联删除（临时子树：火星 → 奥林帕斯）
+  quickAdd('地理环境', '火星', { 位置: '太阳系', 介绍: '红色星球。' });
+  openCat('地理环境');
+  {
+    const rMars = Array.from(catRow('地理环境').querySelectorAll('.sjda-georow')).find((r) => r.querySelector('.sjda-geotitle').textContent === '火星');
+    click(rMars.querySelector('[data-d-addchild]'));
+    setT('奥林帕斯'); setF('位置', '火星北半球'); setF('介绍', '火山。');
+    save();
+    const rMars2 = Array.from(catRow('地理环境').querySelectorAll('.sjda-georow')).find((r) => r.querySelector('.sjda-geotitle').textContent === '火星');
+    click(rMars2.querySelector('[data-d-delitem]'));
+    check('删除父节点 → 子树级联删除（火星 + 奥林帕斯）', !findIt('地理环境', '火星') && !findIt('地理环境', '奥林帕斯') && /已删除「火星」/.test(msg()), msg());
+  }
+}
+
+console.log('\n=== 7. 固定关系（R1–R7）：选条目 / 双栏称谓 / 改 / 删 / 两端显示 ===');
+{
+  quickAdd('角色', '沈砚', { 性别: '男', 年龄: '18', 性格: '寡言', 种族: '人类', 外貌: '高个' });
+  quickAdd('器物', '青锋剑', { 介绍: '一柄长剑。', 特殊功能: '剑身泛青' });
+  quickAdd('势力组织', '赤焰教', { 介绍: '信奉烈火的教团。' }, { sub: '教会' });
+  quickAdd('历史', '三年前的大火', { 历史内容: '烧了半座城。' });
+  const idOf = (cat, title) => findIt(cat, title).id;
+
+  /* R1 角色关系 */
+  editItem('角色', '林知夏');
+  pickRel('role');
+  {
+    const box = modalBox();
+    const opts = Array.from(box.querySelectorAll('[data-d-rl-target] option')).map((o) => o.textContent.trim());
+    check('角色关系弹框：只列「角色·人物」里已有的条目（不含自己、不含动物）', opts.join('|') === '（从下面选一个）|沈砚', opts.join('|'));
+    setVal(box.querySelector('[data-d-rl-my]'), '同学');
+    click(box.querySelector('[data-d-rlsame]'));
+    check('「同词」一键把第一栏抄进第二栏', box.querySelector('[data-d-rl-back]').value === '同学');
+    setVal(box.querySelector('[data-d-rl-back]'), '同桌');
+    finishRel('沈砚', { my: '同学', back: '同桌' });
+  }
+  {
+    const e = st().rels.find((x) => x.kind === 'role');
+    check('角色关系落库（a=沈砚 b=林知夏，ab=同学 / ba=同桌）', !!e && e.a === idOf('角色', '沈砚') && e.b === idOf('角色', '林知夏') && e.ab === '同学' && e.ba === '同桌', JSON.stringify(e));
+    check('本端显示「沈砚（同学）」', /沈砚（同学）/.test(formText()), formText().slice(0, 200));
+  }
+  editItem('角色', '沈砚');
+  check('对方条目也显示「林知夏（同桌）」（两端各用本端方向称谓）', /林知夏（同桌）/.test(formText()), formText().slice(0, 200));
+  {
+    const btn = Array.from(doc.querySelectorAll('[data-d-reledge]')).find((b) => b.getAttribute('data-d-reledge').startsWith('role|'));
+    click(btn);
+    const box = modalBox();
+    check('关系「改」：双栏预填当前称谓（同桌 / 同学）', box.querySelector('[data-d-lm-my]').value === '同桌' && box.querySelector('[data-d-lm-back]').value === '同学');
+    setVal(box.querySelector('[data-d-lm-back]'), '朋友');
+    click(box.querySelector('[data-d-rlok]'));
+    const e2 = st().rels.find((x) => x.kind === 'role');
+    check('改称谓后：沈砚端「林知夏（同桌）」，林知夏端变为「沈砚（朋友）」', e2.ab === '朋友' && e2.ba === '同桌' && /林知夏（同桌）/.test(formText()), JSON.stringify(e2));
+  }
+  back();
+  editItem('角色', '林知夏');
+  check('另一端同步显示「沈砚（朋友）」', /沈砚（朋友）/.test(formText()));
+
+  /* R4 隶属（所属势力组织 / 主要成员） */
+  pickRel('affil');
+  {
+    const box = modalBox();
+    const opts = Array.from(box.querySelectorAll('[data-d-rl-target] option')).map((o) => o.textContent.trim());
+    check('所属势力弹框：只列「势力组织」（青龙会 / 赤焰教）', opts.join('|') === '（从下面选一个）|青龙会|赤焰教', opts.join('|'));
+    finishRel('青龙会', {});
+    check('身份/职位为空 → 弹框内报错且不保存不关闭', /身份 \/ 职位」必填/.test(box.querySelector('[data-d-rlerr]').textContent) && !!modalBox() && !st().rels.some((x) => x.kind === 'affil'), box.querySelector('[data-d-rlerr]').textContent);
+    finishRel('青龙会', { one: '学生' });
+  }
+  check('隶属落库（a=林知夏 b=青龙会 ab=学生）', (() => { const e = st().rels.find((x) => x.kind === 'affil'); return e && e.a === idOf('角色', '林知夏') && e.b === idOf('势力组织', '青龙会') && e.ab === '学生'; })());
+  check('人物端显示「青龙会（学生）」', /青龙会（学生）/.test(formText()));
+
+  /* R3 器物（角色端 器物 / 器物端 属于） */
+  pickRel('own');
+  {
+    const box = modalBox();
+    const opts = Array.from(box.querySelectorAll('[data-d-rl-target] option')).map((o) => o.textContent.trim());
+    check('器物弹框：只列「器物」（青锋剑）', opts.join('|') === '（从下面选一个）|青锋剑', opts.join('|'));
+    finishRel('青锋剑', {});
+  }
+  check('人物端显示器物「青锋剑」', /青锋剑/.test(formText()) && st().rels.some((x) => x.kind === 'own'));
+
+  /* R6 主人 / 宠物 */
+  pickRel('pet');
+  {
+    const box = modalBox();
+    const opts = Array.from(box.querySelectorAll('[data-d-rl-target] option')).map((o) => o.textContent.trim());
+    check('宠物弹框：只列「角色·动物」（旺财）', opts.join('|') === '（从下面选一个）|旺财', opts.join('|'));
+    finishRel('旺财', {});
+  }
+  check('人物端显示宠物「旺财」', /旺财/.test(formText()) && st().rels.some((x) => x.kind === 'master'));
+
+  /* R2 常住地址（角色端，单选） */
+  pickRel('addr');
+  {
+    const box = modalBox();
+    const opts = Array.from(box.querySelectorAll('[data-d-rl-target] option')).map((o) => o.textContent.trim());
+    check('常住地址弹框：只列「地理环境」并带路径标签', opts.join('|') === '（从下面选一个）|中国|中国 > 北京|中国 > 北京 > 海淀区|中国 > 上海', opts.join('|'));
+    finishRel('中国 > 北京', {});
+  }
+  check('常住地址落库（a=林知夏 b=北京）', (() => { const e = st().rels.find((x) => x.kind === 'addr'); return e && e.a === idOf('角色', '林知夏') && e.b === idOf('地理环境', '北京'); })());
+  check('人物端显示「中国 > 北京」，且单槽位已满不再显示「＋ 选择常住地址」', /中国 > 北京/.test(formText()) && !Array.from(doc.querySelectorAll('[data-d-reladdk="addr"]')).length);
+
+  /* 器物页：属于 / 改（换对象）/ 单槽位 */
+  editItem('器物', '青锋剑');
+  check('器物端显示「属于」：林知夏', /属于[\s\S]*林知夏/.test(formText()) && /林知夏/.test(doc.querySelector('.sjda-field[data-d-field="属于"]').textContent));
+  check('单槽位已满：器物页不再显示「＋ 选择角色」', !doc.querySelector('[data-d-reladdk="owner"]'));
+  {
+    const btn = Array.from(doc.querySelectorAll('[data-d-reledge]')).find((b) => b.getAttribute('data-d-reledge').startsWith('owner|'));
+    click(btn);
+    const box = modalBox();
+    check('器物「改」：子弹框标题「更换归属角色」且预选当前 林知夏', box.querySelector('.sjda-sheettitle').textContent === '更换归属角色' && box.querySelector('[data-d-rl-target]').selectedOptions[0].textContent.trim() === '林知夏');
+    finishRel('沈砚', {});
+    const e = st().rels.find((x) => x.kind === 'own');
+    check('换对象：先删旧边再建新边（青锋剑 → 沈砚）', !!e && e.a === idOf('器物', '青锋剑') && e.b === idOf('角色', '沈砚') && /沈砚/.test(doc.querySelector('.sjda-field[data-d-field="属于"]').textContent), JSON.stringify(e));
+    // 仍在器物编辑页：再改回 林知夏
+    click(Array.from(doc.querySelectorAll('[data-d-reledge]')).find((b) => b.getAttribute('data-d-reledge').startsWith('owner|')));
+    const box2 = modalBox();
+    finishRel('林知夏', {});
+    const e2 = st().rels.find((x) => x.kind === 'own');
+    check('再改回 林知夏（旧边已被替换）', e2 && e2.b === idOf('角色', '林知夏') && st().rels.filter((x) => x.kind === 'own').length === 1);
+  }
+  back();
+
+  /* 势力页：主要成员显示 + 改身份 / 职位 */
+  editItem('势力组织', '青龙会');
+  check('势力端显示主要成员「林知夏（学生）」', /林知夏（学生）/.test(doc.querySelector('.sjda-field[data-d-field="主要成员"]').textContent));
+  {
+    const btn = Array.from(doc.querySelectorAll('[data-d-reledge]')).find((b) => b.getAttribute('data-d-reledge').startsWith('affil|'));
+    click(btn);
+    const box = modalBox();
+    check('主要成员「改」：弹出身份/职位编辑（预填 学生）', box.querySelector('[data-d-lm-one]').value === '学生');
+    setVal(box.querySelector('[data-d-lm-one]'), '班长');
+    click(box.querySelector('[data-d-rlok]'));
+    check('改身份后：两边同步（林知夏（班长））', st().rels.find((x) => x.kind === 'affil').ab === '班长' && /林知夏（班长）/.test(doc.querySelector('.sjda-field[data-d-field="主要成员"]').textContent));
+  }
+  /* R5 势力关系（双栏称谓） */
+  pickRel('orgrel');
+  {
+    const box = modalBox();
+    const opts = Array.from(box.querySelectorAll('[data-d-rl-target] option')).map((o) => o.textContent.trim());
+    check('势力关系弹框：只列其他势力（赤焰教）', opts.join('|') === '（从下面选一个）|赤焰教', opts.join('|'));
+    finishRel('赤焰教', { my: '盟友', back: '死敌' });
+  }
+  check('势力关系落库（青龙会 ab=盟友 / 赤焰教 ba=死敌）', (() => {
+    const e = st().rels.find((x) => x.kind === 'orgrel');
+    return e && e.a === idOf('势力组织', '赤焰教') && e.b === idOf('势力组织', '青龙会') && e.ab === '盟友' && e.ba === '死敌';
+  })() && /赤焰教（盟友）/.test(formText()), formText().slice(0, 200));
+  editItem('势力组织', '赤焰教');
+  check('势力关系对端显示「青龙会（死敌）」', /青龙会（死敌）/.test(formText()), formText().slice(0, 200));
+  back();
+
+  /* 历史：关联人物 / 关联势力 / 关联地理环境（候选各自只看对应分类） */
+  editItem('历史', '三年前的大火');
+  pickRel('aboutRole');
+  {
+    const box = modalBox();
+    const opts = Array.from(box.querySelectorAll('[data-d-rl-target] option')).map((o) => o.textContent.trim());
+    check('关联人物弹框：只列「角色·人物」（林知夏 / 沈砚，不含动物）', opts.join('|') === '（从下面选一个）|林知夏|沈砚', opts.join('|'));
+    finishRel('林知夏', {});
+  }
+  pickRel('aboutOrg');
+  {
+    const box = modalBox();
+    const opts = Array.from(box.querySelectorAll('[data-d-rl-target] option')).map((o) => o.textContent.trim());
+    check('关联势力弹框：只列「势力组织」', opts.join('|') === '（从下面选一个）|青龙会|赤焰教', opts.join('|'));
+    finishRel('青龙会', {});
+  }
+  pickRel('aboutGeo');
+  {
+    const box = modalBox();
+    const opts = Array.from(box.querySelectorAll('[data-d-rl-target] option')).map((o) => o.textContent.trim());
+    check('关联地理环境弹框：只列「地理环境」并带路径标签', opts.join('|') === '（从下面选一个）|中国|中国 > 北京|中国 > 北京 > 海淀区|中国 > 上海', opts.join('|'));
+    finishRel('中国 > 北京', {});
+  }
+  check('三项关联都落库并显示', st().rels.filter((x) => x.kind === 'about').length === 3
+    && /林知夏/.test(doc.querySelector('.sjda-field[data-d-field="关联人物"]').textContent)
+    && /青龙会/.test(doc.querySelector('.sjda-field[data-d-field="关联势力"]').textContent)
+    && /中国 > 北京/.test(doc.querySelector('.sjda-field[data-d-field="关联地理环境"]').textContent));
+  // 删一条关系（历史·关联势力）
+  {
+    const delBtn = doc.querySelector('.sjda-field[data-d-field="关联势力"] [data-d-reldel]');
+    click(delBtn);
+    check('点「删」解除关系（关联势力清空，其余保留）', st().rels.filter((x) => x.kind === 'about').length === 2 && /空着也行/.test(doc.querySelector('.sjda-field[data-d-field="关联势力"]').textContent));
+  }
+  back();
+}
+
+console.log('\n=== 8. 新建条目时直接加关系（方案 A：先校验落盘 → 再弹关系框） ===');
+{
+  if (formOpen()) back();
+  openAdd('角色');
+  setT('刘老师'); setF('性别', '女'); setF('年龄', '35'); setF('性格', '温和'); setF('种族', '人类'); setF('外貌', '戴眼镜');
+  pickRel('affil');
+  check('点「＋ 添加势力」→ 自动保存条目并弹出关系框', !!findIt('角色', '刘老师') && !!modalBox() && formOpen());
+  {
+    const opts = Array.from(modalBox().querySelectorAll('[data-d-rl-target] option')).map((o) => o.textContent.trim());
+    check('弹框候选只列势力组织（不含自己）', opts.join('|') === '（从下面选一个）|青龙会|赤焰教', opts.join('|'));
+    finishRel('青龙会', { one: '教师' });
+  }
+  check('关系保存后仍停在编辑页（标题=刘老师），关系区显示「青龙会（教师）」', formOpen() && doc.querySelector('.sjda-detailname').textContent === '刘老师' && /青龙会（教师）/.test(formText()));
+  const lls = findIt('角色', '刘老师');
+  check('关系边归属正确（a=刘老师 b=青龙会 ab=教师）', (() => { const e = st().rels.find((x) => x.kind === 'affil' && x.a === lls.id); return e && e.b === findIt('势力组织', '青龙会').id && e.ab === '教师'; })());
+
+  // 不满足必填时点关系按钮：不落盘、不弹框、提示缺必填
+  back();
+  const before = totalItems();
+  openAdd('角色');
+  setT('无字段人物');
+  const b = doc.querySelector('[data-d-reladdk="affil"]');
+  click(b);
+  check('缺必填时点关系按钮 → 不保存、不弹框、提示缺必填字段', totalItems() === before && !modalBox() && /缺必填字段：性别、年龄、性格、种族、外貌/.test(msg()), msg());
+  back();
+}
+
+console.log('\n=== 9. 导出 / 校验 / 导入（版本 2） ===');
+let exportedTemplateText = '';
+let exportedPortable = null;
+{
+  const port0 = api.portableOfState(st());
+  const pr = api.parsePortable(port0);
+  check('当前状态 → 便携结构 → 再解析通过', pr.ok, JSON.stringify(pr.errors || []).slice(0, 200));
+  check('往返一致（portable → parse → portable 全等）', JSON.stringify(api.portableOfState(pr.state)) === JSON.stringify(port0));
+  check('便携结构：版本 2 / 固定 8 类 / 关系条目齐全', port0['版本'] === 2 && port0['分类'].length === 8 && port0['关系'].length >= 8, JSON.stringify({ v: port0['版本'], cats: port0['分类'].length, rels: port0['关系'].length }));
+
+  // 导出新模板（模板备份格式）
+  click(doc.getElementById('exportBtn'));
+  check('导出新模板：输出区显示 + 模板备份结构（格式 / 版本 2 / 基础模板[0] 名称与设定）', doc.getElementById('outWrap').style.display !== 'none' && (() => {
+    exportedTemplateText = doc.getElementById('outArea').value;
+    const out = JSON.parse(exportedTemplateText);
+    const s = out['基础模板'] && out['基础模板'][0] && out['基础模板'][0]['设定'];
+    return out['格式'] === '世界基底-自动-模板备份' && out['版本'] === 2 && out['基础模板'][0]['名称'] === '迁移模板'
+      && Array.isArray(out['基础模板']) && s && Array.isArray(s['分类']) && Array.isArray(s['关系']) && !('版本' in s);
+  })(), doc.getElementById('outArea').value.slice(0, 160));
+  {
+    const out = JSON.parse(exportedTemplateText);
+    const inner = Object.assign({ 版本: 2 }, out['基础模板'][0]['设定']);
+    const cw = runCheckWorld(inner);
+    check('导出模板内层设定通过 check-world（0 错误）', cw.code === 0, cw.out);
+    const geoCat = out['基础模板'][0]['设定']['分类'].find((c) => c['名称'] === '地理环境');
+    const haidian = geoCat['条目'].find((x) => x['标题'] === '海淀区');
+    check('导出地理上级为路径（海淀区 上级=中国/北京）', haidian && haidian['上级'] === '中国/北京', JSON.stringify(haidian));
+  }
+
+  // 导出便携设定
+  click(doc.getElementById('exportPortableBtn'));
+  {
+    exportedPortable = JSON.parse(doc.getElementById('outArea').value);
+    check('导出便携设定：版本 2 + 8 类 + 关系', exportedPortable['版本'] === 2 && exportedPortable['分类'].length === 8 && Array.isArray(exportedPortable['关系']));
+    const cw = runCheckWorld(exportedPortable);
+    check('导出便携设定通过 check-world（0 错误）', cw.code === 0, cw.out);
+    const relTypes = exportedPortable['关系'].map((r) => r['类型']);
+    check('七种关系类型导出齐全（角色关系/常住地址/归属/隶属/势力关系/主人/关联）', ['角色关系', '常住地址', '归属', '隶属', '势力关系', '主人', '关联'].every((t) => relTypes.includes(t)), relTypes.join('|'));
+  }
+
+  // 清空 → 用「导入新格式」载入导出的模板备份
+  const beforeTotal = totalItems(), beforeRels = st().rels.length;
+  click(doc.getElementById('newClearBtn'));
+  check('清空新模板：状态归零并回到空总览', totalItems() === 0 && st().rels.length === 0 && catRow('世界规则') && doc.getElementById('outWrap').style.display === 'none');
+  click(doc.getElementById('importNewBtn'));
+  {
+    const box = modalBox();
+    check('导入新格式弹框（粘贴区 + 载入按钮）', !!box && !!box.querySelector('[data-d-importtext]') && !!box.querySelector('[data-d-importok]'));
+    box.querySelector('[data-d-importtext]').value = exportedTemplateText;
+    click(box.querySelector('[data-d-importok]'));
+  }
+  check('导入模板备份成功：条目与关系数恢复，弹框关闭', totalItems() === beforeTotal && st().rels.length === beforeRels && !modalBox() && /已载入新格式/.test(msg()), 'items=' + totalItems() + '/' + beforeTotal + ' rels=' + st().rels.length + '/' + beforeRels + ' msg=' + msg());
+  check('导入后关系端点 / 地理树仍正确（海淀区 上级=北京）', (() => { const bj = findIt('地理环境', '北京'), hd = findIt('地理环境', '海淀区'); return bj && hd && hd.parent === bj.id && bj.parent === findIt('地理环境', '中国').id; })());
+  check('导入后再导出便携与首次一致（幂等）', JSON.stringify(api.portableOfState(st())) === JSON.stringify(exportedPortable));
+
+  // 导入错误：版本 1 → 拒绝且弹框保留
+  click(doc.getElementById('importNewBtn'));
+  {
+    const box = modalBox();
+    box.querySelector('[data-d-importtext]').value = JSON.stringify({ 版本: 1, 分类: [] });
+    click(box.querySelector('[data-d-importok]'));
+    check('导入版本 1 → 弹框内报「只收版本 2」，不覆盖现有内容', /只收版本 2/.test(box.querySelector('[data-d-rlerr]').textContent) && !!modalBox() && totalItems() === beforeTotal, box.querySelector('[data-d-rlerr]').textContent);
+    click(box.querySelector('[data-d-modalclose]'));
+    check('取消关闭弹框', !modalBox());
+  }
+}
+
+console.log('\n=== 10. 校验器（validate / parsePortable）边界 ===');
+{
+  const base = () => ({
+    版本: 2,
+    分类: [
+      { 名称: '角色', 条目: [{ 标题: '甲', 二级: '人物', 字段: { 性别: '男', 年龄: '20', 性格: '刚', 种族: '人', 外貌: '高' } }] },
+      { 名称: '地理环境', 条目: [{ 标题: '省', 字段: { 位置: 'x', 介绍: 'x' } }, { 标题: '市', 上级: '省', 字段: { 位置: 'x', 介绍: 'x' } }] },
+      { 名称: '势力组织', 条目: [{ 标题: '会', 二级: '其他', 字段: { 介绍: 'x' } }] },
+    ],
+    关系: [],
+  });
+  const V = (o) => api.validate(JSON.stringify(o, null, 2));
+  check('合法便携结构 → 校验通过', V(base()).ok, JSON.stringify(V(base()).errors || []));
+  check('JSON 语法错误 → 报错带行号', (() => { const r = api.validate('{\n  "分类": [\n    {oops}\n  ]\n}'); return !r.ok && r.errors.some((x) => /第 \d+ 行/.test(x)); })());
+  {
+    const o = base(); o['分类'][0]['名称'] = '服装';
+    const r = V(o);
+    check('未知分类 → 报错（8 类固定）', !r.ok && r.errors.some((x) => /服装/.test(x) && /8 类/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['分类'][0]['条目'][0]['二级'] = '武士';
+    const r = V(o);
+    check('非法二级 → 报错列合法值', !r.ok && r.errors.some((x) => /二级「武士」不合法/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); delete o['分类'][0]['条目'][0]['字段']['外貌'];
+    const r = V(o);
+    check('缺必填字段 → 报错写明字段', !r.ok && r.errors.some((x) => /缺必填字段/.test(x) && /外貌/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['分类'][0]['条目'][0]['字段']['尾巴'] = '有';
+    const r = V(o);
+    check('未知字段 → 报错', !r.ok && r.errors.some((x) => /字段「尾巴」不在模板里/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['分类'][0]['条目'][0]['字段']['所属势力组织'] = '会';
+    const r = V(o);
+    check('关系型字段写进「字段」→ 报错（应写进「关系」）', !r.ok && r.errors.some((x) => /「所属势力组织」是关系型字段，请写在「关系」里/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['分类'][1]['条目'][1]['上级'] = '火星';
+    const r = V(o);
+    check('上级路径不存在 → 报错', !r.ok && r.errors.some((x) => /上级「火星」不存在/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['分类'][1]['条目'][0]['上级'] = '市';
+    const r = V(o);
+    check('地理上级成环 → 报错', !r.ok && r.errors.some((x) => /成环|不存在/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['分类'][0]['条目'].push({ 标题: '甲', 二级: '人物', 字段: { 性别: '女', 年龄: '20', 性格: 'x', 种族: '人', 外貌: 'x' } });
+    const r = V(o);
+    check('同分类同二级同名 → 报错重复', !r.ok && r.errors.some((x) => /同名条目重复/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['分类'][1]['条目'].push({ 标题: '市', 字段: { 位置: 'y', 介绍: 'y' } });
+    const r = V(o);
+    check('地理不同上级下允许同名（无重复错误）', r.ok, JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['关系'] = [{ 类型: '朋友', 甲: '甲', 乙: '会' }];
+    const r = V(o);
+    check('未知关系类型 → 报错', !r.ok && r.errors.some((x) => /不认的关系类型「朋友」/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['关系'] = [{ 类型: '归属', 器物: '甲', 角色: '会' }];
+    const r = V(o);
+    check('关系端点类别不符 → 报错（不允许「归属」关系）', !r.ok && r.errors.some((x) => /不允许「归属」关系/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['关系'] = [{ 类型: '隶属', 角色: '甲', 势力: '会' }];
+    const r = V(o);
+    check('隶属缺身份/职位 → 报错', !r.ok && r.errors.some((x) => /身份\/职位必填/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['关系'] = [{ 类型: '角色关系', 甲: '甲', 乙: '甲' }];
+    const r = V(o);
+    check('关系两端相同 → 报错', !r.ok && r.errors.some((x) => /关系两端不能是同一条|称谓必填/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['分类'][1]['条目'].push({ 标题: '村', 字段: { 位置: 'z', 介绍: 'z' } });
+    o['关系'] = [{ 类型: '常住地址', 角色: '甲', 地点: '市' }, { 类型: '常住地址', 角色: '甲', 地点: '村' }];
+    const r = V(o);
+    check('同一角色两个常住地址 → 报错（每角色 1 个）', !r.ok && r.errors.some((x) => /已有「常住地址」/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['关系'] = [{ 类型: '隶属', 角色: '甲', 势力: '会', 称谓: '学生' }, { 类型: '隶属', 角色: '甲', 势力: '会', 称谓: '成员' }];
+    const r = V(o);
+    check('同一对隶属重复 → 报错', !r.ok && r.errors.some((x) => /「隶属」重复/.test(x)), JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['关系'] = [{ 类型: '角色关系', 甲: '甲', 乙: '甲' }];
+    // 自关系
+    const r = V(o);
+    check('自指关系被挡', !r.ok, JSON.stringify(r.errors));
+  }
+  const backupStr = JSON.stringify({ 格式: '世界基底-自动-模板备份', 版本: 2, 基础模板: [{ 名称: 'x', 设定: { 分类: base()['分类'], 关系: [] } }] });
+  check('validate 也接受模板备份（取第一套基础模板）', api.validate(backupStr).ok);
+  check('loadFromText 拒绝版本 1', !api.loadFromText(JSON.stringify({ 版本: 1, 分类: [] })).ok);
+  check('loadFromText 拒绝缺「分类」', !api.loadFromText(JSON.stringify({ 版本: 2 })).ok);
+}
+
+console.log('\n=== 11. 删除与联级（删角色 → 所有相关边一起清掉）；EJS 提示 ===');
+{
+  // 删除 林知夏：角色关系 / 常住地址 / 隶属 / 器物归属（b=林知夏）/ 宠物主人（b=林知夏）/ 历史关联 都要清掉
+  if (formOpen()) back();
+  openCat('角色');
+  const card = Array.from(catRow('角色').querySelectorAll('[data-d-item]')).find((c) => {
+    const t = c.querySelector('.sjda-itemtitle'); return t && t.textContent === '林知夏';
+  });
+  const lid = findIt('角色', '林知夏').id;
+  const beforeEdges = st().rels.filter((e) => e.a === lid || e.b === lid).length;
+  click(card.querySelector('[data-d-delitem]'));
+  check('删角色「林知夏」：条目删除，且与其相关的边全部清理（' + beforeEdges + ' 条）', !findIt('角色', '林知夏') && beforeEdges > 0 && st().rels.every((e) => e.a !== lid && e.b !== lid), 'left=' + st().rels.filter((e) => e.a === lid || e.b === lid).length + ' before=' + beforeEdges);
+  check('仍存在的条目与关系保持完整（旺财 / 青龙会等仍在）', !!findIt('角色', '旺财') && !!findIt('势力组织', '青龙会') && !!findIt('器物', '青锋剑'));
+
+  // EJS 风险提示（不静默改原文，只提示）
+  openAdd('世界规则');
+  setT('符咒测试'); setF('适用范围', '全城'); setF('规则内容', '含模板语法的文字 <% 1 %>');
+  save();
+  check('含「<%」→ 保存成功并给出 Prompt Template 风险提示', /<%/.test(msg()) && /Prompt Template/.test(msg()) && !!findIt('世界规则', '符咒测试'), msg());
 }
 
 console.log('\n----------------------------------------');
