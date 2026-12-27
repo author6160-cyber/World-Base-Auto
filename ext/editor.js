@@ -221,6 +221,15 @@ export function bootEditor() {
   };
   const REL_KINDS = Object.keys(REL_DEFS);
   const REL_LABEL_TO_KIND = { '角色关系': 'role', '常住地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '位置': 'place', '所在地': 'place', '势力关系': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
+  /* v5.0.0 修：能参与固定关系的分类（R1–R8 任一端点）→「跟随关系」只对这些分类有意义；
+   * 世界规则 / 律法制度 / 力量体系 不参与任何关系，勾了也永远不会被唤醒，表单里不再显示该选项。 */
+  const REL_CATS = (() => {
+    const s = {};
+    const walk = (e) => { if (!e) return; if (Array.isArray(e.anyOf)) { e.anyOf.forEach(walk); return; } if (e.cat) s[e.cat] = 1; };
+    for (const k of Object.keys(REL_DEFS)) (REL_DEFS[k].ends || []).forEach(walk);
+    return s;
+  })();
+  const canRelCat = (cat) => !!REL_CATS[String(cat || '')];
   /* 关系型字段 → 关系映射：[kind, 端点('a'|'b'), 可选按目标分类过滤] */
   const FIELD_REL = {
     member:  { kind: 'affil', end: 'b', agg: true },
@@ -2515,7 +2524,7 @@ export function bootEditor() {
           ${it.lock === true ? '<span class="sjda-lockbadge" title="已锁定：AI 不能改或删这一条">🔒</span>' : ''}
           ${on ? '' : '<span class="sjda-offbadge">已停用</span>'}
           ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
-          ${(on && it.follow === true) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : ''}
+          ${(on && it.follow === true && canRelCat(c.name)) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : ''}
           ${on ? hitBadge(it, hits, len, dirText) : ''}
           <button class="sjda-mini sjda-more" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起：只留标题与摘要' : '看全部字段与操作'}">${open ? '收起' : '⋯'}</button>
         </div>
@@ -2804,10 +2813,16 @@ export function bootEditor() {
           <div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-reladdk="${esc(kind + '|' + (editing ? editing.id : ''))}">＋ 添加${asked}</button></div>
         </div>`;
     }
-    const relFollowNote = (c.name === '角色' || c.name === '势力组织' || c.name === '器物' || c.name === '历史')
+    const canFollow = canRelCat(c.name);
+    const relFollowNote = (canFollow && c.name !== '地理环境')
       ? '<div class="sjda-formhint sjda-relfollowhint">想让它跟着关系里的对方出现（主人在场 → 器物也来；成员在场 → 势力也来；相关人物在场 → 旧事也来）？展开下面「高级」勾<b>跟随关系</b>并填<b>触发词</b>。</div>'
       : '';
-    const advOpen = editing && (editing.sticky != null || (Array.isArray(editing.trigger) && editing.trigger.length) || editing.follow === true);
+    const advOpen = editing && (editing.sticky != null || (Array.isArray(editing.trigger) && editing.trigger.length) || (canFollow && editing.follow === true));
+    const followRow = canFollow
+      ? `<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-follow${editing && editing.follow === true ? ' checked' : ''}> 跟随关系
+            <span>勾上后：<b>与它有关系的条目在场时（主人 / 所属势力 / 关联人物 / 关联地点…），这条没被点名也会一起注入</b>（只拉一跳、每轮最多 3 条）。<b>必须先填触发词</b>，否则本来就常驻，勾了没用。</span></label>`
+      : '';
+    const advHintGeo = c.name === '地理环境' ? '地理子条目新建时默认用标题作触发词。' : '';
     return `
       <div class="sjda-detailhead sjda-detailhead-edit">
         <button class="sjda-mini" data-sjda-canceledit="1">‹ 返回</button>
@@ -2828,14 +2843,13 @@ export function bootEditor() {
         ${extraRel}
         ${relFollowNote}
         <details class="sjda-adv"${advOpen ? ' open' : ''}>
-          <summary>高级：触发词 / 粘性 / 跟随关系 / 锁定</summary>
+          <summary>高级：触发词 / 粘性${canFollow ? ' / 跟随关系' : ''} / 锁定</summary>
           <div class="sjda-frow">
             <input class="sjda-input sjda-f-trigger" data-sjda-f-trigger placeholder="触发词（留空 = 常驻）" value="${editing && Array.isArray(editing.trigger) ? esc(editing.trigger.join('，')) : ''}">
             <input class="sjda-input sjda-f-sticky" data-sjda-f-sticky type="number" min="0" max="9" inputmode="numeric" placeholder="粘性轮数" value="${editing && editing.sticky != null ? esc(String(editing.sticky)) : ''}">
           </div>
-          <div class="sjda-formhint"><b>留空 = 常驻</b>（每轮都注入）。填了<b>触发词</b>（逗号分隔）→ 这条只在最近几条消息里出现该词、或还在<b>粘性轮数</b>内时才注入。地理子条目新建时默认用标题作触发词。</div>
-          <label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-follow${editing && editing.follow === true ? ' checked' : ''}> 跟随关系
-            <span>勾上后：<b>与它有关系的条目在场时（主人 / 所属势力 / 关联人物 / 关联地点…），这条没被点名也会一起注入</b>（只拉一跳、每轮最多 3 条）。<b>必须先填触发词</b>，否则本来就常驻，勾了没用。</span></label>
+          <div class="sjda-formhint"><b>留空 = 常驻</b>（每轮都注入）。填了<b>触发词</b>（逗号分隔）→ 这条只在最近几条消息里出现该词、或还在<b>粘性轮数</b>内时才注入。${advHintGeo}</div>
+          ${followRow}
           <label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-lock${editing && editing.lock === true ? ' checked' : ''}> 锁定
             <span><b>AI 不能改、不能删这一条。</b>你自己仍可随时改。</span></label>
         </details>

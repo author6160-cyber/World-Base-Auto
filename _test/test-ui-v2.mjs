@@ -642,6 +642,27 @@ click(P().querySelector('[data-sjda-addchild="g2"]'));
 }
 closeP();
 
+/* ---------- 5j. 无关系分类不显示「跟随关系」（v5.0.0 修：世界规则 / 律法制度 / 力量体系 不参与关系） ---------- */
+console.log('\n=== 5j. 无关系分类不显示「跟随关系」选项 ===');
+meta.sjda_base = v2Seed([
+  { name: '世界规则', items: [{ title: '宵禁', fields: { '适用范围': '全城', '规则内容': '入夜后不得上街。' }, id: 'w1' }] },
+  { name: '地理环境', items: [geoSpec('北京', {}, { id: 'g2' })] },
+]);
+openCur(); openCat('世界规则'); click(P().querySelector('[data-sjda-edititem="w1"]'));
+{
+  const adv = P().querySelector('.sjda-adv');
+  check('世界规则表单：高级区无「跟随关系」勾选、标题不含跟随关系', !!adv && !adv.querySelector('[data-sjda-f-follow]') && !/跟随关系/.test(adv.querySelector('summary').textContent), adv ? adv.querySelector('summary').textContent : 'no adv');
+  check('世界规则表单：无「跟随关系」提示条', !P().querySelector('.sjda-relfollowhint'));
+  check('世界规则表单：触发词 / 粘性 / 锁定仍保留', !!adv.querySelector('[data-sjda-f-trigger]') && !!adv.querySelector('[data-sjda-f-sticky]') && !!adv.querySelector('[data-sjda-f-lock]'));
+}
+closeP();
+openCur(); openCat('地理环境'); click(P().querySelector('[data-sjda-edititem="g2"]'));
+{
+  const adv = P().querySelector('.sjda-adv');
+  check('地理环境（参与 R2/R7/R8）仍保留「跟随关系」', !!adv && !!adv.querySelector('[data-sjda-f-follow]') && /跟随关系/.test(adv.querySelector('summary').textContent));
+}
+closeP();
+
 /* ---------- 6. 搜索：显示分类路径 ---------- */
 console.log('\n=== 6. 搜索：匹配字段内容 + 显示分类路径 ===');
 meta.sjda_base = v2Seed([

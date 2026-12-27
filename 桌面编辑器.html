@@ -264,6 +264,14 @@
   var REL_ADD_TXT = { affil: '添加势力', member: '添加成员', own: '添加器物', owner: '选择角色', master: '选择主人', pet: '添加宠物', aboutRole: '添加', aboutOrg: '添加', aboutGeo: '添加', addr: '选择常住地址', place: '添加位置' };
   var REL_ORDER = ['role', 'addr', 'own', 'affil', 'place', 'orgrel', 'master', 'about'];
   var REL_LABEL_TO_KIND = { '角色关系': 'role', '常住地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '位置': 'place', '所在地': 'place', '势力关系': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
+  /* v5.0.0 修：能参与固定关系的分类（R1–R8 任一端点）——「跟随关系」只对这些分类有意义 */
+  var REL_CATS = (function () {
+    var s = {};
+    var walk = function (e) { if (!e) return; if (Array.isArray(e.anyOf)) { e.anyOf.forEach(walk); return; } if (e.cat) s[e.cat] = 1; };
+    Object.keys(REL_DEFS).forEach(function (k) { (REL_DEFS[k].ends || []).forEach(walk); });
+    return s;
+  })();
+  function canRelCat(cat) { return !!REL_CATS[String(cat || '')]; }
   var TPL_BK_FMT = '世界基底-自动-模板备份';
 
   /* ============================================================
@@ -637,13 +645,13 @@
       return '<div class="sjda-fv"><span class="sjda-fk">' + esc(x.k) + '：</span>' + esc(x.v) + '</div>';
     }).join('');
   }
-  function badgesHtml(it) {
+  function badgesHtml(it, catName) {
     var on = it.off !== true;
     var hasTrig = Array.isArray(it.trigger) && it.trigger.length;
     return (it.lock === true ? '<span class="sjda-lockbadge" title="已锁定：AI 不能改或删这一条">🔒</span>' : '')
       + (on ? '' : '<span class="sjda-offbadge">已停用</span>')
       + (on && hasTrig ? '<span class="sjda-kind">触发</span>' : '')
-      + (on && it.follow === true ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : '');
+      + (on && it.follow === true && canRelCat(catName) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : '');
   }
 
   function itemCardHtml(catName, it, arr) {
@@ -655,7 +663,7 @@
     return '<div class="sjda-item' + (on ? '' : ' sjda-item-off') + (open ? ' sjda-item-open' : '') + '" data-d-item="' + esc(it.id) + '">'
       + '<div class="sjda-itemhead">'
       + '<span class="sjda-itemtitle">' + esc(it.title || '（无标题）') + '</span>'
-      + badgesHtml(it)
+      + badgesHtml(it, catName)
       + '<button class="sjda-mini sjda-more" data-d-openitem="' + esc(it.id) + '" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? '收起：只留标题与摘要' : '看全部字段与操作') + '">' + (open ? '收起' : '⋯') + '</button>'
       + '</div>'
       + (open && fl ? '<div class="sjda-itemfields">' + fl + '</div>' : '<div class="sjda-itembody sjda-itemsum">' + esc(itemSummary(catName, it)) + '</div>')
@@ -677,7 +685,7 @@
     return '<div class="sjda-georow' + (on ? '' : ' sjda-item-off') + '" style="padding-left:' + ind + 'px" data-d-item="' + esc(it.id) + '">'
       + '<div class="sjda-geohead">'
       + '<span class="sjda-geotitle">' + esc(it.title || '（无标题）') + '</span>'
-      + badgesHtml(it)
+      + badgesHtml(it, '地理环境')
       + '<span class="sjda-grow"></span>'
       + '<button class="sjda-mini" data-d-openitem="' + esc(it.id) + '" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? '收起' : '看位置 / 介绍') + '">' + (open ? '收起' : '⋯') + '</button>'
       + '<button class="sjda-mini" data-d-addchild="' + esc(it.id) + '" title="在「' + esc(it.title || '') + '」下面新建子条目">＋子</button>'
@@ -901,10 +909,16 @@
         + (extraRelRowsHtml('orgrel', selfId) || '<div class="sjda-formhint">还没有势力关系。</div>')
         + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-reladdk="orgrel">＋ 添加势力关系</button></div></div>';
     }
-    var relFollowNote = (f.cat === '角色' || f.cat === '势力组织' || f.cat === '器物' || f.cat === '历史')
+    var canFollow = canRelCat(f.cat);
+    var relFollowNote = (canFollow && f.cat !== '地理环境')
       ? '<div class="sjda-formhint sjda-relfollowhint">想让它跟着关系里的对方出现（主人在场 → 器物也来；成员在场 → 势力也来；相关人物在场 → 旧事也来）？展开下面「高级」勾<b>跟随关系</b>并填<b>触发词</b>。</div>'
       : '';
-    var advOpen = editing && (String(d.sticky || '') !== '' || String(d.trigger || '').trim() !== '' || d.follow === true);
+    var advOpen = editing && (String(d.sticky || '') !== '' || String(d.trigger || '').trim() !== '' || (canFollow && d.follow === true));
+    var followRowD = canFollow
+      ? '<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-d-f-follow' + (d.follow === true ? ' checked' : '') + '> 跟随关系'
+        + '<span>勾上后：<b>与它有关系的条目在场时（主人 / 所属势力 / 关联人物 / 关联地点…），这条没被点名也会一起注入</b>（只拉一跳、每轮最多 3 条）。<b>必须先填触发词</b>，否则本来就常驻，勾了没用。</span></label>'
+      : '';
+    var advHintGeoD = f.cat === '地理环境' ? '地理子条目新建时默认用标题作触发词。' : '';
     return '<div class="sjda-detailhead sjda-detailhead-edit">'
       + '<button class="sjda-mini" data-d-formback="1">‹ 返回</button>'
       + '<span class="sjda-detailname">' + (editing ? esc(editing.title || '（无标题）') : '新建条目') + '</span>'
@@ -921,14 +935,13 @@
       + extraRel
       + relFollowNote
       + '<details class="sjda-adv"' + (advOpen ? ' open' : '') + '>'
-      + '<summary>高级：触发词 / 粘性 / 跟随关系 / 锁定</summary>'
+      + '<summary>高级：触发词 / 粘性' + (canFollow ? ' / 跟随关系' : '') + ' / 锁定</summary>'
       + '<div class="sjda-frow">'
       + '<input class="sjda-input sjda-f-trigger" data-d-f-trigger placeholder="触发词（留空 = 常驻）" value="' + esc(d.trigger || '') + '">'
       + '<input class="sjda-input sjda-f-sticky" data-d-f-sticky type="number" min="0" max="9" inputmode="numeric" placeholder="粘性轮数" value="' + esc(d.sticky || '') + '">'
       + '</div>'
-      + '<div class="sjda-formhint"><b>留空 = 常驻</b>（每轮都注入）。填了<b>触发词</b>（逗号分隔）→ 这条只在最近几条消息里出现该词、或还在<b>粘性轮数</b>内时才注入。地理子条目新建时默认用标题作触发词。</div>'
-      + '<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-d-f-follow' + (d.follow === true ? ' checked' : '') + '> 跟随关系'
-      + '<span>勾上后：<b>与它有关系的条目在场时（主人 / 所属势力 / 关联人物 / 关联地点…），这条没被点名也会一起注入</b>（只拉一跳、每轮最多 3 条）。<b>必须先填触发词</b>，否则本来就常驻，勾了没用。</span></label>'
+      + '<div class="sjda-formhint"><b>留空 = 常驻</b>（每轮都注入）。填了<b>触发词</b>（逗号分隔）→ 这条只在最近几条消息里出现该词、或还在<b>粘性轮数</b>内时才注入。' + advHintGeoD + '</div>'
+      + followRowD
       + '<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-d-f-lock' + (d.lock === true ? ' checked' : '') + '> 锁定'
       + '<span><b>AI 不能改、不能删这一条。</b>你自己仍可随时改。</span></label>'
       + '</details>'

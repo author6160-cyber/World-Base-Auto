@@ -360,6 +360,19 @@ console.log('\n=== 6. 地理环境：条目树 / 上级下拉 / 默认触发词 
     click(rTj.querySelector('[data-d-delitem]'));
     check('（清理）删除临时地理条目 天津', !findIt('地理环境', '天津'));
   }
+  // v5.0.0 修：无关系分类（世界规则/律法制度/力量体系）不显示「跟随关系」；地理保留
+  {
+    editItem('地理环境', '中国');
+    const advGeo = doc.querySelector('.sjda-adv');
+    check('地理表单仍保留「跟随关系」（参与 R2/R7/R8）', !!advGeo && !!advGeo.querySelector('[data-d-f-follow]') && /跟随关系/.test(advGeo.querySelector('summary').textContent));
+    back();
+    quickAdd('世界规则', '宵禁', { 适用范围: '全城', 规则内容: '入夜后不得上街。' });
+    editItem('世界规则', '宵禁');
+    const advW = doc.querySelector('.sjda-adv');
+    check('世界规则表单：无「跟随关系」勾选、标题不含跟随关系，触发词/粘性/锁定保留', !!advW && !advW.querySelector('[data-d-f-follow]') && !/跟随关系/.test(advW.querySelector('summary').textContent) && !!advW.querySelector('[data-d-f-trigger]') && !!advW.querySelector('[data-d-f-sticky]') && !!advW.querySelector('[data-d-f-lock]'));
+    check('世界规则表单：无「跟随关系」提示条', !doc.querySelector('.sjda-relfollowhint'));
+    back();
+  }
   // 级联删除（临时子树：火星 → 奥林帕斯）
   quickAdd('地理环境', '火星', { 位置: '太阳系', 介绍: '红色星球。' });
   openCat('地理环境');
