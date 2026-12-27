@@ -218,6 +218,48 @@ click(delBtn);
 check('点「删」→ 关系删除', !((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.some((x) => x.rel.kind === 'affil'));
 closeP();
 
+/* ---------- 5b. 角色关系：双向称谓 + 反向回显 + 改称谓（v4.0.1） ---------- */
+console.log('\n=== 5b. 角色关系：双向称谓（对方条目里看不到关系 → 修复回归） ===');
+meta.sjda_base = v2Seed([
+  { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' }), roleSpec('沈砚', {}, { id: 'r2' })] },
+]);
+fire('G');
+openCur();
+openCat('角色');
+click(P().querySelector('[data-sjda-edititem="r1"]'));
+const addRoleBtn = pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'role|');
+check('人物表单有「关系」区（＋ 添加关系）', !!addRoleBtn);
+seq = ['沈砚', '同学', '同桌'];
+parentWin.prompt = (msg, def) => { promptLog.push(msg); return seq.shift(); };
+click(addRoleBtn);
+const relCatR = (baseOf().cats || []).find((c) => c.name === '人物关系');
+const edgeRole = relCatR && relCatR.items.find((x) => x.rel && x.rel.kind === 'role');
+check('添加角色关系 → 双向称谓都落库（ab=同学 / ba=同桌）', !!edgeRole && edgeRole.rel.ab === '同学' && edgeRole.rel.ba === '同桌' && edgeRole.rel.a === 'r2' && edgeRole.rel.b === 'r1', JSON.stringify(edgeRole));
+check('本端（林知夏）显示「沈砚（同学）」', /沈砚（同学）/.test(P().textContent), P().textContent.slice(0, 300));
+click(P().querySelector('[data-sjda-canceledit="1"]'));
+click(P().querySelector('[data-sjda-edititem="r2"]'));
+check('对方（沈砚）条目也显示称谓「林知夏（同桌）」', /林知夏（同桌）/.test(P().textContent), P().textContent.slice(0, 300));
+
+/* 只有单向称谓（AI 只写 甲称）：另一端用「本人是对方的X」，不再只给裸名字 */
+{
+  const b1 = baseOf();
+  const rc1 = (b1.cats || []).find((c) => c.name === '人物关系');
+  rc1.items = rc1.items.map((x) => { const y = JSON.parse(JSON.stringify(x)); delete y.rel.ba; return y; });
+  meta.sjda_base = JSON.stringify(b1);
+}
+openCur(); openCat('角色'); click(P().querySelector('[data-sjda-edititem="r2"]'));
+check('单向称谓时，沈砚端显示「林知夏（本人是对方的同学）」', /林知夏（本人是对方的同学）/.test(P().textContent), P().textContent.slice(0, 300));
+
+/* 「改」：双向改名（在沈砚端：my=好友，back 留空） */
+seq = ['好友', ''];
+parentWin.prompt = (msg, def) => { promptLog.push(msg); return seq.shift(); };
+click(pickAttr('[data-sjda-reledge]', 'data-sjda-reledge', 'role|'));
+const rc2 = (baseOf().cats || []).find((c) => c.name === '人物关系');
+const edge2 = rc2 && rc2.items.find((x) => x.rel && x.rel.kind === 'role');
+check('改称谓：ba=好友、ab 清空', !!edge2 && edge2.rel.ba === '好友' && !edge2.rel.ab, JSON.stringify(edge2));
+check('改后本端显示「林知夏（好友）」', /林知夏（好友）/.test(P().textContent), P().textContent.slice(0, 300));
+closeP();
+
 /* ---------- 6. 搜索：显示分类路径 ---------- */
 console.log('\n=== 6. 搜索：匹配字段内容 + 显示分类路径 ===');
 meta.sjda_base = v2Seed([

@@ -2485,10 +2485,15 @@
         const isA = e.rel.a === editing.id;
         const otherId = isA ? e.rel.b : e.rel.a;
         const other = titleOf(base, otherId) || '（已删除）';
-        const role = isA ? (e.rel.ba || '') : (e.rel.ab || '');
-        return '<div class="sjda-relrow"><span>' + esc(other) + (role ? '（' + esc(role) + '）' : '') + '</span><span class="sjda-grow"></span>'
-          + '<button class="sjda-mini sjda-mini-danger" data-sjda-reldelr="'
-          + esc([kind, e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || '')].join('|')) + '">删</button></div>';
+        /* v4.0.1：本端称谓（对方是本条的什么）空时，不显示裸名字 —— 用反向称谓补一句；
+         * 两端都空才写「未写称谓」。 */
+        const myRole = isA ? (e.rel.ba || '') : (e.rel.ab || '');
+        const backRole = isA ? (e.rel.ab || '') : (e.rel.ba || '');
+        const role = myRole || (backRole ? ('本人是对方的' + backRole) : '未写称谓');
+        const edgeAttr = esc([kind, e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || '')].join('|'));
+        return '<div class="sjda-relrow"><span>' + esc(other) + '（' + esc(role) + '）</span><span class="sjda-grow"></span>'
+          + '<button class="sjda-mini" data-sjda-reledge="' + edgeAttr + '">改</button>'
+          + '<button class="sjda-mini sjda-mini-danger" data-sjda-reldelr="' + edgeAttr + '">删</button></div>';
       }).join('');
       extraRel = `
         <div class="sjda-field" data-sjda-field="${asked}">
@@ -4397,8 +4402,11 @@
       const label = ask('称谓（对方是此人的什么，如 同学 / 盟友）');
       if (label == null) return;
       if (!label) { toast('warning', '要写称谓，如 同学'); return; }
-      /* 甲称:X＝甲是乙的X → 对方是此人的 X：a=对方 b=此人 */
-      finish(relUpsert(base, key, f.item.id, it.id, label, ''));
+      /* v4.0.1：补齐反向称谓（可留空）——只问单向的话，对方条目里只会看到名字、看不到关系。
+       * ab = 甲称 = 甲（a=对方）是乙（b=此人）的 X；ba = 乙称 = 此人是对方的 X。 */
+      const back = ask('反向称谓（此人是对方的什么，可留空；如 同桌 / 盟友）');
+      const backLabel = back == null ? '' : String(back).trim();
+      finish(relUpsert(base, key, f.item.id, it.id, label, backLabel));
     } else {
       toast('warning', '不认的关系类型。');
     }
@@ -4418,6 +4426,35 @@
   function panelRelEdit(attrVal) {
     const parts = String(attrVal || '').split('|');
     const kind = parts[0] || '';
+    if (kind === 'role' || kind === 'orgrel') {
+      /* v4.0.1：角色关系 / 势力关系改名（双向称谓）。attr = kind|a|b|enc(ab)|enc(ba)。 */
+      const a = parts[1] || '', b = parts[2] || '';
+      const oab = decodeURIComponent(parts[3] || '');
+      const oba = decodeURIComponent(parts[4] || '');
+      const w = hostWin();
+      if (!w || typeof w.prompt !== 'function') { toast('warning', '当前环境不支持输入框。'); return; }
+      const base = readBase();
+      const selfId = UI.itemId || a;
+      const isA = selfId === a;
+      const askv = (msg, dv) => { const v = w.prompt(msg, dv || ''); return v == null ? null : String(v).trim(); };
+      const my = askv('称谓（对方是此人的什么，必填；如 同学 / 盟友）', isA ? oba : oab);
+      if (my == null) return;
+      if (!my) { toast('warning', '要写称谓，如 同学'); return; }
+      const back = askv('反向称谓（此人是对方的什么，可留空；如 同桌 / 盟友）', isA ? oab : oba);
+      if (back == null) return;
+      const rc = relCatOf(base);
+      const e = rc && (rc.items || []).find((x) => x && x.rel && x.rel.kind === kind
+        && ((x.rel.a === a && x.rel.b === b) || (x.rel.a === b && x.rel.b === a))
+        && String(x.rel.ab || '') === oab && String(x.rel.ba || '') === oba);
+      if (!e) { toast('warning', '没找到这条关系（可能已被删除）。'); return; }
+      const nAb = isA ? back : my, nBa = isA ? my : back;
+      if (nAb) e.rel.ab = nAb; else delete e.rel.ab;
+      if (nBa) e.rel.ba = nBa; else delete e.rel.ba;
+      e.title = relTitle(titleOf(base, e.rel.a), titleOf(base, e.rel.b), nAb, nBa);
+      writeBase(base); inject(); rerender();
+      toast('success', '已更新关系称谓。');
+      return;
+    }
     const selfId = parts[1] || '', otherId = parts[2] || '';
     if (kind !== 'affil') { toast('info', '这一种关系请删掉后重加（称谓是双向的）。'); return; }
     const w = hostWin();
