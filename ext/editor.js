@@ -5742,7 +5742,7 @@ export function bootEditor() {
       '   orgrel 势力关系（a、b 都为 势力组织；ab、ba 都要写）',
       '   master 主人（a=角色·动物，b=人物；无称谓）',
       '   about 关联（a=历史，b=人物/势力组织/地理环境；无称谓）',
-      '4. 触发词是正文里真会出现的叫法/别名：每个 2–20 字，不能是虚词/代词（的、他、这个…），不能与其他条目的标题完全相同。给「（常驻）」条目 add/set 非空触发词会把它变成「提到才注入」；把触发词 set 成 []（或删光）会把它变成常驻（每轮都注入）——除非确实该这样，否则别动。',
+      '4. 触发词是正文里真会出现的叫法/别名：每个 2–20 字，不能是虚词/代词（的、他、这个…），不能与其他条目的标题完全相同。**只留彼此不重叠的最短叫法**：正文里出现短词就会触发，包含短词的长词永远多余——已有「麦格」就不要再加「麦格教授」（包含已有词的长词一律不加）；已有「麦格教授」而「麦格」更常用，可用 remove 删长词或 set 换成「麦格」。不同称呼（全名/姓氏/名字/昵称，如「麦格」「米勒娃」）互不包含，才各留一个。给「（常驻）」条目 add/set 非空触发词会把它变成「提到才注入」；把触发词 set 成 []（或删光）会把它变成常驻（每轮都注入）——除非确实该这样，否则别动。',
       '5. 每条操作都要有 why（≤60 字，写依据：目录里的哪些事实支撑这条改动）。',
       '6. 宁缺勿滥：单批最多 12 条触发词操作、12 条关系操作；拿不准的不要写。不存在的编号会被丢弃。',
     ].join('\n');
@@ -5773,6 +5773,12 @@ export function bootEditor() {
     if (t.length < ORG_WORD_MIN || t.length > ORG_WORD_MAX) return '';
     if (ORG_STOP.has(t)) return '';
     return t;
+  }
+  /* v5.1.0 修：触发词包含关系判定 —— 正文里出现短词就会命中（indexOf 子串匹配），
+   * 包含短词的长词永远轮不到它触发（「麦格教授」⊃「麦格」）。触发词只保留彼此不重叠的最短词。 */
+  function orgWordContains(longer, shorter) {
+    const a = String(longer || ''), b = String(shorter || '');
+    return !!a && !!b && a.length > b.length && a.indexOf(b) >= 0;
   }
   function orgTitlesExcept(base, selfId) {
     const s = new Set();
@@ -5841,9 +5847,51 @@ export function bootEditor() {
           if (titles.has(cw)) { dropped('触发词「' + cw + '」是别的条目标题，跳过'); continue; }
           if (clean.indexOf(cw) < 0) clean.push(cw);
         }
-        if (kind === 'set') next = clean;
-        else next = normTriggerList(cur.concat(clean));
         if (kind === 'add' && clean.length === 0) { dropped('触发词：' + ent.title + ' 没有可加的新词'); continue; }
+        if (kind === 'set') {
+          /* set：整组替换前先把组内互相包含的词收敛为最短（保留原顺序） */
+          const kept = [];
+          for (const cw of clean) {
+            let skip = false;
+            for (let i = 0; i < kept.length; i++) {
+              const k = kept[i];
+              if (k === cw) { skip = true; break; }
+              if (orgWordContains(k, cw)) {
+                dropped('触发词：set 里的「' + k + '」包含更短的「' + cw + '」，只留短词');
+                kept.splice(i, 1); i--; continue;
+              }
+              if (orgWordContains(cw, k)) {
+                dropped('触发词：set 里的「' + cw + '」与「' + k + '」重复（包含关系），只留短词');
+                skip = true; break;
+              }
+            }
+            if (!skip) kept.push(cw);
+          }
+          next = kept;
+        } else {
+          /* add：逐个与现有触发词（及本次已收词）比较包含关系：
+           *   · 新词更长且包含已有短词 → 冗余，丢弃（有短词就会触发）；
+           *   · 新词更短（被已有长词包含）→ 用短词替换掉长词（保持最短）。 */
+          const workList = cur.slice();
+          for (const cw of clean) {
+            if (workList.indexOf(cw) >= 0) continue;
+            let skip = false;
+            for (let i = 0; i < workList.length; i++) {
+              const k = workList[i];
+              if (orgWordContains(cw, k)) {
+                dropped('触发词「' + cw + '」与已有触发词「' + k + '」重复（包含关系，有「' + k + '」就会触发），已跳过');
+                skip = true; break;
+              }
+              if (orgWordContains(k, cw)) {
+                dropped('触发词：「' + k + '」被更短的「' + cw + '」覆盖，已换成短词');
+                workList.splice(i, 1); i--; continue;
+              }
+            }
+            if (!skip) workList.push(cw);
+          }
+          next = normTriggerList(workList);
+          if (weStable(next) === weStable(cur)) continue;
+        }
       } else if (kind === 'remove') {
         const words = (Array.isArray(op.words) ? op.words : (op.words != null ? [op.words] : [])).map((x) => String(x == null ? '' : x).trim()).filter(Boolean);
         const hit = words.filter((w) => cur.indexOf(w) >= 0);

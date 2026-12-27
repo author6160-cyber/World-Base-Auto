@@ -12,9 +12,10 @@
 - 范围（用户拍板）：所有 R1–R8 关系增删改 + 所有条目触发词增删改（**玩家触发词不动、玩家关系可整理**）；条目新字段 `orgLock`（禁止整理，独立于 `lock`）
 - 模型：设置「整理模型」= 跟随主 API（当前连接）/ Connection Manager profile + **「模型名」输入框（可空；同 API 配置只换模型，如 flash）**；主 API 路径 `ChatCompletionService.processRequest(payload, {})`（options 为空=不传预设/指令、不触发 `CHAT_COMPLETION_*` 事件），profile 路径 `sendRequest(..., {includePreset:false,includeInstruct:false}, {model}?)`；默认只发 system+user（不套整份主预设/角色卡/聊天历史）；显式模型失败直接报错不回退；`generateRaw` 仅兜底
 - **破限 / 预设片段（v5.1.0 增补，用户 21:47）**：设置抽屉「破限 / 预设片段」= 选聊天补全预设（`getPresetManager('openai')` → `getPresetList()` / `getCompletionPresetByName` / `getSelectedPresetName`）+ 逐条列出非 marker 有内容的条目（按 `prompt_order[character_id=100001]` 排序，默认勾选预设启用项，名/role 徽标/内容预览）。用户取消文风/格式只留破限；`sjda_orgcfg.preset / picks` 落盘；发送 = `整理规则(system) → 勾选片段(role 照条目，`substituteParams` 宏替换) → 目录(user)`（profile / generateRaw 兜底同样带，兜底并入 systemPrompt）；批次 model 标「预设片段 N 段（预设名）」；预设找不到退回 2 条消息并标「找不到（未带片段）」
+- **触发词最短不重叠（v5.1.0 修，用户 22:14 反馈）**：已有「麦格」又被加了「麦格教授」→ `orgWordContains`：`add` 新词包含已有触发词/本次已收词 → 丢弃（记被跳过）；新词更短被已有长词包含 → 替换长词；`set` 组内互相包含收敛为最短；`orgSystemPrompt` 规则 4 明确「已有麦格不要再加麦格教授；不同称呼 麦格/米勒娃 才各留一个」
 - UI：**标题栏「整理」按钮（手动主入口）+「撤销」**；跑完弹「整理结果」浮层（变化+理由+被跳过+可立即撤销）；设置抽屉「自动整理（可选，默认关）」+「破限 / 预设片段」（下拉+片段勾选+「按预设启用状态重选」）；条目表单「禁止整理」+ 卡片「禁整」徽标；便携 `禁整` / 桌面同步 / `check-world` 支持；控制台 `__sjdaOrgNow()` / `__sjdaOrgUndo()`
 - 版本号：`VERSION` / `manifest.json` → **5.1.0**（`ext/editor.js` 已重建）
-- 测试：全量 **28 支 1192 项 0 失败**（test-v2 258 / test-ui-v2 182 / test-desktop 194 / test-snapshot 19 / test-drift 34 / test-extension 63 等）
+- 测试：全量 **28 支 1198 项 0 失败**（test-v2 264 / test-ui-v2 182 / test-desktop 194 / test-snapshot 19 / test-drift 34 / test-extension 63 等）
 - 文档：`README.md` v5.1.0 节、`_docs/需求-自动整理.md`、`经验库/设定Schema与固定关系设计.md` 自动整理节、`经验库/README.md`、`经验库/废案.md` §14 复审注记
 
 ## 下一步最小动作（Next Action）

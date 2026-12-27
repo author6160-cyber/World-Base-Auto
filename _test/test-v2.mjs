@@ -1385,6 +1385,75 @@ console.log('\n=== 20. 自动整理（副 API）：只改关系与触发词 / �
         JSON.stringify(rawSeen && { sys: rawSeen.systemPrompt.slice(0, 60), hasJ: /破限指令/.test(rawSeen.systemPrompt) }));
     }
   }
+
+  /* I. 触发词最短不重叠（v5.1.0 修）：已有「麦格」不再加「麦格教授」；加更短词时替换掉长词；set 收敛为最短 */
+  {
+    const mkTrig = () => {
+      const hi = makeHarness();
+      run(hi);
+      hi.ctx.chat = [{ is_user: true, mes: '开始' }, { is_user: false, mes: '第一轮正文。' }];
+      hi.meta.sjda_base = v2Seed([
+        { name: '角色', items: [
+          { ...roleSpec('麦格', { 性别: '女', 年龄: '70', 性格: '严厉', 种族: '人类', 外貌: '挽髻' }), id: 'c1', trigger: ['麦格'] },
+          { ...roleSpec('林洋', { 性别: '男', 年龄: '17', 性格: '活泼', 种族: '人类', 外貌: '短发' }), id: 'c2', trigger: ['米勒娃·麦格'] },
+        ] },
+        { name: '历史', items: [{ id: 'h1', title: '火灾', trigger: ['旧宅'], fields: { 历史内容: '三年前的火灾' } }] },
+      ]);
+      fire(hi, 'GENERATION_AFTER_COMMANDS');
+      return hi;
+    };
+    {
+      const hi = mkTrig();
+      let rawSeen = '';
+      hi.ctx.generateRaw = async ({ prompt, systemPrompt }) => {
+        rawSeen = String(systemPrompt || '') + '\n' + String(prompt || '');
+        const iMG = noOf(prompt, '麦格'), iLY = noOf(prompt, '林洋'), iH = noOf(prompt, '火灾');
+        return JSON.stringify({
+          triggers: [
+            { item: iMG, op: 'add', words: ['麦格教授', '米勒娃'], why: '正文有全称与名' },
+            { item: iLY, op: 'add', words: ['米勒娃'], why: '更短的叫法' },
+            { item: iH, op: 'set', words: ['旧宅', '旧宅午夜', '老宅'], why: '收敛为最短' },
+          ],
+          relations: [],
+        });
+      };
+      const ri = await hi.win.__sjdaOrgNow();
+      check('提示词规则：触发词只留彼此不重叠的最短叫法（举例 麦格 / 米勒娃，明确禁止再加 麦格教授）',
+        /只留彼此不重叠的最短叫法/.test(rawSeen) && /已有「麦格」就不要再加「麦格教授」/.test(rawSeen) && /米勒娃/.test(rawSeen));
+      check('已有「麦格」再加「麦格教授」被挡下（包含关系）、「米勒娃」正常加入',
+        JSON.stringify(itemOf(hi, '角色', '麦格').trigger) === JSON.stringify(['麦格', '米勒娃'])
+        && ri.batch.dropped.some((x) => /麦格教授/.test(x) && /重复/.test(x) && /麦格/.test(x)),
+        JSON.stringify({ tr: itemOf(hi, '角色', '麦格').trigger, dropped: ri.batch.dropped }));
+      check('add 更短词「米勒娃」→ 替换掉原有长词「米勒娃·麦格」（只留最短）',
+        JSON.stringify(itemOf(hi, '角色', '林洋').trigger) === JSON.stringify(['米勒娃'])
+        && ri.batch.dropped.some((x) => /米勒娃·麦格/.test(x) && /换成短词/.test(x)),
+        JSON.stringify({ tr: itemOf(hi, '角色', '林洋').trigger, dropped: ri.batch.dropped }));
+      check('set 整组收敛：旧宅 / 旧宅午夜 / 老宅 → 旧宅、老宅（含短词的长词「旧宅午夜」被去掉）',
+        JSON.stringify(itemOf(hi, '历史', '火灾').trigger) === JSON.stringify(['旧宅', '老宅'])
+        && ri.batch.dropped.some((x) => /旧宅午夜/.test(x) && /短词/.test(x)),
+        JSON.stringify({ tr: itemOf(hi, '历史', '火灾').trigger, dropped: ri.batch.dropped }));
+      const ui = hi.win.__sjdaOrgUndo();
+      check('撤销：三条触发词全部回到整理前（麦格 / 米勒娃·麦格 / 旧宅）',
+        ui && ui.ok === true
+        && JSON.stringify(itemOf(hi, '角色', '麦格').trigger) === JSON.stringify(['麦格'])
+        && JSON.stringify(itemOf(hi, '角色', '林洋').trigger) === JSON.stringify(['米勒娃·麦格'])
+        && JSON.stringify(itemOf(hi, '历史', '火灾').trigger) === JSON.stringify(['旧宅']),
+        JSON.stringify({ u: ui, a: itemOf(hi, '角色', '林洋').trigger }));
+    }
+    /* 同一批 add 里同时给短词与长词 → 只留短词，长词被丢弃 */
+    {
+      const hi2 = mkTrig();
+      hi2.ctx.generateRaw = async ({ prompt }) => {
+        const iMG = noOf(prompt, '麦格');
+        return JSON.stringify({ triggers: [{ item: iMG, op: 'add', words: ['米勒娃', '米勒娃教授'], why: '同批给短与长' }], relations: [] });
+      };
+      const ri2 = await hi2.win.__sjdaOrgNow();
+      check('同一批 add 同时给「米勒娃」与「米勒娃教授」→ 只加短词「米勒娃」，长词被丢弃',
+        ri2 && ri2.ok === true && JSON.stringify(itemOf(hi2, '角色', '麦格').trigger) === JSON.stringify(['麦格', '米勒娃'])
+        && ri2.batch.dropped.some((x) => /米勒娃教授/.test(x) && /重复/.test(x)),
+        JSON.stringify({ tr: itemOf(hi2, '角色', '麦格').trigger, dropped: ri2.batch.dropped }));
+    }
+  }
 }
 
 console.log('\n----------------------------------------');
