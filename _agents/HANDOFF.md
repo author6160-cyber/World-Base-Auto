@@ -15,12 +15,12 @@
 - **本轮 改条目名回归**（回答「3.2 改名关系名称不变」）：确认 v4/v5 关系边只存 id → 改名后两端显示 / 注入 / 导出自动新名（`relIndex` 现算）；补齐文本残留：① 触发词与旧标题完全相等的词改名时跟着换（`followTriggerRename` / `followTriggerRenameD`，插件 `saveItemV2`·`weUpdV2` + 桌面 `saveForm`）；② `$ 负债` 新建/累加对唯一同名 角色/势力 条目自动挂 `ref`（`findCreditorRef`），匹配改用 `creditor || creditorName`（条目改名后新名/旧名都能对上），负债浮层债主预填现名、选关联条目时以条目现名覆盖 creditor（两端同构）
 - **归档分支清理（2026-12-27）**：旧 `v4`/`v5` 分支 `archive/v4`、`archive/v5` 先加 `DEPRECATED.md` + README 置顶废弃横幅（`c356933` / `9ff4835`），经用户确认后**已删除远端与本地分支**；现仅保留 `main`、`dev`、`legacy/v3.2` 分支 + 历史标签 `v4.4.6` / `v5.0.2` 等。`README.md` 顶部（并修复此前重复块/截断行）、`经验库/README.md`、`废案.md`、需求文档同步「已废弃、分支已删、仅 tag 保留」；`test-drift` §5（3 项）守卫声明不被删；**`main` 任何改动必须先经用户确认**（暂不动 main）
 - **AI 写入保护（用户实盘样本：明确年龄被写成「不详」+ 整条 `+` 写回）**：03 键表头/更新行与动态规则收紧（正文写明的照原文写、仅正文没提的必填才写「不详」、已有明确值不许改成「不详」；改已有条目只用 `~`、`+` 只用于新建；03 **3397** 字 / 动态 **536** 字，不再宣传 `+` 同名合并）；引擎三处（`weUpdV2` / `weAddV2` 同名合并 / `weUpdV2Player`）禁止「不详/未知/不明/未知晓」覆盖已有明确值（挡下进反馈）；`test-v2` §19（8 项）+ `test-worldbook` 43
-- **已撤回**（同日）：`dd87ff6`「Global 隐藏正则自动置顶」真机出现**老楼层美化闪烁 / 不停加载**（疑与渲染后重绘叠加触发反复重建美化 iframe）→ 已全部恢复为 `d80d992` 的状态（不创建 Global 正则）；另加一次性 `cleanupLegacyHideRegex()`（activate 时把上一版残留的 `sjda-world-edit-hide` 正则从 `extensionSettings.regex` 删掉，只认我们 id/名称、不碰用户正则），test-extension 新增 1 项（现 50）
+- **已撤回**（同日）：`dd87ff6`「Global 隐藏正则自动置顶」在真机 **TauriTavern 2.5.1（兼容基线 ST 1.19.1）** 出现**老楼层美化闪烁 / 不停加载** → 已全部恢复为 `d80d992` 的状态（不创建 Global 正则）；另加一次性 `cleanupLegacyHideRegex()`（activate 时把上一版残留的 `sjda-world-edit-hide` 从 `extensionSettings.regex` 删掉，只认我们 id/名称、不碰用户正则），test-extension 新增 1 项（现 50）。**已定论**：核对 `st-memory-enhancement` v2.2.20 源码——它**完全不碰 ST 正则**（无 `extensionSettings.regex`/`markdownOnly`/`getRegexedString`/`messageFormatter`，只读 `chat[i].mes` 用 `/<tableEdit>(.*?)<\/tableEdit>/gs` 解析；显示隐藏交给预设正则或独立 API 模式）→ **不再自动往 ST 正则表插脚本**；要抢先后就把删块正则放**预设侧**
 - 全量 **28 支断言测试 1095 项 0 失败**（test-v2 220 / test-ui-v2 145 / test-desktop 187 / test-snapshot 17 / test-worldbook 43 / test-extension 50 / test-drift 34 等）；文档 README / 需求 / 方案 §12 / 经验库
 
 ## 下一步最小动作（Next Action）
 1. **用户真机复验**：① 桌面刷新（Ctrl+F5）重新导入含 `<user>` 关系的便携 → 导出前校验 0 错误；② 酒馆更新 `dev` → 玩家页「币种」区常显、无币种点「＋ 账户」先建币种（预设一键填）再自动弹账户；配好后 `$ 金钱｜现金｜-30元` 生效；③ 注入 `【玩家】` 头行/维护指引显示当前用户角色名；④ 面板或让 AI 改角色/势力/地名 → 关系、主要成员、属于、主人、关联人物、玩家块、负债债主全部跟新名；模板套用 / 便携往返带玩家
-2. **待排查**（闪烁）：需用户提供控制台 `[世界基底（自动）·扩展]` 日志（含 `隐藏正则 = …`）与 `!!SillyTavern.getContext().messageFormatter` 结果，再决定 Global 正则是否重做 / 如何避免与重绘叠加
+2. **隐藏策略（已定论）**：保持内置三层隐藏（interceptor + messageFormatter 钩子 + DOM 重绘兜底），**不自动写 `extensionSettings.regex`**；用户侧如需和预设美化抢先后，在**预设自带正则**加删块脚本（与预设美化同处）。用户运行环境记为 **TauriTavern**（2.5.1 / 兼容 1.19.1）
 3. 复验通过后：HANDOFF 置空闲 → 常规 `git merge` 将 `dev` 合入 `main`（禁强推/rebase）→ 回复用户合入回执
 4. 待定：`VERSION` 常量 / `manifest.json` 版本仍为 `4.0.0`，是否随 v5.0.0 升号需用户拍板
 
