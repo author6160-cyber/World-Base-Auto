@@ -549,6 +549,78 @@ click(pickAttr('[data-sjda-reledge]', 'data-sjda-reledge', 'place|o1|g2'));
 }
 closeP();
 
+/* ---------- 5h. 位置按地理树归并（v4.0.14）：写时归一 / 旧数据折叠提示 / 地理改上级触发 ---------- */
+console.log('\n=== 5h. 位置按地理树归并（写时归一 / 旧数据折叠提示 / 地理改上级） ===');
+meta.sjda_base = v2Seed([
+  { name: '势力组织', items: [orgSpec('青藤中学', '学校', {}, { id: 'o1' })] },
+  { name: '地理环境', items: [
+    geoSpec('中国', {}, { id: 'g1' }), geoSpec('北京', {}, { id: 'g2', parent: 'g1' }),
+    geoSpec('海淀区', {}, { id: 'g4', parent: 'g2' }), geoSpec('上海', {}, { id: 'g3', parent: 'g1' }),
+  ] },
+]);
+openCur(); openCat('势力组织'); click(P().querySelector('[data-sjda-edititem="o1"]'));
+click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'place|'));
+{
+  const d = P().querySelector('.sjda-sheet');
+  d.querySelector('[data-sjda-rl-target]').value = 'g2';
+  d.querySelector('[data-sjda-rl-one]').value = '主校区';
+  click(d.querySelector('[data-sjda-rladdok]'));
+}
+check('前置：位置 北京（主校区）', (((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items || []).some((e) => e.rel && e.rel.kind === 'place' && e.rel.b === 'g2' && e.rel.ab === '主校区'));
+toastLog.length = 0;
+click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'place|'));
+{
+  const d = P().querySelector('.sjda-sheet');
+  d.querySelector('[data-sjda-rl-target]').value = 'g4';
+  click(d.querySelector('[data-sjda-rladdok]'));
+}
+{
+  const es = (((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items || []).filter((e) => e.rel && e.rel.kind === 'place' && e.rel.a === 'o1');
+  check('面板加更具体位置 海淀区 → 自动吸收 北京，只留 1 条且继承「主校区」', es.length === 1 && es[0].rel.b === 'g4' && es[0].rel.ab === '主校区', JSON.stringify(es));
+  check('提示已合并（toast 含 北京 → 海淀区）', toastLog.some((x) => /合并/.test(x[1]) && /北京 → 海淀区/.test(x[1])), JSON.stringify(toastLog));
+  const t = P().querySelector('.sjda-field[data-sjda-field="位置"]').textContent;
+  check('势力页只显示「海淀区（主校区）」', /海淀区（主校区）/.test(t) && !/北京（主校区）/.test(t), t);
+}
+closeP();
+
+/* 旧数据（未经写时归一）读时折叠 + 面板提示 */
+meta.sjda_base = v2Seed([
+  { name: '势力组织', items: [orgSpec('青藤中学', '学校', {}, { id: 'o1' })] },
+  { name: '地理环境', items: [geoSpec('北京', {}, { id: 'g2' }), geoSpec('海淀区', {}, { id: 'g4', parent: 'g2' })] },
+  { name: '人物关系', items: [
+    { title: '青藤中学↔北京', rel: { kind: 'place', a: 'o1', b: 'g2', ab: '主校区' } },
+    { title: '青藤中学↔海淀区', rel: { kind: 'place', a: 'o1', b: 'g4' } },
+  ] },
+]);
+openCur(); openCat('势力组织'); click(P().querySelector('[data-sjda-edititem="o1"]'));
+{
+  const fld = P().querySelector('.sjda-field[data-sjda-field="位置"]');
+  check('旧数据折叠显示：只 1 行「海淀区（主校区）」+ 提示「已按地理层级合并：北京 → 海淀区（主校区）」',
+    fld.querySelectorAll('.sjda-relrow').length === 1 && /海淀区（主校区）/.test(fld.textContent) && /已按地理层级合并：北京 → 海淀区（主校区）/.test(fld.textContent), fld.textContent);
+}
+closeP();
+
+/* 地理条目改上级（面板保存）→ 触发一次归一 */
+meta.sjda_base = v2Seed([
+  { name: '势力组织', items: [orgSpec('青藤中学', '学校', {}, { id: 'o1' })] },
+  { name: '地理环境', items: [geoSpec('北京', {}, { id: 'g2' }), geoSpec('海淀区', {}, { id: 'g4' })] },
+  { name: '人物关系', items: [
+    { title: '青藤中学↔北京', rel: { kind: 'place', a: 'o1', b: 'g2', ab: '主校区' } },
+    { title: '青藤中学↔海淀区', rel: { kind: 'place', a: 'o1', b: 'g4', ab: '主校区' } },
+  ] },
+]);
+openCur(); openCat('地理环境'); click(P().querySelector('[data-sjda-edititem="g4"]'));
+{
+  const ps = P().querySelector('[data-sjda-f-parent]');
+  check('地理编辑页有上级下拉', !!ps);
+  if (ps) { ps.value = 'g2'; click(P().querySelector('[data-sjda-saveitem]')); }
+}
+{
+  const es = (((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items || []).filter((e) => e.rel && e.rel.kind === 'place');
+  check('地理改上级（海淀区→北京）后面板触发归一：同链同标签 → 只留 海淀区（主校区）', es.length === 1 && es[0].rel.b === 'g4' && es[0].rel.ab === '主校区', JSON.stringify(es) + ' toast=' + JSON.stringify(toastLog.slice(-2)));
+}
+closeP();
+
 /* ---------- 6. 搜索：显示分类路径 ---------- */
 console.log('\n=== 6. 搜索：匹配字段内容 + 显示分类路径 ===');
 meta.sjda_base = v2Seed([

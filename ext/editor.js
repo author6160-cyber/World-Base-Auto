@@ -489,6 +489,117 @@ export function bootEditor() {
     }
     return out;
   }
+  /* 地理树索引（按 id 查 parent / 条目）+ 祖先判定：只认「地理环境」分类里的父子链。
+   * 位置关系 R8 的归并（v4.0.14）全靠它 —— 不看行政级别名，同人 / 原创世界的任意层级都通用。 */
+  function geoTreeIndex(base) {
+    const c = ((base && base.cats) || []).find((x) => x && x.name === '地理环境');
+    const byId = {}, par = {};
+    for (const it of ((c && c.items) || [])) {
+      if (!it || !it.id) continue;
+      byId[it.id] = it;
+      par[it.id] = it.parent ? String(it.parent) : '';
+    }
+    return { byId: byId, par: par };
+  }
+  /* 祖先 id 列表（从根到父；坏链 / 环 → 截断）。 */
+  function geoAncestorIdsIn(g, id) {
+    const out = [];
+    const seen = {};
+    let cur = String(id || ''), n = 0;
+    while (cur && g.par[cur] && !seen[cur] && n++ < 500) {
+      seen[cur] = 1;
+      const p = g.par[cur];
+      if (!g.byId[p]) break;
+      out.unshift(p);
+      cur = p;
+    }
+    return out;
+  }
+  function geoIsStrictAncestorIn(g, ancId, descId) {
+    if (!ancId || !descId || ancId === descId) return false;
+    return geoAncestorIdsIn(g, descId).indexOf(ancId) >= 0;
+  }
+  /* 位置边折叠（v4.0.14）：同一势力的多条位置边落在同一条地理链上（A 是 B 的祖先）时：
+   *   · 标签相同（都空 / 相同）→ 同一处：祖先被后代吸收（保留更具体的地点）；
+   *   · 后代无标签、祖先有标签 → 同一处的细化：后代继承祖先标签，祖先被吸收；
+   *   · 其余（两边都有标签且不同，或 祖先无标签 + 后代有标签）→ 视为两处，都保留
+   *     （如 北京·本部 + 海淀区·分校区；北京（泛指）+ 海淀区·分校区）。
+   * 输入 list: [{ edgeId, b, label }]；返回 { keep, dropped }（keep 保持原顺序，label 为归一后的标签）。 */
+  function foldPlaceEdges(base, list) {
+    const g = geoTreeIndex(base);
+    const work = (list || []).map((x) => ({ edgeId: x.edgeId, b: String(x.b || ''), label: String(x.label || '') }));
+    const dropped = [];
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let i = 0; i < work.length && !changed; i++) {
+        for (let j = 0; j < work.length && !changed; j++) {
+          if (i === j) continue;
+          const A = work[i], B = work[j];
+          if (!geoIsStrictAncestorIn(g, A.b, B.b)) continue;
+          if (B.label && A.label !== B.label) continue;     // 后代有标签且与祖先不同 → 两处
+          if (!B.label && A.label) B.label = A.label;       // 后代无标签、祖先有 → 继承
+          dropped.push({ edgeId: A.edgeId, b: A.b, label: A.label, into: B.b });
+          work.splice(i, 1);
+          changed = true;
+        }
+      }
+    }
+    return { keep: work, dropped: dropped };
+  }
+  /* 写时归一（v4.0.14）：同一势力同一地理链上被吸收的位置边删掉（进回收站，可恢复），
+   * 后代边继承祖先标签。opts: { aId?(只处理该势力), dry, noFx }。
+   * 返回 { removed, relabeled, names:[{from,to}] }。 */
+  function placeNormalize(base, opts) {
+    opts = opts || {};
+    const out = { removed: 0, relabeled: 0, names: [] };
+    const rc = relCatOf(base);
+    if (!rc || !(rc.items || []).length) return out;
+    const dry = !!(opts.dry || opts.noFx);
+    const onlyA = opts.aId ? String(opts.aId) : '';
+    const groups = {};
+    for (const e of rc.items) {
+      if (!e || !e.rel || e.rel.kind !== 'place' || !isItemOn(e)) continue;
+      const a = String(e.rel.a || ''), b = String(e.rel.b || '');
+      if (!a || !b || (onlyA && a !== onlyA)) continue;
+      const la = findItemById(base, a), lb = findItemById(base, b);
+      if (!la || !lb || !isItemOn(la.item) || !isItemOn(lb.item)) continue;
+      if (!relEndsOk('place', la, lb)) continue;
+      (groups[a] = groups[a] || []).push({ edgeId: e.id, b: b, label: String(e.rel.ab || '') });
+    }
+    const kill = {};
+    for (const a of Object.keys(groups)) {
+      const list = groups[a];
+      if (list.length < 2) continue;
+      const fold = foldPlaceEdges(base, list);
+      for (const d of (fold.dropped || [])) {
+        kill[d.edgeId] = 1;
+        out.names.push({ from: titleOf(base, d.b), to: titleOf(base, d.into) });
+      }
+      for (const k of (fold.keep || [])) {
+        const src = list.find((x) => x.edgeId === k.edgeId);
+        const e = rc.items.find((x) => x && x.id === k.edgeId);
+        if (!src || !e || !e.rel) continue;
+        if (String(k.label || '') === String(src.label || '')) continue;
+        if (k.label) e.rel.ab = k.label; else delete e.rel.ab;
+        e.title = relTitle(titleOf(base, e.rel.a), titleOf(base, e.rel.b), e.rel.ab || '', e.rel.ba || '');
+        out.relabeled++;
+      }
+    }
+    const ids = Object.keys(kill);
+    if (ids.length) {
+      let idx = 0;
+      for (const id of ids) {
+        const i = rc.items.findIndex((x) => x && x.id === id);
+        if (i < 0) continue;
+        const rec = { at: Date.now(), kind: 'item', catId: rc.id, catName: rc.name, idx: idx++, item: JSON.parse(JSON.stringify(rc.items[i])) };
+        if (!dry) pushTrash(rec);
+        rc.items.splice(i, 1);
+        out.removed++;
+      }
+    }
+    return out;
+  }
   function geoPathTitles(base, it) {
     return geoAncestors(base, it).map((x) => String(x.title || '').trim()).concat([String(it.title || '').trim()]);
   }
@@ -989,7 +1100,8 @@ export function bootEditor() {
    * 悬空端点（条目被删）与端点类型不符的边**直接忽略**，但不删存储 —— 读时非破坏。
    * 端点若被停用（on=false）也视为不在场。 */
   function relIndex(base) {
-    const R = { role: [], orgrel: [], addrBy: {}, ownerOf: {}, ownBy: {}, affilBy: {}, membersOf: {}, placeBy: {}, placesAt: {}, masterOf: {}, petsOf: {}, aboutOf: {}, linkedBy: {} };
+    const R = { role: [], orgrel: [], addrBy: {}, ownerOf: {}, ownBy: {}, affilBy: {}, membersOf: {}, placeBy: {}, placesAt: {}, placeMerged: {}, masterOf: {}, petsOf: {}, aboutOf: {}, linkedBy: {} };
+    const placeRaw = [];
     const loc = {};
     for (const c of ((base && base.cats) || [])) {
       if (c.name === REL_CAT_NAME) continue;
@@ -1015,10 +1127,8 @@ export function bootEditor() {
       const ba = String(r.rel.ba || '').trim();
       const na = nameOf(a), nb = nameOf(b);
       if (kind === 'role') R.role.push({ id: r.id, a, b, ab, ba, na, nb });
-      else if (kind === 'place') {
-        (R.placeBy[a] = R.placeBy[a] || []).push({ id: b, name: nb, label: ab });
-        (R.placesAt[b] = R.placesAt[b] || []).push({ id: a, name: na, label: ab });
-      } else if (kind === 'orgrel') R.orgrel.push({ id: r.id, a, b, ab, ba, na, nb });
+      else if (kind === 'place') placeRaw.push({ edgeId: r.id, a: a, b: b, label: ab });
+      else if (kind === 'orgrel') R.orgrel.push({ id: r.id, a, b, ab, ba, na, nb });
       else if (kind === 'addr') R.addrBy[a] = { id: b, name: nb };
       else if (kind === 'own') {
         R.ownerOf[a] = { id: b, name: nb };
@@ -1029,9 +1139,27 @@ export function bootEditor() {
       } else if (kind === 'master') {
         R.masterOf[a] = { id: b, name: nb };
         (R.petsOf[b] = R.petsOf[b] || []).push({ id: a, name: na });
-      } else if (kind === 'about') {
+      }       else if (kind === 'about') {
         (R.aboutOf[a] = R.aboutOf[a] || []).push({ id: b, name: nb, cat: lb.cat });
         (R.linkedBy[b] = R.linkedBy[b] || []).push({ id: a, name: na });
+      }
+    }
+    /* v4.0.14：R8 位置按地理树折叠 —— 同一势力同一地理链只保留最具体的一处（规则见 foldPlaceEdges）。
+     * 读时兜底：旧数据里已有的冗余边（学校同时挂 北京 + 海淀区）不再重复显示 / 注入。 */
+    const placeByA = {};
+    for (const p of placeRaw) (placeByA[p.a] = placeByA[p.a] || []).push(p);
+    for (const a of Object.keys(placeByA)) {
+      const f = foldPlaceEdges(base, placeByA[a].map((p) => ({ edgeId: p.edgeId, b: p.b, label: p.label })));
+      const keepLabel = {};
+      for (const k of (f.keep || [])) keepLabel[k.b] = k.label || '';
+      for (const d of (f.dropped || [])) {
+        (R.placeMerged[a] = R.placeMerged[a] || []).push({
+          from: nameOf(d.b), to: nameOf(d.into), fromLabel: d.label || '', toLabel: keepLabel[d.into] || '',
+        });
+      }
+      for (const k of (f.keep || [])) {
+        (R.placeBy[a] = R.placeBy[a] || []).push({ id: k.b, name: nameOf(k.b), label: k.label || '' });
+        (R.placesAt[k.b] = R.placesAt[k.b] || []).push({ id: a, name: nameOf(a), label: k.label || '' });
       }
     }
     return R;
@@ -1114,12 +1242,41 @@ export function bootEditor() {
       const nm = (R && R.nameMap && R.nameMap[geo.id]) || geo.name || '';
       out[aid] = ['常住地址：' + nm].concat(out[aid] || []);
     }
-    /* R8 位置：地理端也挂一行（势力端由模板字段「位置」输出） */
+    /* R8 位置：地理端也挂一行（势力端由模板字段「位置」输出）。
+     * v4.0.14：折叠后某势力的最具体地点不在本轮注入集合（pos）里时，挂到最近的在场的祖先下，
+     * 标注具体地点：`势力：青藤中学（海淀区·主校区）` —— 海淀区、学校都不在场也不丢「北京有这所学校」。 */
+    const geoHang = {};
+    const seenHang = {};
+    const addHang = (gid, aId, name, label) => {
+      if (!Object.prototype.hasOwnProperty.call(pos, gid)) return;
+      const key = gid + '\u0001' + aId;
+      if (seenHang[key]) return;
+      seenHang[key] = 1;
+      (geoHang[gid] = geoHang[gid] || []).push({ name: name, label: label || '' });
+    };
     for (const gid of Object.keys((R && R.placesAt) || {})) {
-      if (!Object.prototype.hasOwnProperty.call(pos, gid)) continue;
-      const list = R.placesAt[gid] || [];
-      if (!list.length) continue;
-      const line = '势力：' + list.map((x) => x.name + (x.label ? '（' + x.label + '）' : '')).join('、');
+      for (const x of (R.placesAt[gid] || [])) addHang(gid, x.id, x.name, x.label);
+    }
+    const gTree = geoTreeIndex(full || base);
+    for (const aId of Object.keys((R && R.placeBy) || {})) {
+      const aName = (R && R.nameMap && R.nameMap[aId]) || titleOf(full || base, aId) || '（未命名条目）';
+      for (const x of (R.placeBy[aId] || [])) {
+        if (!x || !x.id) continue;
+        if (Object.prototype.hasOwnProperty.call(pos, x.id)) continue;   // 地点本身在场 → 上面已挂
+        const anc = geoAncestorIdsIn(gTree, x.id);
+        let host = '';
+        for (let i = anc.length - 1; i >= 0; i--) {
+          if (Object.prototype.hasOwnProperty.call(pos, anc[i])) { host = anc[i]; break; }
+        }
+        if (!host) continue;
+        const bIt = gTree.byId[x.id];
+        const bTitle = bIt ? (String(bIt.title || '').trim() || '（未命名条目）') : '';
+        addHang(host, aId, aName, bTitle + (x.label ? '·' + x.label : ''));
+      }
+    }
+    for (const gid of Object.keys(geoHang)) {
+      if (!geoHang[gid].length) continue;
+      const line = '势力：' + geoHang[gid].map((x) => x.name + (x.label ? '（' + x.label + '）' : '')).join('、');
       out[gid] = (out[gid] || []).concat([line]);
     }
     return out;
@@ -1536,6 +1693,46 @@ export function bootEditor() {
       e.rel.b = e.rel.a === aId ? bId : e.rel.a;   // perA 替换时 b 可能变了
       e.title = relTitle(titleOf(base, aId), titleOf(base, bId), e.rel.ab, e.rel.ba);
     };
+    /* v4.0.14：R8 位置的写时归一 —— 同一势力同一地理链只保留最具体的一处（规则见 foldPlaceEdges）：
+     *   · 同一 (势力, 地点) 已存在 → 改标签，再按树归一；
+     *   · 新边会被已有更具体地点吸收 → 不新建（后代无标签时把标签传给它）；
+     *   · 新边更具体 → 用归一后的标签（可继承自祖先）新建，再删掉被吸收的祖先边（进回收站，可恢复）。 */
+    if (kind === 'place') {
+      const ex0 = items.find((e) => e && e.rel && e.rel.kind === 'place'
+        && ((e.rel.a === aId && e.rel.b === bId) || (e.rel.a === bId && e.rel.b === aId)));
+      if (ex0) {
+        setLabels(ex0);
+        const pn0 = placeNormalize(base, { aId: aId, dry: opts.dry || opts.noFx });
+        return { ok: true, id: ex0.id, updated: true, names: pn0.names };
+      }
+      const rawList = items.filter((e) => e && e.rel && e.rel.kind === 'place' && isItemOn(e)
+          && String(e.rel.a || '') === aId && e.rel.b
+          && findItemById(base, e.rel.b) && relEndsOk('place', la, findItemById(base, e.rel.b)))
+        .map((e) => ({ edgeId: e.id, b: String(e.rel.b), label: String(e.rel.ab || '') }));
+      const fold = foldPlaceEdges(base, rawList.concat([{ edgeId: '__new__', b: bId, label: x }]));
+      const keptNew = (fold.keep || []).find((k) => k.edgeId === '__new__');
+      if (!keptNew) {
+        const into = (fold.dropped || []).find((d) => d.edgeId === '__new__');
+        const tgt = into ? (fold.keep || []).find((k) => k.b === into.into) : null;
+        if (tgt) {
+          const e = items.find((it2) => it2 && it2.id === tgt.edgeId);
+          const tk = (fold.keep || []).find((k) => k.edgeId === tgt.edgeId);
+          if (e && e.rel && tk && String(tk.label || '') !== String(e.rel.ab || '')) {
+            if (tk.label) e.rel.ab = tk.label; else delete e.rel.ab;
+            e.title = relTitle(titleOf(base, e.rel.a), titleOf(base, e.rel.b), e.rel.ab || '', e.rel.ba || '');
+          }
+        }
+        return { ok: true, id: tgt ? tgt.edgeId : '', existed: true, absorbed: true,
+          names: into ? [{ from: nb, to: titleOf(base, into.into) }] : [] };
+      }
+      x = String(keptNew.label || ''); y = '';
+      const id = opts.id || newId();
+      const rec = { id: id, title: relTitle(na, nb, x, y), rel: { kind: kind, a: aId, b: bId } };
+      if (x) rec.rel.ab = x;
+      items.push(rec);
+      const pn = placeNormalize(base, { aId: aId, dry: opts.dry || opts.noFx });
+      return { ok: true, id: id, created: true, names: pn.names };
+    }
     if (def.perA) {
       const ex = items.find((e) => e && e.rel && e.rel.kind === kind && e.rel.a === aId);
       if (ex) { ex.rel.b = bId; setLabels(ex); return { ok: true, id: ex.id, updated: true }; }
@@ -2448,9 +2645,14 @@ export function bootEditor() {
     }
     if (f.rel === 'place') {
       const list = R.placeBy[itId] || [];
+      const merged = (R.placeMerged && R.placeMerged[itId]) || [];
+      /* v4.0.14：旧数据里同链冗余的位置（北京 + 海淀区）读时已折叠，这里明说并到了哪（保存任一位置/地理后落盘归一）。 */
+      const mgHtml = merged.length
+        ? '<div class="sjda-formhint">已按地理层级合并：' + merged.map((m) => esc(m.from) + ' → ' + esc(m.to) + (m.toLabel ? '（' + esc(m.toLabel) + '）' : '')).join('；') + '</div>'
+        : '';
       return (list.length ? list.map((x) => rowOf(esc(x.name) + (x.label ? '（' + esc(x.label) + '）' : ''),
           editBtn('place', itId, x.id) + delBtn('place', itId, x.id))).join('') : L('还没设位置（所在地 / 校区）。'))
-        + '<div class="sjda-itemrelacts">' + addBtn('place', '添加位置') + '</div>';
+        + mgHtml + '<div class="sjda-itemrelacts">' + addBtn('place', '添加位置') + '</div>';
     }
     if (f.rel === 'own') {
       const list = R.ownBy[itId] || [];
@@ -3198,6 +3400,7 @@ export function bootEditor() {
       '<world_edit_rule>',
       firstLine,
       '关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：= 沈砚｜林知夏｜甲称:同学｜乙称:同桌；= 林知夏｜北京｜常住地址；= 青锋剑｜林知夏｜归属；= 林知夏｜青龙会｜甲称:学生；= 青藤中学｜北京｜位置｜甲称:主校区；= 三年前的大火｜林知夏｜关联。',
+      '位置只挂最具体一处（有下级就别再挂上级）；多校区各一条、甲称写校区名。',
       '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。',
       '· 本轮最多 ' + cap + ' 条新增（字段键照常驻「写入协议」，必填拿不准写「不详」、别省字段）；'
         + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 ' + WE_MAX_NEW + ' 条）；改、关系、删、提问不限')
@@ -4380,6 +4583,7 @@ export function bootEditor() {
     let stickyNum = null;
     { const n = Math.floor(Number(vals.sticky)); if (vals.sticky !== '' && Number.isFinite(n) && n >= 0) stickyNum = Math.min(n, 9); }
     let target = editing;
+    const oldParent = editing ? String(editing.parent || '') : '';
     if (editing) {
       editing.title = vals.title;
       if (def.subs) editing.sub = sub;
@@ -4402,6 +4606,11 @@ export function bootEditor() {
       c.items = c.items || [];
       c.items.push(ni);
       target = ni;
+    }
+    /* v4.0.14：地理条目改了上级（或新建子条目）→ 地理树变了，把同一个势力挂在「祖先 + 后代」上的
+     * 位置关系合并成最具体的一处（进回收站，可恢复）。 */
+    if (c.name === '地理环境' && (!editing || oldParent !== parent)) {
+      try { placeNormalize(base, {}); } catch (e) {}
     }
     if (hasEjsRisk(target)) {
       toast('warning', '这一条含「<%」：装 Prompt Template 插件时可能被当成模板执行。原文没有改，请自行确认。');
@@ -4631,6 +4840,15 @@ export function bootEditor() {
     relAddDlg = null;
     closeSheet();
     writeBase(base); inject(); rerender();
+    if (spec.kind === 'place') {
+      const mg = (r.names || []).map((x) => x.from + ' → ' + x.to);
+      if (mg.length) { toast('success', '位置已保存，并按地理层级合并：' + mg.join('；')); return; }
+      if (r.absorbed) {
+        const t = ((r.names || [])[0] || {}).to || '';
+        toast('success', t ? '已有更具体的地点（' + t + '），这条位置已并入。' : '已有更具体的地点，这条位置已并入。');
+        return;
+      }
+    }
     toast('success', oldT ? '已更改关系。' : (r.existed ? '这条关系已经有了。' : '关系已保存。'));
   }
   function panelRelAdd(key, itemId) {
@@ -5377,6 +5595,8 @@ export function bootEditor() {
       const head = '导入校验未通过（' + errors.length + ' 处）：\n';
       return { ok: false, error: head + errors.slice(0, 30).map((x, i) => (i + 1) + '. ' + x).join('\n') + (errors.length > 30 ? '\n…还有 ' + (errors.length - 30) + ' 处' : '') };
     }
+    /* v4.0.14：导入 / 合并后按地理树归一位置关系（只留最具体的一处；不写回收站）。 */
+    try { placeNormalize(base, { noFx: true }); } catch (e) {}
     return { ok: true, base: normBase(base), report: { addedItems: countItems(base), addedCats: [], skipped: [], conflicts: [], errors: [] } };
   }
 
@@ -7199,6 +7419,9 @@ export function bootEditor() {
       if (deadIds.size) {
         try { dropRelsFor(base, deadIds, { dry: noFx }); } catch (e) {}
       }
+      /* v4.0.14：本轮新建 / 改上级（含 reparentPass 补挂）可能让地理树出现新的祖先链 →
+       * 把位置关系里同链的上层地点归一掉（重放 / 中间态 noFx 时不写回收站）。 */
+      try { placeNormalize(base, { dry: noFx }); } catch (e) {}
       if (!dry) {
         WE_AI_WRITING = true;
         try { writeBase(base); } finally { WE_AI_WRITING = false; }

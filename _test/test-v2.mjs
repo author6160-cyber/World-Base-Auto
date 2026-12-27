@@ -612,6 +612,119 @@ console.log('\n=== 14. 势力组织：二级扩充 + 位置 R8（v4.0.13） ==='
   check('位置乙端必须是地理环境（角色不行）→ 挡下', fbItems(h).some((x) => /不允许「位置」关系/.test(String(x.problem || ''))), JSON.stringify(fbItems(h).slice(-1)));
 }
 
+console.log('\n=== 15. 位置 R8 按地理树归并（v4.0.14） ===');
+{
+  const tree = () => [
+    { name: '势力组织', items: [orgSpec('青藤中学', '学校', {}, { id: 'o1' }), orgSpec('市一院', '医院', {}, { id: 'o2' }), orgSpec('市二院', '医院', {}, { id: 'o3' })] },
+    { name: '地理环境', items: [
+      geoSpec('中国', {}, { id: 'g_cn' }),
+      geoSpec('北京', {}, { id: 'g_bj', parent: 'g_cn' }),
+      geoSpec('海淀区', {}, { id: 'g_hd', parent: 'g_bj' }),
+      geoSpec('朝阳区', {}, { id: 'g_cy', parent: 'g_bj' }),
+      geoSpec('上海', {}, { id: 'g_sh', parent: 'g_cn' }),
+    ] },
+  ];
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed(tree());
+  run(h);
+  const placeEdges = () => (((baseOf(h).cats || []).find((c) => c.name === '人物关系') || { items: [] }).items || []).filter((x) => x.rel && x.rel.kind === 'place');
+  const mine = (a) => placeEdges().filter((e) => e.rel.a === a);
+  const has = (a, b, label) => mine(a).some((e) => e.rel.b === b && String(e.rel.ab || '') === label);
+  const trashN = () => { try { return (JSON.parse(h.meta.sjda_trash || '{}').list || []); } catch (e) { return []; } };
+  const geoBlockOf = (hh) => { const m = autoOnly(hh).match(/【地理环境】\n([\s\S]*?)(?:\n\n【|$)/); return m ? m[1] : ''; };
+
+  aiWrite(h, ['= 青藤中学｜北京｜位置｜甲称:主校区']);
+  check('前置：先挂上级 北京（主校区）', has('o1', 'g_bj', '主校区') && mine('o1').length === 1, JSON.stringify(mine('o1')));
+  aiWrite(h, ['= 青藤中学｜海淀区｜位置']);
+  check('写时归一：后挂更具体 海淀区 → 吸收 北京，只剩 1 条且继承标签「主校区」', mine('o1').length === 1 && has('o1', 'g_hd', '主校区') && !has('o1', 'g_bj', '主校区'), JSON.stringify(mine('o1')));
+  check('被吸收的祖先边进回收站（可恢复）', trashN().some((x) => x.kind === 'item' && x.catName === '人物关系' && x.item && x.item.rel && x.item.rel.kind === 'place' && x.item.rel.b === 'g_bj'), JSON.stringify(trashN().map((x) => x.catName)));
+  {
+    const v = autoOnly(h);
+    check('注入（势力端）：位置：海淀区（主校区）', v.includes('  位置：海淀区（主校区）') && !v.includes('位置：北京'), v.slice(0, 400));
+    const gb = geoBlockOf(h);
+    check('注入（地理端 海淀区）：势力：青藤中学（主校区）', gb.includes('势力：青藤中学（主校区）'), gb);
+    const a = gb.indexOf('- 北京（所在：'), c = gb.indexOf('- 海淀区（所在：');
+    const bjSeg = (a >= 0 && c > a) ? gb.slice(a, c) : '';
+    check('注入不重复：北京市条目下不再挂 青藤中学', bjSeg.length > 0 && bjSeg.indexOf('势力：') < 0, bjSeg);
+  }
+
+  aiWrite(h, ['= 市一院｜海淀区｜位置', '= 市一院｜北京｜位置']);
+  check('反向（先具体后上级）：不新建祖先边，仍 1 条（海淀区）', mine('o2').length === 1 && has('o2', 'g_hd', '') && !has('o2', 'g_bj', ''), JSON.stringify(mine('o2')));
+
+  aiWrite(h, ['= 青藤中学｜上海｜位置｜甲称:分校区']);
+  check('多校区（无祖先关系）：海淀区（主校区）+ 上海（分校区）两条都留', mine('o1').length === 2 && has('o1', 'g_hd', '主校区') && has('o1', 'g_sh', '分校区'), JSON.stringify(mine('o1')));
+  aiWrite(h, ['= 青藤中学｜朝阳区｜位置｜甲称:分校区']);
+  check('同链标签不同（海淀区·主校区 vs 朝阳区·分校区）→ 视为两处、都保留', mine('o1').length === 3 && has('o1', 'g_hd', '主校区') && has('o1', 'g_cy', '分校区') && has('o1', 'g_sh', '分校区'), JSON.stringify(mine('o1')));
+
+  const h2 = makeHarness();
+  h2.meta.sjda_base = v2Seed(tree());
+  run(h2);
+  aiWrite(h2, ['= 市二院｜北京｜位置', '= 市二院｜朝阳区｜位置｜甲称:分院']);
+  {
+    const es = (((baseOf(h2).cats || []).find((c) => c.name === '人物关系') || { items: [] }).items || []).filter((x) => x.rel && x.rel.kind === 'place' && x.rel.a === 'o3');
+    check('祖先无标签 + 后代有标签 → 两处都留（北京 + 朝阳区（分院））', es.length === 2 && es.some((e) => e.rel.b === 'g_bj' && !e.rel.ab) && es.some((e) => e.rel.b === 'g_cy' && e.rel.ab === '分院'), JSON.stringify(es));
+  }
+
+  /* 读时兜底：旧数据里已有 北京 + 海淀区 两条冗余边（未经写时归一）→ 注入 / 面板折叠为 海淀区（主校区） */
+  const h3 = makeHarness();
+  h3.meta.sjda_base = v2Seed([
+    { name: '势力组织', items: [orgSpec('青藤中学', '学校', {}, { id: 'o1' })] },
+    { name: '地理环境', items: [geoSpec('北京', {}, { id: 'g_bj' }), geoSpec('海淀区', {}, { id: 'g_hd', parent: 'g_bj' })] },
+    { name: '人物关系', items: [
+      { title: '青藤中学↔北京', rel: { kind: 'place', a: 'o1', b: 'g_bj', ab: '主校区' } },
+      { title: '青藤中学↔海淀区', rel: { kind: 'place', a: 'o1', b: 'g_hd' } },
+    ] },
+  ]);
+  run(h3);
+  fire(h3, 'GENERATION_AFTER_COMMANDS');
+  {
+    const v = autoOnly(h3);
+    check('旧数据读时折叠：势力端 位置：海淀区（主校区）（不出现 北京 并列）', v.includes('  位置：海淀区（主校区）') && !v.includes('位置：北京'), v.slice(0, 400));
+    const gb = geoBlockOf(h3);
+    const a = gb.indexOf('- 北京（所在：'), c = gb.indexOf('- 海淀区（所在：');
+    const bjSeg = (a >= 0 && c > a) ? gb.slice(a, c) : '';
+    check('旧数据读时折叠：地理端只在 海淀区 挂 势力：青藤中学（主校区），北京 不重复', gb.includes('势力：青藤中学（主校区）') && bjSeg.indexOf('势力：') < 0, gb);
+    const n = (((baseOf(h3).cats || []).find((c) => c.name === '人物关系') || { items: [] }).items || []).filter((x) => x.rel && x.rel.kind === 'place').length;
+    check('读操作非破坏：存储里仍保留 2 条边（等下次写时归一）', n === 2, String(n));
+  }
+
+  /* 补位：本轮只命中 北京（海淀区、学校都不在场）→ 北京市条目下补一行并标注具体地点 */
+  const h4 = makeHarness();
+  h4.meta.sjda_base = v2Seed([
+    { name: '势力组织', items: [orgSpec('青藤中学', '学校', {}, { id: 'o1', trigger: ['青藤'] })] },
+    { name: '地理环境', items: [
+      geoSpec('北京', {}, { id: 'g_bj', trigger: ['北京'] }),
+      geoSpec('海淀区', {}, { id: 'g_hd', parent: 'g_bj', trigger: ['海淀'] }),
+    ] },
+    { name: '人物关系', items: [{ title: '青藤中学↔海淀区', rel: { kind: 'place', a: 'o1', b: 'g_hd', ab: '主校区' } }] },
+  ]);
+  h4.ctx.chat.push({ is_user: true, mes: '前面是北京。' });
+  run(h4);
+  fire(h4, 'GENERATION_AFTER_COMMANDS');
+  {
+    const v = autoOnly(h4);
+    check('补位：只命中北京（海淀区/学校不在场）→ 北京下挂 势力：青藤中学（海淀区·主校区）', v.includes('势力：青藤中学（海淀区·主校区）') && v.includes('- 北京') && !v.includes('- 海淀区') && !v.includes('- 青藤中学'), v);
+    check('补位：势力端不在场，不产生「位置：」字段行', !v.includes('位置：海淀区'), v);
+  }
+
+  /* 地理树变更触发归一：先有 学校→北京 + 学校→海淀区（海淀区还是顶级）→ ~ 把海淀区挂到北京下 → 合并 */
+  const h5 = makeHarness();
+  h5.meta.sjda_base = v2Seed([
+    { name: '势力组织', items: [orgSpec('青藤中学', '学校', {}, { id: 'o1' })] },
+    { name: '地理环境', items: [geoSpec('北京', {}, { id: 'g_bj' }), geoSpec('海淀区', {}, { id: 'g_hd' })] },
+    { name: '人物关系', items: [
+      { title: '青藤中学↔北京', rel: { kind: 'place', a: 'o1', b: 'g_bj', ab: '主校区' } },
+      { title: '青藤中学↔海淀区', rel: { kind: 'place', a: 'o1', b: 'g_hd', ab: '主校区' } },
+    ] },
+  ]);
+  run(h5);
+  aiWrite(h5, ['~ 地理环境｜海淀区｜上级:北京']);
+  {
+    const es = (((baseOf(h5).cats || []).find((c) => c.name === '人物关系') || { items: [] }).items || []).filter((x) => x.rel && x.rel.kind === 'place');
+    check('地理改上级（~ 上级:北京）触发归一：两条同链同标签 → 只留 海淀区（主校区）', es.length === 1 && es[0].rel.b === 'g_hd' && es[0].rel.ab === '主校区', JSON.stringify(es));
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

@@ -652,6 +652,96 @@ let exportedPortable = null;
   }
 }
 
+console.log('\n=== 9b. 位置按地理树归并（v4.0.14）：写时归一 / 折叠显示 / 导出不重复 / 地理改上级 ===');
+{
+  const mkPortable = () => ({
+    版本: 2,
+    分类: [
+      { 名称: '势力组织', 条目: [{ 标题: '青藤中学', 二级: '学校', 字段: { 介绍: '市重点中学' } }] },
+      { 名称: '地理环境', 条目: [
+        { 标题: '中国', 字段: { 位置: '亚洲东部', 介绍: '东方大国' } },
+        { 标题: '北京', 上级: '中国', 字段: { 位置: '华北', 介绍: '首府' } },
+        { 标题: '海淀区', 上级: '中国/北京', 字段: { 位置: '北京西北部', 介绍: '科教区' } },
+        { 标题: '上海', 上级: '中国', 字段: { 位置: '华东', 介绍: '港口' } },
+      ] },
+    ],
+    关系: [],
+  });
+  const importPortable = (port) => {
+    if (formOpen()) back();
+    click(doc.getElementById('importNewBtn'));
+    const box = modalBox();
+    box.querySelector('[data-d-importtext]').value = (typeof port === 'string') ? port : JSON.stringify(port);
+    click(box.querySelector('[data-d-importok]'));
+  };
+  importPortable(mkPortable());
+  check('（准备）载入归并测试设定', !!findIt('势力组织', '青藤中学') && !!findIt('地理环境', '海淀区'), msg());
+
+  editItem('势力组织', '青藤中学');
+  pickRel('place');
+  finishRel('中国 > 北京', { one: '主校区' });
+  check('前置：位置 北京（主校区）', st().rels.some((e) => e.kind === 'place' && e.ab === '主校区' && e.b === findIt('地理环境', '北京').id));
+  pickRel('place');
+  finishRel('中国 > 北京 > 海淀区', {});
+  {
+    const es = st().rels.filter((e) => e.kind === 'place');
+    check('桌面加更具体地点 海淀区 → 吸收 北京，只留 1 条且继承「主校区」', es.length === 1 && es[0].b === findIt('地理环境', '海淀区').id && es[0].ab === '主校区', JSON.stringify(es));
+    check('提示已合并（消息含 北京 → 海淀区）', /合并/.test(msg()) && /北京 → 海淀区/.test(msg()), msg());
+    const f = doc.querySelector('.sjda-field[data-d-field="位置"]');
+    check('势力页只显示「海淀区（主校区）」', /海淀区（主校区）/.test(f.textContent) && !/北京（主校区）/.test(f.textContent), f.textContent);
+  }
+  pickRel('place');
+  finishRel('中国 > 上海', { one: '分校区' });
+  check('多校区（上海无祖先关系）→ 海淀区（主校区）+ 上海（分校区）都保留', st().rels.filter((e) => e.kind === 'place').length === 2 && /上海（分校区）/.test(doc.querySelector('.sjda-field[data-d-field="位置"]').textContent));
+  back();
+  {
+    const port = api.portableOfState(st());
+    const ps = port['关系'].filter((r) => r['类型'] === '位置');
+    check('导出：位置关系 2 条（海淀区 称谓=主校区、上海 称谓=分校区）', ps.length === 2 && ps.some((r) => r['地点'] === '海淀区' && r['称谓'] === '主校区') && ps.some((r) => r['地点'] === '上海' && r['称谓'] === '分校区'), JSON.stringify(ps));
+  }
+
+  /* 旧数据冗余边（便携里同时含 北京 + 海淀区，同标签）→ 导入时归一 */
+  {
+    const port = mkPortable();
+    port['关系'] = [
+      { 类型: '位置', 势力: '青藤中学', 地点: '北京', 称谓: '主校区' },
+      { 类型: '位置', 势力: '青藤中学', 地点: '海淀区', 称谓: '主校区' },
+    ];
+    importPortable(port);
+    const es = st().rels.filter((e) => e.kind === 'place');
+    check('导入旧数据冗余位置边（北京 + 海淀区，同标签）→ 自动归一为 海淀区（主校区）', es.length === 1 && es[0].b === findIt('地理环境', '海淀区').id && es[0].ab === '主校区', JSON.stringify(es));
+    editItem('势力组织', '青藤中学');
+    const f = doc.querySelector('.sjda-field[data-d-field="位置"]');
+    check('导入归一后势力页只显示「海淀区（主校区）」', /海淀区（主校区）/.test(f.textContent) && !/北京（主校区）/.test(f.textContent), f.textContent);
+    back();
+  }
+
+  /* 地理改上级（海淀区从顶级挂到 北京 下）→ 保存触发归一 */
+  {
+    const port = mkPortable();
+    port['分类'][1]['条目'] = [
+      { 标题: '北京', 字段: { 位置: '华北', 介绍: '首府' } },
+      { 标题: '海淀区', 字段: { 位置: '北京西北部', 介绍: '科教区' } },
+    ];
+    port['关系'] = [
+      { 类型: '位置', 势力: '青藤中学', 地点: '北京', 称谓: '主校区' },
+      { 类型: '位置', 势力: '青藤中学', 地点: '海淀区', 称谓: '主校区' },
+    ];
+    importPortable(port);
+    check('（准备）顶级海淀区 + 两条同链同标签位置边并存（尚无祖先关系，不归一）', st().rels.filter((e) => e.kind === 'place').length === 2, JSON.stringify(st().rels.filter((e) => e.kind === 'place')));
+    editItem('地理环境', '海淀区');
+    const ps = doc.querySelector('[data-d-f-parent]');
+    setVal(ps, findIt('地理环境', '北京').id);
+    save();
+    const es = st().rels.filter((e) => e.kind === 'place');
+    check('地理编辑页改上级（海淀区→北京）→ 保存后归一：只留 海淀区（主校区）', es.length === 1 && es[0].b === findIt('地理环境', '海淀区').id && es[0].ab === '主校区', JSON.stringify(es));
+  }
+
+  /* 归并测试换过状态 → 恢复 §9 导出的模板备份，后续 §10/§11 仍用原设定 */
+  if (typeof exportedTemplateText === 'string' && exportedTemplateText) importPortable(exportedTemplateText);
+  check('（收尾）恢复原设定（林知夏 / 青龙会 / 青锋剑 在场）', !!findIt('角色', '林知夏') && !!findIt('势力组织', '青龙会') && !!findIt('器物', '青锋剑'), msg());
+}
+
 console.log('\n=== 10. 校验器（validate / parsePortable）边界 ===');
 {
   const base = () => ({

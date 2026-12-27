@@ -92,3 +92,13 @@
 - 面板/桌面「位置」添加框复用选条目框（候选只列地理环境、带路径），新增 `labOptional: true`（标签不加 `*`、不校验必填）；「改」= 打开同一个框并预选当前地点 + 预填旧标签；**place 允许选回同一个对象**（`sameTarget`）只改标签（走 perPair 更新，不删旧边）；其他 kind 仍禁止选回原对象。
 - 导出/导入：`{ 类型:"位置", 势力, 地点, 称谓? }`；`check-world` 的 `RELS` 加 `位置/所在地`（`label: 'a?'` 不校验必填）。世界书 03 加一行 `位置：= 青藤中学｜北京｜位置｜甲称:主校区（甲称可留空）`、只允许数改「八种」；总字数 3383 ≤ 3400（贴线，再加内容必须先压措辞）。
 - 教训：**新增一种固定关系要同步 14 处**：`REL_DEFS`、`REL_LABEL_TO_KIND`、`FIELD_REL`（若有模板字段）、`relIndex`+`relFieldValue`+`relHangLines`、`relUpsert` 的 labelMode、`relFieldHtml`、`REL_PICK_SPEC`、`openRelAddSheet/relAddOk`（可空标签+同对象改标签）、`weRelKindFor`、`portableOfBase/parseImportEx`、桌面 `REL_DEFS/FIELD_REL/REL_PICK_SPEC/REL_ORDER/REL_ADD_TXT/addRelIn/relFieldHtml/relModalHtml/confirmRelAdd/portableOfState/parsePortable`、`check-world` 的 FIELDS/SUBS/RELS、世界书 03、测试与文档；漏一处就会被桌面 Schema 防漂移断言或测试抓到。
+
+### 位置关系 R8 按地理树归并（v4.0.14，用户提出）
+
+- 问题：R8 是独立边，与地理树 `parent` 互不相知 → 学校先挂「北京」后建「海淀区」再挂一次，势力端输出 `位置：北京、海淀区`、地理端北京与海淀区各挂一行 `势力：青藤中学`；且新建子地点不会（也不应）把挂上级的势力全量搬过去（建区 ≠ 这些势力都在该区）。不能用「只挂市级」规避 —— 同人 / 原创世界观层级不固定。
+- 判定规则（纯地理树祖先关系，不看行政级别）：同一势力同一地理链（A 是 B 的祖先）时——标签相同（都空 / 相同）→ 合并保留后代；**后代无标签、祖先有标签** → 后代继承标签并合并；其余（两边都有标签且不同，或 祖先无标签 + 后代有标签）→ 视为两处都保留（如 北京·本部 + 海淀区·分校区）。无祖先关系（北京 + 上海）不受影响（多校区）。折叠写成纯函数 `foldPlaceEdges(base, list) → { keep, dropped }`，插件与桌面各一份同构，读 / 写共用同一规则。
+- 写时归一：`relUpsert` 的 place 分支先折叠试算——新边被更具体地点吸收 → 不新建（必要时把标签传给后代，返回 `absorbed`）；新边更具体 → 用归一标签（可继承祖先）新建，再 `placeNormalize(base, { aId })` 删掉被吸收的祖先边（进回收站可恢复）。`weApply` 末尾（覆盖 `~ 上级`、reparentPass 补挂后树变化）、`saveItemV2`（地理 parent 变更）、`parseImportEx`（导入 / 合并，noFx）也调 `placeNormalize`。⚠️ `weApply` 的 `dry` 在正常主路径也为 true（只是不直接 `writeBase`、由 `weCommit` 落盘），判断「不写回收站」必须用 `noFx` 而不是 `dry`。
+- 读时兜底：`relIndex` 建 `placeBy/placesAt` 前先折叠（旧数据不重复；`R.placeMerged` 供面板提示「已按地理层级合并：北京 → 海淀区（主校区）」；存储不改，等下次写时归一或手动编辑）。`relHangLines` 地理端补位：折叠后某势力的最具体地点不在本轮注入集合 `pos` 里时，挂到**最近的在场的祖先**下并标注具体地点 —— `势力：青藤中学（海淀区·主校区）`（格式 `子地点·标签`，无标签只写子地点）；地点本身在场则只在它下面挂，不重复。
+- 桌面同构：`foldPlacesIn / normalizePlacesIn / geoStrictAncIn`；`addRelIn` place 分支同插件；`relFieldHtml('place')` 折叠显示 + 合并提示；`relModalHtml` 用折叠后标签预填；`confirmRelAdd` 消息带合并去向；`saveForm` 地理 parent 变更调 `normalizePlacesIn`；`portableOfState` 只导出保留边（继承标签）。
+- 提示词：`03` 贴线（3383/3400）不加字，改放动态规则：`位置只挂最具体一处（有下级就别再挂上级）；多校区各一条、甲称写校区名。`（动态块 522/540 字符）。
+- 测试：`test-v2` §15（16 项：写时归一/继承/反向吸收/多校区/标签不同两处/祖先空后代有标签两处/读时折叠非破坏/补位/地理改上级触发）；`test-ui-v2` 5h（7 项）；`test-desktop` 9b（12 项，含导入旧数据归一与导出只留保留边；换状态后恢复 `exportedTemplateText` 再跑后续段落）。全量 **28 支 927 项全绿**。

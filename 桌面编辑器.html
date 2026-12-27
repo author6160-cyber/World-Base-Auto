@@ -341,6 +341,66 @@
   function geoPathLabel(it) { return geoAncestors(it).concat([it]).map(function (x) { return String(x.title || '').trim(); }).filter(Boolean).join(' > '); }
   function geoPathLabelBy(st, it) { return geoAncBy(st, it).concat([it]).map(function (x) { return String(x.title || '').trim(); }).filter(Boolean).join(' > '); }
 
+  /* ---------- 位置 R8 按地理树归并（v4.0.14，与插件 foldPlaceEdges / placeNormalize 同构） ----------
+   * 同一势力同一地理链只保留最具体的一处：
+   *   · 标签相同（都空 / 相同）→ 合并到后代；后代空而祖先有标签 → 继承后合并；
+   *   · 后代有标签且与祖先不同 / 祖先空而后代有标签 → 视为两处，都保留。 */
+  function itemOfIn(st, id) { var l = locateIn(st, id); return l ? l.item : null; }
+  function geoStrictAncIn(st, ancId, descId) {
+    if (!ancId || !descId || ancId === descId) return false;
+    var cur = itemOfIn(st, descId), g = 0;
+    while (cur && cur.parent && g++ < 500) {
+      if (cur.parent === ancId) return true;
+      cur = itemOfIn(st, cur.parent);
+    }
+    return false;
+  }
+  function foldPlacesIn(st, list) {
+    var work = (list || []).map(function (x) { return { id: x.id, b: String(x.b || ''), label: String(x.ab != null ? x.ab : (x.label || '')) }; });
+    var dropped = [];
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (var i = 0; i < work.length && !changed; i++) {
+        for (var j = 0; j < work.length && !changed; j++) {
+          if (i === j) continue;
+          var A = work[i], B = work[j];
+          if (!geoStrictAncIn(st, A.b, B.b)) continue;
+          if (B.label && A.label !== B.label) continue;
+          if (!B.label && A.label) B.label = A.label;
+          dropped.push({ id: A.id, b: A.b, label: A.label, into: B.b });
+          work.splice(i, 1);
+          changed = true;
+        }
+      }
+    }
+    return { keep: work, dropped: dropped };
+  }
+  function normalizePlacesIn(st, onlyA) {
+    var groups = {}, out = { removed: 0, names: [] };
+    st.rels.forEach(function (e) {
+      if (e.kind !== 'place') return;
+      if (onlyA && e.a !== onlyA) return;
+      if (!locateIn(st, e.a) || !locateIn(st, e.b)) return;
+      (groups[e.a] = groups[e.a] || []).push({ id: e.id, b: e.b, ab: e.ab || '' });
+    });
+    var kill = {};
+    Object.keys(groups).forEach(function (a) {
+      if (groups[a].length < 2) return;
+      var f = foldPlacesIn(st, groups[a]);
+      f.dropped.forEach(function (d) { kill[d.id] = 1; out.names.push({ from: titleOf(d.b), to: titleOf(d.into) }); });
+      f.keep.forEach(function (k) {
+        var src = groups[a].filter(function (x) { return x.id === k.id; })[0];
+        var e = st.rels.filter(function (x) { return x.id === k.id; })[0];
+        if (src && e && String(k.label || '') !== String(src.ab || '')) e.ab = k.label || '';
+      });
+    });
+    var ids = Object.keys(kill);
+    if (ids.length) st.rels = st.rels.filter(function (e) { return !kill[e.id]; });
+    out.removed = ids.length;
+    return out;
+  }
+
   /* ---------- 固定关系（R1–R7） ---------- */
   function relEndMatches(end, cat, sub) {
     if (!end) return false;
@@ -367,6 +427,42 @@
     else if (def.labelMode === 'a') { y = ''; if (!x) return { ok: false, why: '身份/职位必填，如 学生' }; }
     else if (def.labelMode === 'a?') { y = ''; }
     else if (!x && !y) return { ok: false, why: '称谓必填：如 同学 / 盟友' };
+    /* v4.0.14：R8 位置的写时归一（同插件）：同一 (势力, 地点) 改标签；新边会被更具体地点吸收 → 不新建；
+     * 新边更具体 → 用归一标签新建并删掉被吸收的祖先边。 */
+    if (kind === 'place') {
+      var ex0 = null;
+      for (var q0 = 0; q0 < st.rels.length; q0++) {
+        var e0 = st.rels[q0];
+        if (e0.kind === 'place' && ((e0.a === aId && e0.b === bId) || (e0.a === bId && e0.b === aId))) { ex0 = e0; break; }
+      }
+      if (ex0) {
+        ex0.ab = x; ex0.ba = '';
+        var pn0 = normalizePlacesIn(st, aId);
+        return { ok: true, id: ex0.id, updated: true, names: pn0.names };
+      }
+      var rawList = st.rels.filter(function (e2) {
+        return e2.kind === 'place' && e2.a === aId && e2.b && e2.b !== bId && locateIn(st, e2.b);
+      }).map(function (e2) { return { id: e2.id, b: e2.b, ab: e2.ab || '' }; });
+      rawList.push({ id: '__new__', b: bId, ab: x });
+      var fold = foldPlacesIn(st, rawList);
+      var keptNew = fold.keep.filter(function (k) { return k.id === '__new__'; })[0];
+      if (!keptNew) {
+        var into = fold.dropped.filter(function (d) { return d.id === '__new__'; })[0];
+        var tgt = into ? fold.keep.filter(function (k) { return k.b === into.into; })[0] : null;
+        if (tgt) {
+          var et = st.rels.filter(function (e3) { return e3.id === tgt.id; })[0];
+          var tk = fold.keep.filter(function (k) { return k.id === tgt.id; })[0];
+          if (et && tk && String(tk.label || '') !== String(et.ab || '')) et.ab = tk.label || '';
+        }
+        return { ok: true, id: tgt ? tgt.id : '', existed: true, absorbed: true,
+          names: into ? [{ from: titleOf(bId), to: titleOf(into.into) }] : [] };
+      }
+      x = String(keptNew.label || ''); y = '';
+      var recP = { id: newIdIn(st), kind: kind, a: aId, b: bId, ab: x, ba: y };
+      st.rels.push(recP);
+      var pn = normalizePlacesIn(st, aId);
+      return { ok: true, id: recP.id, created: true, names: pn.names };
+    }
     if (def.perA) {
       var ea = null;
       for (var i = 0; i < st.rels.length; i++) if (st.rels[i].kind === kind && st.rels[i].a === aId) { ea = st.rels[i]; break; }
@@ -669,7 +765,7 @@
   }
   function relFieldHtml(key, selfId) {
     var spec = REL_PICK_SPEC[key]; if (!spec) return '';
-    var rows = [], hint = '';
+    var rows = [], hint = '', mergedNote = '';
     var edges = state.rels;
     if (key === 'affil') {
       if (selfId) edges.forEach(function (e) { if (e.kind === 'affil' && e.a === selfId) rows.push(relRowHtml(e, otherLabelById(e.b), e.ab || '', 'affil')); });
@@ -678,7 +774,21 @@
       if (selfId) edges.forEach(function (e) { if (e.kind === 'affil' && e.b === selfId) rows.push(relRowHtml(e, otherLabelById(e.a), e.ab || '', 'affil')); });
       hint = '还没有主要成员。';
     } else if (key === 'place') {
-      if (selfId) edges.forEach(function (e) { if (e.kind === 'place' && e.a === selfId) rows.push(relRowHtml(e, otherLabelById(e.b), e.ab || '', 'place')); });
+      if (selfId) {
+        var rawP = edges.filter(function (e) { return e.kind === 'place' && e.a === selfId; });
+        var fp = foldPlacesIn(state, rawP.map(function (e) { return { id: e.id, b: e.b, ab: e.ab || '' }; }));
+        var keepLabel = {};
+        fp.keep.forEach(function (k) { keepLabel[k.b] = k.label || ''; });
+        fp.keep.forEach(function (k) {
+          var e = rawP.filter(function (x) { return x.id === k.id; })[0];
+          if (e) rows.push(relRowHtml(e, otherLabelById(e.b), k.label || '', 'place'));
+        });
+        if (fp.dropped.length) {
+          mergedNote = '已按地理层级合并：' + fp.dropped.map(function (d) {
+            return titleOf(d.b) + ' → ' + titleOf(d.into) + (keepLabel[d.into] ? '（' + keepLabel[d.into] + '）' : '');
+          }).join('；');
+        }
+      }
       hint = '还没设位置（所在地 / 校区）。';
     } else if (key === 'own') {
       if (selfId) edges.forEach(function (e) { if (e.kind === 'own' && e.b === selfId) rows.push(relRowHtml(e, otherLabelById(e.a), '', 'own')); });
@@ -707,6 +817,7 @@
     var singleFull = (key === 'owner' || key === 'master' || key === 'addr') && rows.length > 0;
     var addLabel = REL_ADD_TXT[key] || '添加';
     return (rows.length ? rows.join('') : '<div class="sjda-formhint">' + esc(hint) + '</div>')
+      + (mergedNote ? '<div class="sjda-formhint">' + esc(mergedNote) + '</div>' : '')
       + (singleFull ? '' : '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-reladdk="' + esc(key) + '">＋ ' + esc(addLabel) + '</button></div>');
   }
   function extraRelRowsHtml(kind, selfId) {
@@ -936,6 +1047,7 @@
     var stickyNum = null;
     { var n = Math.floor(Number(d.sticky)); if (String(d.sticky || '').trim() !== '' && isFinite(n) && n >= 0) stickyNum = Math.min(n, 9); }
     var item;
+    var oldParent = editing ? String(editing.parent || '') : '';
     if (editing) {
       item = editing;
       item.title = title;
@@ -956,6 +1068,8 @@
       if (d.lock) item.lock = true;
       arr.push(item);
     }
+    /* v4.0.14：地理条目改了上级（或新建子条目）→ 地理树变了，把同一势力挂在祖先 + 后代上的位置合并成最具体的一处 */
+    if (f.cat === '地理环境' && (!editing || oldParent !== parent)) normalizePlacesIn(state);
     var ejsWarn = hasEjsRisk(item);
     var ejsMsg = '这一条含「<%」：装 Prompt Template 插件时可能被当成模板执行。原文没有改，请自行确认。';
     if (opts.keepOpen) {
@@ -1018,7 +1132,13 @@
     }).join('');
     var labHtml = '';
     if (spec.labels === 1) {
-      var oldLb = (oldEdge && spec.kind === 'place') ? String(oldEdge.ab || '') : '';
+      var oldLb = '';
+      if (oldEdge && spec.kind === 'place') {
+        var fpM = foldPlacesIn(state, state.rels.filter(function (e) { return e.kind === 'place' && e.a === oldEdge.a; })
+          .map(function (e) { return { id: e.id, b: e.b, ab: e.ab || '' }; }));
+        var km = fpM.keep.filter(function (k) { return k.id === oldEdge.id; })[0];
+        oldLb = String(km ? (km.label || '') : (oldEdge.ab || ''));
+      }
       labHtml = '<div class="sjda-field"><label class="sjda-flabel">' + esc(spec.lab) + (spec.labOptional ? '' : '<span class="sjda-freq">*</span>') + '<span class="sjda-formnote">' + esc(spec.labHint || '') + '</span></label>'
         + '<input class="sjda-input sjda-finput" data-d-rl-one value="' + esc(oldLb) + '"></div>';
     } else if (spec.labels === 2) {
@@ -1152,7 +1272,14 @@
     if (!r || !r.ok) { dlgErr((r && r.why) || '关系没保存成功'); return; }
     closeModal();
     render();
-    setMsg('ok', m.oldEdgeId ? '已更改关系。' : (r.existed ? '这条关系已经有了。' : '关系已保存。'));
+    if (spec.kind === 'place' && r && r.names && r.names.length) {
+      setMsg('ok', '位置已保存，并按地理层级合并：' + r.names.map(function (x) { return x.from + ' → ' + x.to; }).join('；'));
+    } else if (spec.kind === 'place' && r && r.absorbed) {
+      var tgtN = ((r.names || [])[0] || {}).to || '';
+      setMsg('ok', tgtN ? '已有更具体的地点（' + tgtN + '），这条位置已并入。' : '已有更具体的地点，这条位置已并入。');
+    } else {
+      setMsg('ok', m.oldEdgeId ? '已更改关系。' : (r.existed ? '这条关系已经有了。' : '关系已保存。'));
+    }
   }
   function confirmLabelModal() {
     if (!ui.modal || ui.modal.type !== 'label') return;
@@ -1239,6 +1366,16 @@
         })
       };
     });
+    /* v4.0.14：导出的位置只留按地理树折叠后的最具体一处（被吸收的祖先边不导出；标签用归一后的） */
+    var placeKeep = {};
+    var placeByOrg = {};
+    st.rels.forEach(function (e) {
+      if (e.kind !== 'place' || !locateIn(st, e.a) || !locateIn(st, e.b)) return;
+      (placeByOrg[e.a] = placeByOrg[e.a] || []).push({ id: e.id, b: e.b, ab: e.ab || '' });
+    });
+    Object.keys(placeByOrg).forEach(function (a) {
+      foldPlacesIn(st, placeByOrg[a]).keep.forEach(function (k) { placeKeep[k.id] = k.label || ''; });
+    });
     var rels = [];
     REL_ORDER.forEach(function (kind) {
       st.rels.forEach(function (e) {
@@ -1256,8 +1393,9 @@
           if (e.ab) r2.甲称 = e.ab; if (e.ba) r2.乙称 = e.ba;
           rels.push(r2);
         } else if (kind === 'place') {
+          if (placeKeep[e.id] == null) return;      // 被折叠吸收的祖先地点边不导出
           var rp = { 类型: '位置', 势力: na, 地点: nb };
-          if (e.ab) rp.称谓 = e.ab;
+          if (placeKeep[e.id]) rp.称谓 = placeKeep[e.id];
           rels.push(rp);
         } else if (kind === 'master') rels.push({ 类型: '主人', 角色: nb, 动物: na });
         else if (kind === 'about') rels.push({ 类型: '关联', 历史: na, 对象: nb });
