@@ -75,7 +75,7 @@ console.log('\n=== 5. 首启预置 8 类骨架（v2） ===');
   fire(h, 'chat_id_changed');
   const b2 = baseOf(h);
   check('CHAT_CHANGED（空设定）→ 写入 v2 骨架 8 类', b2.v === 2 && (b2.cats || []).length === 8 && b2.cats.every((c) => (c.items || []).length === 0), JSON.stringify((b2.cats || []).map((c) => c.name)));
-  check('8 类顺序 = 固定顺序', (b2.cats || []).map((c) => c.name).join('|') === '世界规则|力量体系|地理环境|律法制度|势力组织|角色|器物|历史');
+  check('8 类顺序 = 固定顺序', (b2.cats || []).map((c) => c.name).join('|') === '世界规则|地理环境|律法制度|势力组织|角色|器物|历史|力量体系');
   void b;
 }
 

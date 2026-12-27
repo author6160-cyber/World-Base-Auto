@@ -92,7 +92,7 @@ console.log('\n=== 3. 源码合法性与无废弃残留 ===');
     JSON.stringify(catsEditor) === JSON.stringify(catsCheck),
     JSON.stringify(catsEditor) + ' vs ' + JSON.stringify(catsCheck));
   check('★★ 固定 8 类恰好 8 个且顺序锁死',
-    JSON.stringify(catsEditor) === JSON.stringify(['世界规则', '力量体系', '地理环境', '律法制度', '势力组织', '角色', '器物', '历史']),
+    JSON.stringify(catsEditor) === JSON.stringify(['世界规则', '地理环境', '律法制度', '势力组织', '角色', '器物', '历史', '力量体系']),
     JSON.stringify(catsEditor));
 }
 

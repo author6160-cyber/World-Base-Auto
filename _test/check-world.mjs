@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 
 /* 固定 8 类（与 script/编辑器.src.js 的 CAT_DEFS 保持一致 —— _test/test-drift.mjs 守着） */
-const CAT_NAMES = ['世界规则', '力量体系', '地理环境', '律法制度', '势力组织', '角色', '器物', '历史'];
+const CAT_NAMES = ['世界规则', '地理环境', '律法制度', '势力组织', '角色', '器物', '历史', '力量体系'];
 const REL_CAT = '人物关系';
 
 /* 固定 8 类字段模板（与编辑器 CAT_DEFS 同构：k 键 / req 必填 / rel 关系型） */

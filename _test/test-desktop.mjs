@@ -201,7 +201,7 @@ console.log('\n=== 3. Schema 防漂移：桌面编辑器与插件逐项一致 ==
 console.log('\n=== 4. 新样式编辑器：8 类总览 + Schema 表单 + 必填 / 重名 / 开关 / 排序 ===');
 {
   const rows = Array.from(doc.querySelectorAll('.sjda-catrow'));
-  check('初始渲染固定 8 类（顺序锁死）', rows.map((c) => c.querySelector('.sjda-cardname').textContent).join('|') === '世界规则|力量体系|地理环境|律法制度|势力组织|角色|器物|历史',
+  check('初始渲染固定 8 类（顺序锁死）', rows.map((c) => c.querySelector('.sjda-cardname').textContent).join('|') === '世界规则|地理环境|律法制度|势力组织|角色|器物|历史|力量体系',
     rows.map((c) => c.querySelector('.sjda-cardname').textContent).join('|'));
   check('右侧新模板初始为空（统计 0 条 / 0 关系）', /共 0 条 · 关系 0 条/.test(doc.getElementById('editorStats').textContent), doc.getElementById('editorStats').textContent);
 

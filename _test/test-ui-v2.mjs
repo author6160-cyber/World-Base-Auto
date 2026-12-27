@@ -101,7 +101,7 @@ openCur();
 check('面板挂在父页面', !!P());
 const cards = P().querySelectorAll('.sjda-card');
 check('固定 8 个分类行（不再 7 类）', cards.length === 8, String(cards.length));
-check('分类行顺序 = 8 类固定顺序', Array.from(cards).map((c) => c.querySelector('.sjda-cardname').textContent).join('|') === '世界规则|力量体系|地理环境|律法制度|势力组织|角色|器物|历史');
+check('分类行顺序 = 8 类固定顺序', Array.from(cards).map((c) => c.querySelector('.sjda-cardname').textContent).join('|') === '世界规则|地理环境|律法制度|势力组织|角色|器物|历史|力量体系');
 check('没有「＋ 新建分类」按钮', !P().querySelector('[data-sjda-newcat]'));
 check('没有「关系」独立按钮（关系改为条目内编辑）', !P().querySelector('[data-sjda-rels]'));
 check('工具行有「恢复 8 类」', !!P().querySelector('[data-sjda-restorecats]'));

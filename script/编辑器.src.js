@@ -116,7 +116,6 @@
   const SCHEMA_VER = 2;
   const CAT_DEFS = [
     { name: '世界规则', fields: [ { k: '适用范围', req: true, t: 'line' }, { k: '规则内容', req: true, t: 'text' } ] },
-    { name: '力量体系', fields: [ { k: '体系内容', req: true, t: 'text' }, { k: '适用范围', req: true, t: 'line' } ] },
     { name: '地理环境', tree: true, fields: [ { k: '位置', req: true, t: 'line' }, { k: '介绍', req: true, t: 'text' } ] },
     { name: '律法制度', fields: [ { k: '内容', req: true, t: 'text' }, { k: '适用范围', req: true, t: 'line' } ] },
     { name: '势力组织', subs: ['国家', '协会', '宗门帮派', '教会', '公司', '其他'], defaultSub: '其他', fields: [
@@ -135,6 +134,7 @@
       { k: '历史内容', req: true, t: 'text' },
       { k: '关联人物', t: 'rel', rel: 'aboutRole' }, { k: '关联势力', t: 'rel', rel: 'aboutOrg' },
       { k: '关联地理环境', t: 'rel', rel: 'aboutGeo' } ] },
+    { name: '力量体系', fields: [ { k: '体系内容', req: true, t: 'text' }, { k: '适用范围', req: true, t: 'line' } ] },
   ];
   const CAT_NAMES = CAT_DEFS.map((c) => c.name);
   function catDef(name) {
