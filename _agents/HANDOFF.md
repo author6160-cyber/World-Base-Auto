@@ -15,7 +15,7 @@
 ## 下一步最小动作（Next Action）
 - 无待办。下一轮需求在 `dev` 开工：先 `node _agents/scripts/relay.mjs status`（必要时 `relay.mjs start dev`）
 - 若 `dev` 上完成新需求并真机验收：本文件重置为空闲 → 常规 merge `dev → main`（严禁强推 / rebase）
-- 待定：`VERSION` 常量 / `manifest.json` 版本仍为 `4.0.0`（README 按 v5.0.0 叙述），升号与否由用户决定
+- 版本号：编辑器 `VERSION` 与 `manifest.json` 已随 v5.0.0 升为 **5.0.0**（`ext/editor.js` 经 `node ext/build-ext.mjs` 重建）
 
 ## 已拍板决策与避坑（勿推翻）
 - `dev` 日常开发 / 酒馆实测，`main` 只收验收后的稳定版；合回 `main` 前先把本文件重置为空闲；**`main` 任何改动须用户明确确认**
