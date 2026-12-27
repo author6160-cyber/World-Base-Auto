@@ -903,6 +903,58 @@ console.log('\n=== 9c. 玩家页（v5.0.0）：页签 / 身份 / 关系 / 金钱
     click(doc.querySelector('[data-d-tab="player"]'));
     check('导入后玩家页显示：衣装 / 资产合计 / 物品', /衣装/.test(doc.querySelector('[data-d-player]').textContent) && /资产合计\s*1040\.00元/.test(doc.querySelector('[data-d-pfield="金钱"]').textContent) && /钥匙 ×2/.test(doc.querySelector('[data-d-pfield="物品"]').textContent));
   }
+  /* 金钱从零配置（v5.0.0 修）：无币种点「＋ 账户」→ 先弹币种（预设一键填）→ 保存后自动接着弹账户 */
+  {
+    click(doc.getElementById('newClearBtn'));
+    click(doc.querySelector('[data-d-tab="player"]'));
+    check('新玩家（无币种）：币种区常显（＋ 币种 不藏折叠）', !!doc.querySelector('[data-d-pcutnew]') && !!doc.querySelector('[data-d-player]') && !doc.querySelector('[data-d-player] details'));
+    click(doc.querySelector('[data-d-pacctnew]'));
+    {
+      const box = modalBox();
+      check('无币种点「＋ 账户」→ 弹添加币种并提示续接「添加账户」', !!box && /接着弹出「添加账户」/.test(box.textContent), box ? box.textContent.slice(0, 120) : 'no modal');
+      click(box.querySelector('[data-d-pcpreset="cny"]'));
+      check('币种预设「人民币」一键填 名称 / 符号 / 单位链', box.querySelector('[data-d-pc-name]').value === '人民币' && box.querySelector('[data-d-pc-units]').value === '元,角:10,分:10', box.querySelector('[data-d-pc-units]').value);
+      click(box.querySelector('[data-d-pcurok]'));
+    }
+    {
+      const box = modalBox();
+      check('币种保存后自动弹出「添加账户」', !!box && !!box.querySelector('[data-d-pa-name]'));
+      box.querySelector('[data-d-pa-name]').value = '现金';
+      box.querySelector('[data-d-pa-bal]').value = '100元';
+      click(box.querySelector('[data-d-pacctok]'));
+    }
+    check('零配置完成：人民币 + 现金 100.00元（10000 分）', (() => { const m = plOf() && plOf().playerExt.money; return !!m && m.currencies.length === 1 && m.currencies[0].name === '人民币' && m.accounts.length === 1 && m.accounts[0].name === '现金' && m.accounts[0].balance === 10000; })());
+  }
+  /* 玩家名 <user> 的便携：关系端点 <user> 不被当地理路径（v5.0.0 修） */
+  {
+    const portMacro = {
+      版本: 2,
+      分类: [
+        { 名称: '角色', 条目: [{ 标题: '沈砚', 二级: '人物', 字段: { 性别: '男', 年龄: '20', 性格: '冷', 种族: '人类', 外貌: '高' } }] },
+        { 名称: '势力组织', 条目: [{ 标题: '青藤中学', 二级: '学校', 字段: { 介绍: '市重点' } }] },
+      ],
+      关系: [
+        { 类型: '隶属', 角色: '<user>', 势力: '青藤中学', 称谓: '学生' },
+        { 类型: '角色关系', 甲: '<user>', 乙: '沈砚', 甲称: '同学', 乙称: '同学' },
+      ],
+      玩家: { 名称: '<user>', 性别: '女', 年龄: '17', 种族: '人类' },
+    };
+    click(doc.getElementById('importNewBtn'));
+    {
+      const box = modalBox();
+      box.querySelector('[data-d-importtext]').value = JSON.stringify(portMacro);
+      click(box.querySelector('[data-d-importok]'));
+    }
+    const relsNow = st().rels || [];
+    check('导入 玩家名=<user> 的便携：关系端点 <user> 正确绑定到玩家（不报地理路径）', !!plOf() && plOf().title === '<user>' && relsNow.some((e) => e.kind === 'affil' && e.a === 'player' && e.ab === '学生') && relsNow.some((e) => e.kind === 'role' && (e.a === 'player' || e.b === 'player')), JSON.stringify({ rels: relsNow, n: relsNow.length }));
+    const cw = runCheckWorld(portMacro);
+    check('check-world 校验含 <user> 关系端点的便携：0 错误', cw.code === 0, cw.out);
+    click(doc.getElementById('exportPortableBtn'));
+    {
+      const outP = JSON.parse(doc.getElementById('outArea').value);
+      check('桌面导出便携：玩家名 <user> 保留，关系端点写 <user>', outP['玩家']['名称'] === '<user>' && (outP['关系'] || []).some((r) => r['角色'] === '<user>' || r['甲'] === '<user>'), JSON.stringify(outP['关系'] || []).slice(0, 160));
+    }
+  }
   /* 恢复 §9 的模板备份，后续 §10/§11 仍用原设定 */
   if (typeof exportedTemplateText === 'string' && exportedTemplateText) {
     if (doc.querySelector('[data-d-formback]')) back();

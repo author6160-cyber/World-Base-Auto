@@ -1358,6 +1358,17 @@
    * ============================================================ */
   var PLAYER_DEFAULT_NAME = '<user>';    // 与插件一致：默认名存 ST 宏，导入酒馆后注入时换成用户角色名
   var PLAYER_LEGACY_NAME = '玩家';        // 初版默认名：旧数据迁移
+  function isUserMacroNameD(s) { var t = String(s == null ? '' : s).trim(); return /^<\s*user\s*>$/i.test(t) || /^\{\{\s*user\s*\}\}$/i.test(t); }
+  /* 名称命中：普通条目全等；玩家条目标题为 <user> 宏时，额外认 <user> / {{user}} / 「玩家」（且不当地理路径） */
+  function titleHitsItemD(it, target) {
+    if (!it) return false;
+    var t = String(target == null ? '' : target).trim();
+    if (!t) return false;
+    if (String(it.title || '').trim() === t) return true;
+    if (it.player !== true) return false;
+    if (!isUserMacroNameD(it.title)) return false;
+    return isUserMacroNameD(t) || t === PLAYER_LEGACY_NAME;
+  }
   function playerOfState(st) {
     st = st || state;
     var arr = (st.cats && st.cats['角色']) || [];
@@ -1548,13 +1559,26 @@
     render(); setMsg('ok', '玩家资料已保存。');
   }
   function playerModalValD(attr) { var root = $('modalRoot'); var el = root ? root.querySelector('[' + attr + ']') : null; return el ? String(el.value || '').trim() : ''; }
-  function openPlayerCurD(id) {
+  /* v5.0.0 修：无币种时点「＋ 账户 / ＋ 负债」→ 先弹添加币种（`after` 记住下一步），保存后自动接着弹对应浮层 */
+  var playerCurAfterD = '';
+  function openPlayerCurD(id, after) {
     ensurePlayerD();
     var ext = normPlayerExtD(playerOfState().playerExt);
     var cur = id ? ext.money.currencies.filter(function (c) { return c.id === id; })[0] : null;
     if (id && !cur) { setMsg('warn', '找不到这个币种。'); return; }
+    playerCurAfterD = after || '';
     ui.modal = { type: 'pcur', id: id || '' };
     renderModal();
+  }
+  function playerCurPresetD(kind) {
+    var P = {
+      cny: { name: '人民币', sym: '¥', units: '元,角:10,分:10' },
+      usd: { name: '美元', sym: '$', units: '美元,美分:100' },
+      hp: { name: '金加隆', sym: '', units: '金加隆,银西可:17,铜纳特:29' }
+    }[kind];
+    var root = $('modalRoot'); if (!P || !root) return;
+    var set = function (attr, val) { var el = root.querySelector('[' + attr + ']'); if (el) el.value = val; };
+    set('data-d-pc-name', P.name); set('data-d-pc-sym', P.sym); set('data-d-pc-units', P.units);
   }
   function pcurModalHtml() {
     var id = ui.modal.id;
@@ -1562,8 +1586,17 @@
     var cur = id ? ext.money.currencies.filter(function (c) { return c.id === id; })[0] : null;
     var isBase = !!cur && ext.money.base === cur.id;
     var unitsTxt = cur ? cur.units.map(function (u, i) { return i === 0 ? u.name : (u.name + ':' + u.step); }).join(',') : '元,角:10,分:10';
+    var chainNote = (playerCurAfterD === 'acct') ? '<div class="sjda-formhint"><b>保存这个币种后会接着弹出「添加账户」。</b></div>'
+      : (playerCurAfterD === 'debt') ? '<div class="sjda-formhint"><b>保存这个币种后会接着弹出「添加负债」。</b></div>' : '';
+    var presetRow = !cur
+      ? '<div class="sjda-itemrelacts" style="margin:8px 0 0"><span class="sjda-formnote">快捷预设：</span>'
+        + '<button type="button" class="sjda-mini" data-d-pcpreset="cny">人民币（元/角/分）</button>'
+        + '<button type="button" class="sjda-mini" data-d-pcpreset="usd">美元（美元/美分）</button>'
+        + '<button type="button" class="sjda-mini" data-d-pcpreset="hp">金加隆（金加隆/银西可/铜纳特）</button></div>'
+      : '';
     return modalShellHtml(cur ? '修改币种' : '添加币种',
       '<div class="sjda-sheetnote" style="margin-top:0">单位链：第 1 个是主单位，后面写「名称:进位」（多少个该单位 = 1 个上一级）。例：元,角:10,分:10 或 金加隆,银西可:17,铜纳特:29。</div>'
+      + chainNote + presetRow
       + '<div class="sjda-field"><label class="sjda-flabel">名称<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-d-pc-name value="' + esc(cur ? cur.name : '') + '"></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">符号<span class="sjda-formnote">可空</span></label><input class="sjda-input sjda-finput" data-d-pc-sym value="' + esc(cur ? cur.symbol : '') + '"></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">单位链<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-d-pc-units value="' + esc(unitsTxt) + '"></div>'
@@ -1591,6 +1624,9 @@
       if (!ext.money.base) ext.money.base = nc.id;
     }
     pl.playerExt = ext; closeModal(); render(); setMsg('ok', cur0 ? '已保存币种。' : '已添加币种。');
+    var after = playerCurAfterD; playerCurAfterD = '';
+    if (after === 'acct') openPlayerAcctD('');
+    else if (after === 'debt') openPlayerDebtD('');
   }
   function playerCurDelD(id) {
     if (!askConfirm('删除这个币种？（用它记的账户 / 负债会一起删除）')) return;
@@ -1610,7 +1646,7 @@
   }
   function openPlayerAcctD(id) {
     var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
-    if (!ext.money.currencies.length) { setMsg('warn', '先在「货币设置」里添加一个币种。'); return; }
+    if (!ext.money.currencies.length) { setMsg('ok', '先添加一个币种，保存后接着添加账户。'); openPlayerCurD('', 'acct'); return; }
     if (id && !ext.money.accounts.some(function (a) { return a.id === id; })) { setMsg('warn', '找不到这个账户。'); return; }
     ui.modal = { type: 'pacct', id: id || '' }; renderModal();
   }
@@ -1651,7 +1687,7 @@
   }
   function openPlayerDebtD(id) {
     var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
-    if (!ext.money.currencies.length) { setMsg('warn', '先在「货币设置」里添加一个币种。'); return; }
+    if (!ext.money.currencies.length) { setMsg('ok', '先添加一个币种，保存后接着添加负债。'); openPlayerCurD('', 'debt'); return; }
     if (id && !ext.money.debts.some(function (d) { return d.id === id; })) { setMsg('warn', '找不到这笔负债。'); return; }
     ui.modal = { type: 'pdebt', id: id || '' }; renderModal();
   }
@@ -1775,7 +1811,7 @@
     var baseCur = findCur(mny.base) || mny.currencies[0] || null;
     var sumHtml = baseCur
       ? '<div class="sjda-formhint">资产合计 ' + esc(fmtMoneyD(baseCur, totalInBaseD(mny, baseCur, 'accounts'))) + '　负债合计 ' + esc(fmtMoneyD(baseCur, totalInBaseD(mny, baseCur, 'debts'))) + '　净资产 ' + esc((function () { var n = totalInBaseD(mny, baseCur, 'accounts') - totalInBaseD(mny, baseCur, 'debts'); return n < 0 ? '-' + fmtMoneyD(baseCur, -n) : fmtMoneyD(baseCur, n); })()) + '（按 ' + esc(baseCur.name) + ' 折算）</div>'
-      : '<div class="sjda-formhint">还没有币种。先在下面「货币设置」里添加一个币种。</div>';
+      : '<div class="sjda-formhint">还没有币种。点下面「＋ 币种」添加（如 人民币：元,角:10,分:10）。</div>';
     var curRows = mny.currencies.map(function (c) {
       var isBase = c.id === mny.base;
       var txt = esc(c.name) + (c.symbol ? '（' + esc(c.symbol) + '）' : '') + ' · 单位链：' + esc(c.units.map(function (u, i) { return i === 0 ? u.name : (u.name + '=' + u.step + '×' + c.units[i - 1].name); }).join('、')) + (isBase ? ' · 基准' : (' · 汇率 1:' + c.rate));
@@ -1784,9 +1820,10 @@
     var acctRows = mny.accounts.map(function (a) { var c = findCur(a.cur); return playerRowD(esc(a.name) + ' · ' + esc(c ? fmtMoneyD(c, a.balance) : String(a.balance)), '<button class="sjda-mini" data-d-pacctedit="' + esc(a.id) + '">改</button><button class="sjda-mini sjda-mini-danger" data-d-pacctdel="' + esc(a.id) + '">删</button>'); }).join('');
     var debtRows = mny.debts.map(function (d) { var c = findCur(d.cur); return playerRowD('欠 ' + esc(creditorNameD(d)) + ' · ' + esc(c ? fmtMoneyD(c, d.amount) : String(d.amount)) + (d.note ? '（' + esc(d.note) + '）' : ''), '<button class="sjda-mini" data-d-pdbtedit="' + esc(d.id) + '">改</button><button class="sjda-mini sjda-mini-danger" data-d-pdbtdel="' + esc(d.id) + '">删</button>'); }).join('');
     var moneySec = '<div class="sjda-field" data-d-pfield="金钱"><label class="sjda-flabel">金钱</label>' + sumHtml
-      + '<details class="sjda-adv"><summary>货币设置（币种 / 单位链 / 汇率 / 基准）</summary>'
+      + '<div class="sjda-subhead">币种<span class="sjda-subn">' + mny.currencies.length + '</span></div>'
       + (curRows || '<div class="sjda-formhint">还没有币种。</div>')
-      + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-pcutnew="1">＋ 币种</button></div></details>'
+      + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-pcutnew="1">＋ 币种</button></div>'
+      + '<div class="sjda-formhint">基准币种用于资产 / 负债汇总折算；汇率填「1 该币种主单位 = ? 基准币种主单位」（单位链例：元,角:10,分:10 或 金加隆,银西可:17,铜纳特:29）。玩家页随设定模板保存。</div>'
       + '<div class="sjda-subhead">账户<span class="sjda-subn">' + mny.accounts.length + '</span></div>'
       + (acctRows || '<div class="sjda-formhint">还没有账户（如 现金 / 银行卡）。</div>')
       + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-pacctnew="1">＋ 账户</button></div>'
@@ -2118,7 +2155,8 @@
     var findByName = function (name, where) {
       var n0 = String(name == null ? '' : name).trim();
       if (!n0) { errors.push('[' + where + '] 缺条目名'); return null; }
-      if (/[\/／>＞›]/.test(n0)) {
+      /* v5.0.0 修：玩家名可能是 `<user>` 宏（带 `>`，别当地理路径）—— 宏名不走地理路径分支，按标题 / 玩家别名找 */
+      if (/[\/／>＞›]/.test(n0) && !isUserMacroNameD(n0)) {
         var segs = n0.split(/\s*[\/／>＞›]\s*/).map(function (x) { return x.trim(); });
         var want = segs.join('/');
         var hitsG = (st.cats['地理环境'] || []).filter(function (g) {
@@ -2130,7 +2168,7 @@
         return null;
       }
       var hits = [];
-      CAT_NAMES.forEach(function (cn) { (st.cats[cn] || []).forEach(function (it) { if (String(it.title || '').trim() === n0) hits.push({ cat: cn, item: it }); }); });
+      CAT_NAMES.forEach(function (cn) { (st.cats[cn] || []).forEach(function (it) { if (titleHitsItemD(it, n0)) hits.push({ cat: cn, item: it }); }); });
       if (hits.length === 1) return hits[0];
       if (!hits.length) errors.push('[' + where + '] 找不到「' + n0 + '」');
       else errors.push('[' + where + '] 「' + n0 + '」重名（' + hits.map(function (x) { return x.cat + (x.item.sub ? '·' + x.item.sub : ''); }).join('、') + '），无法按名字绑定');
@@ -2344,8 +2382,9 @@
     if (el.hasAttribute('data-d-f-lock')) { d.lock = !!el.checked; return; }
   }
   function onModalClick(e) {
-    var el = closestAttr(e, ['data-d-modalclose', 'data-d-rladdok', 'data-d-rlok', 'data-d-rlsame', 'data-d-importok', 'data-d-modal', 'data-d-pcurok', 'data-d-pacctok', 'data-d-pdbtok', 'data-d-pitemok']);
+    var el = closestAttr(e, ['data-d-modalclose', 'data-d-rladdok', 'data-d-rlok', 'data-d-rlsame', 'data-d-importok', 'data-d-modal', 'data-d-pcurok', 'data-d-pcpreset', 'data-d-pacctok', 'data-d-pdbtok', 'data-d-pitemok']);
     if (!el) return;
+    if (el.hasAttribute('data-d-pcpreset')) { playerCurPresetD(el.getAttribute('data-d-pcpreset')); return; }
     if (el.hasAttribute('data-d-pcurok')) { playerCurOkD(el.getAttribute('data-d-pcurok')); return; }
     if (el.hasAttribute('data-d-pacctok')) { playerAcctOkD(el.getAttribute('data-d-pacctok')); return; }
     if (el.hasAttribute('data-d-pdbtok')) { playerDebtOkD(el.getAttribute('data-d-pdbtok')); return; }

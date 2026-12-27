@@ -876,6 +876,41 @@ click(P().querySelector('[data-sjda-settings]'));
 closeP();
 ctx.name1 = '';
 
+/* ---------- 5l. 金钱从零配置（v5.0.0 修）：币种常显 / 无币种点＋账户先建币种并续接账户 / 预设一键填 ---------- */
+console.log('\n=== 5l. 玩家金钱：币种常显 / ＋账户先建币种 / 预设 / 续接账户 ===');
+meta.sjda_base = v2Seed([
+  { name: '角色', items: [roleSpec('沈砚', {}, { id: 'r1' })] },
+]);
+ctx.name1 = '林知夏';
+btnHandlers['编辑世界基底（自动）']();
+if (!P().querySelector('[data-sjda-player]')) click(P().querySelector('[data-sjda-tab="player"]'));
+{
+  check('新玩家（无币种）：「币种」区常显、「＋ 币种」不在折叠里', !!P().querySelector('[data-sjda-pcutnew]') && !P().querySelector('[data-sjda-player] details') && /还没有币种/.test(P().querySelector('[data-sjda-pfield="金钱"]').textContent));
+}
+click(P().querySelector('[data-sjda-pacctnew]'));
+{
+  const sh = P().querySelector('.sjda-sheet');
+  check('无币种点「＋ 账户」→ 弹出「添加币种」并提示保存后接着添加账户', !!sh && /添加币种/.test(sh.textContent) && /接着弹出「添加账户」/.test(sh.textContent), sh ? sh.textContent.slice(0, 100) : 'no sheet');
+  click(sh.querySelector('[data-sjda-pcpreset="cny"]'));
+  check('预设「人民币」一键填 名称 / 符号 / 单位链', sh.querySelector('[data-sjda-pc-name]').value === '人民币' && sh.querySelector('[data-sjda-pc-sym]').value === '¥' && sh.querySelector('[data-sjda-pc-units]').value === '元,角:10,分:10', sh.querySelector('[data-sjda-pc-units]').value);
+  click(sh.querySelector('[data-sjda-pcurok]'));
+}
+{
+  const sh = P().querySelector('.sjda-sheet');
+  check('币种保存后自动弹出「添加账户」', !!sh && !!sh.querySelector('[data-sjda-pa-name]'));
+  sh.querySelector('[data-sjda-pa-name]').value = '现金';
+  sh.querySelector('[data-sjda-pa-bal]').value = '100元';
+  click(sh.querySelector('[data-sjda-pacctok]'));
+}
+{
+  const pl = itemOf('角色', '<user>');
+  const m = pl && pl.playerExt && pl.playerExt.money;
+  check('零配置完成：人民币（元/角/分）+ 现金 100.00元（10000 分）', !!m && m.currencies.length === 1 && m.currencies[0].name === '人民币' && m.currencies[0].units.length === 3 && m.accounts.length === 1 && m.accounts[0].name === '现金' && m.accounts[0].balance === 10000, JSON.stringify(m));
+  check('注入：【玩家】块出现 金钱：现金 100.00元', injTxt().includes('金钱：现金 100.00元'), injTxt().slice(0, 200));
+}
+closeP();
+ctx.name1 = '';
+
 /* ---------- 6. 搜索：显示分类路径 ---------- */
 console.log('\n=== 6. 搜索：匹配字段内容 + 显示分类路径 ===');
 meta.sjda_base = v2Seed([

@@ -308,14 +308,21 @@ const matchEnd = (def, x) => {
 const findOne = (name, where) => {
   const n0 = String(name == null ? '' : name).trim();
   if (!n0) { E('[' + where + '] 缺条目名'); return null; }
-  if (/[\/／>＞›]/.test(n0)) {
+  /* v5.0.0 修：玩家名可能是 `<user>` 宏（带 `>`，别当地理路径） */
+  const isMacro = /^<\s*user\s*>$/i.test(n0) || /^\{\{\s*user\s*\}\}$/i.test(n0);
+  if (/[\/／>＞›]/.test(n0) && !isMacro) {
     const segs = n0.split(/\s*[\/／>＞›]\s*/);
     const hit = geo.filter((g) => pathOfGeo(g) === segs.join('/'));
     if (hit.length === 1) return hit[0];
     E('[' + where + '] 找不到地理路径「' + n0 + '」');
     return null;
   }
-  const arr = byTitle.get(n0) || [];
+  let arr = byTitle.get(n0) || [];
+  if (!arr.length && (isMacro || n0 === '玩家')) {
+    /* 玩家名是宏时，关系端点写「玩家」别名也认 */
+    const pTitle = port.玩家 && typeof port.玩家 === 'object' ? String(port.玩家.名称 || '').trim() : '';
+    if (pTitle && (/^<\s*user\s*>$/i.test(pTitle) || /^\{\{\s*user\s*\}\}$/i.test(pTitle))) arr = byTitle.get(pTitle) || [];
+  }
   if (arr.length === 1) return arr[0];
   if (!arr.length) E('[' + where + '] 找不到「' + n0 + '」');
   else E('[' + where + '] 「' + n0 + '」重名（' + arr.map((x) => x.cat + (x.sub ? '·' + x.sub : '')).join('、') + '），无法按名字绑定');

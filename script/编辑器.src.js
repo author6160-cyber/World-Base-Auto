@@ -3305,18 +3305,30 @@
     return out.length ? out : null;
   }
   function playerSheetVal(sh, attr) { const el = sh.querySelector('[' + attr + ']'); return el ? String(el.value || '').trim() : ''; }
-  function openPlayerCurSheet(id) {
+  /* v5.0.0 修：无币种时点「＋ 账户 / ＋ 负债」→ 先弹添加币种（`after` 记住下一步），保存后自动接着弹对应浮层 */
+  let playerCurAfter = '';
+  function openPlayerCurSheet(id, after) {
     const base = readBase(); const pl = playerOf(base);
     if (!pl) { toast('warning', '还没有玩家。'); return; }
     const ext = normPlayerExt(pl.playerExt);
     const cur = id ? ext.money.currencies.find((c) => c.id === id) : null;
     if (id && !cur) { toast('warning', '找不到这个币种。'); return; }
+    playerCurAfter = after || '';
     const isNew = !cur;
     const isBase = !!cur && ext.money.base === cur.id;
     const unitsTxt = cur ? cur.units.map((u, i) => (i === 0 ? u.name : (u.name + ':' + u.step))).join(',') : '元,角:10,分:10';
+    const chainNote = (playerCurAfter === 'acct') ? '<div class="sjda-formhint"><b>保存这个币种后会接着弹出「添加账户」。</b></div>'
+      : (playerCurAfter === 'debt') ? '<div class="sjda-formhint"><b>保存这个币种后会接着弹出「添加负债」。</b></div>' : '';
+    const presetRow = isNew
+      ? '<div class="sjda-itemrelacts" style="margin:8px 0 0"><span class="sjda-formnote">快捷预设：</span>'
+        + '<button type="button" class="sjda-mini" data-sjda-pcpreset="cny">人民币（元/角/分）</button>'
+        + '<button type="button" class="sjda-mini" data-sjda-pcpreset="usd">美元（美元/美分）</button>'
+        + '<button type="button" class="sjda-mini" data-sjda-pcpreset="hp">金加隆（金加隆/银西可/铜纳特）</button></div>'
+      : '';
     openSheet({
       title: isNew ? '添加币种' : '修改币种',
       body: '<div class="sjda-sheetnote" style="margin-top:0">单位链：第 1 个是主单位，后面写「名称:进位」（多少个该单位 = 1 个上一级）。例：<b>元,角:10,分:10</b> 或 <b>金加隆,银西可:17,铜纳特:29</b>。十进制（各级进位是 10 的幂）按小数显示，其余按逐级单位名显示。</div>'
+        + chainNote + presetRow
         + '<div class="sjda-field"><label class="sjda-flabel">名称<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-sjda-pc-name value="' + esc(cur ? cur.name : '') + '"></div>'
         + '<div class="sjda-field"><label class="sjda-flabel">符号<span class="sjda-formnote">可空，如 ￥ / $</span></label><input class="sjda-input sjda-finput" data-sjda-pc-sym value="' + esc(cur ? cur.symbol : '') + '"></div>'
         + '<div class="sjda-field"><label class="sjda-flabel">单位链<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-sjda-pc-units value="' + esc(unitsTxt) + '"></div>'
@@ -3324,6 +3336,17 @@
         + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
       foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-pcurok="' + esc(id || '') + '">' + (isNew ? '添加' : '保存') + '</button>',
     });
+  }
+  function playerCurPreset(kind) {
+    const sh = sheetEl(); if (!sh) return;
+    const P = {
+      cny: { name: '人民币', sym: '¥', units: '元,角:10,分:10' },
+      usd: { name: '美元', sym: '$', units: '美元,美分:100' },
+      hp: { name: '金加隆', sym: '', units: '金加隆,银西可:17,铜纳特:29' },
+    }[kind];
+    if (!P) return;
+    const set = (attr, val) => { const el = sh.querySelector('[' + attr + ']'); if (el) el.value = val; };
+    set('data-sjda-pc-name', P.name); set('data-sjda-pc-sym', P.sym); set('data-sjda-pc-units', P.units);
   }
   function playerCurOk(id) {
     const sh = sheetEl(); if (!sh) return;
@@ -3347,8 +3370,11 @@
       if (!ext.money.base) ext.money.base = nc.id;
     }
     pl.playerExt = ext;
+    const after = playerCurAfter; playerCurAfter = '';
     closeSheet(); writeBase(base); inject(); rerender();
     toast('success', cur0 ? '已保存币种。' : '已添加币种。');
+    if (after === 'acct') openPlayerAcctSheet('');
+    else if (after === 'debt') openPlayerDebtSheet('');
   }
   function playerCurDel(id) {
     const w = hostWin();
@@ -3376,7 +3402,7 @@
     const base = readBase(); const pl = playerOf(base);
     if (!pl) { toast('warning', '还没有玩家。'); return; }
     const ext = normPlayerExt(pl.playerExt);
-    if (!ext.money.currencies.length) { toast('warning', '先在「货币设置」里添加一个币种。'); return; }
+    if (!ext.money.currencies.length) { openPlayerCurSheet('', 'acct'); return; }   // 先建币种，保存后自动接着建账户
     const acct = id ? ext.money.accounts.find((a) => a.id === id) : null;
     if (id && !acct) { toast('warning', '找不到这个账户。'); return; }
     const cur = acct ? curOf(ext, acct.cur) : null;
@@ -3424,7 +3450,7 @@
     const base = readBase(); const pl = playerOf(base);
     if (!pl) { toast('warning', '还没有玩家。'); return; }
     const ext = normPlayerExt(pl.playerExt);
-    if (!ext.money.currencies.length) { toast('warning', '先在「货币设置」里添加一个币种。'); return; }
+    if (!ext.money.currencies.length) { openPlayerCurSheet('', 'debt'); return; }   // 先建币种，保存后自动接着建负债
     const dbt = id ? ext.money.debts.find((d) => d.id === id) : null;
     if (id && !dbt) { toast('warning', '找不到这笔负债。'); return; }
     const cur = dbt ? curOf(ext, dbt.cur) : null;
@@ -3579,7 +3605,7 @@
         + '　<b>负债合计</b> ' + esc(fmtMoney(baseCur, totalInBase(mny, baseCur, 'debts')))
         + '　<b>净资产</b> ' + esc((() => { const net = totalInBase(mny, baseCur, 'accounts') - totalInBase(mny, baseCur, 'debts'); return net < 0 ? '-' + fmtMoney(baseCur, -net) : fmtMoney(baseCur, net); })())
         + '（按 ' + esc(baseCur.name) + ' 折算）</div>'
-      : '<div class="sjda-formhint">还没有币种。先在下面「货币设置」里添加一个币种（如 人民币：元,角:10,分:10）。</div>';
+      : '<div class="sjda-formhint">还没有币种。点下面「＋ 币种」添加（如 人民币：元,角:10,分:10）。</div>';
     const curRows = mny.currencies.map((c) => {
       const isBase = c.id === mny.base;
       const txt = esc(c.name) + (c.symbol ? '（' + esc(c.symbol) + '）' : '') + ' · 单位链：' + esc(c.units.map((u, i) => (i === 0 ? u.name : (u.name + '=' + u.step + '×' + c.units[i - 1].name))).join('、')) + (isBase ? ' · 基准' : (' · 汇率 1:' + c.rate));
@@ -3600,11 +3626,12 @@
         '<button class="sjda-mini" data-sjda-pdbtedit="' + esc(d.id) + '">改</button>'
         + '<button class="sjda-mini sjda-mini-danger" data-sjda-pdbtdel="' + esc(d.id) + '">删</button>');
     }).join('');
+    /* v5.0.0 修：币种设置不再折在 <details> 里（默认看不见 → 用户以为货币没法用）；与账户 / 负债并列常显 */
     const moneySec = '<div class="sjda-field" data-sjda-pfield="金钱"><label class="sjda-flabel">金钱</label>' + moneySummary
-      + '<details class="sjda-adv" data-sjda-pmoney="1"><summary>货币设置（币种 / 单位链 / 汇率 / 基准）</summary>'
+      + '<div class="sjda-subhead">币种<span class="sjda-subn">' + mny.currencies.length + '</span></div>'
       + (curRows || '<div class="sjda-formhint">还没有币种。</div>')
       + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-pcutnew="1">＋ 币种</button></div>'
-      + '<div class="sjda-formhint">基准币种用于资产 / 负债汇总折算；汇率填「1 该币种主单位 = ? 基准币种主单位」。玩家页随设定模板保存。</div></details>'
+      + '<div class="sjda-formhint">基准币种用于资产 / 负债汇总折算；汇率填「1 该币种主单位 = ? 基准币种主单位」（单位链例：元,角:10,分:10 或 金加隆,银西可:17,铜纳特:29）。玩家页随设定模板保存。</div>'
       + '<div class="sjda-subhead">账户<span class="sjda-subn">' + mny.accounts.length + '</span></div>'
       + (acctRows || '<div class="sjda-formhint">还没有账户（如 现金 / 银行卡）。</div>')
       + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-pacctnew="1">＋ 账户</button></div>'
@@ -6424,7 +6451,8 @@
     const findOne = (name, where) => {
       const n0 = String(name == null ? '' : name).trim();
       if (!n0) { errors.push('[' + where + '] 缺条目名'); return null; }
-      if (/[\/／>＞›]/.test(n0)) {
+      /* v5.0.0 修：玩家名可能是 `<user>` 宏（带 `>`，别当地理路径）—— 宏名不走地理路径分支，按标题 / 玩家别名找 */
+      if (/[\/／>＞›]/.test(n0) && !isUserMacroName(n0)) {
         const h = weFindGeoByPath(base, weGeoPathSegs(n0));
         if (h.ok) return { cat: '地理环境', item: h.item };
         errors.push('[' + where + '] 找不到地理路径「' + n0 + '」');
@@ -6433,7 +6461,7 @@
       const hits = [];
       for (const c of base.cats) {
         if (c.name === REL_CAT_NAME) continue;
-        for (const it of (c.items || [])) if (!it.rel && String(it.title || '').trim() === n0) hits.push({ cat: c.name, item: it });
+        for (const it of (c.items || [])) if (!it.rel && titleHitsItem(it, n0)) hits.push({ cat: c.name, item: it });
       }
       if (hits.length === 1) return hits[0];
       if (!hits.length) errors.push('[' + where + '] 找不到「' + n0 + '」');
@@ -7201,6 +7229,7 @@
         'data-sjda-rladdok':    () => relAddOk(),
         /* ---- v5.0.0 玩家页浮层 ---- */
         'data-sjda-pcurok':     (v) => playerCurOk(v),
+        'data-sjda-pcpreset':   (v) => playerCurPreset(v),
         'data-sjda-pacctok':    (v) => playerAcctOk(v),
         'data-sjda-pdbtok':     (v) => playerDebtOk(v),
         'data-sjda-pitemok':    (v) => playerItemOk(v),
@@ -7794,7 +7823,8 @@
   function weRelResolve(base, token) {
     const raw = String(token == null ? '' : token).trim();
     if (!raw) return { ok: false, why: '缺条目名' };
-    if (/[\/／>＞›]/.test(raw)) {
+    /* v5.0.0 修：`<user>` 含 `>`，不能当地理路径（宏名 / 「玩家」别名走标题 / 玩家别名解析） */
+    if (/[\/／>＞›]/.test(raw) && !isUserMacroName(raw)) {
       const h = weFindGeoByPath(base, weGeoPathSegs(raw));
       if (h.ok) return { ok: true, item: h.item, cat: '地理环境' };
       return { ok: false, why: '找不到地理路径「' + raw + '」' };
@@ -8146,7 +8176,10 @@
       const expr = String(parts[2] || '').trim();
       if (!acctName || !expr) return { ok: false, why: '金钱行写成：$ 金钱｜账户名｜±金额（如 $ 金钱｜现金｜-30元）' };
       const acct = mny.accounts.find((a) => a.name === acctName);
-      if (!acct) return { ok: false, why: '没有账户「' + acctName + '」（现有：' + (mny.accounts.map((a) => a.name).join('、') || '无') + '）' };
+      if (!acct) {
+        const have = mny.accounts.map((a) => a.name).join('、') || '无';
+        return { ok: false, why: '没有账户「' + acctName + '」（现有：' + have + '）' + (mny.currencies.length ? '—— 先在面板「玩家」页 · 金钱 → ＋ 账户 里添加账户' : '—— 先在面板「玩家」页 · 金钱 → ＋ 币种 加币种，再 ＋ 账户 加账户') };
+      }
       const cur = curById[acct.cur];
       if (!cur) return { ok: false, why: '账户「' + acctName + '」的币种不存在' };
       const ps = parseSignedMoney(cur, expr);
@@ -8164,7 +8197,7 @@
       for (let i = 3; i < parts.length; i++) { const kv = weKV(parts[i]); if (kv && /^(说明|备注|原因)$/.test(kv.k)) note = kv.v; }
       if (!cred || !expr) return { ok: false, why: '负债行写成：$ 负债｜债主｜±金额（可加 ｜说明:…）' };
       const cur = currencyForExpr(mny, expr);
-      if (!cur) return { ok: false, why: '看不出用哪种币种：请在金额里带单位（现有：' + (mny.currencies.map((c) => c.name).join('、') || '无') + '）' };
+      if (!cur) return { ok: false, why: '看不出用哪种币种：请在金额里带单位（现有：' + (mny.currencies.map((c) => c.name).join('、') || '无') + '）' + (mny.currencies.length ? '' : '—— 先在面板「玩家」页 · 金钱 → ＋ 币种 里添加币种') };
       const ps = parseSignedMoney(cur, expr);
       if (!ps) return { ok: false, why: '金额写不对：「' + expr + '」' };
       if (ps.sign > 0) {

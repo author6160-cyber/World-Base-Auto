@@ -128,6 +128,40 @@ click(P().querySelector('[data-sjda-import]'));
   check('插件导出便携：顶层带 玩家、分类不含玩家条目', ok, detail);
   if (sh) click(sh.querySelector('[data-sjda-sheetclose]'));
 }
+/* v5.0.0 修：玩家名是 `<user>` 宏时，便携里关系端点写 <user> 不被当地理路径（含 `>`） */
+{
+  const portMacro = JSON.stringify({
+    版本: 2,
+    分类: [
+      { 名称: '角色', 条目: [{ 标题: '沈砚', 二级: '人物', 字段: { 性别: '男', 年龄: '20', 性格: '冷', 种族: '人类', 外貌: '高' } }] },
+      { 名称: '势力组织', 条目: [{ 标题: '青藤中学', 二级: '学校', 字段: { 介绍: '市重点' } }] },
+    ],
+    关系: [
+      { 类型: '隶属', 角色: '<user>', 势力: '青藤中学', 称谓: '学生' },
+      { 类型: '角色关系', 甲: '<user>', 乙: '沈砚', 甲称: '同学', 乙称: '同学' },
+    ],
+    玩家: { 名称: '<user>', 性别: '女', 年龄: '17', 种族: '人类' },
+  });
+  click(P().querySelector('[data-sjda-import]'));
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-importtext]').value = portMacro;
+  click(sh.querySelector('[data-sjda-sheetok]'));
+  {
+    const pl = itemOf('角色', '<user>');
+    const rels = ((JSON.parse(meta.sjda_base).cats || []).find((c) => c.name === '人物关系') || { items: [] }).items || [];
+    const sheetLeft = P().querySelector('.sjda-sheet');
+    check('导入 玩家名=<user> 的便携：关系端点 <user> 正确绑定到玩家（不报地理路径）', !!pl && pl.player === true && rels.some((e) => e.rel.kind === 'affil' && e.rel.a === 'player' && e.rel.ab === '学生') && rels.some((e) => e.rel.kind === 'role' && (e.rel.a === 'player' || e.rel.b === 'player')), JSON.stringify({ rels, sheet: sheetLeft ? sheetLeft.textContent.slice(0, 160) : '' }));
+    if (sheetLeft) click(sheetLeft.querySelector('[data-sjda-sheetclose]'));
+  }
+  click(P().querySelector('[data-sjda-export]'));
+  {
+    const sh2 = P().querySelector('.sjda-sheet');
+    const ta = sh2 && sh2.querySelector('[data-sjda-exporttext]');
+    let out = null; try { out = JSON.parse(ta.value); } catch (e) {}
+    check('导出便携：玩家名 <user> 原样保留、关系端点仍是 <user>', !!out && out['玩家']['名称'] === '<user>' && out['关系'].some((r) => r['角色'] === '<user>' || r['甲'] === '<user>'), out ? JSON.stringify(out['关系']).slice(0, 160) : String(ta && ta.value).slice(0, 120));
+    if (sh2) click(sh2.querySelector('[data-sjda-sheetclose]'));
+  }
+}
 /* 重名：玩家名与角色同名 → 导入被挡 */
 {
   const bad = JSON.parse(portWithPlayer);

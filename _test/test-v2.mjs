@@ -896,6 +896,7 @@ console.log('\n=== 17. 玩家页引擎：数据 / 注入 / AI 维护 / 回退（
       { title: '<user>', player: true, fields: { '性别': '女', '年龄': '17', '种族': '人类', '外貌': '短发' }, playerExt: {} },
       roleSpec('沈砚', {}, { id: 'r2' }),
     ] },
+    { name: '地理环境', items: [geoSpec('北京', {}, { id: 'g1' })] },
   ]);
   run(h3);
   fire(h3, 'GENERATION_AFTER_COMMANDS');
@@ -912,6 +913,8 @@ console.log('\n=== 17. 玩家页引擎：数据 / 注入 / AI 维护 / 回退（
   check('AI 写「玩家」别名也能改', itemOf(h3, '角色', '<user>').fields['爱好'] === '跑步', JSON.stringify(itemOf(h3, '角色', '<user>').fields));
   aiWrite(h3, ['= 沈砚｜林知夏｜甲称:同学']);
   check('关系端点写解析后的真名 → 绑到玩家条目 id（player）', relsOf(h3).some((e) => e.rel && e.rel.kind === 'role' && ((e.rel.a === 'player' && e.rel.b === 'r2') || (e.rel.b === 'player' && e.rel.a === 'r2'))), JSON.stringify(relsOf(h3)));
+  aiWrite(h3, ['= <user>｜北京｜常住地址']);
+  check('关系端点写宏名 <user>（含 >）不被当地理路径 → 绑到玩家（常住地址 北京）', relsOf(h3).some((e) => e.rel && e.rel.kind === 'addr' && e.rel.a === 'player' && e.rel.b === 'g1'), JSON.stringify(relsOf(h3)));
   aiWrite(h3, ['+ 角色｜林知夏｜年龄:99']);
   check('+ 用真名撞玩家条目仍挡下', openBlocks(h3).some((x) => /是玩家条目/.test(String(x.problem || ''))), JSON.stringify(openBlocks(h3).slice(-1)));
   aiWrite(h3, ['- 角色｜林知夏']);
