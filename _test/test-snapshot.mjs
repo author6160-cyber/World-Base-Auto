@@ -185,4 +185,28 @@ click(P().querySelector('[data-sjda-import]'));
 }
 closeP();
 
+console.log('\n=== 5. 便携往返：「禁止整理」orgLock（v5.1.0） ===');
+{
+  openCur();
+  const port = JSON.stringify({
+    版本: 2,
+    分类: [
+      { 名称: '角色', 条目: [{ 标题: '甲', 二级: '人物', 字段: { 性别: '男', 年龄: '20', 性格: '稳', 种族: '人类', 外貌: '高' }, 禁整: true }] },
+    ],
+    关系: [],
+  });
+  click(P().querySelector('[data-sjda-import]'));
+  const sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-importtext]').value = port;
+  click(sh.querySelector('[data-sjda-sheetok]'));
+  check('导入便携：禁整:true → 条目 orgLock=true', !!itemOf('角色', '甲') && itemOf('角色', '甲').orgLock === true, JSON.stringify(itemOf('角色', '甲')));
+  click(P().querySelector('[data-sjda-export]'));
+  const sh2 = P().querySelector('.sjda-sheet');
+  const ta = sh2 && sh2.querySelector('[data-sjda-exporttext]');
+  let out = null; try { out = JSON.parse(ta.value); } catch (e) {}
+  const roleCat = out && out['分类'].find((c) => c['名称'] === '角色');
+  check('导出便携：带 禁整:true（不写 false）', !!roleCat && roleCat['条目'].some((x) => x['标题'] === '甲' && x['禁整'] === true), JSON.stringify(roleCat && roleCat['条目'][0]));
+  if (sh2) click(sh2.querySelector('[data-sjda-sheetclose]'));
+}
+
 done();

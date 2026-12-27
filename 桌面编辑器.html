@@ -592,6 +592,7 @@
         var tags = '';
         if (it['停用'] === true || it.on === false) tags += '<span class="tag off">停用</span>';
         if (it['锁定'] === true || it.lock === true) tags += '<span class="tag lock">锁定</span>';
+        if (it['禁整'] === true || it.orgLock === true) tags += '<span class="tag lock">禁整</span>';
         if (it['粘性'] != null && it['粘性'] !== '') tags += '<span class="tag">粘性 ' + esc(it['粘性']) + '</span>';
         if (it['跟随'] === true) tags += '<span class="tag">跟随</span>';
         var tr = it['触发词'] != null ? it['触发词'] : it.trigger;
@@ -649,6 +650,7 @@
     var on = it.off !== true;
     var hasTrig = Array.isArray(it.trigger) && it.trigger.length;
     return (it.lock === true ? '<span class="sjda-lockbadge" title="已锁定：AI 不能改或删这一条">🔒</span>' : '')
+      + (it.orgLock === true ? '<span class="sjda-kind" title="禁止整理：自动整理不改这一条的关系与触发词">禁整</span>' : '')
       + (on ? '' : '<span class="sjda-offbadge">已停用</span>')
       + (on && hasTrig ? '<span class="sjda-kind">触发</span>' : '')
       + (on && it.follow === true && canRelCat(catName) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : '');
@@ -913,7 +915,7 @@
     var relFollowNote = (canFollow && f.cat !== '地理环境')
       ? '<div class="sjda-formhint sjda-relfollowhint">想让它跟着关系里的对方出现（主人在场 → 器物也来；成员在场 → 势力也来；相关人物在场 → 旧事也来）？展开下面「高级」勾<b>跟随关系</b>并填<b>触发词</b>。</div>'
       : '';
-    var advOpen = editing && (String(d.sticky || '') !== '' || String(d.trigger || '').trim() !== '' || (canFollow && d.follow === true));
+    var advOpen = editing && (String(d.sticky || '') !== '' || String(d.trigger || '').trim() !== '' || (canFollow && d.follow === true) || d.orgLock === true);
     var followRowD = canFollow
       ? '<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-d-f-follow' + (d.follow === true ? ' checked' : '') + '> 跟随关系'
         + '<span>勾上后：<b>与它有关系的条目在场时（主人 / 所属势力 / 关联人物 / 关联地点…），这条没被点名也会一起注入</b>（只拉一跳、每轮最多 3 条）。<b>必须先填触发词</b>，否则本来就常驻，勾了没用。</span></label>'
@@ -935,7 +937,7 @@
       + extraRel
       + relFollowNote
       + '<details class="sjda-adv"' + (advOpen ? ' open' : '') + '>'
-      + '<summary>高级：触发词 / 粘性' + (canFollow ? ' / 跟随关系' : '') + ' / 锁定</summary>'
+      + '<summary>高级：触发词 / 粘性' + (canFollow ? ' / 跟随关系' : '') + ' / 锁定 / 禁止整理</summary>'
       + '<div class="sjda-frow">'
       + '<input class="sjda-input sjda-f-trigger" data-d-f-trigger placeholder="触发词（留空 = 常驻）" value="' + esc(d.trigger || '') + '">'
       + '<input class="sjda-input sjda-f-sticky" data-d-f-sticky type="number" min="0" max="9" inputmode="numeric" placeholder="粘性轮数" value="' + esc(d.sticky || '') + '">'
@@ -944,6 +946,8 @@
       + followRowD
       + '<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-d-f-lock' + (d.lock === true ? ' checked' : '') + '> 锁定'
       + '<span><b>AI 不能改、不能删这一条。</b>你自己仍可随时改。</span></label>'
+      + '<label class="sjda-secrow" style="margin-top:6px"><input type="checkbox" data-d-f-orglock' + (d.orgLock === true ? ' checked' : '') + '> 禁止整理'
+      + '<span><b>自动整理不改这一条的关系与触发词</b>（和「锁定」相互独立）。</span></label>'
       + '</details>'
       + (editing ? '<button class="sjda-btn sjda-formdel" data-d-delitem="' + esc(editing.id) + '">删除这一条</button>' : '')
       + '</div>';
@@ -999,7 +1003,8 @@
       trigger: Array.isArray(it.trigger) ? it.trigger.join('，') : '',
       sticky: (it.sticky != null && it.sticky !== '') ? String(it.sticky) : '',
       follow: it.follow === true,
-      lock: it.lock === true
+      lock: it.lock === true,
+      orgLock: it.orgLock === true
     };
   }
   function openNewForm(catName, opts) {
@@ -1007,7 +1012,7 @@
     opts = opts || {};
     ui.form = {
       cat: catName, id: null, miss: [],
-      draft: { title: '', sub: def.subs ? (def.defaultSub || def.subs[0]) : '', parent: opts.parent || '', fields: {}, trigger: '', sticky: '', follow: false, lock: false }
+      draft: { title: '', sub: def.subs ? (def.defaultSub || def.subs[0]) : '', parent: opts.parent || '', fields: {}, trigger: '', sticky: '', follow: false, lock: false, orgLock: false }
     };
     setErrs([]); setMsg('', '');
     render();
@@ -1076,6 +1081,7 @@
       if (stickyNum != null) item.sticky = stickyNum; else delete item.sticky;
       if (d.follow) item.follow = true; else delete item.follow;
       if (d.lock) item.lock = true; else delete item.lock;
+      if (d.orgLock) item.orgLock = true; else delete item.orgLock;
     } else {
       item = { id: newId(), title: title, sub: sub, fields: fields };
       if (def.tree && parent) item.parent = parent;
@@ -1084,6 +1090,7 @@
       if (stickyNum != null) item.sticky = stickyNum;
       if (d.follow) item.follow = true;
       if (d.lock) item.lock = true;
+      if (d.orgLock) item.orgLock = true;
       arr.push(item);
     }
     /* v4.0.14：地理条目改了上级（或新建子条目）→ 地理树变了，把同一势力挂在祖先 + 后代上的位置合并成最具体的一处 */
@@ -2006,6 +2013,7 @@
           if (it.sticky != null && it.sticky !== '') o.粘性 = it.sticky;
           if (it.follow === true) o.跟随 = true;
           if (it.lock === true) o.锁定 = true;
+          if (it.orgLock === true) o.禁整 = true;
           return o;
         })
       };
@@ -2106,6 +2114,7 @@
         if (it.粘性 != null && it.粘性 !== '') { var sn = Math.floor(Number(it.粘性)); if (isFinite(sn) && sn >= 0) item.sticky = Math.min(sn, 9); }
         if (it.跟随 === true) item.follow = true;
         if (it.锁定 === true) item.lock = true;
+        if (it.禁整 === true) item.orgLock = true;
         if (it.停用 === true) item.off = true;
         st.cats[cname].push(item);
         if (def.tree) {
@@ -2396,6 +2405,7 @@
     if (el.hasAttribute('data-d-f-sticky')) { d.sticky = el.value; return; }
     if (el.hasAttribute('data-d-f-follow')) { d.follow = !!el.checked; return; }
     if (el.hasAttribute('data-d-f-lock')) { d.lock = !!el.checked; return; }
+    if (el.hasAttribute('data-d-f-orglock')) { d.orgLock = !!el.checked; return; }
   }
   function onModalClick(e) {
     var el = closestAttr(e, ['data-d-modalclose', 'data-d-rladdok', 'data-d-rlok', 'data-d-rlsame', 'data-d-importok', 'data-d-modal', 'data-d-pcurok', 'data-d-pcpreset', 'data-d-pacctok', 'data-d-pdbtok', 'data-d-pitemok']);

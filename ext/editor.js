@@ -40,7 +40,7 @@ export function bootEditor() {
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '5.0.0';
+  const VERSION    = '5.1.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -438,6 +438,7 @@ export function bootEditor() {
     if (stRaw != null && stRaw !== '' && Number.isFinite(st) && st >= 0) out.sticky = Math.min(st, 9);
     if (it.follow === true) out.follow = true;
     if (it.lock === true) out.lock = true;
+    if (it.orgLock === true) out.orgLock = true;   // v5.1.0：禁止自动整理（关系与触发词都不动）
     if (it.on === false) out.on = false;
     return out;
   }
@@ -739,6 +740,9 @@ export function bootEditor() {
    * WE_BASIS_READY：opsSlot 尚未定义时为 false（避免 TDZ）。 */
   let WE_AI_WRITING = false;
   let WE_BASIS_READY = false;
+  /* v5.1.0：自动整理写入（关系/触发词）。它既不是 AI 楼层写入、也不是"用户外部写入"——
+   * 不推进基线（否则每 10 轮清一次楼层回退）；改动记在 ops.org 里，重放时追加应用。 */
+  let WE_ORG_WRITING = false;
 
   function writeBase(base, opts) {
     try {
@@ -747,7 +751,7 @@ export function bootEditor() {
         return false;
       }
       meta()[KEY] = JSON.stringify(normBase(base));
-      if (!WE_AI_WRITING && WE_BASIS_READY) weMarkBasis();
+      if (!WE_AI_WRITING && !WE_ORG_WRITING && WE_BASIS_READY) weMarkBasis();
       schedulePersist();     // 改动即排队自动落盘（1.5s 防抖）
       return true;
     } catch (e) { warn('写设定失败', e); return false; }
@@ -2497,7 +2501,7 @@ export function bootEditor() {
   /* 主 API 写入（2026-12-02）：AI 回复落地后读正文末尾的 <world_edit>。
    * ⚠️ 必须挂 MESSAGE_RECEIVED 而不是 MESSAGE_SENT —— 后者是**用户**消息入 chat 时，
    *    那时 AI 还没回，读到的永远是上一条。 */
-  hookSave('MESSAGE_RECEIVED', () => { consumeWorldEdit(); inject(); });
+  hookSave('MESSAGE_RECEIVED', () => { consumeWorldEdit(); inject(); try { orgAfterMessage(); } catch (e) {} });
 
   /* ---------- 5. 跨 document 工具（UI 必须挂宿主页面） ---------- */
   function hostDoc() {
@@ -2882,6 +2886,7 @@ export function bootEditor() {
         <div class="sjda-itemhead">
           <span class="sjda-itemtitle">${it.title ? bodyHtml(it.title) : '（无标题）'}</span>
           ${it.lock === true ? '<span class="sjda-lockbadge" title="已锁定：AI 不能改或删这一条">🔒</span>' : ''}
+          ${it.orgLock === true ? '<span class="sjda-kind" title="禁止整理：自动整理不改这一条的关系与触发词">禁整</span>' : ''}
           ${on ? '' : '<span class="sjda-offbadge">已停用</span>'}
           ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
           ${(on && it.follow === true && canRelCat(c.name)) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : ''}
@@ -2925,6 +2930,7 @@ export function bootEditor() {
         <div class="sjda-geohead">
           <span class="sjda-geotitle">${esc(it.title || '（无标题）')}</span>
           ${it.lock === true ? '<span class="sjda-lockbadge" title="已锁定：AI 不能改或删这一条">🔒</span>' : ''}
+          ${it.orgLock === true ? '<span class="sjda-kind" title="禁止整理：自动整理不改这一条的关系与触发词">禁整</span>' : ''}
           ${on ? '' : '<span class="sjda-offbadge">已停用</span>'}
           ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
           ${on ? hitBadge(it, hits, len, dirText) : ''}
@@ -3177,7 +3183,7 @@ export function bootEditor() {
     const relFollowNote = (canFollow && c.name !== '地理环境')
       ? '<div class="sjda-formhint sjda-relfollowhint">想让它跟着关系里的对方出现（主人在场 → 器物也来；成员在场 → 势力也来；相关人物在场 → 旧事也来）？展开下面「高级」勾<b>跟随关系</b>并填<b>触发词</b>。</div>'
       : '';
-    const advOpen = editing && (editing.sticky != null || (Array.isArray(editing.trigger) && editing.trigger.length) || (canFollow && editing.follow === true));
+    const advOpen = editing && (editing.sticky != null || (Array.isArray(editing.trigger) && editing.trigger.length) || (canFollow && editing.follow === true) || editing.orgLock === true);
     const followRow = canFollow
       ? `<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-follow${editing && editing.follow === true ? ' checked' : ''}> 跟随关系
             <span>勾上后：<b>与它有关系的条目在场时（主人 / 所属势力 / 关联人物 / 关联地点…），这条没被点名也会一起注入</b>（只拉一跳、每轮最多 3 条）。<b>必须先填触发词</b>，否则本来就常驻，勾了没用。</span></label>`
@@ -3203,7 +3209,7 @@ export function bootEditor() {
         ${extraRel}
         ${relFollowNote}
         <details class="sjda-adv"${advOpen ? ' open' : ''}>
-          <summary>高级：触发词 / 粘性${canFollow ? ' / 跟随关系' : ''} / 锁定</summary>
+          <summary>高级：触发词 / 粘性${canFollow ? ' / 跟随关系' : ''} / 锁定 / 禁止整理</summary>
           <div class="sjda-frow">
             <input class="sjda-input sjda-f-trigger" data-sjda-f-trigger placeholder="触发词（留空 = 常驻）" value="${editing && Array.isArray(editing.trigger) ? esc(editing.trigger.join('，')) : ''}">
             <input class="sjda-input sjda-f-sticky" data-sjda-f-sticky type="number" min="0" max="9" inputmode="numeric" placeholder="粘性轮数" value="${editing && editing.sticky != null ? esc(String(editing.sticky)) : ''}">
@@ -3212,6 +3218,8 @@ export function bootEditor() {
           ${followRow}
           <label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-lock${editing && editing.lock === true ? ' checked' : ''}> 锁定
             <span><b>AI 不能改、不能删这一条。</b>你自己仍可随时改。</span></label>
+          <label class="sjda-secrow" style="margin-top:6px"><input type="checkbox" data-sjda-f-orglock${editing && editing.orgLock === true ? ' checked' : ''}> 禁止整理
+            <span><b>自动整理不改这一条的关系与触发词</b>（和「锁定」相互独立）。</span></label>
         </details>
         ${editing ? `<button class="sjda-btn sjda-formdel" data-sjda-delitem="${esc(editing.id)}">删除这一条</button>` : ''}
       </div>`;
@@ -5328,6 +5336,7 @@ export function bootEditor() {
       trigger: val('[data-sjda-f-trigger]'), sticky: val('[data-sjda-f-sticky]'),
       follow: !!(root.querySelector('[data-sjda-f-follow]') || {}).checked,
       lock: !!(root.querySelector('[data-sjda-f-lock]') || {}).checked,
+      orgLock: !!(root.querySelector('[data-sjda-f-orglock]') || {}).checked,
     };
   }
 
@@ -5391,6 +5400,7 @@ export function bootEditor() {
       if (stickyNum != null) editing.sticky = stickyNum; else delete editing.sticky;
       if (vals.follow) editing.follow = true; else delete editing.follow;
       if (vals.lock) editing.lock = true; else delete editing.lock;
+      if (vals.orgLock) editing.orgLock = true; else delete editing.orgLock;
     } else {
       if ((c.items || []).filter((x) => x && !x.rel).length >= MAX_ITEMS) { toast('warning', '该分类已达上限 ' + MAX_ITEMS + ' 条。'); return false; }
       const ni = { id: newId(), title: vals.title, fields: vals.fields };
@@ -5401,6 +5411,7 @@ export function bootEditor() {
       if (stickyNum != null) ni.sticky = stickyNum;
       if (vals.follow) ni.follow = true;
       if (vals.lock) ni.lock = true;
+      if (vals.orgLock) ni.orgLock = true;
       c.items = c.items || [];
       c.items.push(ni);
       target = ni;
@@ -5441,6 +5452,651 @@ export function bootEditor() {
     }
     const nRel = dropRelsFor(base, dead, { dry: dry, group: gid });
     return { ok: true, removed: kill.map((x) => x.id), rels: nRel, group: dry ? '' : gid };
+  }
+
+  /* ============================================================
+   * v5.1.0 自动整理（副 API）：只动「关系边」与「触发词」，不改任何内容
+   * ------------------------------------------------------------
+   * 用户 2026-12-27 拍板：
+   *   · 整理模型：默认跟随主 API（generateRaw，零配置）；也可在设置里指定 ST「连接配置」里的
+   *     profile（ConnectionManagerRequestService.sendRequest），用便宜/快的小模型专门整理。
+   *   · 范围：所有固定关系（R1–R8）可增删改；所有条目（玩家除外——玩家本身常驻、没有触发词字段）
+   *     的触发词可增删改。玩家条目作为关系端点**允许**整理（用户明确「关系可以整理」）。
+   *   · 每个条目一个「禁止整理」开关（orgLock，和 lock 一样是条目字段，互相独立）：勾了之后，
+   *     自动整理不能改它的触发词，也不能加/改/删以它为端点的任何关系。
+   *   · 自动应用 + 可撤销；每条改动都带理由（why）。
+   *   · 每 N 轮（默认 10，可调 5/10/15/20）在 AI 回复落定后异步跑一次；默认开关关闭，不擅自动 API。
+   *   · 不破坏删楼回退：整理批次记在 sjda_ops.org（不推进 basis、不清 patches），
+   *     重放顺序 = 基线 → 楼层补丁 → 整理批次；手动改设定/导入等推进基线时批次封存进 orgLog（只读）。
+   * ============================================================ */
+  const ORG_CFG_KEY = 'sjda_orgcfg';
+  const ORG_MAX_BATCH = 20;        // org 里最多保留多少批（可撤销；超出时最老的封存进基线）
+  const ORG_MAX_LOG = 12;          // orgLog 只读记录上限
+  const ORG_MAX_TRIG = 12;         // 单批触发词操作上限
+  const ORG_MAX_REL = 12;          // 单批关系操作上限
+  const ORG_WORD_MIN = 2;
+  const ORG_WORD_MAX = 20;
+  const ORG_EVERY_OPTS = [5, 10, 15, 20];
+  const ORG_STOP = new Set(['的', '了', '和', '与', '及', '或', '在', '是', '有', '我', '你', '他', '她', '它', '我们', '你们', '他们', '她们', '它们', '这个', '那个', '这些', '那些', '一个', '一些', '什么', '怎么', '为什么', '没有', '不是', '可以', '已经', '但是', '因为', '所以', '然后', '如果', '就是', '还是', '只是', '自己', '这里', '那里', '现在', '可能', '时候', '东西', '事情', '地方', '起来', '出来', '一下', '一起']);
+  let orgBusy = false;
+  let orgSchedTimer = null;
+
+  function orgCfg() {
+    const def = { on: false, every: 10, profile: '' };
+    try {
+      const gs = globalStore();
+      if (!gs) return def;
+      const raw = gs.get(ORG_CFG_KEY);
+      if (!raw) return def;
+      const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const every = Math.floor(Number(o && o.every));
+      return {
+        on: !!(o && o.on === true),
+        every: ORG_EVERY_OPTS.indexOf(every) >= 0 ? every : 10,
+        profile: String((o && o.profile) || ''),
+      };
+    } catch (e) { return def; }
+  }
+  function orgCfgSave(patch) {
+    const cur = orgCfg();
+    const next = {
+      on: (patch && Object.prototype.hasOwnProperty.call(patch, 'on')) ? !!patch.on : cur.on,
+      every: (patch && Object.prototype.hasOwnProperty.call(patch, 'every')) ? (ORG_EVERY_OPTS.indexOf(Math.floor(Number(patch.every))) >= 0 ? Math.floor(Number(patch.every)) : cur.every) : cur.every,
+      profile: (patch && Object.prototype.hasOwnProperty.call(patch, 'profile')) ? String(patch.profile || '') : cur.profile,
+    };
+    try { const gs = globalStore(); if (gs) gs.set(ORG_CFG_KEY, JSON.stringify(next)); } catch (e) {}
+    return next;
+  }
+  /* ST「连接配置（Connection Manager）」里已保存的 profile 列表（没有就空数组）。 */
+  function orgProfiles() {
+    try {
+      const c = ctx();
+      const es = c && c.extensionSettings;
+      const cm = es && es.connectionManager;
+      const arr = (cm && Array.isArray(cm.profiles)) ? cm.profiles : [];
+      return arr.filter((p) => p && p.id).map((p) => ({
+        id: String(p.id), name: String(p.name || p.id), model: String(p.model || ''),
+      }));
+    } catch (e) { return []; }
+  }
+  function orgLockOf(it) { return !!(it && it.orgLock === true); }
+  /* 新基线已包含整理结果时调用：把还在参与重放的批次移入 orgLog（只读记录），不再二次套用。 */
+  function orgSealOps(o) {
+    if (!o) return;
+    const pend = Array.isArray(o.org) ? o.org.slice() : [];
+    if (!pend.length) return;
+    o.orgLog = (Array.isArray(o.orgLog) ? o.orgLog : []).concat(pend).slice(-ORG_MAX_LOG);
+    o.org = [];
+  }
+  function orgClip(s, n) {
+    const t = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+    return t.length > n ? (t.slice(0, n) + '…') : t;
+  }
+
+  /* 只读目录：条目（编号 i1…）+ 现有关系边（编号 r1…）+ 编号↔真实 id 映射。
+   * 编号是临时的——模型只输出编号，引擎自己映射回 id，避免抄错长 id。 */
+  function orgCatalog(base) {
+    const items = [];
+    const itemByNo = {}, noByItem = {};
+    const rels = [];
+    const relByNo = {}, noByRel = {};
+    const itemLines = [], relLines = [];
+    for (const c of ((base && base.cats) || [])) {
+      if (c.name === REL_CAT_NAME) continue;
+      const def = catDef(c.name);
+      for (const it of (c.items || [])) {
+        if (!it || it.rel) continue;
+        const no = 'i' + (items.length + 1);
+        const sub = (def && def.subs) ? String(it.sub || def.defaultSub || '') : '';
+        const pl = isPlayerItem(it);
+        const tr = Array.isArray(it.trigger) ? it.trigger.slice() : [];
+        const fl = [];
+        for (const fd of fieldsOf(c.name, it.sub)) {
+          if (fd.t === 'rel') continue;
+          const v = (it.fields || {})[fd.k];
+          if (v == null || String(v) === '') continue;
+          fl.push(fd.k + ':' + orgClip(String(v), 48));
+        }
+        let path = '';
+        if (def && def.tree) {
+          const anc = geoAncestors(base, it).map((x) => String(x.title || '').trim()).filter(Boolean);
+          if (anc.length) path = '（上级：' + anc.join('/') + '）';
+        }
+        const tags = [];
+        if (pl) tags.push('玩家（常驻，触发词不动；关系可整理）');
+        if (orgLockOf(it)) tags.push('禁整');
+        if (it.lock === true) tags.push('锁定');
+        if (it.on === false) tags.push('停用');
+        const ent = { no, id: String(it.id), cat: c.name, sub, title: String(it.title || ''), player: pl, orgLock: orgLockOf(it), on: it.on !== false, trigger: tr };
+        items.push(ent);
+        itemByNo[no] = ent;
+        noByItem[String(it.id)] = no;
+        itemLines.push('[' + no + '] ' + c.name + (sub ? '·' + sub : '') + '｜' + (ent.title || '（无标题）') + path
+          + '｜触发：' + (tr.length ? tr.join('、') : '（常驻）')
+          + '｜字段：' + (fl.length ? fl.join('；') : '—')
+          + (tags.length ? '｜' + tags.join('｜') : ''));
+      }
+    }
+    const rc = relCatOf(base);
+    for (const e of ((rc && rc.items) || [])) {
+      if (!e || !e.rel) continue;
+      const k = String(e.rel.kind || '');
+      const def = REL_DEFS[k];
+      const aId = String(e.rel.a || ''), bId = String(e.rel.b || '');
+      const la = findItemById(base, aId), lb = findItemById(base, bId);
+      if (!def || !la || !lb) continue;
+      const no = 'r' + (rels.length + 1);
+      const ent = { no, id: String(e.id), kind: k, a: aId, b: bId, aTitle: String(la.item.title || ''), bTitle: String(lb.item.title || '') };
+      rels.push(ent);
+      relByNo[no] = ent;
+      noByRel[String(e.id)] = no;
+      let lab = '';
+      if (e.rel.ab || e.rel.ba) lab = '｜' + (e.rel.ab ? ('ab(甲称)=' + e.rel.ab) : '') + (e.rel.ab && e.rel.ba ? '；' : '') + (e.rel.ba ? ('ba(乙称)=' + e.rel.ba) : '');
+      relLines.push(no + '｜' + def.label + '（kind=' + k + '）｜a=' + ent.aTitle + '（' + (noByItem[aId] || '?') + '） b=' + ent.bTitle + '（' + (noByItem[bId] || '?') + '）' + lab);
+    }
+    return {
+      items, itemByNo, noByItem, rels, relByNo, noByRel,
+      text: '【条目目录】\n' + (itemLines.join('\n') || '（空）') + '\n\n【现有关系】\n' + (relLines.join('\n') || '（无）'),
+    };
+  }
+
+  function orgSystemPrompt() {
+    return [
+      '你是「世界基底」设定库的索引整理员：只整理「关系边」与「触发词」，绝不改内容。',
+      '你只会看到一份只读目录（条目编号 iN、现有关系编号 rN）。只输出一个 JSON 对象，不要输出解释或其它文字：',
+      '{"triggers":[...],"relations":[...]}',
+      'triggers 每条：{"item":"i2","op":"add|remove|set","words":["词"],"why":"理由"}',
+      'relations 每条：{"op":"add","kind":"about","a":"i2","b":"i5","ab":"","ba":"","why":"理由"} 或 {"op":"remove","rid":"r4","why":"理由"} 或 {"op":"update","rid":"r7","ab":"新称谓","ba":"新称谓","why":"理由"}',
+      '规则：',
+      '1. 只做两件事：① 条目触发词（add 追加 / remove 删词 / set 整组替换）；② 关系边增删改（add 新增，remove 按 rid 删，update 按 rid 改称谓）。不能改标题/字段/分类/上级/启停/锁定——那些不输出，写了也无效。',
+      '2. 用编号指代：条目 iN、关系 rN。条目标了「禁整」→ 它的触发词与以它为端点的关系都不能动；标了「玩家」→ 触发词不能动（玩家条目本身常驻），但它作为端点的关系可以整理。',
+      '3. relations.kind 只能是（a=甲，b=乙，方向错了引擎会拒绝；update 只改称谓，要换端点或类型就 remove+add）：',
+      '   role 角色关系（a、b 都为 角色·人物；ab=甲称、ba=乙称，都要写）',
+      '   addr 常住地址（a=人物，b=地理环境；无称谓）',
+      '   own 归属（a=器物，b=人物；无称谓）',
+      '   affil 隶属（a=人物，b=势力组织；ab=人物在该势力的身份/职位，必填）',
+      '   place 位置（a=势力组织，b=地理环境；ab=方位/称呼，可空）',
+      '   orgrel 势力关系（a、b 都为 势力组织；ab、ba 都要写）',
+      '   master 主人（a=角色·动物，b=人物；无称谓）',
+      '   about 关联（a=历史，b=人物/势力组织/地理环境；无称谓）',
+      '4. 触发词是正文里真会出现的叫法/别名：每个 2–20 字，不能是虚词/代词（的、他、这个…），不能与其他条目的标题完全相同。给「（常驻）」条目 add/set 非空触发词会把它变成「提到才注入」；把触发词 set 成 []（或删光）会把它变成常驻（每轮都注入）——除非确实该这样，否则别动。',
+      '5. 每条操作都要有 why（≤60 字，写依据：目录里的哪些事实支撑这条改动）。',
+      '6. 宁缺勿滥：单批最多 12 条触发词操作、12 条关系操作；拿不准的不要写。不存在的编号会被丢弃。',
+    ].join('\n');
+  }
+  function orgUserPrompt(cat) {
+    return cat.text + '\n\n请输出 JSON：{"triggers":[...],"relations":[...]}（只输出 JSON）。';
+  }
+
+  function orgStripThink(s) {
+    return String(s == null ? '' : s).replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+  }
+  /* 从模型文本里抠出第一个 JSON 对象（容忍 ```json 围栏 / 前后废话 / 思考块）。 */
+  function orgParseJson(text) {
+    let s = orgStripThink(text).trim();
+    if (!s) return null;
+    s = s.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+    const a = s.indexOf('{'), b = s.lastIndexOf('}');
+    if (a < 0 || b <= a) return null;
+    try {
+      const o = JSON.parse(s.slice(a, b + 1));
+      return (o && typeof o === 'object' && !Array.isArray(o)) ? o : null;
+    } catch (e) { return null; }
+  }
+
+  function orgCleanWord(w) {
+    let t = String(w == null ? '' : w).trim();
+    t = t.replace(/^["'“”‘’「」『』\s]+|["'“”‘’「」『』\s]+$/g, '');
+    if (t.length < ORG_WORD_MIN || t.length > ORG_WORD_MAX) return '';
+    if (ORG_STOP.has(t)) return '';
+    return t;
+  }
+  function orgTitlesExcept(base, selfId) {
+    const s = new Set();
+    for (const c of ((base && base.cats) || [])) {
+      for (const it of (c.items || [])) {
+        if (!it || it.rel) continue;
+        if (String(it.id) === String(selfId)) continue;
+        const t = String(it.title || '').trim();
+        if (t) s.add(t);
+      }
+    }
+    return s;
+  }
+  /* 关系分类全部条目的快照（id → JSON 字符串），用于按操作前后 diff。 */
+  function orgRelSnap(base) {
+    const rc = relCatOf(base);
+    const m = {};
+    if (rc && Array.isArray(rc.items)) for (const e of rc.items) if (e && e.rel) m[String(e.id)] = JSON.stringify(e);
+    return m;
+  }
+  function orgCollectRelDiff(beforeMap, base, why, out) {
+    const rc = relCatOf(base);
+    const ids = new Set(Object.keys(beforeMap));
+    if (rc && Array.isArray(rc.items)) for (const e of rc.items) if (e && e.rel) ids.add(String(e.id));
+    for (const id of ids) {
+      const b = beforeMap[id] ? JSON.parse(beforeMap[id]) : null;
+      const cur = (rc && Array.isArray(rc.items)) ? rc.items.find((x) => x && String(x.id) === id) : null;
+      const a = cur ? JSON.parse(JSON.stringify(cur)) : null;
+      if (weStable(b) === weStable(a)) continue;
+      out.push({ id, before: b, after: a, why });
+    }
+  }
+
+  /* 校验 + 在 workBase 副本上应用，产出可重放/可撤销的批次：
+   *   batch = { id, at, triggers:[{itemId,title,from,to,why}], rels:[{id,before,after,why}], dropped:[…] } */
+  function orgBuildBatch(base, raw, cat) {
+    const batch = { id: 'og' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), at: Date.now(), triggers: [], rels: [], dropped: [], summary: '' };
+    const dropped = (why) => { if (batch.dropped.length < 24) batch.dropped.push(String(why).slice(0, 120)); };
+    const whyOf = (o) => String((o && o.why) || '').trim().slice(0, 80);
+    const findEnt = (no) => cat.itemByNo[String(no == null ? '' : no).trim()] || null;
+
+    /* ---- 触发词增删改 ---- */
+    const rawT = Array.isArray(raw && raw.triggers) ? raw.triggers : [];
+    if (rawT.length > ORG_MAX_TRIG) dropped('触发词操作 ' + rawT.length + ' 条超出上限 ' + ORG_MAX_TRIG + '，多余的已忽略');
+    for (const op of rawT.slice(0, ORG_MAX_TRIG)) {
+      if (!op || typeof op !== 'object') continue;
+      const ent = findEnt(op.item);
+      if (!ent) { dropped('触发词：找不到条目编号「' + String(op.item == null ? '' : op.item).slice(0, 12) + '」'); continue; }
+      const why = whyOf(op);
+      if (!why) { dropped('触发词：' + ent.title + ' 的操作没写理由，已忽略'); continue; }
+      if (ent.player) { dropped('触发词：' + ent.title + ' 是玩家条目（本身常驻），不改触发词'); continue; }
+      if (ent.orgLock) { dropped('触发词：' + ent.title + ' 标了「禁止整理」'); continue; }
+      const loc = findItemById(base, ent.id);
+      if (!loc || !loc.item || isPlayerItem(loc.item)) { dropped('触发词：条目已不存在（' + ent.title + '）'); continue; }
+      const it = loc.item;
+      const cur = Array.isArray(it.trigger) ? it.trigger.slice() : [];
+      const kind = String((op && op.op) || 'add').trim().toLowerCase();
+      let next = cur.slice();
+      if (kind === 'add' || kind === 'set') {
+        const words = Array.isArray(op.words) ? op.words : (op.words != null ? [op.words] : []);
+        const titles = orgTitlesExcept(base, ent.id);
+        const clean = [];
+        for (const w of words) {
+          const cw = orgCleanWord(w);
+          if (!cw) { dropped('触发词「' + String(w == null ? '' : w).slice(0, 16) + '」不合规（2–20 字、非虚词）'); continue; }
+          if (titles.has(cw)) { dropped('触发词「' + cw + '」是别的条目标题，跳过'); continue; }
+          if (clean.indexOf(cw) < 0) clean.push(cw);
+        }
+        if (kind === 'set') next = clean;
+        else next = normTriggerList(cur.concat(clean));
+        if (kind === 'add' && clean.length === 0) { dropped('触发词：' + ent.title + ' 没有可加的新词'); continue; }
+      } else if (kind === 'remove') {
+        const words = (Array.isArray(op.words) ? op.words : (op.words != null ? [op.words] : [])).map((x) => String(x == null ? '' : x).trim()).filter(Boolean);
+        const hit = words.filter((w) => cur.indexOf(w) >= 0);
+        if (!hit.length) { dropped('触发词：' + ent.title + ' 的现有触发词里没有要删的词'); continue; }
+        next = cur.filter((w) => hit.indexOf(w) < 0);
+      } else { dropped('触发词：不认识的 op「' + kind.slice(0, 10) + '」'); continue; }
+      if (weStable(next) === weStable(cur)) continue;
+      if (next.length) it.trigger = next.slice(); else delete it.trigger;
+      batch.triggers.push({ itemId: ent.id, title: ent.title, from: cur, to: next.slice(), why });
+    }
+
+    /* ---- 关系增删改 ---- */
+    const rawR = Array.isArray(raw && raw.relations) ? raw.relations : [];
+    if (rawR.length > ORG_MAX_REL) dropped('关系操作 ' + rawR.length + ' 条超出上限 ' + ORG_MAX_REL + '，多余的已忽略');
+    for (const op of rawR.slice(0, ORG_MAX_REL)) {
+      if (!op || typeof op !== 'object') continue;
+      const why = whyOf(op);
+      if (!why) { dropped('关系：有操作没写理由，已忽略'); continue; }
+      const kind = String((op && op.op) || '').trim().toLowerCase();
+      const before = orgRelSnap(base);
+      const n0 = batch.rels.length;
+      const rc = relCatOf(base);
+      if (kind === 'add') {
+        const ea = findEnt(op.a), eb = findEnt(op.b);
+        if (!ea || !eb) { dropped('关系：端点编号不存在（a=' + String(op.a == null ? '' : op.a).slice(0, 10) + ' b=' + String(op.b == null ? '' : op.b).slice(0, 10) + '）'); continue; }
+        if (ea.orgLock || eb.orgLock) { dropped('关系：端点标了「禁止整理」（' + (ea.orgLock ? ea.title : eb.title) + '）'); continue; }
+        const k = String(op.kind || '').trim();
+        if (!REL_DEFS[k]) { dropped('关系：未知类型「' + k.slice(0, 12) + '」'); continue; }
+        const r = relUpsert(base, k, ea.id, eb.id, op.ab, op.ba, { noFx: true });
+        if (!r || r.ok === false) { dropped('关系：' + String((r && r.why) || '建立失败').slice(0, 90) + '（' + ea.title + ' → ' + eb.title + '）'); continue; }
+        orgCollectRelDiff(before, base, why, batch.rels);
+        if (batch.rels.length === n0) dropped('关系：' + ea.title + ' 与 ' + eb.title + ' 的这条关系已存在，没变化');
+      } else if (kind === 'remove') {
+        const ridRaw = String(op.rid == null ? '' : op.rid).trim();
+        const ent = cat.relByNo[ridRaw] || null;
+        const realId = ent ? ent.id : ridRaw;
+        const e = rc ? (rc.items || []).find((x) => x && x.rel && String(x.id) === realId) : null;
+        if (!e) { dropped('关系：找不到关系编号「' + ridRaw.slice(0, 14) + '」'); continue; }
+        const la = findItemById(base, String(e.rel.a || '')), lb = findItemById(base, String(e.rel.b || ''));
+        if ((la && orgLockOf(la.item)) || (lb && orgLockOf(lb.item))) {
+          dropped('关系：这条边的端点标了「禁止整理」（' + (la && orgLockOf(la.item) ? la.item.title : (lb && lb.item ? lb.item.title : '')) + '）');
+          continue;
+        }
+        rc.items = (rc.items || []).filter((x) => x !== e);
+        orgCollectRelDiff(before, base, why, batch.rels);
+        if (batch.rels.length === n0) dropped('关系：删除未生效');
+      } else if (kind === 'update') {
+        const ridRaw = String(op.rid == null ? '' : op.rid).trim();
+        const ent = cat.relByNo[ridRaw] || null;
+        const realId = ent ? ent.id : ridRaw;
+        const e = rc ? (rc.items || []).find((x) => x && x.rel && String(x.id) === realId) : null;
+        if (!e) { dropped('关系：找不到关系编号「' + ridRaw.slice(0, 14) + '」'); continue; }
+        const la = findItemById(base, String(e.rel.a || '')), lb = findItemById(base, String(e.rel.b || ''));
+        if ((la && orgLockOf(la.item)) || (lb && orgLockOf(lb.item))) { dropped('关系：这条边的端点标了「禁止整理」'); continue; }
+        const def = REL_DEFS[String(e.rel.kind || '')];
+        if (!def) { dropped('关系：这条边的类型不认识'); continue; }
+        if (def.labelMode === 'none') { dropped('关系：' + def.label + ' 没有称谓可改'); continue; }
+        let x = (op.ab != null) ? String(op.ab).trim() : String(e.rel.ab || '');
+        let y = (op.ba != null) ? String(op.ba).trim() : String(e.rel.ba || '');
+        if (def.labelMode === 'a' || def.labelMode === 'a?') y = '';
+        if (def.labelMode === 'a' && !x) { dropped('关系：' + def.label + ' 的身份/职位（ab）必填'); continue; }
+        if (def.labelMode === 'ab/ba' && !x && !y) { dropped('关系：'+ def.label + ' 的称谓不能全空'); continue; }
+        if (['role', 'orgrel'].indexOf(String(e.rel.kind)) >= 0 && (!x || !y)) { dropped('关系：' + def.label + ' 的 ab、ba 两个称谓都要有'); continue; }
+        if (x) e.rel.ab = x; else delete e.rel.ab;
+        if (y) e.rel.ba = y; else delete e.rel.ba;
+        e.title = relTitle(titleOf(base, String(e.rel.a || '')), titleOf(base, String(e.rel.b || '')), e.rel.ab || '', e.rel.ba || '');
+        orgCollectRelDiff(before, base, why, batch.rels);
+        if (batch.rels.length === n0) dropped('关系：称谓没有变化');
+      } else {
+        dropped('关系：不认识的 op「' + kind.slice(0, 10) + '」');
+      }
+    }
+    const parts = [];
+    if (batch.triggers.length) parts.push('触发词 ' + batch.triggers.length + ' 处');
+    if (batch.rels.length) parts.push('关系 ' + batch.rels.length + ' 处');
+    batch.summary = parts.join('、') || '无改动';
+    return batch;
+  }
+
+  /* 把一批整理改动应用到 base（落地 / 重放 / 撤销共用）。
+   * after=null 表示删边；triggers 的 to 为空数组表示删光触发词（该条变常驻）。 */
+  function orgApplyBatch(base, batch) {
+    if (!base || !batch) return;
+    for (const t of (Array.isArray(batch.triggers) ? batch.triggers : [])) {
+      if (!t) continue;
+      const loc = findItemById(base, t.itemId);
+      if (!loc || !loc.item || isPlayerItem(loc.item)) continue;
+      if (Array.isArray(t.to) && t.to.length) loc.item.trigger = t.to.slice();
+      else delete loc.item.trigger;
+    }
+    for (const c of (Array.isArray(batch.rels) ? batch.rels : [])) {
+      if (!c) continue;
+      let rc = relCatOf(base);
+      if (c.after && c.after.rel) rc = ensureRelCat(base);
+      if (!rc) continue;
+      rc.items = rc.items || [];
+      const idx = rc.items.findIndex((x) => x && String(x.id) === String(c.id));
+      if (!c.after || !c.after.rel) {
+        if (idx >= 0) rc.items.splice(idx, 1);
+      } else {
+        const copy = JSON.parse(JSON.stringify(c.after));
+        if (idx >= 0) rc.items[idx] = copy; else rc.items.push(copy);
+      }
+    }
+  }
+
+  function orgBatchSummary(batch) {
+    if (!batch) return '无改动';
+    const parts = [];
+    if (batch.triggers && batch.triggers.length) parts.push('触发词 ' + batch.triggers.length + ' 处');
+    if (batch.rels && batch.rels.length) parts.push('关系 ' + batch.rels.length + ' 处');
+    return parts.join('、') || '无改动';
+  }
+  /* 最近一次整理（活跃 org 与封存 orgLog 里取较新的一批）+ 是否还能撤销。 */
+  function orgLastBatchInfo(o) {
+    const org = (o && Array.isArray(o.org)) ? o.org : [];
+    const logArr = (o && Array.isArray(o.orgLog)) ? o.orgLog : [];
+    const a = org.length ? org[org.length - 1] : null;
+    const b = logArr.length ? logArr[logArr.length - 1] : null;
+    if (a && b) return (Number(a.at) || 0) >= (Number(b.at) || 0) ? { b: a, undoable: true } : { b: b, undoable: false };
+    if (a) return { b: a, undoable: true };
+    if (b) return { b: b, undoable: false };
+    return null;
+  }
+  /* 撤销最近一批（只对还在 org 里的批次有效；之后的改动若碰过同一字段则跳过不覆盖）。 */
+  function orgUndoLast() {
+    const o = readOps();
+    const org = Array.isArray(o.org) ? o.org.slice() : [];
+    if (!org.length) {
+      const hasLog = Array.isArray(o.orgLog) && o.orgLog.length;
+      toast('warning', hasLog ? '最近一次整理之后你手动改过设定（或导入/套模板），那批整理已封存，不能再撤销。' : '还没有可撤销的整理。');
+      return { ok: false, why: 'none' };
+    }
+    const b = org[org.length - 1];
+    const base = normBase(readBase());
+    let undone = 0, skipped = 0;
+    const skip = [];
+    const trs = (Array.isArray(b.triggers) ? b.triggers : []).slice().reverse();
+    for (const t of trs) {
+      const loc = findItemById(base, t.itemId);
+      if (!loc || !loc.item || isPlayerItem(loc.item)) { skipped++; continue; }
+      const cur = Array.isArray(loc.item.trigger) ? loc.item.trigger : [];
+      if (weStable(cur) !== weStable(Array.isArray(t.to) ? t.to : [])) { skipped++; skip.push('触发词：' + t.title); continue; }
+      if (Array.isArray(t.from) && t.from.length) loc.item.trigger = t.from.slice(); else delete loc.item.trigger;
+      undone++;
+    }
+    const rcs = (Array.isArray(b.rels) ? b.rels : []).slice().reverse();
+    for (const c of rcs) {
+      const rc = relCatOf(base);
+      const cur = rc ? (rc.items || []).find((x) => x && String(x.id) === String(c.id)) : null;
+      if (weStable(cur ? JSON.parse(JSON.stringify(cur)) : null) !== weStable(c.after ? c.after : null)) {
+        skipped++; skip.push('关系：' + String((c.after || c.before) && (c.after || c.before).title || c.id)); continue;
+      }
+      if (!c.before || !c.before.rel) {
+        if (rc && cur) rc.items = rc.items.filter((x) => x !== cur);
+      } else {
+        const copy = JSON.parse(JSON.stringify(c.before));
+        const rcx = ensureRelCat(base);
+        rcx.items = rcx.items || [];
+        const idx = rcx.items.findIndex((x) => x && String(x.id) === String(c.id));
+        if (idx >= 0) rcx.items[idx] = copy; else rcx.items.push(copy);
+      }
+      undone++;
+    }
+    o.org = org.slice(0, -1);
+    o.orgState = { n: chatLen(), at: Date.now(), err: '' };
+    writeOps(o);
+    WE_ORG_WRITING = true;
+    try { writeBase(base); } finally { WE_ORG_WRITING = false; }
+    try { inject(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
+    const msg = '已撤销最近一次整理：恢复 ' + undone + ' 处'
+      + (skipped ? ('，' + skipped + ' 处因之后被改过而跳过（' + skip.slice(0, 2).join('、') + '）') : '');
+    toast(skipped ? 'warning' : 'success', msg);
+    log('[自动整理] ' + msg);
+    return { ok: true, undone, skipped };
+  }
+
+  function orgChatKey() {
+    try {
+      const c = ctx();
+      return String(c.chatId || (typeof c.getCurrentChatId === 'function' ? c.getCurrentChatId() : '') || '');
+    } catch (e) { return ''; }
+  }
+  function orgExtractText(res) {
+    if (res == null) return '';
+    if (typeof res === 'string') return res;
+    if (Array.isArray(res)) return res.map(orgExtractText).filter(Boolean).join('\n');
+    if (typeof res === 'object') {
+      if (typeof res.content === 'string') return res.content;
+      if (typeof res.text === 'string') return res.text;
+      if (typeof res.message === 'string') return res.message;
+      if (res.content && typeof res.content === 'object') return orgExtractText(res.content);
+    }
+    return '';
+  }
+  function orgModelLabel() {
+    const cfg = orgCfg();
+    if (!cfg.profile) return '主 API（generateRaw）';
+    const p = orgProfiles().find((x) => x.id === cfg.profile);
+    return p ? (p.name + (p.model ? '（' + p.model + '）' : '')) : ('连接配置 ' + cfg.profile);
+  }
+  /* 调整理模型：指定了连接配置 → ConnectionManagerRequestService（失败自动退回主 API）；
+   * 否则直接 ctx().generateRaw（走当前主 API 连接，不进聊天记录）。 */
+  async function orgCallModel(sys, user) {
+    const c = ctx();
+    const cfg = orgCfg();
+    if (cfg.profile) {
+      const svc = c.ConnectionManagerRequestService;
+      if (svc && typeof svc.sendRequest === 'function') {
+        try {
+          const res = await svc.sendRequest(cfg.profile, [{ role: 'system', content: sys }, { role: 'user', content: user }], 4096,
+            { stream: false, includePreset: false, includeInstruct: false });
+          const txt = orgExtractText(res);
+          if (txt && txt.trim()) return txt;
+          warn('自动整理：指定连接配置没有返回内容，改用主 API');
+        } catch (e) {
+          warn('自动整理：指定连接配置失败（' + String((e && e.message) || e).slice(0, 80) + '），改用主 API');
+        }
+      } else {
+        warn('自动整理：当前酒馆没有连接配置服务，改用主 API');
+      }
+    }
+    if (typeof c.generateRaw === 'function') {
+      const r = await c.generateRaw({ systemPrompt: sys, prompt: user, responseLength: 4096 });
+      return String(r == null ? '' : r);
+    }
+    throw new Error('当前酒馆不支持 generateRaw（无法自动整理）');
+  }
+
+  /* 跑一次整理。mode='manual' 忽略开关/轮数；自动模式由 orgAfterMessage 调度。 */
+  async function orgRun(mode) {
+    const manual = (mode === 'manual');
+    if (orgBusy) { if (manual) toast('info', '正在整理，稍等…'); return { ok: false, why: 'busy' }; }
+    if (isLegacyChat()) { if (manual) toast('warning', '旧结构（只读）不参与自动整理。'); return { ok: false, why: 'legacy' }; }
+    orgBusy = true;
+    const chatKey0 = orgChatKey();
+    try {
+      const curBase = normBase(readBase());
+      const cat = orgCatalog(curBase);
+      if (!cat.items.length) { if (manual) toast('info', '还没有任何条目，没什么可整理的。'); return { ok: false, why: 'empty' }; }
+      const rawTxt = await orgCallModel(orgSystemPrompt(), orgUserPrompt(cat));
+      if (chatKey0 && orgChatKey() !== chatKey0) { log('[自动整理] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
+      const parsed = orgParseJson(rawTxt);
+      if (!parsed) throw new Error('整理模型输出不是可解析的 JSON');
+      const work = normBase(JSON.parse(JSON.stringify(curBase)));
+      const batch = orgBuildBatch(work, parsed, cat);
+      batch.at = Date.now();
+      batch.mode = manual ? 'manual' : 'auto';
+      batch.model = orgModelLabel();
+      if (!batch.triggers.length && !batch.rels.length) {
+        const o = readOps();
+        o.orgState = { n: chatLen(), at: Date.now(), err: batch.dropped.length ? ('没有可用改动（跳过 ' + batch.dropped.length + ' 条）') : '' };
+        writeOps(o);
+        const whyTxt = batch.dropped.length ? ('（跳过 ' + batch.dropped.length + ' 条：' + batch.dropped.slice(0, 3).join('；') + '）') : '';
+        log('[自动整理] 本次没有应用改动' + whyTxt);
+        if (manual) toast('info', '整理完成：没有需要改动的地方。' + whyTxt);
+        return { ok: true, batch, applied: false };
+      }
+      /* 回退基线对齐：当前 base 必须 = 重放（basis + 补丁 + 旧 org）；不一致就以当前 base 为新基线 */
+      const o = readOps();
+      let st = null;
+      try { st = weRebuild(chatLen(), o); } catch (e) { st = null; }
+      if (!o.basis || !st || weStable(st.base) !== weStable(curBase)) {
+        o.basis = { base: JSON.parse(JSON.stringify(curBase)), at: Date.now(), n: chatLen() };
+        o.patches = {};
+        log('[自动整理] 基线与当前设定不一致 → 以当前设定为新基线');
+      }
+      let orgNext = (Array.isArray(o.org) ? o.org : []).concat([batch]);
+      if (orgNext.length > ORG_MAX_BATCH) {
+        /* 超出可撤销批次上限：最老的批次不再参与重放 → 以当前（已含旧批次效果）为新基线。
+         * 剩下的批次都是快照式改动（重复套用幂等），重放仍与当前设定一致。 */
+        orgNext = orgNext.slice(-ORG_MAX_BATCH);
+        o.basis = { base: JSON.parse(JSON.stringify(curBase)), at: Date.now(), n: chatLen() };
+        o.patches = {};
+      }
+      o.org = orgNext;
+      o.orgState = { n: chatLen(), at: Date.now(), err: '' };
+      writeOps(o);
+      WE_ORG_WRITING = true;
+      try { writeBase(work); } finally { WE_ORG_WRITING = false; }
+      try { inject(); } catch (e) {}
+      try { rerender(); } catch (e) {}
+      try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
+      const sm = orgBatchSummary(batch);
+      toast('success', '自动整理：' + sm + (batch.dropped.length ? ('，跳过 ' + batch.dropped.length + ' 条' ) : '') + '（设置里可撤销）');
+      log('[自动整理] 完成：' + sm + (batch.dropped.length ? ('；跳过：' + batch.dropped.slice(0, 4).join('；')) : ''));
+      return { ok: true, batch, applied: true };
+    } catch (e) {
+      const m = String((e && e.message) || e).slice(0, 160);
+      try {
+        const o = readOps();
+        o.orgState = { n: chatLen(), at: Date.now(), err: m };
+        writeOps(o);
+      } catch (e2) {}
+      warn('[自动整理] 失败：' + m);
+      if (manual) toast('warning', '自动整理失败：' + m);
+      return { ok: false, why: m };
+    } finally {
+      orgBusy = false;
+    }
+  }
+
+  /* 每条 AI 回复落定后检查：开着自动整理、且距上次整理已过 N 轮（2N 条消息）→ 延迟一点异步跑。 */
+  function orgAfterMessage() {
+    try {
+      if (!orgCfg().on) return;
+      if (isLegacyChat()) return;
+      if (orgBusy || orgSchedTimer) return;
+      const o = readOps();
+      const lastN = (o.orgState && Number(o.orgState.n)) || 0;
+      const every = orgCfg().every || 10;
+      if (chatLen() - lastN < every * 2) return;
+      const key0 = orgChatKey();
+      orgSchedTimer = setTimeout(() => {
+        orgSchedTimer = null;
+        try { if ((!key0 || orgChatKey() === key0) && orgCfg().on) orgRun('auto'); } catch (e) {}
+      }, 1500);
+    } catch (e) {}
+  }
+
+  /* 设置抽屉里的「自动整理」区（HTML 片段，插入 openSettingsSheet）。 */
+  function orgSheetHtml() {
+    const cfg = orgCfg();
+    const o = readOps();
+    const profs = orgProfiles();
+    const everyOpts = ORG_EVERY_OPTS.map((n) => '<option value="' + n + '"' + (cfg.every === n ? ' selected' : '') + '>' + n + ' 轮</option>').join('');
+    const profOpts = '<option value="">跟随主 API（当前连接）</option>'
+      + profs.map((p) => '<option value="' + esc(p.id) + '"' + (cfg.profile === p.id ? ' selected' : '') + '>' + esc(p.name + (p.model ? '（' + p.model + '）' : '')) + '</option>').join('');
+    const lb = orgLastBatchInfo(o);
+    const baseNow = lb ? normBase(readBase()) : null;
+    let lastHtml = '';
+    if (lb) {
+      const b = lb.b;
+      const rows = [];
+      for (const t of (b.triggers || [])) {
+        const f = (t.from && t.from.length) ? t.from.join('、') : '常驻';
+        const to = (t.to && t.to.length) ? t.to.join('、') : '常驻';
+        rows.push('<div class="sjda-formhint" style="margin-top:4px">触发词 · <b>' + esc(t.title) + '</b>：' + esc(f) + ' → ' + esc(to)
+          + (t.why ? '<br>理由：' + esc(t.why) : '') + '</div>');
+      }
+      for (const c of (b.rels || [])) {
+        const rec = c.after || c.before || {};
+        const what = !c.before ? '新增' : (!c.after ? '删除' : '修改');
+        let detail = '';
+        if (c.after && c.after.rel) {
+          const d = REL_DEFS[String(c.after.rel.kind || '')];
+          detail = (d ? d.label : '') + '：' + String(titleOf(baseNow, String(c.after.rel.a || '')) || '') + ' — ' + String(titleOf(baseNow, String(c.after.rel.b || '')) || '');
+          if (c.after.rel.ab || c.after.rel.ba) detail += '（' + (c.after.rel.ab ? '甲称:' + c.after.rel.ab : '') + (c.after.rel.ab && c.after.rel.ba ? '；' : '') + (c.after.rel.ba ? '乙称:' + c.after.rel.ba : '') + '）';
+        } else if (c.before && c.before.rel) {
+          const d = REL_DEFS[String(c.before.rel.kind || '')];
+          detail = (d ? d.label : '') + '：原关系已删';
+        }
+        rows.push('<div class="sjda-formhint" style="margin-top:4px">关系 · <b>' + esc(String(rec.title || c.id)) + '</b>：' + what + (detail ? (' · ' + esc(detail)) : '')
+          + (c.why ? '<br>理由：' + esc(c.why) : '') + '</div>');
+      }
+      lastHtml = '<div class="sjda-formhint" style="margin-top:8px"><b>最近一次整理</b> · ' + esc(agoText(b.at)) + (b.model ? (' · ' + esc(String(b.model))) : '') + (lb.undoable ? '' : ' · 已封存不可撤销') + '</div>'
+        + (rows.slice(0, 8).join('') || '<div class="sjda-formhint">（没有具体改动）</div>')
+        + (rows.length > 8 ? '<div class="sjda-formhint">… 还有 ' + (rows.length - 8) + ' 条</div>' : '')
+        + ((b.dropped && b.dropped.length) ? '<div class="sjda-formhint">被跳过：' + esc(b.dropped.slice(0, 3).join('；')) + (b.dropped.length > 3 ? '…' : '') + '</div>' : '');
+    } else if (o.orgState && o.orgState.err) {
+      lastHtml = '<div class="sjda-formhint" style="margin-top:8px">上次整理：' + esc(String(o.orgState.err).slice(0, 120)) + '</div>';
+    } else {
+      lastHtml = '<div class="sjda-formhint" style="margin-top:8px">还没有整理记录。</div>';
+    }
+    return '<label class="sjda-setrow" style="cursor:pointer;margin-top:6px"><span class="sjda-setmain">自动整理<span class="sjda-setsub"> · 每 N 轮让整理模型增删改「关系」与「触发词」（不改内容）</span></span>'
+      + '<input type="checkbox" data-sjda-orgon="1"' + (cfg.on ? ' checked' : '') + ' style="flex:0 0 auto"></label>'
+      + '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
+      + '<span class="sjda-formhint">每隔</span><select class="sjda-input" data-sjda-orgevery="1" style="width:auto;flex:0 0 auto">' + everyOpts + '</select>'
+      + '<span class="sjda-formhint">整理模型</span><select class="sjda-input" data-sjda-orgmodel="1" style="flex:1 1 140px;min-width:120px">' + profOpts + '</select>'
+      + '</div>'
+      + '<div class="sjda-itemrelacts" style="margin-top:6px"><button class="sjda-btn" data-sjda-orgnow="1">立即整理</button>'
+      + '<button class="sjda-btn" data-sjda-orgundo="1"' + (lb && lb.undoable ? '' : ' disabled') + '>撤销最近一次</button></div>'
+      + '<div class="sjda-formhint" style="margin-top:4px">整理只会：增删改关系边 + 触发词（每条都带理由）。不改标题/字段/分类/上级/启停/锁定。玩家条目的触发词不动（它本身常驻），涉及玩家的<b>关系</b>可以整理。标了「禁止整理」的条目两种都不动。该设置是全局的，不随设定导出。</div>'
+      + lastHtml;
   }
 
   /* ---------- 面板关系操作（v4.0.0：固定关系；prompt 选对象 + 自由称谓）---------- */
@@ -6268,6 +6924,7 @@ export function bootEditor() {
           if (it.sticky != null && it.sticky !== '') o.粘性 = it.sticky;
           if (it.follow === true) o.跟随 = true;
           if (it.lock === true) o.锁定 = true;
+          if (it.orgLock === true) o.禁整 = true;      // v5.1.0：禁止自动整理
           return o;
         }),
       };
@@ -6424,6 +7081,7 @@ export function bootEditor() {
         if (it.粘性 != null && it.粘性 !== '') { const st = Math.floor(Number(it.粘性)); if (Number.isFinite(st) && st >= 0) item.sticky = Math.min(st, 9); }
         if (it.跟随 === true) item.follow = true;
         if (it.锁定 === true) item.lock = true;
+        if (it.禁整 === true) item.orgLock = true;     // v5.1.0：禁止自动整理
         if (it.停用 === true) item.on = false;
         if (def.tree) {
           geoItems.push(item);
@@ -6668,7 +7326,8 @@ export function bootEditor() {
         + '<div class="sjda-sheetnote" style="margin-top:4px">最近几十轮的 AI 写入结果（哪行生效、哪行被挡及原因）、注入字数与警告。出问题时进来复制给我，不用截图。</div>'
         + '<label class="sjda-setrow" style="cursor:pointer"><span class="sjda-setmain">注入玩家状态<span class="sjda-setsub"> · 把【玩家】块放在注入最前（常驻）</span></span>'
         + '<input type="checkbox" data-sjda-pswitch="1"' + (playerInjectOn() ? ' checked' : '') + ' style="flex:0 0 auto"></label>'
-        + '<div class="sjda-sheetnote" style="margin-top:4px">关闭后不注入【玩家】块（玩家页照常可用）；该开关是全局设置，不随设定导出。</div>',
+        + '<div class="sjda-sheetnote" style="margin-top:4px">关闭后不注入【玩家】块（玩家页照常可用）；该开关是全局设置，不随设定导出。</div>'
+        + orgSheetHtml(),
       foot: '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
     });
   }
@@ -7148,6 +7807,16 @@ export function bootEditor() {
     root.addEventListener('change', (e) => {
       const t = e.target;
       if (!t || !t.getAttribute) return;
+      /* v5.1.0 自动整理：间隔 / 整理模型（全局设置，改完存盘即可，不重绘浮层免丢焦点） */
+      if (t.getAttribute('data-sjda-orgevery') != null) {
+        const n = Math.floor(Number(t.value));
+        if (ORG_EVERY_OPTS.indexOf(n) >= 0) orgCfgSave({ every: n });
+        return;
+      }
+      if (t.getAttribute('data-sjda-orgmodel') != null) {
+        orgCfgSave({ profile: String(t.value || '') });
+        return;
+      }
       /* 设定方向：落到分类改了 → 只重绘「二级」下拉容器（不动已输入的文本） */
       if (t.getAttribute('data-sjda-goalcat') != null) {
         const def = catDef(String(t.value || ''));
@@ -7274,6 +7943,15 @@ export function bootEditor() {
           try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
           toast('info', next ? '已开启：注入【玩家】块。' : '已关闭：不注入【玩家】块（玩家页照常可用）。');
         },
+        /* ---- v5.1.0 自动整理（每 N 轮副 API 调关系/触发词） ---- */
+        'data-sjda-orgon':      () => {
+          const next = !orgCfg().on;
+          const cur = orgCfgSave({ on: next });
+          try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
+          toast('info', next ? ('已开启自动整理：每 ' + cur.every + ' 轮一次（消息落定后异步跑）。') : '已关闭自动整理。');
+        },
+        'data-sjda-orgnow':     () => { toast('info', '开始整理…'); try { orgRun('manual'); } catch (e) {} },
+        'data-sjda-orgundo':    () => { try { orgUndoLast(); } catch (e) {} },
         'data-sjda-pickfile':   (v) => pickImportFile(v),
         'data-sjda-tpl':        () => doTemplates(),
         'data-sjda-tplsave':    () => tplStoreCurrent(),
@@ -7548,6 +8226,11 @@ export function bootEditor() {
       last: (o && o.last && typeof o.last === 'object') ? o.last : null,
       basis: (o && o.basis && typeof o.basis === 'object' && o.basis.base) ? o.basis : null,
       patches: patches,
+      /* v5.1.0 自动整理：org = 还在生效的批次（重放时追加应用、可撤销）；orgLog = 已封存只读记录
+       * （手动改设定/导入等推进基线时移入，不再参与重放）；orgState = 轮数计数与上次错误 */
+      org: (o && Array.isArray(o.org)) ? o.org : [],
+      orgLog: (o && Array.isArray(o.orgLog)) ? o.orgLog : [],
+      orgState: (o && o.orgState && typeof o.orgState === 'object') ? o.orgState : null,
     };
   }
   function writeOps(o) { opsSlot.write(o); }
@@ -8692,6 +9375,7 @@ export function bootEditor() {
     WE_BASIS_LOCK = true;
     try {
       const o = readOps();
+      orgSealOps(o);     // v5.1.0：新基线已含整理结果 → 活跃整理批次封存进 orgLog（不再重放）
       o.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() };
       o.patches = {};
       writeOps(o);
@@ -8729,6 +9413,11 @@ export function bootEditor() {
       }
       if (layerUsed) used++;
     }
+    /* v5.1.0：重放顺序 = 基线 → 楼层补丁 → 自动整理批次（只改关系边与触发词）。
+     * 整理批次存的是 before/after 快照，按序套用即可；条目/边对不上就跳过（不抛错）。 */
+    try {
+      for (const b of (Array.isArray(ops.org) ? ops.org : [])) orgApplyBatch(base, b);
+    } catch (e) {}
     return { base: normBase(base), used: used };
   }
 
@@ -8760,8 +9449,12 @@ export function bootEditor() {
     let cur = null;
     try { cur = normBase(readBase()); } catch (e) { return false; }
     if (weStable(st.base) === weStable(cur)) return false;
+    orgSealOps(o);     // v5.1.0：当前内容成新基线（已含整理结果）→ 封存活跃整理批次，别再重放二次套用
     o.basis = { base: cur, at: Date.now(), n: chatLen() };
     o.patches = {};
+    /* v5.1.0：以前这里只改内存里的 o 就返回 —— 本轮 `body == null` 时 consumeWorldEdit 直接 return，
+     * 新基线（与封存的 orgLog）没落盘，下次读到的还是旧基线。这里当场写回。 */
+    try { writeOps(o); } catch (e) {}
     log('检测到元数据被外部改写 → 以当前内容为新基线（更早楼层不再可回退）');
     return true;
   }
@@ -10355,6 +11048,7 @@ export function bootEditor() {
     try {
       if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
       if (bootToastTimer) { clearTimeout(bootToastTimer); bootToastTimer = null; }
+      if (orgSchedTimer) { clearTimeout(orgSchedTimer); orgSchedTimer = null; }
       flushPersist();     // 卸载前把待写的一次性结清（先于清注入/关面板）
       const c = ctx();
       for (const [ev, cb] of hooked) {
@@ -10397,6 +11091,8 @@ export function bootEditor() {
           win.__sjdaEntryHandler = null;
         }
         if (win && win.__sjdaOpen) win.__sjdaOpen = null;
+        if (win && win.__sjdaOrgNow) win.__sjdaOrgNow = null;
+        if (win && win.__sjdaOrgUndo) win.__sjdaOrgUndo = null;
       } catch (e) {}
       try {
         if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
@@ -10444,6 +11140,9 @@ export function bootEditor() {
   /* 排查用的手动入口：控制台执行 __sjdaOpen() 能强制开一次面板。
    * 用途：万一点魔棒没反应，用它就能分清"是入口没绑上"还是"面板打不开"。 */
   try { hostWin().__sjdaOpen = () => openPanel(); } catch (e) {}
+  /* v5.1.0 排查/测试入口：控制台执行 __sjdaOrgNow() 手动整理一次、__sjdaOrgUndo() 撤销最近一次。 */
+  try { hostWin().__sjdaOrgNow = (mode) => orgRun(mode || 'manual'); } catch (e) {}
+  try { hostWin().__sjdaOrgUndo = () => orgUndoLast(); } catch (e) {}
 
   refreshButton();
 

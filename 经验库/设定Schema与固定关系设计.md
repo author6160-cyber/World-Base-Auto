@@ -141,3 +141,22 @@
 - **提示词三处收紧**（世界书 03 总字数 3397 ≤ 3400；动态块 536 ≤ 540）：① 03 键表头改为「新建一次写齐必填，缺了会被挡下；**正文写明的照原文写，仅正文没提的必填才写「不详」，已有明确值不许改成「不详」**」；② 03 更新行改为「**改已有条目只用 ~**，只写正文明确写到的字段，其余不动；**+ 只用于新建条目**，不要用 + 重写已有条目」；③ 动态 `<world_edit_rule>` 额度行改为「正文写明的照抄，不许用「不详」盖掉已有值；+ 只新建，改已有用 ~」；引擎报错尾巴也由「拿不准写不详」改为「正文没提的必填才写不详」。**删除「+ 同名合并」的宣传**（引擎仍兼容同名 `+` 合并，只是不再引导模型这样用；测试改为断言新文案）。
 - **引擎硬保护（不进提示词也拦得住）**：新增 `weIsPlaceholderVal`（不详/未知/不明/未知晓，容忍句末标点）与 `wePlaceholderOverwriteWhy`；三处 AI 写入口——`weUpdV2`（`~` 字段）、`weAddV2` 同名合并（`+`）、`weUpdV2Player`（玩家 `~`）——若**新值是占位值而现值非空且不是占位值** → 整条 op 挡下进反馈：`「年龄」已有明确值「34」，不能用「不详」覆盖（正文没写就保留原值，不要改）`（`+` 合并被挡时另加「改已有条目请用 ~ 只写变化的字段；+ 只用于新建条目」）。占位→占位、占位→明确值（补全）、明确→明确 都放行；面板手改不受此限（用户自己的明确动作）。
 - **另一层常见误会**：新建角色用 `+` 时按协议**必须一次写齐必填**（人物：性别、年龄、性格、种族、外貌），所以 `种族:人类` 等字段出现是正常要求；只有「已有条目被 `+` 整条写回」才是问题，现已由提示词 + 引擎双拦。测试：`test-v2` §19（8 项：`~`「不详/未知」覆盖明确值被挡、`+` 同名整条回写含「不详」合并被挡且不动其它字段、同名 `+` 值一致/更新允许、占位→占位放行、玩家字段同拦、动态规则新文案）；`test-worldbook` 断言同步（43 项）。全量 28 支 1094 项全绿。
+
+### 自动整理（副 API 整理关系与触发词，v5.1.0，用户拍板）
+
+- **与废案 §14 的区别（别自己吓自己）**：§14 否决的是「每轮由独立副 API 替代主 API 提取全部设定变更」（双脑割裂、补扫 UI、每轮成本）。这里重新用副 API 的前提是**低频 + 只读目录 + 只改索引类信息**：每 N 轮（默认 10，默认关）跑一次，只增删改**关系边（R1–R8）**与**触发词**，**绝不改标题/字段/分类/上级/启停/锁定、不建/删条目**，不参与叙事；每条操作必须带 `why`、可整体撤销。这正是「机械可验证、不需要主模型叙事规划」的活，副 API（且可指定便宜 profile）是合理选择。
+- **玩家边界**：玩家条目触发词不动（它本身常驻、没有触发词字段）；**玩家作端点的关系允许整理**（`about 历史→玩家`、所属势力 / 宠物 / 人物关系 / 常住地址等，用户明确）。
+- **「禁止整理」`orgLock` 独立于 `lock`**：同是条目布尔字段，但 `lock` 管「主 AI 不能改/删这一条」，`orgLock` 管「自动整理不改这一条的关系与触发词」。它要被 `normItem` 保留、导出便携写 `禁整`、导入还原、桌面编辑器表单/徽标/导出/导入同步、`check-world` 放行并提示非布尔；端点任一端 `orgLock` → 任何关系操作拒绝。
+- **目录编号映射**：给模型的是临时编号 `i1…` / `r1…`（附真实 id 映射），模型只写编号，引擎映射回真实 id。原因：模型抄长 id / 内部 id 易错，面板又不暴露内部 id；编号方案同时让「越界编号→丢弃」有了清晰报错。
+- **JSON 输出 + 引擎强校验**：`{triggers:[{item,op,words,why}], relations:[{op,kind,a,b,ab,ba,why}|{op:'remove'|'update',rid,why}]}`；关系 `add` 直接走 `relUpsert`（复用 perA/perPair/multi 去重与 place 写时归一，传 `{noFx:true}` 不写回收站）；`update` 只改称谓（换端点/类型 = remove+add），避免绕过 perA/perPair 约束。触发词 2–20 字、虚词黑名单、不与其他条目标题相同（防串台）、去重；单批 12+12 上限；空 `why` 丢弃；解析失败不落盘（`orgState.err` 记录）。
+- **批次 = before/after 快照**：`triggers:[{itemId,title,from,to,why}]`、`rels:[{id,before,after,why}]`（`after:null`=删边）；关系改动用「操作前后对关系分类做 id→JSON 快照 diff」捕获（`relUpsert` 的合并/替换/位置归一带来的连带变化都会进 diff，撤销能精确还原）。`orgApplyBatch(base,batch)` 同时用于落地与重放。
+- **不破坏删楼回退（最重要的工程点）**：
+  - `WE_ORG_WRITING` 守卫让整理写 `writeBase` 时**跳过 `weMarkBasis`**（否则每 10 轮清一次 `basis`/`patches`，删楼回退全废）。
+  - `sjda_ops` 新增 `org[]`（活跃批次，最多 20；可撤销）+ `orgLog[]`（封存只读，最多 12）+ `orgState{n,at,err}`；`readOps()` 必须把这三样带出来（否则 `writeOps(o)` 写回时被丢）。
+  - `weRebuild` 末尾按序 `orgApplyBatch(ops.org)`：**重放顺序 = 基线 → 楼层补丁 → 整理批次**。批次是快照式操作（设 `to`/设 `after`/删除），重复套用幂等。
+  - **封存**：任何推进基线（`weMarkBasis`：面板保存/导入/套模板/删除…）或 `weAdoptExternal` 检测到外部改写时，`orgSealOps(o)` 把活跃 `org` 移入 `orgLog`（新基线已含整理结果，不能再重放二次套用/盖掉手改；UI 标「已封存不可撤销」）。顺手修了旧缺陷：`weAdoptExternal` 改完 `o.basis` 却没 `writeOps(o)` → `consumeWorldEdit` 在 `body == null` 时直接 return，新基线会丢（下次又检测一次外部改写）。
+  - **超上限**：`org` > 20 批时丢最老批次 → 以当前 base（含旧批次效果）为新基线并清 patches（剩下批次幂等，重放仍一致）。
+  - **撤销**：只撤销 `org` 最后一批；逆序检查当前值仍等于 `to/after` 才恢复 `from/before`（否则视为之后被改过，跳过并报数）；写回同样走 `WE_ORG_WRITING` 并 `pop` 该批。
+- **调度**：`MESSAGE_RECEIVED` 钩子（`consumeWorldEdit(); inject();` 之后）→ `orgAfterMessage()`：开关开 + 非 legacy + 未在跑 + `chatLen()-orgState.n >= every*2` → `setTimeout(1500)` 异步 `orgRun('auto')`（回调里再确认开关仍开 + 聊天没切）；失败/无有效改动也推进 `orgState.n`（防每轮重试）；`orgBusy` 防重入；`await` 前后比对 chat key 防跨聊天写入。
+- **模型调用**：默认 `ctx().generateRaw({systemPrompt,prompt,responseLength:4096})`（当前主 API 连接的额外请求，不进聊天记录；TauriTavern 2.5.1 / ST 1.19.1 的 `getContext()` 确有此函数与 `ConnectionManagerRequestService`）；指定 profile 走 `ConnectionManagerRequestService.sendRequest(profileId, [{role:'system'…},{role:'user'…}], 4096, {stream:false, includePreset:false, includeInstruct:false})`，取 `content`，失败/空回退 `generateRaw`。`extensionSettings.connectionManager.profiles` 读 profile 列表。**默认开关关闭**（不擅自动用户 API）。
+- **测试要点**：`test-v2` §20（26 项：合法改动 / 禁整·玩家·撞标题·禁整端点·不存在编号逐一被挡 / why 记录 / 撤销恢复 / 整理后 AI 写楼层再删楼回退（整理结果仍在）/ 外部改写封存 orgLog / 非 JSON 不落盘 / 自动调度满 10 轮触发·未满不触发·默认关不触发）；`test-ui-v2` 5n（18 项：设置抽屉开关/间隔/模型/立即整理（profile 与 generateRaw）/理由显示/撤销/条目表单「禁止整理」+徽标+回显+禁整后整理不改）；`test-desktop` §12（7 项）；`test-snapshot` §5（2 项）。

@@ -988,6 +988,145 @@ click(dlgLg.querySelector('[data-sjda-logclear]'));
 click(P().querySelector('.sjda-sheet [data-sjda-sheetclose]'));
 closeP();
 
+/* ---------- 5n. 自动整理（v5.1.0）：设置抽屉开关/间隔/模型/立即整理/撤销 + 条目「禁止整理」 ---------- */
+console.log('\n=== 5n. 自动整理：设置抽屉（开关/间隔/模型/立即整理/撤销/理由）+ 条目「禁止整理」 ===');
+{
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const noOf = (prompt, needle) => {
+    const line = String(prompt).split('\n').find((l) => /^\[i\d+\]/.test(l) && l.includes(needle));
+    return line ? line.match(/^\[(i\d+)\]/)[1] : '';
+  };
+  meta.sjda_base = v2Seed([
+    { name: '角色', items: [
+      { ...roleSpec('姚曦', { 性别: '女', 年龄: '34', 性格: '从容', 种族: '人类', 外貌: '长发' }), id: 'c1', trigger: ['姚曦'] },
+      { ...roleSpec('林洋', { 性别: '男', 年龄: '17', 性格: '活泼', 种族: '人类', 外貌: '短发' }), id: 'c2', trigger: ['林洋'] },
+    ] },
+    { name: '历史', items: [{ id: 'h1', title: '火灾', trigger: ['旧宅'], fields: { 历史内容: '三年前' } }] },
+    { name: '人物关系', items: [{ id: 'rel1', title: '姚曦 · 林洋', rel: { kind: 'role', a: 'c1', b: 'c2', ab: '母亲', ba: '儿子' } }] },
+  ]);
+  ctx.name1 = '林夏';
+  let rawPrompts = [];
+  ctx.generateRaw = async ({ prompt }) => {
+    rawPrompts.push(prompt);
+    const iYX = noOf(prompt, '姚曦'), iH = noOf(prompt, '火灾');
+    return '```json\n' + JSON.stringify({
+      triggers: [{ item: iYX, op: 'add', words: ['姚姨'], why: '正文常称姚姨' }],
+      relations: [{ op: 'add', kind: 'about', a: iH, b: iYX, why: '历史条目提到姚曦' }],
+    }) + '\n```';
+  };
+  ctx.extensionSettings = { connectionManager: { profiles: [{ id: 'p1', name: '小模型', model: 'flash-mini' }] } };
+  let cmCall = null;
+  ctx.ConnectionManagerRequestService = {
+    async sendRequest(pid, msgs, max, custom) {
+      cmCall = { pid, sys: msgs[0] && msgs[0].content, user: msgs[1] && msgs[1].content, custom };
+      const iYX = noOf(cmCall.user, '姚曦');
+      return { content: JSON.stringify({ triggers: [{ item: iYX, op: 'add', words: ['小姚'], why: '指定连接配置测试' }], relations: [] }) };
+    },
+  };
+  openCur();
+  click(P().querySelector('[data-sjda-settings]'));
+  {
+    const cb = P().querySelector('.sjda-sheet [data-sjda-orgon]');
+    const selEvery = P().querySelector('.sjda-sheet [data-sjda-orgevery]');
+    const selModel = P().querySelector('.sjda-sheet [data-sjda-orgmodel]');
+    check('设置抽屉有「自动整理」区：开关（默认闭）/ 间隔（默认 10 轮）/ 模型下拉 / 立即整理 / 撤销（默认禁用）',
+      !!cb && cb.checked === false && !!selEvery && selEvery.value === '10' && !!selModel && !!P().querySelector('.sjda-sheet [data-sjda-orgnow]')
+      && !!P().querySelector('.sjda-sheet [data-sjda-orgundo]') && P().querySelector('.sjda-sheet [data-sjda-orgundo]').disabled === true);
+    check('模型下拉：跟随主 API（默认）+ 连接配置里的 profile（小模型 flash-mini）',
+      selModel.options.length === 2 && selModel.options[0].value === '' && /跟随主 API/.test(selModel.options[0].textContent) && /小模型/.test(selModel.options[1].textContent) && selModel.options[1].value === 'p1',
+      Array.from(selModel.options).map((o) => o.value + ':' + o.textContent).join(' | '));
+    check('说明写清边界：只改关系/触发词，不改标题/字段，玩家触发词不动、玩家关系可整理，禁整两种都不动',
+      /不改标题\/字段/.test(P().querySelector('.sjda-sheet').textContent) && /触发词不动/.test(P().querySelector('.sjda-sheet').textContent) && /禁止整理/.test(P().querySelector('.sjda-sheet').textContent));
+    click(cb);
+  }
+  {
+    const cfg = JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}');
+    check('点开关 → 全局设置 sjda_orgcfg.on=true 落盘，浮层刷新为勾选', cfg.on === true && cfg.every === 10 && P().querySelector('.sjda-sheet [data-sjda-orgon]').checked === true, JSON.stringify(cfg));
+    const selEvery = P().querySelector('.sjda-sheet [data-sjda-orgevery]');
+    selEvery.value = '15';
+    selEvery.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+    check('改间隔 15 轮 → 落盘 every=15', JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}').every === 15);
+    const selModel = P().querySelector('.sjda-sheet [data-sjda-orgmodel]');
+    selModel.value = 'p1';
+    selModel.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+    check('选连接配置 profile → 落盘 profile=p1', JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}').profile === 'p1');
+  }
+  /* 立即整理（此时 profile=p1 → 走 ConnectionManagerRequestService） */
+  click(P().querySelector('.sjda-sheet [data-sjda-orgnow]'));
+  await sleep(80);
+  check('「立即整理」走指定连接配置（sendRequest(p1, …)，不带预设/指令模板）', !!cmCall && cmCall.pid === 'p1' && cmCall.custom && cmCall.custom.stream === false && cmCall.custom.includePreset === false && cmCall.custom.includeInstruct === false, JSON.stringify({ pid: cmCall && cmCall.pid, custom: cmCall && cmCall.custom }));
+  check('整理结果落地：姚曦触发词追加「小姚」', JSON.stringify(itemOf('角色', '姚曦').trigger) === JSON.stringify(['姚曦', '小姚']), JSON.stringify(itemOf('角色', '姚曦').trigger));
+  {
+    const sh = P().querySelector('.sjda-sheet');
+    check('设置抽屉显示「最近一次整理」：触发词变化 + 理由 + 撤销按钮可用',
+      !!sh && /最近一次整理/.test(sh.textContent) && /触发词 · 姚曦/.test(sh.textContent) && /姚姨|小姚/.test(sh.textContent) && /理由：指定连接配置测试/.test(sh.textContent)
+      && sh.querySelector('[data-sjda-orgundo]') && sh.querySelector('[data-sjda-orgundo]').disabled === false, sh && sh.textContent.slice(-400));
+  }
+  click(P().querySelector('.sjda-sheet [data-sjda-orgundo]'));
+  check('点「撤销最近一次」→ 触发词回滚为 姚曦、浮层回到「还没有整理记录」、撤销按钮禁用',
+    JSON.stringify(itemOf('角色', '姚曦').trigger) === JSON.stringify(['姚曦'])
+    && /还没有整理记录/.test(P().querySelector('.sjda-sheet').textContent || '')
+    && P().querySelector('.sjda-sheet [data-sjda-orgundo]').disabled === true,
+    JSON.stringify(itemOf('角色', '姚曦').trigger));
+  /* 切回跟随主 API → generateRaw */
+  {
+    const selModel = P().querySelector('.sjda-sheet [data-sjda-orgmodel]');
+    if (selModel) { selModel.value = ''; selModel.dispatchEvent(new parentWin.Event('change', { bubbles: true })); }
+    else { ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: true, every: 15, profile: '' })); }
+  }
+  click(P().querySelector('.sjda-sheet [data-sjda-orgnow]'));
+  await sleep(80);
+  check('整理模型=跟随主 API 时走 generateRaw（收到目录提示词）', rawPrompts.length === 1 && /【条目目录】/.test(rawPrompts[0]) && /\[i\d+\] 角色·人物｜姚曦/.test(rawPrompts[0]));
+  check('主 API 整理结果落地：触发词追加「姚姨」+ 历史关联边建立',
+    JSON.stringify(itemOf('角色', '姚曦').trigger) === JSON.stringify(['姚曦', '姚姨'])
+    && (catOf('人物关系').items || []).some((x) => x.rel && x.rel.kind === 'about' && x.rel.a === 'h1' && x.rel.b === 'c1'),
+    JSON.stringify({ tr: itemOf('角色', '姚曦').trigger, rels: (catOf('人物关系').items || []).map((x) => x.rel) }));
+  click(P().querySelector('.sjda-sheet [data-sjda-sheetclose]'));
+  closeP();
+
+  /* 条目表单：「禁止整理」勾选 → 保存 → orgLock 落盘 + 卡片徽标 + 回显 */
+  openCur();
+  openCat('角色');
+  {
+    const card = P().querySelector('.sjda-item[data-sjda-itemcard="c1"]');
+    check('未勾选「禁止整理」时卡片无「禁整」徽标', !!card && !/禁整/.test(card.textContent), card && card.textContent.slice(0, 80));
+    click(P().querySelector('[data-sjda-edititem="c1"]'));
+    const cb = P().querySelector('[data-sjda-f-orglock]');
+    check('编辑页高级区有「禁止整理」勾选（默认未勾，与「锁定」独立并存）', !!cb && cb.checked === false && !!P().querySelector('[data-sjda-f-lock]'));
+    if (P().querySelector('details.sjda-adv')) P().querySelector('details.sjda-adv').open = true;
+    cb.checked = true;
+    click(P().querySelector('[data-sjda-saveitem]'));
+  }
+  check('保存后条目 orgLock=true 落盘；lock 未受影响', itemOf('角色', '姚曦').orgLock === true && !itemOf('角色', '姚曦').lock, JSON.stringify({ orgLock: itemOf('角色', '姚曦').orgLock, lock: itemOf('角色', '姚曦').lock }));
+  {
+    const card = P().querySelector('.sjda-item[data-sjda-itemcard="c1"]');
+    check('卡片出现「禁整」徽标', !!card && /禁整/.test(card.textContent), card && card.textContent.slice(0, 100));
+    click(P().querySelector('[data-sjda-edititem="c1"]'));
+    const cb = P().querySelector('[data-sjda-f-orglock]');
+    const adv = P().querySelector('details.sjda-adv');
+    check('再次打开编辑页：高级区自动展开、勾选回显', !!cb && cb.checked === true && !!adv && adv.open === true);
+    click(P().querySelector('[data-sjda-canceledit]'));
+  }
+  /* 禁整后自动整理不改这一条 */
+  {
+    const before = JSON.stringify(itemOf('角色', '姚曦').trigger);
+    ctx.generateRaw = async ({ prompt }) => {
+      const iYX = noOf(prompt, '姚曦');
+      return JSON.stringify({ triggers: [{ item: iYX, op: 'add', words: ['姚姨'], why: '应被挡' }], relations: [] });
+    };
+    click(P().querySelector('[data-sjda-settings]'));
+    click(P().querySelector('.sjda-sheet [data-sjda-orgnow]'));
+    await sleep(80);
+    check('勾选「禁止整理」后：整理不动它的触发词（姚曦 触发词不变）且浮层出现被跳过说明', JSON.stringify(itemOf('角色', '姚曦').trigger) === before, JSON.stringify(itemOf('角色', '姚曦').trigger));
+    click(P().querySelector('.sjda-sheet [data-sjda-sheetclose]'));
+  }
+  closeP();
+  delete ctx.extensionSettings;
+  delete ctx.ConnectionManagerRequestService;
+  delete ctx.generateRaw;
+  ctx.name1 = '';
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

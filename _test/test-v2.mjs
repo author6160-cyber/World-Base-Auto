@@ -36,6 +36,7 @@ function makeHarness() {
     },
     setExtensionPrompt(key, value, pos, depth, scan) { injections[key] = { value, pos, depth, scan }; },
     saveMetadata() {},
+    accountStorage: (() => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); } }; })(),
   };
   return { ctx, listeners, injections, meta };
 }
@@ -44,6 +45,7 @@ function run(h) {
   sandbox.window = sandbox; sandbox.globalThis = sandbox; sandbox.addEventListener = () => {};
   const fn = new Function('globalThis', 'window', 'document', 'navigator', 'SillyTavern', 'console', SRC);
   fn(sandbox, sandbox, undefined, undefined, sandbox.SillyTavern, console);
+  h.win = sandbox;      // v5.1.0：可直接调 __sjdaOrgNow / __sjdaOrgUndo
 }
 const fire = (h, ev) => (h.listeners[ev] || []).forEach((cb) => { try { cb(); } catch (e) { console.log('   (事件回抛 ' + ev + ': ' + e.message + ')'); } });
 const baseOf = (h) => { try { return JSON.parse(h.meta.sjda_base || '{"v":2,"cats":[]}'); } catch (e) { return { v: 2, cats: [] }; } };
@@ -1057,6 +1059,173 @@ console.log('\n=== 19. 占位值保护：AI 不能用「不详」覆盖已有明
   check('玩家字段：~ 用「不详」覆盖明确年龄 17 → 挡下（仍是 17）', itemOf(h, '角色', '<user>').fields['年龄'] === '17' && probs().some((x) => /已有明确值「17」/.test(x) && /不能用「不详」覆盖/.test(x)), JSON.stringify(probs().slice(-1)));
   const v = injBase(h);
   check('动态规则写明：正文写明的照抄 / 不许用「不详」盖掉已有值 / + 只新建、改已有用 ~', /正文写明的照抄/.test(v) && /不许用「不详」盖掉已有值/.test(v) && /\+ 只新建，改已有用 ~/.test(v), v.slice(-500));
+}
+
+console.log('\n=== 20. 自动整理（副 API）：只改关系与触发词 / 禁整 / 理由 / 撤销 / 重放 / 调度（v5.1.0） ===');
+{
+  const noOf = (prompt, needle) => {
+    const line = String(prompt).split('\n').find((l) => /^\[i\d+\]/.test(l) && l.includes(needle));
+    return line ? line.match(/^\[(i\d+)\]/)[1] : '';
+  };
+  const ridOf = (prompt, needle) => {
+    const line = String(prompt).split('\n').find((l) => /^r\d+｜/.test(l) && l.includes(needle));
+    return line ? line.match(/^(r\d+)｜/)[1] : '';
+  };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const seedBase = () => v2Seed([
+    { name: '角色', items: [
+      { ...roleSpec('姚曦', { 性别: '女', 年龄: '34', 性格: '从容', 种族: '人类', 外貌: '长发' }), id: 'c1', trigger: ['姚曦'] },
+      { ...roleSpec('林洋', { 性别: '男', 年龄: '17', 性格: '活泼', 种族: '人类', 外貌: '短发' }), id: 'c2', trigger: ['林洋'] },
+      { ...roleSpec('<user>', { 性别: '女', 年龄: '17', 性格: '', 种族: '人类', 外貌: '短发' }), id: 'player', player: true, playerExt: {} },
+    ] },
+    { name: '历史', items: [{ id: 'h1', title: '火灾', trigger: ['旧宅'], fields: { 历史内容: '三年前的火灾' } }] },
+    { name: '地理环境', items: [geoSpec('北京', { 位置: '北方', 介绍: '首都' }, { id: 'g1', trigger: ['北京'] })] },
+    { name: '势力组织', items: [orgSpec('青龙会', '宗门帮派', { 介绍: '帮派' }, { id: 'o1', trigger: ['青龙会'], orgLock: true })] },
+    { name: '人物关系', items: [
+      { id: 'rel1', title: '姚曦 · 林洋', rel: { kind: 'role', a: 'c1', b: 'c2', ab: '母亲', ba: '儿子' } },
+      { id: 'rel2', title: '林洋 · 北京', rel: { kind: 'addr', a: 'c2', b: 'g1' } },
+    ] },
+  ]);
+  const mkOrg = () => {
+    const h = makeHarness();
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开始' }, { is_user: false, mes: '第一轮正文。' }];
+    h.meta.sjda_base = seedBase();
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    return h;
+  };
+  const relsNow = (h) => (catOf(h, '人物关系').items || []).map((x) => ({ id: x.id, k: x.rel.kind, a: x.rel.a, b: x.rel.b, ab: x.rel.ab || '', ba: x.rel.ba || '' }));
+  const mockGood = (prompt) => {
+    const iYX = noOf(prompt, '姚曦'), iPL = noOf(prompt, '<user>'), iQS = noOf(prompt, '青龙会'), iH = noOf(prompt, '火灾'), iBJ = noOf(prompt, '北京');
+    const rRole = ridOf(prompt, '角色关系'), rAddr = ridOf(prompt, '常住地址');
+    return '```json\n' + JSON.stringify({
+      triggers: [
+        { item: iYX, op: 'add', words: ['姚姨', '姚姨'], why: '正文常称姚姨' },
+        { item: iQS, op: 'add', words: ['青帮'], why: '应被挡：禁整' },
+        { item: iPL, op: 'add', words: ['阿明'], why: '应被挡：玩家' },
+        { item: iH, op: 'add', words: ['姚曦'], why: '应被挡：别的条目标题' },
+      ],
+      relations: [
+        { op: 'add', kind: 'about', a: iH, b: iYX, why: '历史条目提到姚曦' },
+        { op: 'add', kind: 'about', a: iH, b: iPL, why: '历史条目提到玩家（关系可整理）' },
+        { op: 'update', rid: rRole, ab: '妈妈', ba: '儿子', why: '按正文更正称谓' },
+        { op: 'remove', rid: rAddr, why: '旧地址已不住那里' },
+        { op: 'add', kind: 'about', a: iQS, b: iBJ, why: '应被拒：端点禁整' },
+        { op: 'add', kind: 'about', a: iH, b: 'i99', why: '应被拒：编号不存在' },
+      ],
+    }) + '\n```';
+  };
+
+  /* A. 手动整理：合法改动落地 + 越界被挡 + 理由记录 */
+  const h = mkOrg();
+  let promptSeen = '';
+  h.ctx.generateRaw = async ({ prompt }) => { promptSeen = prompt; return mockGood(prompt); };
+  const r1 = await h.win.__sjdaOrgNow();
+  check('手动整理：返回 ok 且已应用（触发器与关系都有改动）', r1 && r1.ok === true && r1.applied === true && r1.batch.triggers.length === 1 && r1.batch.rels.length === 4, JSON.stringify(r1 && r1.batch && r1.batch.summary));
+  check('触发词追加成功：姚曦 → 姚曦、姚姨（去重）', JSON.stringify(itemOf(h, '角色', '姚曦').trigger) === JSON.stringify(['姚曦', '姚姨']), JSON.stringify(itemOf(h, '角色', '姚曦').trigger));
+  check('禁整条目（青龙会 orgLock）触发词不动', JSON.stringify(itemOf(h, '势力组织', '青龙会').trigger) === JSON.stringify(['青龙会']) && itemOf(h, '势力组织', '青龙会').orgLock === true);
+  check('玩家条目触发词不动（本身常驻）', itemOf(h, '角色', '<user>').trigger === undefined);
+  check('触发词撞别的条目标题被挡（火灾 没加上「姚曦」）', JSON.stringify(itemOf(h, '历史', '火灾').trigger) === JSON.stringify(['旧宅']), JSON.stringify(itemOf(h, '历史', '火灾').trigger));
+  {
+    const rs = relsNow(h);
+    check('关系新增：历史→姚曦 关联、历史→玩家 关联（玩家作端点的关系可整理）', rs.some((x) => x.k === 'about' && x.a === 'h1' && x.b === 'c1') && rs.some((x) => x.k === 'about' && x.a === 'h1' && x.b === 'player'), JSON.stringify(rs));
+    check('关系修改：角色关系称谓 母亲/儿子 → 妈妈/儿子（id 不变）', rs.some((x) => x.id === 'rel1' && x.ab === '妈妈' && x.ba === '儿子'), JSON.stringify(rs));
+    check('关系删除：常住地址 rel2 已删', !rs.some((x) => x.id === 'rel2'), JSON.stringify(rs));
+    check('禁整端点 / 不存在编号的关系操作被挡（没有多出别的边）', rs.length === 3, JSON.stringify(rs));
+  }
+  check('越界操作被挡理由已记录（禁整 / 玩家 / 别的标题 / 端点禁整 / 编号不存在）',
+    r1.batch.dropped.some((x) => /禁止整理/.test(x)) && r1.batch.dropped.some((x) => /玩家/.test(x))
+    && r1.batch.dropped.some((x) => /别的条目标题/.test(x)) && r1.batch.dropped.some((x) => /端点编号不存在/.test(x)),
+    JSON.stringify(r1.batch.dropped));
+  check('每条改动带理由（why）并随批次保存', r1.batch.triggers[0].why === '正文常称姚姨' && r1.batch.rels.some((c) => c.why === '历史条目提到姚曦') && r1.batch.rels.some((c) => c.why === '旧地址已不住那里'));
+  {
+    const o = JSON.parse(h.meta.sjda_ops || '{}');
+    check('sjda_ops.org 记了 1 批（可撤销）且 orgState 推进到当前楼层数', Array.isArray(o.org) && o.org.length === 1 && o.orgState && o.orgState.n === h.ctx.chat.length, JSON.stringify({ org: (o.org || []).length, st: o.orgState }));
+    check('目录提示词：含条目编号 + 玩家标注 + 禁整标注 + 现有关联编号', /\[i\d+\] 角色·人物｜姚曦/.test(promptSeen) && /玩家（常驻，触发词不动；关系可整理）/.test(promptSeen) && /禁整/.test(promptSeen) && /^r\d+｜角色关系/m.test(promptSeen), promptSeen.slice(0, 300));
+  }
+
+  /* B. 撤销最近一次：触发词与关系都回到整理前 */
+  {
+    const u = h.win.__sjdaOrgUndo();
+    const rs = relsNow(h);
+    check('撤销成功：恢复 5 处、0 跳过', u && u.ok === true && u.undone === 5 && u.skipped === 0, JSON.stringify(u));
+    check('撤销后触发词回滚（姚曦 → 姚曦）', JSON.stringify(itemOf(h, '角色', '姚曦').trigger) === JSON.stringify(['姚曦']));
+    check('撤销后关系回滚（角色关系 母亲/儿子 复原、常住地址 rel2 回来、about 边消失）',
+      rs.some((x) => x.id === 'rel1' && x.ab === '母亲' && x.ba === '儿子') && rs.some((x) => x.id === 'rel2') && rs.length === 2, JSON.stringify(rs));
+    check('撤销后 sjda_ops.org 清空', (JSON.parse(h.meta.sjda_ops || '{}').org || []).length === 0);
+  }
+
+  /* C. 再整理一次 → AI 楼层写入 → 删楼回退：楼层可回退、整理结果仍在（重放 = 基线→补丁→整理） */
+  {
+    await h.win.__sjdaOrgNow();
+    aiWrite(h, ['~ 角色｜姚曦｜年龄:35']);
+    check('整理后再 AI 写楼层：年龄 34→35，整理结果（姚姨 / 3 条关系）仍在', itemOf(h, '角色', '姚曦').fields['年龄'] === '35' && JSON.stringify(itemOf(h, '角色', '姚曦').trigger) === JSON.stringify(['姚曦', '姚姨']) && relsNow(h).length === 3, JSON.stringify({ age: itemOf(h, '角色', '姚曦').fields['年龄'], tr: itemOf(h, '角色', '姚曦').trigger, n: relsNow(h).length }));
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    check('删楼回退：年龄回到 34，整理结果仍在（重放时套用 sjda_ops.org）', itemOf(h, '角色', '姚曦').fields['年龄'] === '34' && JSON.stringify(itemOf(h, '角色', '姚曦').trigger) === JSON.stringify(['姚曦', '姚姨']) && relsNow(h).length === 3, JSON.stringify({ age: itemOf(h, '角色', '姚曦').fields['年龄'], tr: itemOf(h, '角色', '姚曦').trigger, n: relsNow(h).length }));
+  }
+
+  /* D. 手动改动推进基线（weMarkBasis）→ 批次封存进 orgLog（只读），不再可撤销、也不再被重放覆盖 */
+  {
+    const h2 = mkOrg(); // 干净 harness：先整理，再走 MESSAGE_RECEIVED 触发 weAdoptExternal
+    h2.ctx.generateRaw = async ({ prompt }) => mockGood(prompt);
+    await h2.win.__sjdaOrgNow();
+    const before = (JSON.parse(h2.meta.sjda_ops || '{}').org || []).length;
+    const b = JSON.parse(h2.meta.sjda_base);
+    b.cats.find((c) => c.name === '角色').items.find((x) => x.title === '姚曦').fields['外貌'] = '换了发型';
+    h2.meta.sjda_base = JSON.stringify(b);
+    h2.ctx.chat.push({ is_user: false, mes: '正文。' });
+    fire(h2, 'message_received');
+    const o2 = JSON.parse(h2.meta.sjda_ops || '{}');
+    check('外部改写触发 weAdoptExternal → 以当前设定为新基线并封存活跃整理批次进 orgLog', before === 1 && (o2.org || []).length === 0 && (o2.orgLog || []).length === 1, JSON.stringify({ before, org: (o2.org || []).length, log: (o2.orgLog || []).length }));
+    check('封存后重放不再二次套用整理（手改的「换了发型」与整理结果都保留正确）', itemOf(h2, '角色', '姚曦').fields['外貌'] === '换了发型' && JSON.stringify(itemOf(h2, '角色', '姚曦').trigger) === JSON.stringify(['姚曦', '姚姨']), JSON.stringify({ f: itemOf(h2, '角色', '姚曦').fields['外貌'], tr: itemOf(h2, '角色', '姚曦').trigger }));
+    const u2 = h2.win.__sjdaOrgUndo();
+    check('封存后不能再撤销（org 空 → 返回 ok:false）', u2 && u2.ok === false, JSON.stringify(u2));
+  }
+
+  /* E. 整理模型输出不可解析 → 失败不落盘（orgState 记错误，设定不动） */
+  {
+    const h5 = mkOrg();
+    h5.ctx.generateRaw = async () => '抱歉，我不想输出 JSON。';
+    const r5 = await h5.win.__sjdaOrgNow();
+    const o5 = JSON.parse(h5.meta.sjda_ops || '{}');
+    check('模型输出不是 JSON → 整理失败、设定不动、orgState.err 记原因', r5 && r5.ok === false && (o5.org || []).length === 0 && JSON.stringify(itemOf(h5, '角色', '姚曦').trigger) === JSON.stringify(['姚曦']) && /JSON/.test(String((o5.orgState || {}).err || '')), JSON.stringify(o5.orgState));
+  }
+
+  /* F. 自动调度：开关开 + 隔 N 轮（2N 条消息）→ 回复落定后异步跑；未到间隔不跑；默认关闭不跑 */
+  {
+    const h3 = makeHarness();
+    run(h3);
+    h3.ctx.chat = [{ is_user: true, mes: '开始' }];
+    for (let i = 0; i < 19; i++) h3.ctx.chat.push({ is_user: (i % 2 === 0), mes: '第 ' + (i + 1) + ' 层。' });
+    h3.ctx.chat[19].is_user = false; h3.ctx.chat[19].mes = '第二十层正文。';
+    h3.meta.sjda_base = seedBase();
+    let calls = 0;
+    h3.ctx.generateRaw = async ({ prompt }) => {
+      calls++;
+      const iYX = noOf(prompt, '姚曦');
+      return JSON.stringify({ triggers: [{ item: iYX, op: 'add', words: ['姚姨'], why: '正文常称' }], relations: [] });
+    };
+    h3.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: true, every: 10, profile: '' }));
+    fire(h3, 'GENERATION_AFTER_COMMANDS');
+    fire(h3, 'message_received');
+    await sleep(1750);
+    check('自动整理：开启 + 满 10 轮（20 条消息）→ 回复后异步跑一次并应用', calls === 1 && JSON.stringify(itemOf(h3, '角色', '姚曦').trigger) === JSON.stringify(['姚曦', '姚姨']) && (JSON.parse(h3.meta.sjda_ops || '{}').orgState || {}).n === 20, JSON.stringify({ calls, tr: itemOf(h3, '角色', '姚曦').trigger, st: JSON.parse(h3.meta.sjda_ops || '{}').orgState }));
+    h3.ctx.chat.push({ is_user: true, mes: '下一句' }, { is_user: false, mes: '下一层' });
+    fire(h3, 'message_received');
+    await sleep(1700);
+    check('自动整理：未满下一个 10 轮（只多 2 条）→ 不重复调用', calls === 1, String(calls));
+  }
+  {
+    const h4 = mkOrg();
+    h4.ctx.chat = [{ is_user: true, mes: '开始' }];
+    for (let i = 0; i < 19; i++) h4.ctx.chat.push({ is_user: (i % 2 === 0), mes: '第 ' + (i + 1) + ' 层。' });
+    let calls4 = 0;
+    h4.ctx.generateRaw = async () => { calls4++; return '{}'; };
+    fire(h4, 'message_received');
+    await sleep(1700);
+    check('自动整理默认关闭：满 10 轮也不调用模型、不改设定', calls4 === 0 && JSON.stringify(itemOf(h4, '角色', '姚曦').trigger) === JSON.stringify(['姚曦']), String(calls4));
+  }
 }
 
 console.log('\n----------------------------------------');

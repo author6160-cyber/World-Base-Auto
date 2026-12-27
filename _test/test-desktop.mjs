@@ -1140,6 +1140,52 @@ console.log('\n=== 11. 删除与联级（删角色 → 所有相关边一起清�
   check('含「<%」→ 保存成功并给出 Prompt Template 风险提示', /<%/.test(msg()) && /Prompt Template/.test(msg()) && !!findIt('世界规则', '符咒测试'), msg());
 }
 
+console.log('\n=== 12. 「禁止整理」orgLock（v5.1.0）：表单勾选 / 徽标 / 导出便携 / 导入还原 / check-world ===');
+{
+  if (formOpen()) back();
+  click(doc.querySelector('[data-d-tab="set"]'));
+  openCat('角色');
+  editItem('角色', '旺财');
+  {
+    const cb = doc.querySelector('[data-d-f-orglock]');
+    check('编辑页高级区有「禁止整理」勾选（默认未勾，与锁定并存）', !!cb && cb.checked === false && !!doc.querySelector('[data-d-f-lock]'));
+    cb.checked = true;
+    fire(cb, 'change');
+    save();
+  }
+  check('保存后条目 orgLock=true（lock 仍空）', findIt('角色', '旺财').orgLock === true && !findIt('角色', '旺财').lock, JSON.stringify(findIt('角色', '旺财')));
+  {
+    openCat('角色');
+    const card = Array.from(catRow('角色').querySelectorAll('[data-d-item]')).find((c) => { const t = c.querySelector('.sjda-itemtitle'); return t && t.textContent === '旺财'; });
+    check('条目卡出现「禁整」徽标', !!card && /禁整/.test(card.textContent), card && card.textContent.slice(0, 120));
+  }
+  editItem('角色', '旺财');
+  {
+    const cb = doc.querySelector('[data-d-f-orglock]');
+    const adv = doc.querySelector('details.sjda-adv');
+    check('重新打开编辑页：高级区自动展开、勾选回显', !!cb && cb.checked === true && !!adv && adv.open === true);
+    back();
+  }
+  click(doc.getElementById('exportPortableBtn'));
+  let portOrg = null;
+  {
+    portOrg = JSON.parse(doc.getElementById('outArea').value);
+    const roleCat = portOrg['分类'].find((c) => c['名称'] === '角色');
+    check('导出便携：条目带 禁整:true（未勾的条目不带）', roleCat['条目'].some((x) => x['标题'] === '旺财' && x['禁整'] === true) && !roleCat['条目'].some((x) => x['标题'] !== '旺财' && x['禁整'] === true), JSON.stringify(roleCat['条目'].filter((x) => x['禁整'])));
+    const cw = runCheckWorld(portOrg);
+    check('check-world 校验含 禁整 的便携：0 错误', cw.code === 0, cw.out);
+  }
+  /* 导入还原 */
+  click(doc.getElementById('newClearBtn'));
+  click(doc.getElementById('importNewBtn'));
+  {
+    const box = modalBox();
+    box.querySelector('[data-d-importtext]').value = JSON.stringify(portOrg);
+    click(box.querySelector('[data-d-importok]'));
+  }
+  check('导入含 禁整 的便携：条目 orgLock 还原', !!findIt('角色', '旺财') && findIt('角色', '旺财').orgLock === true, JSON.stringify(findIt('角色', '旺财') && findIt('角色', '旺财').orgLock));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

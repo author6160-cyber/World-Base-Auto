@@ -117,6 +117,7 @@ if (Array.isArray(raw.cats) && !Array.isArray(raw.分类)) {
         if (it.sticky != null) o.粘性 = it.sticky;
         if (it.follow === true) o.跟随 = true;
         if (it.lock === true) o.锁定 = true;
+        if (it.orgLock === true) o.禁整 = true;
         if (it.on === false) o.停用 = true;
         return o;
       }),
@@ -234,6 +235,7 @@ for (const c of port.分类) {
       const clean = tr.map((x) => String(x).trim()).filter(Boolean);
       if (clean.length > LIMIT.triggers) W('[' + where + '] 触发词有 ' + clean.length + ' 个（建议 ≤ ' + LIMIT.triggers + '）');
     }
+    if (it.禁整 != null && it.禁整 !== true && it.禁整 !== false) W('[' + where + '] 「禁整」应为 true / false');
     const chars = title.length + Object.values(fields).reduce((n, v) => n + String(v).length, 0);
     if (chars > LIMIT.itemChars) W('[' + where + '] 单条 ' + chars + ' 字（建议 ≤ ' + LIMIT.itemChars + '；优先拆成子条目或加触发词）');
     items.push({ cat: cname, sub, title, it, fields });

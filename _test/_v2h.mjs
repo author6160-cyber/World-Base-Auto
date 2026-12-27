@@ -43,6 +43,8 @@ export function run(h) {
   sandbox.window = sandbox; sandbox.globalThis = sandbox; sandbox.addEventListener = () => {};
   const fn = new Function('globalThis', 'window', 'document', 'navigator', 'SillyTavern', 'console', SRC);
   fn(sandbox, sandbox, undefined, undefined, sandbox.SillyTavern, console);
+  h.win = sandbox;      // v5.1.0：测试可直接调 __sjdaOrgNow 等控制台入口
+  return sandbox;
 }
 
 export const fire = (h, ev) => (h.listeners[ev] || []).forEach((cb) => { try { cb(); } catch (e) { console.log('   (事件回抛 ' + ev + ': ' + e.message + ')'); } });

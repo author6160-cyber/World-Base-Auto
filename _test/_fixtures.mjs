@@ -79,6 +79,7 @@ function mkItemSpec(cat, sub, it) {
   if (it.sticky != null) o.sticky = it.sticky;
   if (it.follow === true) o.follow = true;
   if (it.lock === true) o.lock = true;
+  if (it.orgLock === true) o.orgLock = true;
   if (it.on === false) o.on = false;
   return o;
 }
@@ -113,7 +114,7 @@ export function mkBase(spec) {
     return { name: name, items: items };
   });
   if (byCat['人物关系'] && byCat['人物关系'].length) {
-    cats.push({ name: '人物关系', items: byCat['人物关系'].map((it) => ({ title: it.title || '', rel: it.rel })) });
+    cats.push({ name: '人物关系', items: byCat['人物关系'].map((it) => ({ id: it.id, title: it.title || '', rel: it.rel })) });
   }
   return { v: 2, cats: cats };
 }
