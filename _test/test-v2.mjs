@@ -1226,6 +1226,56 @@ console.log('\n=== 20. 自动整理（副 API）：只改关系与触发词 / �
     await sleep(1700);
     check('自动整理默认关闭：满 10 轮也不调用模型、不改设定', calls4 === 0 && JSON.stringify(itemOf(h4, '角色', '姚曦').trigger) === JSON.stringify(['姚曦']), String(calls4));
   }
+
+  /* G. 整理模型：主 API 同配置只换模型名（ChatCompletionService，不套主预设/破限）；连接配置覆盖模型；显式模型失败不悄悄回退主模型 */
+  {
+    const hg = mkOrg();
+    hg.ctx.mainApi = 'openai';
+    hg.ctx.chatCompletionSettings = { chat_completion_source: 'custom', custom_url: 'https://x.test/v1', secret_id: 's1' };
+    hg.ctx.getChatCompletionModel = () => 'heavy-model';
+    let seen = null;
+    hg.ctx.ChatCompletionService = {
+      async processRequest(payload, options, extract) {
+        seen = { payload: JSON.parse(JSON.stringify(payload)), options: options || {}, extract };
+        const iYX = noOf(payload.messages[1].content, '姚曦');
+        return { content: JSON.stringify({ triggers: [{ item: iYX, op: 'add', words: ['小姚'], why: '轻量模型' }], relations: [] }) };
+      },
+    };
+    hg.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: 'flash-mini' }));
+    const rg = await hg.win.__sjdaOrgNow();
+    check('主 API 同配置 + 自定义模型名：走 ChatCompletionService（payload.model=flash-mini，沿用 source/custom_url/secret_id）', rg && rg.ok === true && !!seen && seen.payload.model === 'flash-mini' && seen.payload.chat_completion_source === 'custom' && seen.payload.custom_url === 'https://x.test/v1' && seen.payload.secret_id === 's1',
+      JSON.stringify(seen && { model: seen.payload.model, src: seen.payload.chat_completion_source, url: seen.payload.custom_url, sec: seen.payload.secret_id }));
+    check('请求只有 system+user 两条消息、options 不带 preset/instruct（不套主预设/破限/角色卡/历史）', !!seen && seen.payload.messages.length === 2 && seen.payload.messages[0].role === 'system' && seen.payload.messages[1].role === 'user' && Object.keys(seen.options).length === 0,
+      JSON.stringify(seen && { n: seen.payload.messages.length, opts: seen.options }));
+    check('模型名生效：触发词追加「小姚」，批次 model 标为「主 API 同配置 · flash-mini」', rg.ok && JSON.stringify(itemOf(hg, '角色', '姚曦').trigger) === JSON.stringify(['姚曦', '小姚']) && /主 API 同配置 · flash-mini/.test(String(rg.batch && rg.batch.model)), JSON.stringify(rg.batch && rg.batch.model));
+  }
+  {
+    const hf = mkOrg();
+    hf.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: 'no-such-model' }));
+    hf.ctx.mainApi = 'openai';
+    hf.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    hf.ctx.getChatCompletionModel = () => 'heavy-model';
+    let heavyCalled = 0;
+    hf.ctx.ChatCompletionService = { async processRequest() { throw new Error('model not found'); } };
+    hf.ctx.generateRaw = async () => { heavyCalled++; return '{}'; };
+    const rf = await hf.win.__sjdaOrgNow();
+    check('显式指定轻量模型失败 → 报错且不悄悄回退主模型（generateRaw 未被调用）', rf && rf.ok === false && /no-such-model/.test(String(rf.why || '')) && heavyCalled === 0, JSON.stringify({ why: rf && rf.why, heavyCalled }));
+  }
+  {
+    const hp = mkOrg();
+    let profCall = null;
+    hp.ctx.ConnectionManagerRequestService = {
+      async sendRequest(pid, msgs, max, custom, override) {
+        profCall = { pid, msgs: Array.isArray(msgs) ? msgs.length : -1, custom: custom || {}, override: override || null };
+        return { content: JSON.stringify({ triggers: [], relations: [] }) };
+      },
+    };
+    hp.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: 'p1', model: 'flash-mini' }));
+    const rp = await hp.win.__sjdaOrgNow();
+    check('连接配置 + 模型名：sendRequest 带 overridePayload={model:flash-mini}、includePreset/includeInstruct=false、仅 2 条消息；无改动也正常返回',
+      rp && rp.ok === true && rp.applied === false && !!profCall && profCall.pid === 'p1' && profCall.msgs === 2 && profCall.custom.includePreset === false && profCall.custom.includeInstruct === false && profCall.override && profCall.override.model === 'flash-mini',
+      JSON.stringify(profCall));
+  }
 }
 
 console.log('\n----------------------------------------');

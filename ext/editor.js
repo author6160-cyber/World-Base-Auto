@@ -3723,11 +3723,14 @@ export function bootEditor() {
       (nChars > SIZE_WARN ? '。偏大：只在特定情境才相关的条目，建议加触发词' : '');
     const nFb = fbOpenItems().length;
     const on = (v) => (UI.tab === v ? ' sjda-tabon' : '');
+    /* v5.1.0：手动整理入口（标题栏，显眼可见）——跑完弹「整理结果」可立即撤销；有可撤销批次时才显示「撤销」 */
+    const orgHdrBtns = '<button class="sjda-gear" data-sjda-orgnow="1" title="手动整理一次（副 API）：只改关系与触发词、不改内容；结果可立即撤销">整理</button>'
+      + ((readOps().org || []).length ? '<button class="sjda-gear" data-sjda-orgundo="1" title="撤销最近一次整理（按整理前快照恢复触发词与关系）">撤销</button>' : '');
     return `
 <div class="sjda-mask">
   <div class="sjda-box" role="dialog" aria-label="世界基底（自动）">
     <div class="sjda-head">
-      <div class="sjda-title">世界基底（自动）<span class="sjda-ver">v${VERSION}</span><span class="sjda-count sjda-count-inj${nChars > SIZE_WARN ? ' sjda-count-warn' : ''}" title="${esc(injHint)}">注入 ${nInj} 条 · ${nChars} 字</span><button class="sjda-gear" data-sjda-settings="1" title="设置（模板备份 / 最近删除）" aria-label="设置">⚙</button><button class="sjda-gear sjda-themebt" data-sjda-theme="1" title="${dark ? '切换为浅色主题' : '切换为深色主题'}" aria-label="切换主题">${dark ? '☀' : '☾'}</button></div>
+      <div class="sjda-title">世界基底（自动）<span class="sjda-ver">v${VERSION}</span><span class="sjda-count sjda-count-inj${nChars > SIZE_WARN ? ' sjda-count-warn' : ''}" title="${esc(injHint)}">注入 ${nInj} 条 · ${nChars} 字</span>${orgHdrBtns}<button class="sjda-gear" data-sjda-settings="1" title="设置（模板备份 / 最近删除）" aria-label="设置">⚙</button><button class="sjda-gear sjda-themebt" data-sjda-theme="1" title="${dark ? '切换为浅色主题' : '切换为深色主题'}" aria-label="切换主题">${dark ? '☀' : '☾'}</button></div>
       <div class="sjda-actions"><button class="sjda-btn sjda-btn-close" data-sjda-close="1">关闭</button></div>
     </div>
     <div class="sjda-tabs" role="tablist">
@@ -5482,7 +5485,7 @@ export function bootEditor() {
   let orgSchedTimer = null;
 
   function orgCfg() {
-    const def = { on: false, every: 10, profile: '' };
+    const def = { on: false, every: 10, profile: '', model: '' };
     try {
       const gs = globalStore();
       if (!gs) return def;
@@ -5494,6 +5497,9 @@ export function bootEditor() {
         on: !!(o && o.on === true),
         every: ORG_EVERY_OPTS.indexOf(every) >= 0 ? every : 10,
         profile: String((o && o.profile) || ''),
+        /* v5.1.0：模型名覆盖（可空）。非空时：选了连接配置 → 覆盖该 profile 的模型（同配置换模型）；
+         * 未选 profile → 主 API 同配置只换 model（不换 API 源/密钥/端点）。 */
+        model: String((o && o.model) || '').trim().slice(0, 120),
       };
     } catch (e) { return def; }
   }
@@ -5503,6 +5509,7 @@ export function bootEditor() {
       on: (patch && Object.prototype.hasOwnProperty.call(patch, 'on')) ? !!patch.on : cur.on,
       every: (patch && Object.prototype.hasOwnProperty.call(patch, 'every')) ? (ORG_EVERY_OPTS.indexOf(Math.floor(Number(patch.every))) >= 0 ? Math.floor(Number(patch.every)) : cur.every) : cur.every,
       profile: (patch && Object.prototype.hasOwnProperty.call(patch, 'profile')) ? String(patch.profile || '') : cur.profile,
+      model: (patch && Object.prototype.hasOwnProperty.call(patch, 'model')) ? String(patch.model || '').trim().slice(0, 120) : cur.model,
     };
     try { const gs = globalStore(); if (gs) gs.set(ORG_CFG_KEY, JSON.stringify(next)); } catch (e) {}
     return next;
@@ -5892,7 +5899,12 @@ export function bootEditor() {
     try { writeBase(base); } finally { WE_ORG_WRITING = false; }
     try { inject(); } catch (e) {}
     try { rerender(); } catch (e) {}
-    try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
+    try {
+      /* 从设置抽屉点撤销 → 重开设置刷新；从「整理结果」浮层或标题栏点撤销 → 关掉浮层回到面板 */
+      const sh = sheetEl();
+      if (sh && sh.querySelector && sh.querySelector('[data-sjda-orgon]')) openSettingsSheet();
+      else if (sh) closeSheet();
+    } catch (e) {}
     const msg = '已撤销最近一次整理：恢复 ' + undone + ' 处'
       + (skipped ? ('，' + skipped + ' 处因之后被改过而跳过（' + skip.slice(0, 2).join('、') + '）') : '');
     toast(skipped ? 'warning' : 'success', msg);
@@ -5920,36 +5932,92 @@ export function bootEditor() {
   }
   function orgModelLabel() {
     const cfg = orgCfg();
-    if (!cfg.profile) return '主 API（generateRaw）';
-    const p = orgProfiles().find((x) => x.id === cfg.profile);
-    return p ? (p.name + (p.model ? '（' + p.model + '）' : '')) : ('连接配置 ' + cfg.profile);
+    const mdl = String(cfg.model || '').trim();
+    if (cfg.profile) {
+      const p = orgProfiles().find((x) => x.id === cfg.profile);
+      const base = p ? (p.name + (p.model ? '（' + p.model + '）' : '')) : ('连接配置 ' + cfg.profile);
+      return base + (mdl ? (' → 模型 ' + mdl) : '');
+    }
+    return mdl ? ('主 API 同配置 · ' + mdl) : '主 API（当前模型）';
   }
-  /* 调整理模型：指定了连接配置 → ConnectionManagerRequestService（失败自动退回主 API）；
-   * 否则直接 ctx().generateRaw（走当前主 API 连接，不进聊天记录）。 */
+  /* 用当前主 API 连接配置组装请求体（只换 model / messages）：沿用 chat_completion_source、代理、
+   * 自定义端点、secret_id 等；**不套主预设、不带角色卡/聊天历史/世界书/破限**，也不触发
+   * CHAT_COMPLETION_PROMPT_READY 等事件（Prompt Template / 记忆表格等扩展插不上手）。 */
+  function orgMainPayload(messages, model) {
+    const c = ctx();
+    const st = c.chatCompletionSettings || {};
+    const src = String(st.chat_completion_source || '');
+    const p = {
+      type: 'quiet', stream: false, messages,
+      model: String(model),
+      chat_completion_source: src,
+      max_tokens: 4096, temperature: 0.2,
+      use_sysprompt: true,
+    };
+    if (st.custom_prompt_post_processing) p.custom_prompt_post_processing = st.custom_prompt_post_processing;
+    const keys = ['secret_id', 'reverse_proxy', 'proxy_password', 'custom_url', 'custom_api_format',
+      'custom_include_body', 'custom_exclude_body', 'custom_include_headers',
+      'vertexai_region', 'vertexai_auth_mode', 'vertexai_express_project_id',
+      'zai_endpoint', 'siliconflow_endpoint', 'opencode_endpoint', 'opencode_api_format',
+      'moonshot_endpoint', 'minimax_endpoint', 'pollinations_endpoint',
+      'azure_base_url', 'azure_deployment_name', 'azure_api_version'];
+    for (const k of keys) {
+      if (st[k] != null && st[k] !== '') p[k] = st[k];
+    }
+    return p;
+  }
+  /* 调整理模型：
+   *   ① 选了连接配置（profile）：ConnectionManagerRequestService.sendRequest（includePreset/includeInstruct=false，
+   *      不带主预设/破限）；若还填了「模型名」→ 用 overridePayload 只换模型（同配置换轻量模型）。
+   *   ② 没选 profile：走当前主 API 同配置 —— 直接 ChatCompletionService.processRequest（options={}，无预设、无事件）；
+   *      填了「模型名」→ 只替换 payload.model（同 API 配置调用 flash 轻量模型）；没填 → 用当前主模型。
+   *   ③ 兜底：ChatCompletionService 不可用/非 chat 主 API → generateRaw（仍不带主预设/历史/角色卡）。
+   * 显式指定了 profile 或模型名时失败直接报错（不悄悄回退到主模型，免得用户以为在用轻量模型、实际烧了重模型）。 */
   async function orgCallModel(sys, user) {
     const c = ctx();
     const cfg = orgCfg();
+    const msgs = [{ role: 'system', content: sys }, { role: 'user', content: user }];
+    const customModel = String(cfg.model || '').trim();
     if (cfg.profile) {
       const svc = c.ConnectionManagerRequestService;
-      if (svc && typeof svc.sendRequest === 'function') {
+      if (!svc || typeof svc.sendRequest !== 'function') throw new Error('当前酒馆没有连接配置服务（Connection Manager）');
+      const override = customModel ? { model: customModel } : undefined;
+      let res;
+      try {
+        res = await svc.sendRequest(cfg.profile, msgs, 4096,
+          { stream: false, includePreset: false, includeInstruct: false }, override);
+      } catch (e) {
+        throw new Error('连接配置「' + String(cfg.profile) + '」调用失败：' + String((e && e.message) || e).slice(0, 120));
+      }
+      const txt = orgExtractText(res);
+      if (!txt || !txt.trim()) throw new Error('连接配置「' + String(cfg.profile) + '」没有返回内容');
+      return txt;
+    }
+    const ccs = c.ChatCompletionService;
+    const isChatApi = (!c.mainApi || c.mainApi === 'openai');
+    if (ccs && typeof ccs.processRequest === 'function' && isChatApi) {
+      let modelNow = '';
+      try { modelNow = (typeof c.getChatCompletionModel === 'function') ? String(c.getChatCompletionModel(c.chatCompletionSettings || null) || '') : ''; } catch (e) { modelNow = ''; }
+      const model = customModel || modelNow;
+      if (model) {
         try {
-          const res = await svc.sendRequest(cfg.profile, [{ role: 'system', content: sys }, { role: 'user', content: user }], 4096,
-            { stream: false, includePreset: false, includeInstruct: false });
+          const res = await ccs.processRequest(orgMainPayload(msgs, model), {}, true);
           const txt = orgExtractText(res);
           if (txt && txt.trim()) return txt;
-          warn('自动整理：指定连接配置没有返回内容，改用主 API');
+          throw new Error('没有返回内容');
         } catch (e) {
-          warn('自动整理：指定连接配置失败（' + String((e && e.message) || e).slice(0, 80) + '），改用主 API');
+          if (customModel) throw new Error('模型「' + model + '」调用失败：' + String((e && e.message) || e).slice(0, 140));
+          warn('整理：主 API 同配置调用失败（' + String((e && e.message) || e).slice(0, 80) + '），回退 generateRaw');
         }
-      } else {
-        warn('自动整理：当前酒馆没有连接配置服务，改用主 API');
+      } else if (customModel) {
+        throw new Error('拿不到主 API 当前模型名，无法定位要替换的模型');
       }
     }
     if (typeof c.generateRaw === 'function') {
       const r = await c.generateRaw({ systemPrompt: sys, prompt: user, responseLength: 4096 });
       return String(r == null ? '' : r);
     }
-    throw new Error('当前酒馆不支持 generateRaw（无法自动整理）');
+    throw new Error('当前酒馆没有可用的对话接口（ChatCompletionService / generateRaw 均不可用）');
   }
 
   /* 跑一次整理。mode='manual' 忽略开关/轮数；自动模式由 orgAfterMessage 调度。 */
@@ -5978,7 +6046,10 @@ export function bootEditor() {
         writeOps(o);
         const whyTxt = batch.dropped.length ? ('（跳过 ' + batch.dropped.length + ' 条：' + batch.dropped.slice(0, 3).join('；') + '）') : '';
         log('[自动整理] 本次没有应用改动' + whyTxt);
-        if (manual) toast('info', '整理完成：没有需要改动的地方。' + whyTxt);
+        if (manual) {
+          toast('info', '整理完成：没有需要改动的地方。' + whyTxt);
+          try { openOrgResultSheet(batch); } catch (e) {}
+        }
         return { ok: true, batch, applied: false };
       }
       /* 回退基线对齐：当前 base 必须 = 重放（basis + 补丁 + 旧 org）；不一致就以当前 base 为新基线 */
@@ -6005,9 +6076,10 @@ export function bootEditor() {
       try { writeBase(work); } finally { WE_ORG_WRITING = false; }
       try { inject(); } catch (e) {}
       try { rerender(); } catch (e) {}
-      try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
+      if (manual) { try { openOrgResultSheet(batch); } catch (e) {} }
+      else { try { if (sheetEl()) openSettingsSheet(); } catch (e) {} }
       const sm = orgBatchSummary(batch);
-      toast('success', '自动整理：' + sm + (batch.dropped.length ? ('，跳过 ' + batch.dropped.length + ' 条' ) : '') + '（设置里可撤销）');
+      toast('success', (manual ? '整理完成：' : '自动整理：') + sm + (batch.dropped.length ? ('，跳过 ' + batch.dropped.length + ' 条' ) : '') + (manual ? '（结果里可立即撤销）' : '（设置里可撤销）'));
       log('[自动整理] 完成：' + sm + (batch.dropped.length ? ('；跳过：' + batch.dropped.slice(0, 4).join('；')) : ''));
       return { ok: true, batch, applied: true };
     } catch (e) {
@@ -6043,6 +6115,59 @@ export function bootEditor() {
     } catch (e) {}
   }
 
+  /* 一批整理的逐条变化 + 理由（设置「最近一次整理」与手动「整理结果」浮层共用）。 */
+  function orgBatchRowsHtml(batch, maxRows) {
+    const b = batch || {};
+    const baseNow = normBase(readBase());
+    const rows = [];
+    for (const t of (b.triggers || [])) {
+      const f = (t.from && t.from.length) ? t.from.join('、') : '常驻';
+      const to = (t.to && t.to.length) ? t.to.join('、') : '常驻';
+      rows.push('<div class="sjda-formhint" style="margin-top:4px">触发词 · <b>' + esc(t.title) + '</b>：' + esc(f) + ' → ' + esc(to)
+        + (t.why ? '<br>理由：' + esc(t.why) : '') + '</div>');
+    }
+    for (const c of (b.rels || [])) {
+      const rec = c.after || c.before || {};
+      const what = !c.before ? '新增' : (!c.after ? '删除' : '修改');
+      let detail = '';
+      if (c.after && c.after.rel) {
+        const d = REL_DEFS[String(c.after.rel.kind || '')];
+        detail = (d ? d.label : '') + '：' + String(titleOf(baseNow, String(c.after.rel.a || '')) || '') + ' — ' + String(titleOf(baseNow, String(c.after.rel.b || '')) || '');
+        if (c.after.rel.ab || c.after.rel.ba) detail += '（' + (c.after.rel.ab ? '甲称:' + c.after.rel.ab : '') + (c.after.rel.ab && c.after.rel.ba ? '；' : '') + (c.after.rel.ba ? '乙称:' + c.after.rel.ba : '') + '）';
+      } else if (c.before && c.before.rel) {
+        const d = REL_DEFS[String(c.before.rel.kind || '')];
+        detail = (d ? d.label : '') + '：原关系已删';
+      }
+      rows.push('<div class="sjda-formhint" style="margin-top:4px">关系 · <b>' + esc(String(rec.title || c.id)) + '</b>：' + what + (detail ? (' · ' + esc(detail)) : '')
+        + (c.why ? '<br>理由：' + esc(c.why) : '') + '</div>');
+    }
+    const lim = Number(maxRows) > 0 ? Number(maxRows) : 0;
+    let html = lim ? rows.slice(0, lim).join('') : rows.join('');
+    if (lim && rows.length > lim) html += '<div class="sjda-formhint">… 还有 ' + (rows.length - lim) + ' 条</div>';
+    if (b.dropped && b.dropped.length) {
+      const dl = lim ? 3 : 8;
+      html += '<div class="sjda-formhint" style="margin-top:4px">被跳过：' + esc(b.dropped.slice(0, dl).join('；')) + (b.dropped.length > dl ? '…' : '') + '</div>';
+    }
+    return html;
+  }
+
+  /* 手动整理后的「整理结果」浮层：逐条变化 + 理由 + 「撤销这次整理」（出问题立即回退）。 */
+  function openOrgResultSheet(batch) {
+    const b = batch || {};
+    const hasChanges = !!((b.triggers && b.triggers.length) || (b.rels && b.rels.length));
+    const sum = orgBatchSummary(b);
+    const rows = orgBatchRowsHtml(b, 0);
+    openSheet({
+      title: '整理结果',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">整理模型：' + esc(String(b.model || orgModelLabel())) + ' · ' + esc(agoText(b.at || Date.now())) + ' · <b>' + esc(sum) + '</b></div>'
+        + '<div class="sjda-formhint">只改了关系与触发词；不改标题/字段/分类/上级/启停/锁定。玩家触发词不动；标了「禁止整理」的条目与相关关系不动。</div>'
+        + (hasChanges ? rows : ('<div class="sjda-formhint">没有需要改动的地方。</div>' + rows))
+        + (hasChanges ? '<div class="sjda-formhint" style="margin-top:8px">不满意就点下面「撤销这次整理」——按整理前的快照原样恢复这次的全部改动。</div>' : ''),
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">关闭</button>'
+        + (hasChanges && b.id ? '<button class="sjda-btn sjda-btn-primary" data-sjda-orgundo="1">撤销这次整理</button>' : ''),
+    });
+  }
+
   /* 设置抽屉里的「自动整理」区（HTML 片段，插入 openSettingsSheet）。 */
   function orgSheetHtml() {
     const cfg = orgCfg();
@@ -6052,50 +6177,29 @@ export function bootEditor() {
     const profOpts = '<option value="">跟随主 API（当前连接）</option>'
       + profs.map((p) => '<option value="' + esc(p.id) + '"' + (cfg.profile === p.id ? ' selected' : '') + '>' + esc(p.name + (p.model ? '（' + p.model + '）' : '')) + '</option>').join('');
     const lb = orgLastBatchInfo(o);
-    const baseNow = lb ? normBase(readBase()) : null;
     let lastHtml = '';
     if (lb) {
       const b = lb.b;
-      const rows = [];
-      for (const t of (b.triggers || [])) {
-        const f = (t.from && t.from.length) ? t.from.join('、') : '常驻';
-        const to = (t.to && t.to.length) ? t.to.join('、') : '常驻';
-        rows.push('<div class="sjda-formhint" style="margin-top:4px">触发词 · <b>' + esc(t.title) + '</b>：' + esc(f) + ' → ' + esc(to)
-          + (t.why ? '<br>理由：' + esc(t.why) : '') + '</div>');
-      }
-      for (const c of (b.rels || [])) {
-        const rec = c.after || c.before || {};
-        const what = !c.before ? '新增' : (!c.after ? '删除' : '修改');
-        let detail = '';
-        if (c.after && c.after.rel) {
-          const d = REL_DEFS[String(c.after.rel.kind || '')];
-          detail = (d ? d.label : '') + '：' + String(titleOf(baseNow, String(c.after.rel.a || '')) || '') + ' — ' + String(titleOf(baseNow, String(c.after.rel.b || '')) || '');
-          if (c.after.rel.ab || c.after.rel.ba) detail += '（' + (c.after.rel.ab ? '甲称:' + c.after.rel.ab : '') + (c.after.rel.ab && c.after.rel.ba ? '；' : '') + (c.after.rel.ba ? '乙称:' + c.after.rel.ba : '') + '）';
-        } else if (c.before && c.before.rel) {
-          const d = REL_DEFS[String(c.before.rel.kind || '')];
-          detail = (d ? d.label : '') + '：原关系已删';
-        }
-        rows.push('<div class="sjda-formhint" style="margin-top:4px">关系 · <b>' + esc(String(rec.title || c.id)) + '</b>：' + what + (detail ? (' · ' + esc(detail)) : '')
-          + (c.why ? '<br>理由：' + esc(c.why) : '') + '</div>');
-      }
       lastHtml = '<div class="sjda-formhint" style="margin-top:8px"><b>最近一次整理</b> · ' + esc(agoText(b.at)) + (b.model ? (' · ' + esc(String(b.model))) : '') + (lb.undoable ? '' : ' · 已封存不可撤销') + '</div>'
-        + (rows.slice(0, 8).join('') || '<div class="sjda-formhint">（没有具体改动）</div>')
-        + (rows.length > 8 ? '<div class="sjda-formhint">… 还有 ' + (rows.length - 8) + ' 条</div>' : '')
-        + ((b.dropped && b.dropped.length) ? '<div class="sjda-formhint">被跳过：' + esc(b.dropped.slice(0, 3).join('；')) + (b.dropped.length > 3 ? '…' : '') + '</div>' : '');
+        + (orgBatchRowsHtml(b, 8) || '<div class="sjda-formhint" style="margin-top:4px">（没有具体改动）</div>');
     } else if (o.orgState && o.orgState.err) {
       lastHtml = '<div class="sjda-formhint" style="margin-top:8px">上次整理：' + esc(String(o.orgState.err).slice(0, 120)) + '</div>';
     } else {
       lastHtml = '<div class="sjda-formhint" style="margin-top:8px">还没有整理记录。</div>';
     }
-    return '<label class="sjda-setrow" style="cursor:pointer;margin-top:6px"><span class="sjda-setmain">自动整理<span class="sjda-setsub"> · 每 N 轮让整理模型增删改「关系」与「触发词」（不改内容）</span></span>'
+    return '<label class="sjda-setrow" style="cursor:pointer;margin-top:6px"><span class="sjda-setmain">自动整理（可选，默认关）<span class="sjda-setsub"> · 开启后每 N 轮自动跑一次；推荐先点面板标题栏「整理」手动来一次</span></span>'
       + '<input type="checkbox" data-sjda-orgon="1"' + (cfg.on ? ' checked' : '') + ' style="flex:0 0 auto"></label>'
       + '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
       + '<span class="sjda-formhint">每隔</span><select class="sjda-input" data-sjda-orgevery="1" style="width:auto;flex:0 0 auto">' + everyOpts + '</select>'
       + '<span class="sjda-formhint">整理模型</span><select class="sjda-input" data-sjda-orgmodel="1" style="flex:1 1 140px;min-width:120px">' + profOpts + '</select>'
       + '</div>'
+      + '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
+      + '<span class="sjda-formhint">模型名</span><input class="sjda-input" data-sjda-orgmodelname="1" style="flex:1 1 160px;min-width:140px" placeholder="可空；如 gemini-2.5-flash / gpt-4o-mini" value="' + esc(cfg.model || '') + '">'
+      + '</div>'
+      + '<div class="sjda-formhint">填了「模型名」就用它替换所选连接的模型（<b>同 API 配置只换模型</b>：选「跟随主 API」时沿用主 API 的源/密钥/端点，只把模型名换成轻量模型；选了连接配置则覆盖该配置的模型）。不填 = 用所选连接自己的模型。整理请求只发 system + user 两条消息：<b>不套主预设 / 破限 / 角色卡 / 聊天历史</b>。</div>'
       + '<div class="sjda-itemrelacts" style="margin-top:6px"><button class="sjda-btn" data-sjda-orgnow="1">立即整理</button>'
       + '<button class="sjda-btn" data-sjda-orgundo="1"' + (lb && lb.undoable ? '' : ' disabled') + '>撤销最近一次</button></div>'
-      + '<div class="sjda-formhint" style="margin-top:4px">整理只会：增删改关系边 + 触发词（每条都带理由）。不改标题/字段/分类/上级/启停/锁定。玩家条目的触发词不动（它本身常驻），涉及玩家的<b>关系</b>可以整理。标了「禁止整理」的条目两种都不动。该设置是全局的，不随设定导出。</div>'
+      + '<div class="sjda-formhint" style="margin-top:4px">手动入口：面板标题栏的「整理」按钮——跑完直接显示「整理结果」，不满意可立即「撤销这次整理」。整理只会：增删改关系边 + 触发词（每条都带理由）。不改标题/字段/分类/上级/启停/锁定。玩家条目的触发词不动（它本身常驻），涉及玩家的<b>关系</b>可以整理。标了「禁止整理」的条目两种都不动。该设置是全局的，不随设定导出。</div>'
       + lastHtml;
   }
 
@@ -7815,6 +7919,10 @@ export function bootEditor() {
       }
       if (t.getAttribute('data-sjda-orgmodel') != null) {
         orgCfgSave({ profile: String(t.value || '') });
+        return;
+      }
+      if (t.getAttribute('data-sjda-orgmodelname') != null) {
+        orgCfgSave({ model: String(t.value || '') });
         return;
       }
       /* 设定方向：落到分类改了 → 只重绘「二级」下拉容器（不动已输入的文本） */
