@@ -181,6 +181,24 @@ console.log('\n=== 3. 写入协议 v2：新增 / 同义词 / 字段扫描器 / �
   check('~ 把性别改回…（合法字段）', itemOf(h, '角色', '林知夏').fields['性别'] === '男');
 }
 
+console.log('\n=== 3b. 补「不详」：正文给出已有条目新信息 → ~ 只改新写明的字段（v4.0.6） ===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('刘老师', { '性别': '不详', '年龄': '不详', '性格': '不详', '外貌': '不详', '种族': '人类' }, { id: 't1', trigger: ['刘老师'] })] }]);
+  run(h);
+  aiWrite(h, ['~ 角色｜刘老师｜性别:女｜年龄:35']);
+  const it = itemOf(h, '角色', '刘老师');
+  check('~ 把「不详」补成正文写明的值（性别:女 / 年龄:35）', !!it && it.fields['性别'] === '女' && it.fields['年龄'] === '35', JSON.stringify(it && it.fields));
+  check('~ 没写的字段不动（性格 / 外貌 仍是 不详）', !!it && it.fields['性格'] === '不详' && it.fields['外貌'] === '不详');
+  aiWrite(h, ['+ 角色｜刘老师｜外貌:戴眼镜']);
+  const it2 = itemOf(h, '角色', '刘老师');
+  check('+ 撞同名按字段合并补外貌（仍只有 1 条，不重复建）', !!it2 && it2.fields['外貌'] === '戴眼镜' && (catOf(h, '角色').items || []).length === 1, JSON.stringify(it2 && it2.fields));
+  h.ctx.chat.push({ is_user: true, mes: '刘老师来了。' });
+  fire(h, 'GENERATION_AFTER_COMMANDS');
+  const v = injBase(h);
+  check('注入动态规则提到「把「不详」补成正文写明的值」+「改已有条目用 ~」', /把「不详」补成正文写明的值/.test(v) && /改已有条目用 ~/.test(v), v.slice(-600));
+}
+
 console.log('\n=== 4. 地理：上级 / 缺上级不进反馈 / 同轮乱序后置重挂 / 移动与成环 ===');
 {
   const h = makeHarness();
