@@ -39,6 +39,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
 });
 
 const WE_OPEN_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
+/* 开/闭标签字面（含 </world_edit>）——hide 的就地清理/泄漏判定要连闭标签字面一起认。 */
+const WE_ANY_RE = /[<＜]\s*[\/／]?\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
 const WE_FENCED_BLOCK_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n[ \t]*```[ \t]*(?=\n|$)/gi;
 const WE_BLOCK_RE = /(`[^`\n]*`)|[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*/gi;
 const WE_STREAM_TAIL_RE = /(^[ \t]*|\n[ \t]*|<\/[A-Za-z0-9_-]+>[ \t]*)[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i;
@@ -753,7 +755,7 @@ function ensureMessageFormatterHook() {
 function hasLeakedWorldEditInDom(el, sourceMes, streaming, cleanMes) {
   const domText = String((el && el.textContent) || '');
   const domHtml = String((el && el.innerHTML) || '');
-  if (!WE_OPEN_RE.test(cleanMes || '') && (WE_OPEN_RE.test(domText) || WE_OPEN_RE.test(domHtml))) {
+  if (!WE_OPEN_RE.test(cleanMes || '') && (WE_ANY_RE.test(domText) || WE_ANY_RE.test(domHtml))) {
     return true;
   }
   const probes = extractWorldEditLeakProbes(sourceMes, streaming);
@@ -765,6 +767,74 @@ function hasLeakedWorldEditInDom(el, sourceMes, streaming, cleanMes) {
     if (probe.length > 24 && normDom.includes(probe.slice(0, 24))) return true;
   }
   return false;
+}
+
+/* v5.0.0 修（真机：TauriTavern 里「有设定方向 → AI 必写 <world_edit> → 正文美化失效、显示成 HTML 代码」）：
+ * 渲染后重绘 el.innerHTML = messageFormatting(cleanMes) 会冲掉第三方在渲染后做的 DOM 后处理
+ * （如正文美化把 ```html 代码块变 iframe）→ 消息回退成原始 HTML 代码块。
+ * 改为**就地清理**：只删 DOM 里属于 <world_edit> 的节点（块内行文本 / 残留标签），其余 DOM
+ * （美化 iframe 等）原样保留；只有就地清不干净时才回退整条重绘。 */
+function cleanLeakedWorldEditInDom(el, sourceMes, streaming) {
+  if (!el || !el.ownerDocument || typeof el.ownerDocument.createTreeWalker !== 'function') return false;
+  let changed = false;
+  try {
+    const nodes = el.querySelectorAll('world_edit, custom-world_edit');
+    nodes.forEach((n) => { if (n.parentNode) { n.parentNode.removeChild(n); changed = true; } });
+  } catch (e) {}
+  const probes = extractWorldEditLeakProbes(sourceMes, streaming);
+  if (!probes.length) return changed;
+  const TAG_RE = /[<＜]\s*\/?\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
+  /* 去掉块标记（标签字面 + 块内行 + 空白标点）后还剩什么：为空 = 这段 DOM 只属于 <world_edit> 块 */
+  const stripMarkers = (s) => {
+    let t = String(s || '').replace(TAG_RE, '');
+    for (const p of probes) {
+      if (!p) continue;
+      t = t.split(p).join('');
+      if (p.length > 24) t = t.split(p.slice(0, 24)).join('');
+    }
+    return t.replace(/[\s~!+＝=＃#?？：:｜|\-—·、，,。.；;…"'“”‘’（）()\[\]【】<>＜＞]/g, '');
+  };
+  const hasProbe = (s) => {
+    const t = normalizeProbeText(String(s || ''));
+    if (!t) return false;
+    for (const p of probes) {
+      if (!p) continue;
+      if (t.includes(p)) return true;
+      if (p.length > 24 && t.includes(p.slice(0, 24))) return true;
+    }
+    return false;
+  };
+  const BLOCK_SEL = 'p, div, li, blockquote, pre, code, td, th, h1, h2, h3, h4, h5, h6, details, summary, section, article';
+  const skipped = new Set();
+  for (let guard = 0; guard < 300; guard++) {
+    let target = null;
+    try {
+      const walker = el.ownerDocument.createTreeWalker(el, 4); // SHOW_TEXT
+      let n = null;
+      while ((n = walker.nextNode())) {
+        if (skipped.has(n)) continue;
+        const txt = String(n.nodeValue || '');
+        if (!txt.trim()) continue;
+        if (WE_ANY_RE.test(txt) || hasProbe(txt)) { target = n; break; }
+      }
+    } catch (e) { break; }
+    if (!target) break;
+    let box = null;
+    let cur = target.parentNode;
+    while (cur && cur !== el) {
+      if (cur.nodeType === 1 && typeof cur.matches === 'function' && cur.matches(BLOCK_SEL)) { box = cur; break; }
+      cur = cur.parentNode;
+    }
+    /* 块级容器只含块内容 → 整块删（否则只删命中的文本节点；再不行标记跳过，交给整条重绘兜底） */
+    if (box && box !== el && stripMarkers(box.textContent) === '') {
+      if (box.parentNode) { box.parentNode.removeChild(box); changed = true; continue; }
+    }
+    if (stripMarkers(target.nodeValue) === '') {
+      if (target.parentNode) { target.parentNode.removeChild(target); changed = true; continue; }
+    }
+    skipped.add(target);
+  }
+  return changed;
 }
 
 /* 层 2：双指纹（源指纹 + DOM 指纹）+ DOMPurify 脱标签行探测，防流式/覆写漏隐且不破坏第三方卡片 */
@@ -792,17 +862,20 @@ function hideOneMessageDisplay(mesId, opts = {}) {
 
   const fp = textHash((streaming ? 'S|' : 'F|') + sourceMes);
   const curDomFp = textHash(el.innerHTML || '');
+  const leaked = hasLeakedWorldEditInDom(el, sourceMes, streaming, cleanMes);
 
   if (el.dataset && el.dataset.sjdaHideFp === fp) {
     if (el.dataset.sjdaDomFp === curDomFp) {
       return false;
     }
-    if (!hasLeakedWorldEditInDom(el, sourceMes, streaming, cleanMes)) {
+    if (!leaked) {
       el.dataset.sjdaDomFp = curDomFp;
       return false;
     }
-  } else if (formatterHookedObj && formatterHookedObj === c.messageFormatter
-    && !hasLeakedWorldEditInDom(el, sourceMes, streaming, cleanMes)) {
+  } else if (!leaked) {
+    /* v5.0.0 修：DOM 里已无块（渲染期钩子/正则已删）→ 只记指纹，**绝不再整条重绘**。
+     * 以前只在 formatterHookedObj === c.messageFormatter 时才跳过重绘；无钩子或对象换壳时
+     * 会走「整条重绘」，把美化 iframe 等 DOM 后处理冲掉（用户看到的是 HTML 代码）。 */
     if (el.dataset) {
       el.dataset.sjdaHideFp = fp;
       el.dataset.sjdaDomFp = curDomFp;
@@ -810,21 +883,25 @@ function hideOneMessageDisplay(mesId, opts = {}) {
     return false;
   }
 
-  if (typeof c.messageFormatting === 'function') {
-    try {
-      const html = c.messageFormatting(cleanMes, msg.name, msg.is_system, msg.is_user, id);
-      if (typeof html === 'string' && el.innerHTML !== html) el.innerHTML = html;
-    } catch (e) {
-      warn('重绘隐藏区块失败', e);
+  /* 有泄漏：先就地清理（保住美化 iframe 等后处理）；清不干净才回退整条重绘。 */
+  const cleaned = cleanLeakedWorldEditInDom(el, sourceMes, streaming);
+  if (!cleaned || hasLeakedWorldEditInDom(el, sourceMes, streaming, cleanMes)) {
+    if (typeof c.messageFormatting === 'function') {
+      try {
+        const html = c.messageFormatting(cleanMes, msg.name, msg.is_system, msg.is_user, id);
+        if (typeof html === 'string' && el.innerHTML !== html) el.innerHTML = html;
+      } catch (e) {
+        warn('重绘隐藏区块失败', e);
+      }
+    } else {
+      try {
+        const nodes = el.querySelectorAll('world_edit, custom-world_edit');
+        nodes.forEach((n) => n.remove());
+        const cur = el.innerHTML;
+        const next = stripWorldEdit(cur, { streaming });
+        if (next !== cur) el.innerHTML = next;
+      } catch (e) {}
     }
-  } else {
-    try {
-      const nodes = el.querySelectorAll('world_edit, custom-world_edit');
-      nodes.forEach((n) => n.remove());
-      const cur = el.innerHTML;
-      const next = stripWorldEdit(cur, { streaming });
-      if (next !== cur) el.innerHTML = next;
-    } catch (e) {}
   }
 
   if (el.dataset) {

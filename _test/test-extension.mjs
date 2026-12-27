@@ -376,6 +376,53 @@ console.log('\n=== 5. 流式隐藏 + AI 新回复消费写入与显示隐藏协�
     !!bridge && !!bridge.fields && String(bridge.fields['介绍'] || '').includes('城西石桥'), JSON.stringify(bridge));
 }
 
+console.log('\n=== 5b. 显示层隐藏「就地清理」（保住正文美化 iframe 等第三方后处理） ===');
+{
+  const chatEl = dom.window.document.getElementById('chat');
+  const addMes = (id, mesText, inner) => {
+    chat.push({ is_user: false, name: '旁白', mes: mesText });
+    const m = dom.window.document.createElement('div');
+    m.className = 'mes';
+    m.setAttribute('mesid', String(id));
+    m.innerHTML = '<div class="mes_text">' + inner + '</div>';
+    chatEl.appendChild(m);
+    return m;
+  };
+  const before = chat.length;
+
+  /* A. 块文本单独成段 + 前面有美化卡片（iframe）→ 只删块段落，美化卡片必须保留 */
+  const mA = addMes(3,
+    '正文一句。\n\n<world_edit>\n~ 角色｜测试｜爱好:读书\n! 设定方向｜测试方向｜达成\n</world_edit>',
+    '<p>正文一句。</p><div class="beauty-card" data-mark="1"><iframe srcdoc="beauty"></iframe></div><p>~ 角色｜测试｜爱好:读书<br>! 设定方向｜测试方向｜达成</p>');
+  fire('character_message_rendered', 3);
+  const htmlA = mA.querySelector('.mes_text').innerHTML;
+  check('★★ 有块楼层：就地清理块段落、保留美化卡片（不整条重绘）',
+    htmlA.includes('data-mark="1"') && htmlA.includes('正文一句')
+    && !htmlA.includes('设定方向') && !htmlA.includes('角色｜测试') && !htmlA.includes('world_edit'), htmlA);
+
+  /* B. DOM 里已无块（渲染期钩子/正则已删）→ 只记指纹、绝不重绘 */
+  const mB = addMes(4,
+    '另一句正文。\n\n<world_edit>\n~ 角色｜测试｜爱好:散步\n</world_edit>',
+    '<p>另一句正文。</p><div class="beauty-card" data-mark="2">kept</div>');
+  fire('character_message_rendered', 4);
+  const htmlB = mB.querySelector('.mes_text').innerHTML;
+  check('★★ DOM 干净（渲染期已删块）时绝不整条重绘（美化卡片保留）',
+    htmlB.includes('data-mark="2"') && htmlB.includes('kept'), htmlB);
+
+  /* C. 块文本与正文混在同一段 → 就地清不干净 → 回退整条重绘，块不泄漏 */
+  const mC = addMes(5,
+    '混排正文。\n<world_edit>\n~ 角色｜测试｜爱好:跑步\n</world_edit>',
+    '<p>混排正文。~ 角色｜测试｜爱好:跑步</p>');
+  fire('character_message_rendered', 5);
+  const htmlC = mC.querySelector('.mes_text').innerHTML;
+  check('★ 混排段落就地清不干净 → 回退重绘，块不泄漏',
+    htmlC.includes('混排正文') && !htmlC.includes('跑步') && !htmlC.includes('world_edit'), htmlC);
+
+  /* 清理测试楼层 */
+  chat.length = before;
+  [3, 4, 5].forEach((id) => { const n = chatEl.querySelector('.mes[mesid="' + id + '"]'); if (n) n.remove(); });
+}
+
 console.log('\n=== 6. 扩展设置抽屉打开双面板 + 旧世界书冲突提醒 + 热启停开关 ===');
 {
   const settingsEl = dom.window.document.getElementById('sjda-ext-settings');
