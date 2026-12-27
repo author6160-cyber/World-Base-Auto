@@ -114,6 +114,18 @@ console.log('\n=== 4. 已退役旧根产物不再回潮 ===');
   }
 }
 
+console.log('\n=== 5. 废弃分支 / 版本口径声明常驻（防再把 archive/v4、archive/v5 当成当前主线）===');
+{
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  const expReadme = fs.readFileSync(path.join(ROOT, '经验库', 'README.md'), 'utf8');
+  check('★★ README 写明 archive/v4、archive/v5 已废弃（DEPRECATED）且与当前主线不是同一套架构',
+    /已废弃/.test(readme) && /DEPRECATED/.test(readme) && /archive\/v4/.test(readme) && /archive\/v5/.test(readme) && /不是同一套架构/.test(readme));
+  check('★ README 写明当前主线在 v3.2 基线上重建并重新编号（v4.0.x / v5.0.0）',
+    /v3\.2/.test(readme) && /重新编号/.test(readme) && /v4\.0\.x/.test(readme) && /v5\.0\.0/.test(readme));
+  check('★ 经验库 README 含版本号口径（v2/v1 指 sjda_base schema 版本）+ 已废弃声明',
+    /版本号口径/.test(expReadme) && /schema/.test(expReadme) && /已废弃/.test(expReadme));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
