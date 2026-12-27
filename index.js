@@ -683,6 +683,28 @@ function syncHideFlag() {
   globalThis.__sjdaExtBuiltinHide = isBuiltinHideOn();
 }
 
+/* 一次性清理（v5.0.0）：`dd87ff6` 曾自动创建 Global「隐藏 <world_edit>」正则，真机出现老楼层
+ * 美化闪烁 / 不停加载 → 已撤回。这里在启动时把残留的那条从 `extensionSettings.regex` 删掉
+ * （只认我们自己的 id/名称，绝不碰用户自己的正则脚本），免得回滚后旧脚本还留在用户设置里。 */
+function cleanupLegacyHideRegex() {
+  try {
+    const es = ctx().extensionSettings;
+    const arr = es && Array.isArray(es.regex) ? es.regex : null;
+    if (!arr || !arr.length) return false;
+    const idx = arr.findIndex((x) => x && (x.id === 'sjda-world-edit-hide'
+      || String(x.scriptName || '') === '【世界基底（自动）】隐藏 <world_edit>'));
+    if (idx < 0) return false;
+    arr.splice(idx, 1);
+    try {
+      const c = ctx();
+      if (typeof c.saveSettingsDebounced === 'function') c.saveSettingsDebounced();
+      else if (typeof c.saveSettings === 'function') c.saveSettings();
+    } catch (e) {}
+    log('已清理残留的 Global 隐藏正则（旧方案撤回，不触碰用户自有正则）');
+    return true;
+  } catch (e) { return false; }
+}
+
 function getChatDocument() {
   return (typeof document !== 'undefined') ? document : null;
 }
@@ -1247,6 +1269,7 @@ export function activate() {
   }
   extActive = true;
   syncHideFlag();
+  cleanupLegacyHideRegex();
   ensureMessageFormatterHook();
   bindDisplayHooks();
   syncModules();

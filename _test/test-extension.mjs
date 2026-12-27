@@ -136,6 +136,12 @@ const chat = [
 let chatMetadata = {};
 const extensionSettings = {
   world_info: {},
+  /* 预置上一版（dd87ff6，已撤回）遗留的 Global 隐藏正则 + 一条用户自己的美化正则：
+   * 验证 activate 时只清理我们那条、保留用户脚本。 */
+  regex: [
+    { id: 'sjda-world-edit-hide', scriptName: '【世界基底（自动）】隐藏 <world_edit>', findRegex: '/x/g', replaceString: '', placement: [2], disabled: false, markdownOnly: true, promptOnly: false, runOnEdit: true },
+    { id: 'test-user-beautify', scriptName: '通用正文美化', findRegex: '/<now_plot>([\\s\\S]*)<\\/now_plot>/gi', replaceString: '<div>$1</div>', placement: [2], disabled: false, markdownOnly: true, promptOnly: false, runOnEdit: true },
+  ],
 };
 
 const fakeST = {
@@ -297,6 +303,9 @@ console.log('\n=== 3. 无酒馆助手启动：魔棒入口 + 设置抽屉 + 纯�
   await tick();
 
   check('★ 启动后 __sjdaExtBuiltinHide 为 true（编辑器识别为插件内置隐藏）', globalThis.__sjdaExtBuiltinHide === true);
+  check('★ 启动时自动清理上一版遗留的 Global 隐藏正则（只删我们那条，用户美化脚本保留）',
+    extensionSettings.regex.length === 1 && extensionSettings.regex[0].id === 'test-user-beautify',
+    JSON.stringify(extensionSettings.regex.map((x) => x && x.id)));
   check('★ 魔棒菜单挂载世界基底入口 #sjda-ext-menu-item', !!dom.window.document.getElementById('sjda-ext-menu-item'));
   check('★ 魔棒菜单挂载特殊系统入口 #tsxt-ext-menu-item', !!dom.window.document.getElementById('tsxt-ext-menu-item'));
   check('★ ST 扩展设置抽屉 #sjda-ext-settings 已挂载', !!dom.window.document.getElementById('sjda-ext-settings'));
