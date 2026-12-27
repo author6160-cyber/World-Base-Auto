@@ -35,6 +35,7 @@ export const parentWin = new JSDOM('<!doctype html><html><body></body></html>').
 export const iframeWin = new JSDOM('<!doctype html><html><body></body></html>').window;
 Object.defineProperty(iframeWin, 'parent', { value: parentWin, configurable: true });
 
+export const storeMap = new Map();
 export const meta = {};
 export const listeners = {};
 export const injections = {};
@@ -54,6 +55,7 @@ export const ctx = {
   eventSource: { on(e, cb) { (listeners[e] = listeners[e] || []).push(cb); }, removeListener() {} },
   setExtensionPrompt(k, v, p, d) { injections[k] = { value: v, pos: p, depth: d }; },
   saveMetadata() {},
+  accountStorage: { getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null), setItem: (k, v) => { storeMap.set(k, String(v)); } },
 };
 export const toastLog = [];
 parentWin.toastr = {

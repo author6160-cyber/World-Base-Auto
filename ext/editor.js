@@ -7752,9 +7752,11 @@ export function bootEditor() {
     /* ⚠️ v2.2.1：chat 还没载入时**绝不写**（PERSONA_CHANGED 可能在启动阶段就触发，
      * 那一刻 chatMetadata 还是空的 → 写进去就是一份没人认领的孤儿设定）。 */
     if (!chatReady()) return false;
-    // ② 只在完全没有设定时才动：有任何分类 / 条目都算"已有"，一律不碰
+    if (isLegacyChat()) return false;      // v4.0.7：旧结构聊天只读，绝不拿模板覆盖
+    /* ② 只在完全没有设定时才动 —— v4 修复：normBase/emptyBase 恒带 8 个空分类，
+     * 不能再判 cats.length（那样永远为真 → 模板从不自动套用）；只看有没有条目。 */
     const existing = readBase();
-    if ((existing.cats || []).length || countItems(existing)) return false;
+    if (countItems(existing)) return false;
     const r = tplLoadLib();
     if (r.unavailable) return false;
     const who = curPersona();

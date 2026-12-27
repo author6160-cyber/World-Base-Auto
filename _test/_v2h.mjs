@@ -31,6 +31,7 @@ export function makeHarness() {
     },
     setExtensionPrompt(key, value, pos, depth, scan) { injections[key] = { value, pos, depth, scan }; },
     saveMetadata() {},
+    accountStorage: (() => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); } }; })(),
   };
   return { ctx, listeners, injections, meta };
 }
