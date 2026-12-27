@@ -118,8 +118,9 @@
     { name: '世界规则', fields: [ { k: '适用范围', req: true, t: 'line' }, { k: '规则内容', req: true, t: 'text' } ] },
     { name: '地理环境', tree: true, fields: [ { k: '位置', req: true, t: 'line' }, { k: '介绍', req: true, t: 'text' } ] },
     { name: '律法制度', fields: [ { k: '内容', req: true, t: 'text' }, { k: '适用范围', req: true, t: 'line' } ] },
-    { name: '势力组织', subs: ['国家', '协会', '宗门帮派', '教会', '公司', '其他'], defaultSub: '其他', fields: [
-      { k: '介绍', req: true, t: 'text' }, { k: '主要成员', t: 'rel', rel: 'member', agg: true } ] },
+    { name: '势力组织', subs: ['国家', '政府机构', '军队', '协会', '宗门帮派', '教会', '家族', '公司', '学校', '医院', '基金会', '俱乐部', '其他'], defaultSub: '其他', fields: [
+      { k: '介绍', req: true, t: 'text' }, { k: '位置', t: 'rel', rel: 'place', agg: true },
+      { k: '主要成员', t: 'rel', rel: 'member', agg: true } ] },
     { name: '角色', subs: ['人物', '动物'], defaultSub: '人物', subFields: {
       '人物': [
         { k: '性别', req: true, t: 'line' }, { k: '年龄', req: true, t: 'line' }, { k: '性格', req: true, t: 'line' },
@@ -171,8 +172,18 @@
   /* 二级同义词（`类型/类别/二级` 的值） */
   const SUB_ALIAS = {
     '宗门': '宗门帮派', '帮派': '宗门帮派', '门派': '宗门帮派', '宗门帮派': '宗门帮派',
-    '教团': '教会', '教会': '教会', '企业': '公司', '公司': '公司', '学会': '协会', '协会': '协会',
-    '国家': '国家', '国': '国家', '其他': '其他', '其它': '其他',
+    '教团': '教会', '教会': '教会', '教派': '教会', '宗教': '教会',
+    '企业': '公司', '公司': '公司', '集团': '公司', '工作室': '公司',
+    '学会': '协会', '协会': '协会', '商会': '协会',
+    '国家': '国家', '国': '国家', '王国': '国家', '帝国': '国家',
+    '政府': '政府机构', '政府机关': '政府机构', '机关': '政府机构', '部门': '政府机构', '警察局': '政府机构', '法院': '政府机构',
+    '军队': '军队', '军团': '军队', '部队': '军队', '佣兵团': '军队', '骑士团': '军队',
+    '家族': '家族', '世家': '家族', '宗族': '家族', '氏族': '家族',
+    '学校': '学校', '学院': '学校', '大学': '学校', '中学': '学校', '小学': '学校', '高校': '学校',
+    '医院': '医院', '诊所': '医院', '医疗机构': '医院',
+    '基金会': '基金会', '基金': '基金会',
+    '俱乐部': '俱乐部', '社团': '俱乐部', '兴趣小组': '俱乐部',
+    '其他': '其他', '其它': '其他',
     '兽': '动物', '宠物': '动物', '重要动物': '动物', '动物': '动物', '人物': '人物',
   };
   /* 字段别名（AI 常截断）：统一归一到 Schema 键后按模板键落库。 */
@@ -202,16 +213,18 @@
     addr:   { kind: 'addr',   label: '常住地址', ends: [{ cat: '角色', sub: '人物' }, { cat: '地理环境' }], labelMode: 'none', perA: 1 },
     own:    { kind: 'own',    label: '归属',     ends: [{ cat: '器物' }, { cat: '角色', sub: '人物' }], labelMode: 'none', perA: 1 },
     affil:  { kind: 'affil',  label: '隶属',     ends: [{ cat: '角色', sub: '人物' }, { cat: '势力组织' }], labelMode: 'a', perPair: 1 },
+    place:  { kind: 'place',  label: '位置',     ends: [{ cat: '势力组织' }, { cat: '地理环境' }], labelMode: 'a?', perPair: 1 },
     orgrel: { kind: 'orgrel', label: '势力关系', ends: [{ cat: '势力组织' }, { cat: '势力组织' }], labelMode: 'ab/ba', multi: true },
     master: { kind: 'master', label: '主人',     ends: [{ cat: '角色', sub: '动物' }, { cat: '角色', sub: '人物' }], labelMode: 'none', perA: 1 },
     about:  { kind: 'about',  label: '关联',     ends: [{ cat: '历史' }, { anyOf: [{ cat: '地理环境' }, { cat: '角色', sub: '人物' }, { cat: '势力组织' }] }], labelMode: 'none', multi: true },
   };
   const REL_KINDS = Object.keys(REL_DEFS);
-  const REL_LABEL_TO_KIND = { '角色关系': 'role', '常住地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '势力关系': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
+  const REL_LABEL_TO_KIND = { '角色关系': 'role', '常住地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '位置': 'place', '所在地': 'place', '势力关系': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
   /* 关系型字段 → 关系映射：[kind, 端点('a'|'b'), 可选按目标分类过滤] */
   const FIELD_REL = {
     member:  { kind: 'affil', end: 'b', agg: true },
     affil:   { kind: 'affil', end: 'a' },
+    place:   { kind: 'place', end: 'a', agg: true },
     own:     { kind: 'own',   end: 'b', agg: true },
     owner:   { kind: 'own',   end: 'a' },
     pet:     { kind: 'master', end: 'b', agg: true },
@@ -975,7 +988,7 @@
    * 悬空端点（条目被删）与端点类型不符的边**直接忽略**，但不删存储 —— 读时非破坏。
    * 端点若被停用（on=false）也视为不在场。 */
   function relIndex(base) {
-    const R = { role: [], orgrel: [], addrBy: {}, ownerOf: {}, ownBy: {}, affilBy: {}, membersOf: {}, masterOf: {}, petsOf: {}, aboutOf: {}, linkedBy: {} };
+    const R = { role: [], orgrel: [], addrBy: {}, ownerOf: {}, ownBy: {}, affilBy: {}, membersOf: {}, placeBy: {}, placesAt: {}, masterOf: {}, petsOf: {}, aboutOf: {}, linkedBy: {} };
     const loc = {};
     for (const c of ((base && base.cats) || [])) {
       if (c.name === REL_CAT_NAME) continue;
@@ -1001,7 +1014,10 @@
       const ba = String(r.rel.ba || '').trim();
       const na = nameOf(a), nb = nameOf(b);
       if (kind === 'role') R.role.push({ id: r.id, a, b, ab, ba, na, nb });
-      else if (kind === 'orgrel') R.orgrel.push({ id: r.id, a, b, ab, ba, na, nb });
+      else if (kind === 'place') {
+        (R.placeBy[a] = R.placeBy[a] || []).push({ id: b, name: nb, label: ab });
+        (R.placesAt[b] = R.placesAt[b] || []).push({ id: a, name: na, label: ab });
+      } else if (kind === 'orgrel') R.orgrel.push({ id: r.id, a, b, ab, ba, na, nb });
       else if (kind === 'addr') R.addrBy[a] = { id: b, name: nb };
       else if (kind === 'own') {
         R.ownerOf[a] = { id: b, name: nb };
@@ -1032,6 +1048,7 @@
     if (!fm || !it) return '';
     const withLabel = (x) => x.name + (x.label ? '（' + x.label + '）' : '');
     if (f.rel === 'affil') return (R.affilBy[it.id] || []).map(withLabel).join('、');
+    if (f.rel === 'place') return (R.placeBy[it.id] || []).map(withLabel).join('、');
     if (f.rel === 'member') return (R.membersOf[it.id] || []).map(withLabel).join('、');
     if (f.rel === 'own') return (R.ownBy[it.id] || []).map((x) => x.name).join('、');
     if (f.rel === 'pet') return (R.petsOf[it.id] || []).map((x) => x.name).join('、');
@@ -1095,6 +1112,14 @@
       if (!geo) continue;
       const nm = (R && R.nameMap && R.nameMap[geo.id]) || geo.name || '';
       out[aid] = ['常住地址：' + nm].concat(out[aid] || []);
+    }
+    /* R8 位置：地理端也挂一行（势力端由模板字段「位置」输出） */
+    for (const gid of Object.keys((R && R.placesAt) || {})) {
+      if (!Object.prototype.hasOwnProperty.call(pos, gid)) continue;
+      const list = R.placesAt[gid] || [];
+      if (!list.length) continue;
+      const line = '势力：' + list.map((x) => x.name + (x.label ? '（' + x.label + '）' : '')).join('、');
+      out[gid] = (out[gid] || []).concat([line]);
     }
     return out;
   }
@@ -1494,6 +1519,7 @@
     let y = String(ba == null ? '' : ba).trim();
     if (def.labelMode === 'none') { x = ''; y = ''; }
     else if (def.labelMode === 'a') { y = ''; if (!x) return { ok: false, why: '身份/职位必填，如 甲称:学生' }; }
+    else if (def.labelMode === 'a?') { y = ''; }
     else if (!x && !y) return { ok: false, why: '称谓必填：写 甲称:称谓（甲是乙的X）' };
     const relCat = ensureRelCat(base);
     const items = relCat.items;
@@ -2419,6 +2445,12 @@
           '<button class="sjda-mini" data-sjda-reledge="' + esc('affil|' + itId + '|' + x.id) + '">改</button>' + delBtn('affil', itId, x.id))).join('')
         : L('还没有所属势力。')) + '<div class="sjda-itemrelacts">' + addBtn('affil', '添加势力') + '</div>';
     }
+    if (f.rel === 'place') {
+      const list = R.placeBy[itId] || [];
+      return (list.length ? list.map((x) => rowOf(esc(x.name) + (x.label ? '（' + esc(x.label) + '）' : ''),
+          editBtn('place', itId, x.id) + delBtn('place', itId, x.id))).join('') : L('还没设位置（所在地 / 校区）。'))
+        + '<div class="sjda-itemrelacts">' + addBtn('place', '添加位置') + '</div>';
+    }
     if (f.rel === 'own') {
       const list = R.ownBy[itId] || [];
       return (list.length ? list.map((x) => rowOf(esc(x.name), editBtn('own', itId, x.id) + delBtn('own', x.id, itId))).join('') : L('还没有器物。'))
@@ -3164,7 +3196,7 @@
     return '\n' + [
       '<world_edit_rule>',
       firstLine,
-      '关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：= 沈砚｜林知夏｜甲称:同学｜乙称:同桌；= 林知夏｜北京｜常住地址；= 青锋剑｜林知夏｜归属；= 林知夏｜青龙会｜甲称:学生；= 三年前的大火｜林知夏｜关联。',
+      '关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：= 沈砚｜林知夏｜甲称:同学｜乙称:同桌；= 林知夏｜北京｜常住地址；= 青锋剑｜林知夏｜归属；= 林知夏｜青龙会｜甲称:学生；= 青藤中学｜北京｜位置｜甲称:主校区；= 三年前的大火｜林知夏｜关联。',
       '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。',
       '· 本轮最多 ' + cap + ' 条新增（字段键照常驻「写入协议」，必填拿不准写「不详」、别省字段）；'
         + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 ' + WE_MAX_NEW + ' 条）；改、关系、删、提问不限')
@@ -4484,6 +4516,7 @@
    * first:'target' = a 端是选中的条目；first:'self' = a 端是当前条目。 */
   const REL_PICK_SPEC = {
     affil:     { kind: 'affil',  cat: '势力组织', sub: '',     first: 'self',   labels: 1, title: '添加所属势力', lab: '身份 / 职位', labHint: '必填，如 学生 / 成员' },
+    place:     { kind: 'place',  cat: '地理环境', sub: '',     first: 'self',   labels: 1, labOptional: true, title: '添加位置', editTitle: '更改位置', lab: '地点标签', labHint: '可留空，如 主校区 / 分校区 / 总部' },
     member:    { kind: 'affil',  cat: '角色',     sub: '人物', first: 'target', labels: 1, title: '添加主要成员', lab: '身份 / 职位', labHint: '必填，如 学生 / 成员' },
     own:       { kind: 'own',    cat: '器物',     sub: '',     first: 'target', labels: 0, title: '添加器物',     editTitle: '更换器物' },
     owner:     { kind: 'own',    cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '选择归属角色', editTitle: '更换归属角色' },
@@ -4512,8 +4545,9 @@
   function openRelAddSheet(key, base, selfItem, cands, extra) {
     const spec = REL_PICK_SPEC[key];
     const oldT = (extra && extra.oldTargetId) || '';
+    const oldLb = (extra && extra.oldLabel) || '';
     rlDlg = null;
-    relAddDlg = { key: key, spec: spec, selfId: selfItem.id, oldTargetId: oldT };
+    relAddDlg = { key: key, spec: spec, selfId: selfItem.id, oldTargetId: oldT, oldLabel: oldLb };
     const selfName = titleOf(base, selfItem.id) || '';
     const opts = '<option value="">（从下面选一个）</option>' + cands.map((it) => {
       const txt = spec.cat === '地理环境' ? relGeoPath(base, it) : String(it.title || '');
@@ -4522,8 +4556,8 @@
     let labHtml = '';
     if (spec.labels === 1) {
       labHtml = '<div class="sjda-field">'
-        + '<label class="sjda-flabel">' + esc(spec.lab) + '<span class="sjda-freq">*</span><span class="sjda-formnote">' + esc(spec.labHint || '') + '</span></label>'
-        + '<input class="sjda-input sjda-finput" data-sjda-rl-one placeholder="">'
+        + '<label class="sjda-flabel">' + esc(spec.lab) + (spec.labOptional ? '' : '<span class="sjda-freq">*</span>') + '<span class="sjda-formnote">' + esc(spec.labHint || '') + '</span></label>'
+        + '<input class="sjda-input sjda-finput" data-sjda-rl-one placeholder="" value="' + esc(oldLb) + '">'
         + '</div>';
     } else if (spec.labels === 2) {
       labHtml = '<div class="sjda-field">'
@@ -4566,13 +4600,14 @@
     const oneV = String((one && one.value) || '').trim();
     const my = String((myEl && myEl.value) || '').trim();
     const back = String((bkEl && bkEl.value) || '').trim();
-    if (spec.labels === 1 && !oneV) { relLabelErr('「' + spec.lab + '」必填，如 学生 / 成员'); return; }
+    if (spec.labels === 1 && !spec.labOptional && !oneV) { relLabelErr('「' + spec.lab + '」必填，如 学生 / 成员'); return; }
     if (spec.labels === 2) {
       if (!my) { relLabelErr('第一栏必填：对方是此人的什么（如 同学 / 盟友）'); return; }
       if (!back) { relLabelErr('第二栏也要填：此人是对方的什么（相同就点「同词」）'); return; }
     }
     const oldT = d.oldTargetId || '';
-    if (oldT && targetId === oldT) { relLabelErr('选的还是原来那一个；要删请点「删」。'); return; }
+    const sameTarget = !!oldT && targetId === oldT;
+    if (sameTarget && spec.kind !== 'place') { relLabelErr('选的还是原来那一个；要删请点「删」。'); return; }
     const selfId = d.selfId;
     const aId = spec.first === 'target' ? targetId : selfId;
     const bId = spec.first === 'target' ? selfId : targetId;
@@ -4584,7 +4619,7 @@
       relLabelErr('这两个条目之间不允许「' + ((REL_DEFS[spec.kind] && REL_DEFS[spec.kind].label) || spec.kind) + '」关系。');
       return;
     }
-    if (oldT) {
+    if (oldT && !sameTarget) {
       const oldA = spec.first === 'target' ? oldT : selfId;
       const oldB = spec.first === 'target' ? selfId : oldT;
       const rd = relDelete(base, spec.kind, oldA, oldB, '', '', { noFx: true });
@@ -4658,7 +4693,12 @@
       const spec = REL_PICK_SPEC[kind];
       const cands = relPickCands(base, spec, selfId);
       if (!cands.length) { toast('warning', '还没有可选的「' + spec.cat + (spec.sub ? ' · ' + spec.sub : '') + '」条目。'); return; }
-      openRelAddSheet(kind, base, locS.item, cands, { oldTargetId: otherId });
+      const extra = { oldTargetId: otherId };
+      if (kind === 'place') {
+        const row0 = (relIndex(base).placeBy[selfId] || []).find((x) => x.id === otherId);
+        extra.oldLabel = row0 ? (row0.label || '') : '';
+      }
+      openRelAddSheet(kind, base, locS.item, cands, extra);
       return;
     }
     const selfId = parts[1] || '', otherId = parts[2] || '';
@@ -5105,6 +5145,13 @@
       if (r.ba) o.乙称 = r.ba;
       rels.push(o);
     }
+    for (const aId of Object.keys(R.placeBy || {})) {
+      for (const e of (R.placeBy[aId] || [])) {
+        const o = { 类型: '位置', 势力: nm(aId), 地点: nm(e.id) };
+        if (e.label) o.称谓 = e.label;
+        rels.push(o);
+      }
+    }
     for (const aId of Object.keys(R.masterOf || {})) {
       const e = R.masterOf[aId];
       if (e) rels.push({ 类型: '主人', 角色: nm(e.id), 动物: nm(aId) });
@@ -5299,14 +5346,15 @@
       const where = '关系#' + (ri + 1);
       if (!r || typeof r !== 'object') { errors.push('[' + where + '] 不是对象'); continue; }
       const tw = String(r.类型 || r.type || '').trim();
-      const kindMap = { '角色关系': 'role', '常住地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '势力关系': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
+      const kindMap = { '角色关系': 'role', '常住地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '位置': 'place', '所在地': 'place', '势力关系': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
       const kind = kindMap[tw];
-      if (!kind) { errors.push('[' + where + '] 不认的关系类型「' + (tw || '(空)') + '」（可用：角色关系 / 常住地址 / 归属 / 隶属 / 势力关系 / 主人 / 关联）'); continue; }
+      if (!kind) { errors.push('[' + where + '] 不认的关系类型「' + (tw || '(空)') + '」（可用：角色关系 / 常住地址 / 归属 / 隶属 / 位置 / 势力关系 / 主人 / 关联）'); continue; }
       let aName = '', bName = '', ab = '', ba = '';
       if (kind === 'role' || kind === 'orgrel') { aName = r.甲; bName = r.乙; ab = String(r.甲称 || '').trim(); ba = String(r.乙称 || '').trim(); }
       else if (kind === 'addr') { aName = r.角色; bName = (r.地点 != null ? r.地点 : r.目标); }
       else if (kind === 'own') { aName = r.器物; bName = r.角色; }
       else if (kind === 'affil') { aName = r.角色; bName = r.势力; ab = String(r.称谓 != null ? r.称谓 : (r.甲称 || '')).trim(); }
+      else if (kind === 'place') { aName = r.势力; bName = r.地点; ab = String(r.称谓 != null ? r.称谓 : (r.甲称 || '')).trim(); }
       else if (kind === 'master') { aName = r.动物; bName = r.角色; }
       else if (kind === 'about') { aName = r.历史; }
       const A = findOne(aName, where);
@@ -6511,6 +6559,7 @@
       case 'own': case 'owner': return '请用 = 行：= 器物名｜角色名｜归属';
       case 'pet': case 'master': return '请用 = 行：= 动物名｜角色名｜主人';
       case 'member': return '请用 = 行：= 角色名｜势力名｜甲称:学生';
+      case 'place': return '请用 = 行：= 势力名｜地名｜位置（可加 甲称:主校区）';
       case 'aboutRole': case 'aboutOrg': case 'aboutGeo': return '请用 = 行：= 历史名｜目标名｜关联';
       default: return '请改用 = 行：= 甲｜乙｜关系类型';
     }
@@ -6921,15 +6970,15 @@
       if (relEndsOk('orgrel', locA, locB)) return { kind: 'orgrel' };
       if (relEndsOk('affil', locA, locB)) return { kind: 'affil' };
       if (relEndsOk('affil', locB, locA)) return { why: both() + '之间方向反了：甲称:X 表示甲是乙的X（如 = 林知夏｜青龙会｜甲称:学生）' };
-      return { why: '要写关系类型：常住地址 / 归属 / 隶属 / 主人 / 关联（如 = 林知夏｜北京｜常住地址）' };
+      return { why: '要写关系类型：常住地址 / 归属 / 隶属 / 位置 / 主人 / 关联（如 = 林知夏｜北京｜常住地址）' };
     }
-    const map = { '角色关系': 'role', '角色': 'role', '常住地址': 'addr', '地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '势力关系': 'orgrel', '势力': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
+    const map = { '角色关系': 'role', '角色': 'role', '常住地址': 'addr', '地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '位置': 'place', '所在地': 'place', '驻地': 'place', '校区': 'place', '势力关系': 'orgrel', '势力': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
     const kind = map[tw] || '';
     if (!kind) return { why: '不认的关系类型「' + tw + '」；可用：' + REL_KINDS.map((k) => REL_DEFS[k].label).join(' / ') };
     if (relEndsOk(kind, locA, locB)) return { kind: kind };
     if (kind === 'own' && relEndsOk('affil', locA, locB)) return { kind: 'affil' };
     if (kind === 'affil' && relEndsOk('own', locA, locB)) return { kind: 'own' };
-    if ((kind === 'addr' || kind === 'own' || kind === 'master' || kind === 'about') && relEndsOk(kind, locB, locA)) return { kind: kind, swap: true };
+    if ((kind === 'addr' || kind === 'own' || kind === 'master' || kind === 'about' || kind === 'place') && relEndsOk(kind, locB, locA)) return { kind: kind, swap: true };
     if (relEndsOk(kind, locB, locA)) {
       return { why: both() + '之间「' + tw + '」方向反了：把「甲」写在前面（甲称:X 表示甲是乙的X；如 = 角色｜势力｜甲称:学生）' };
     }

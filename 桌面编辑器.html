@@ -203,8 +203,9 @@
     { name: '世界规则', fields: [ { k: '适用范围', req: true, t: 'line' }, { k: '规则内容', req: true, t: 'text' } ] },
     { name: '地理环境', tree: true, fields: [ { k: '位置', req: true, t: 'line' }, { k: '介绍', req: true, t: 'text' } ] },
     { name: '律法制度', fields: [ { k: '内容', req: true, t: 'text' }, { k: '适用范围', req: true, t: 'line' } ] },
-    { name: '势力组织', subs: ['国家', '协会', '宗门帮派', '教会', '公司', '其他'], defaultSub: '其他', fields: [
-      { k: '介绍', req: true, t: 'text' }, { k: '主要成员', t: 'rel', rel: 'member', agg: true } ] },
+    { name: '势力组织', subs: ['国家', '政府机构', '军队', '协会', '宗门帮派', '教会', '家族', '公司', '学校', '医院', '基金会', '俱乐部', '其他'], defaultSub: '其他', fields: [
+      { k: '介绍', req: true, t: 'text' }, { k: '位置', t: 'rel', rel: 'place', agg: true },
+      { k: '主要成员', t: 'rel', rel: 'member', agg: true } ] },
     { name: '角色', subs: ['人物', '动物'], defaultSub: '人物', subFields: {
       '人物': [
         { k: '性别', req: true, t: 'line' }, { k: '年龄', req: true, t: 'line' }, { k: '性格', req: true, t: 'line' },
@@ -228,6 +229,7 @@
     addr:   { kind: 'addr',   label: '常住地址', ends: [{ cat: '角色', sub: '人物' }, { cat: '地理环境' }], labelMode: 'none', perA: 1 },
     own:    { kind: 'own',    label: '归属',     ends: [{ cat: '器物' }, { cat: '角色', sub: '人物' }], labelMode: 'none', perA: 1 },
     affil:  { kind: 'affil',  label: '隶属',     ends: [{ cat: '角色', sub: '人物' }, { cat: '势力组织' }], labelMode: 'a', perPair: 1 },
+    place:  { kind: 'place',  label: '位置',     ends: [{ cat: '势力组织' }, { cat: '地理环境' }], labelMode: 'a?', perPair: 1 },
     orgrel: { kind: 'orgrel', label: '势力关系', ends: [{ cat: '势力组织' }, { cat: '势力组织' }], labelMode: 'ab/ba', multi: true },
     master: { kind: 'master', label: '主人',     ends: [{ cat: '角色', sub: '动物' }, { cat: '角色', sub: '人物' }], labelMode: 'none', perA: 1 },
     about:  { kind: 'about',  label: '关联',     ends: [{ cat: '历史' }, { anyOf: [{ cat: '地理环境' }, { cat: '角色', sub: '人物' }, { cat: '势力组织' }] }], labelMode: 'none', multi: true }
@@ -235,6 +237,7 @@
   var FIELD_REL = {
     member:  { kind: 'affil', end: 'b', agg: true },
     affil:   { kind: 'affil', end: 'a' },
+    place:   { kind: 'place', end: 'a', agg: true },
     own:     { kind: 'own',   end: 'b', agg: true },
     owner:   { kind: 'own',   end: 'a' },
     pet:     { kind: 'master', end: 'b', agg: true },
@@ -245,6 +248,7 @@
   };
   var REL_PICK_SPEC = {
     affil:     { kind: 'affil',  cat: '势力组织', sub: '',     first: 'self',   labels: 1, title: '添加所属势力', lab: '身份 / 职位', labHint: '必填，如 学生 / 成员' },
+    place:     { kind: 'place',  cat: '地理环境', sub: '',     first: 'self',   labels: 1, labOptional: true, title: '添加位置', editTitle: '更改位置', lab: '地点标签', labHint: '可留空，如 主校区 / 分校区 / 总部' },
     member:    { kind: 'affil',  cat: '角色',     sub: '人物', first: 'target', labels: 1, title: '添加主要成员', lab: '身份 / 职位', labHint: '必填，如 学生 / 成员' },
     own:       { kind: 'own',    cat: '器物',     sub: '',     first: 'target', labels: 0, title: '添加器物',     editTitle: '更换器物' },
     owner:     { kind: 'own',    cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '选择归属角色', editTitle: '更换归属角色' },
@@ -257,9 +261,9 @@
     addr:      { kind: 'addr',   cat: '地理环境', sub: '',     first: 'self',   labels: 0, title: '选择常住地址', editTitle: '更换常住地址' },
     orgrel:    { kind: 'orgrel', cat: '势力组织', sub: '',     first: 'target', labels: 2, title: '添加势力关系' }
   };
-  var REL_ADD_TXT = { affil: '添加势力', member: '添加成员', own: '添加器物', owner: '选择角色', master: '选择主人', pet: '添加宠物', aboutRole: '添加', aboutOrg: '添加', aboutGeo: '添加', addr: '选择常住地址' };
-  var REL_ORDER = ['role', 'addr', 'own', 'affil', 'orgrel', 'master', 'about'];
-  var REL_LABEL_TO_KIND = { '角色关系': 'role', '常住地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '势力关系': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
+  var REL_ADD_TXT = { affil: '添加势力', member: '添加成员', own: '添加器物', owner: '选择角色', master: '选择主人', pet: '添加宠物', aboutRole: '添加', aboutOrg: '添加', aboutGeo: '添加', addr: '选择常住地址', place: '添加位置' };
+  var REL_ORDER = ['role', 'addr', 'own', 'affil', 'place', 'orgrel', 'master', 'about'];
+  var REL_LABEL_TO_KIND = { '角色关系': 'role', '常住地址': 'addr', '归属': 'own', '属于': 'own', '隶属': 'affil', '位置': 'place', '所在地': 'place', '势力关系': 'orgrel', '主人': 'master', '关联': 'about', '有关': 'about' };
   var TPL_BK_FMT = '世界基底-自动-模板备份';
 
   /* ============================================================
@@ -361,6 +365,7 @@
     var x = String(ab == null ? '' : ab).trim(), y = String(ba == null ? '' : ba).trim();
     if (def.labelMode === 'none') { x = ''; y = ''; }
     else if (def.labelMode === 'a') { y = ''; if (!x) return { ok: false, why: '身份/职位必填，如 学生' }; }
+    else if (def.labelMode === 'a?') { y = ''; }
     else if (!x && !y) return { ok: false, why: '称谓必填：如 同学 / 盟友' };
     if (def.perA) {
       var ea = null;
@@ -672,6 +677,9 @@
     } else if (key === 'member') {
       if (selfId) edges.forEach(function (e) { if (e.kind === 'affil' && e.b === selfId) rows.push(relRowHtml(e, otherLabelById(e.a), e.ab || '', 'affil')); });
       hint = '还没有主要成员。';
+    } else if (key === 'place') {
+      if (selfId) edges.forEach(function (e) { if (e.kind === 'place' && e.a === selfId) rows.push(relRowHtml(e, otherLabelById(e.b), e.ab || '', 'place')); });
+      hint = '还没设位置（所在地 / 校区）。';
     } else if (key === 'own') {
       if (selfId) edges.forEach(function (e) { if (e.kind === 'own' && e.b === selfId) rows.push(relRowHtml(e, otherLabelById(e.a), '', 'own')); });
       hint = '还没有器物。';
@@ -1010,8 +1018,9 @@
     }).join('');
     var labHtml = '';
     if (spec.labels === 1) {
-      labHtml = '<div class="sjda-field"><label class="sjda-flabel">' + esc(spec.lab) + '<span class="sjda-freq">*</span><span class="sjda-formnote">' + esc(spec.labHint || '') + '</span></label>'
-        + '<input class="sjda-input sjda-finput" data-d-rl-one value=""></div>';
+      var oldLb = (oldEdge && spec.kind === 'place') ? String(oldEdge.ab || '') : '';
+      labHtml = '<div class="sjda-field"><label class="sjda-flabel">' + esc(spec.lab) + (spec.labOptional ? '' : '<span class="sjda-freq">*</span>') + '<span class="sjda-formnote">' + esc(spec.labHint || '') + '</span></label>'
+        + '<input class="sjda-input sjda-finput" data-d-rl-one value="' + esc(oldLb) + '"></div>';
     } else if (spec.labels === 2) {
       labHtml = '<div class="sjda-field"><label class="sjda-flabel">对方是此人的什么<span class="sjda-freq">*</span><span class="sjda-formnote">如 同学 / 盟友</span></label>'
         + '<input class="sjda-input sjda-finput" data-d-rl-my value=""></div>'
@@ -1123,19 +1132,20 @@
     var one = String((oneEl && oneEl.value) || '').trim();
     var my = String((myEl && myEl.value) || '').trim();
     var back = String((bkEl && bkEl.value) || '').trim();
-    if (spec.labels === 1 && !one) { dlgErr('「' + spec.lab + '」必填，如 学生 / 成员'); return; }
+    if (spec.labels === 1 && !spec.labOptional && !one) { dlgErr('「' + spec.lab + '」必填，如 学生 / 成员'); return; }
     if (spec.labels === 2) {
       if (!my) { dlgErr('第一栏必填：对方是此人的什么（如 同学 / 盟友）'); return; }
       if (!back) { dlgErr('第二栏也要填：此人是对方的什么（相同就点「同词」）'); return; }
     }
-    if (m.oldTargetId && targetId === m.oldTargetId) { dlgErr('选的还是原来那一个；要删请点「删」。'); return; }
+    var sameTarget = !!(m.oldTargetId && targetId === m.oldTargetId);
+    if (sameTarget && spec.kind !== 'place') { dlgErr('选的还是原来那一个；要删请点「删」。'); return; }
     var aId = spec.first === 'target' ? targetId : m.selfId;
     var bId = spec.first === 'target' ? m.selfId : targetId;
     if (!relEndsOkIn(state, spec.kind, aId, bId)) {
       dlgErr('这两个条目之间不允许「' + ((REL_DEFS[spec.kind] && REL_DEFS[spec.kind].label) || spec.kind) + '」关系。');
       return;
     }
-    if (m.oldEdgeId) delRel(m.oldEdgeId);
+    if (m.oldEdgeId && !sameTarget) delRel(m.oldEdgeId);
     var ab = spec.labels === 1 ? one : (spec.labels === 2 ? my : '');
     var ba = spec.labels === 2 ? back : '';
     var r = addRel(spec.kind, aId, bId, ab, ba);
@@ -1245,6 +1255,10 @@
           var r2 = { 类型: '势力关系', 甲: na, 乙: nb };
           if (e.ab) r2.甲称 = e.ab; if (e.ba) r2.乙称 = e.ba;
           rels.push(r2);
+        } else if (kind === 'place') {
+          var rp = { 类型: '位置', 势力: na, 地点: nb };
+          if (e.ab) rp.称谓 = e.ab;
+          rels.push(rp);
         } else if (kind === 'master') rels.push({ 类型: '主人', 角色: nb, 动物: na });
         else if (kind === 'about') rels.push({ 类型: '关联', 历史: na, 对象: nb });
       });
@@ -1394,12 +1408,13 @@
       var whereR = '关系#' + (ri + 1);
       var tw = String(r.类型 || '').trim();
       var kind = REL_LABEL_TO_KIND[tw];
-      if (!kind) { errors.push('[' + whereR + '] 不认的关系类型「' + (tw || '(空)') + '」（可用：角色关系 / 常住地址 / 归属 / 隶属 / 势力关系 / 主人 / 关联）'); continue; }
+      if (!kind) { errors.push('[' + whereR + '] 不认的关系类型「' + (tw || '(空)') + '」（可用：角色关系 / 常住地址 / 归属 / 隶属 / 位置 / 势力关系 / 主人 / 关联）'); continue; }
       var aN = '', bN = '', ab = '', ba = '';
       if (kind === 'role' || kind === 'orgrel') { aN = r.甲; bN = r.乙; ab = String(r.甲称 || '').trim(); ba = String(r.乙称 || '').trim(); }
       else if (kind === 'addr') { aN = r.角色; bN = (r.地点 != null ? r.地点 : r.目标); }
       else if (kind === 'own') { aN = r.器物; bN = r.角色; }
       else if (kind === 'affil') { aN = r.角色; bN = r.势力; ab = String(r.称谓 != null ? r.称谓 : (r.甲称 || '')).trim(); }
+      else if (kind === 'place') { aN = r.势力; bN = r.地点; ab = String(r.称谓 != null ? r.称谓 : (r.甲称 || '')).trim(); }
       else if (kind === 'master') { aN = r.动物; bN = r.角色; }
       else if (kind === 'about') { aN = r.历史; }
       var A = findByName(aN, whereR);

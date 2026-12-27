@@ -574,6 +574,44 @@ console.log('\n=== 13. 角色「补充」字段（v4.0.12：标准模板以外�
   check('+ 新建人物可带 补充 字段', !!shen && shen.fields['补充'] === '旧伤未愈', JSON.stringify(shen && shen.fields));
 }
 
+console.log('\n=== 14. 势力组织：二级扩充 + 位置 R8（v4.0.13） ===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '地理环境', items: [geoSpec('北京', {}, { id: 'g1' }), geoSpec('上海', {}, { id: 'g2' })] },
+  ]);
+  run(h);
+  aiWrite(h, ['+ 势力组织｜青藤中学｜类型:学校｜介绍:市重点中学', '+ 势力组织｜市一院｜类型:医院｜介绍:三甲医院', '+ 势力组织｜青藤俱乐部｜类型:社团｜介绍:击剑社']);
+  const org = (t) => itemOf(h, '势力组织', t);
+  check('新二级：类型:学校 / 类型:医院 可建', !!org('青藤中学') && org('青藤中学').sub === '学校' && !!org('市一院') && org('市一院').sub === '医院', JSON.stringify([org('青藤中学'), org('市一院')]));
+  check('二级同义词：社团 → 俱乐部', !!org('青藤俱乐部') && org('青藤俱乐部').sub === '俱乐部', JSON.stringify(org('青藤俱乐部')));
+  aiWrite(h, ['+ 势力组织｜黑市｜类型:秘密结社｜介绍:x']);
+  check('未知二级被挡（列 13 项枚举）', !org('黑市') && fbItems(h).some((x) => /二级只能是/.test(String(x.problem || '')) && /学校/.test(String(x.problem || '')) && /俱乐部/.test(String(x.problem || ''))), JSON.stringify(fbItems(h).slice(-1)));
+
+  aiWrite(h, ['= 青藤中学｜北京｜位置｜甲称:主校区', '= 青藤中学｜上海｜位置｜甲称:分校区', '= 市一院｜北京｜位置']);
+  const placeEdges = () => ((baseOf(h).cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.filter((x) => x.rel && x.rel.kind === 'place');
+  check('位置：势力 → 地理，可多条（青藤中学 2 地点，市一院 1 地点）', placeEdges().length === 3 && placeEdges().some((e) => e.rel.ab === '主校区') && placeEdges().some((e) => e.rel.a === org('市一院').id && !e.rel.ab), JSON.stringify(placeEdges()));
+  check('同一对（势力, 地理）限 1 条：perPair 更新标签而非重复', (() => {
+    aiWrite(h, ['= 青藤中学｜北京｜位置｜甲称:总校']);
+    const es = placeEdges().filter((e) => e.rel.a === org('青藤中学').id && e.rel.b === itemOf(h, '地理环境', '北京').id);
+    return es.length === 1 && es[0].rel.ab === '总校';
+  })());
+  {
+    const v = injBase(h);
+    check('注入（势力端）：位置：北京（总校）、上海（分校区）', v.includes('- 青藤中学\n  介绍：市重点中学\n  位置：北京（总校）、上海（分校区）'), v);
+    check('注入（地理端）：势力：青藤中学（总校）、市一院', v.includes('  势力：青藤中学（总校）、市一院'), v);
+    check('注入（地理端上海）：势力：青藤中学（分校区）', v.includes('  势力：青藤中学（分校区）'), v);
+  }
+  aiWrite(h, ['= 上海｜市一院｜所在地｜甲称:分院']);
+  check('类型别名 + 反写自动对调（= 上海｜市一院｜所在地 → 市一院 位置 上海）', placeEdges().some((e) => e.rel.a === org('市一院').id && e.rel.b === itemOf(h, '地理环境', '上海').id && e.rel.ab === '分院'), JSON.stringify(placeEdges()));
+  aiWrite(h, ['= 青藤中学｜市一院｜位置']);
+  check('位置两端类型不对（势力↔势力）→ 挡下', fbItems(h).some((x) => /不允许「位置」关系/.test(String(x.problem || ''))), JSON.stringify(fbItems(h).slice(-1)));
+  aiWrite(h, ['- = 青藤中学｜上海｜位置']);
+  check('解除：- = 青藤中学｜上海｜位置（删掉该地点，其余保留）', placeEdges().length === 3 && !placeEdges().some((e) => e.rel.a === org('青藤中学').id && e.rel.b === itemOf(h, '地理环境', '上海').id), JSON.stringify(placeEdges()));
+  aiWrite(h, ['= 青藤中学｜林知夏｜位置']);
+  check('位置乙端必须是地理环境（角色不行）→ 挡下', fbItems(h).some((x) => /不允许「位置」关系/.test(String(x.problem || ''))), JSON.stringify(fbItems(h).slice(-1)));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

@@ -8,7 +8,7 @@
  *
  * 为什么需要它：
  *   导入时插件会按 Schema 校验并把错误一并列出（全有或全无）。这个脚本在导入前
- *   离线体检：分类 / 二级 / 字段 / 必填 / 地理上级与成环 / 重名 / 固定关系（R1–R7）。
+ *   离线体检：分类 / 二级 / 字段 / 必填 / 地理上级与成环 / 重名 / 固定关系（R1–R8）。
  *   规则与插件同源（固定 8 类见 CAT_NAMES —— test-drift 守着两处一致）。
  *
  * 支持的输入：
@@ -30,7 +30,7 @@ const FIELDS = {
   '力量体系': [ { k: '体系内容', req: true }, { k: '适用范围', req: true } ],
   '地理环境': [ { k: '位置', req: true }, { k: '介绍', req: true } ],
   '律法制度': [ { k: '内容', req: true }, { k: '适用范围', req: true } ],
-  '势力组织': [ { k: '介绍', req: true }, { k: '主要成员', rel: 'member' } ],
+  '势力组织': [ { k: '介绍', req: true }, { k: '位置', rel: 'place' }, { k: '主要成员', rel: 'member' } ],
   '角色': {
     '人物': [ { k: '性别', req: true }, { k: '年龄', req: true }, { k: '性格', req: true }, { k: '种族', req: true }, { k: '外貌', req: true },
       { k: '所属势力组织', rel: 'affil' }, { k: '器物', rel: 'own' }, { k: '爱好' }, { k: '宠物', rel: 'pet' }, { k: '补充' } ],
@@ -39,16 +39,18 @@ const FIELDS = {
   '器物': [ { k: '介绍', req: true }, { k: '特殊功能' }, { k: '属于', rel: 'owner' } ],
   '历史': [ { k: '历史内容', req: true }, { k: '关联人物', rel: 'aboutRole' }, { k: '关联势力', rel: 'aboutOrg' }, { k: '关联地理环境', rel: 'aboutGeo' } ],
 };
-const SUBS = { '势力组织': ['国家', '协会', '宗门帮派', '教会', '公司', '其他'], '角色': ['人物', '动物'] };
+const SUBS = { '势力组织': ['国家', '政府机构', '军队', '协会', '宗门帮派', '教会', '家族', '公司', '学校', '医院', '基金会', '俱乐部', '其他'], '角色': ['人物', '动物'] };
 const DEFAULT_SUB = { '势力组织': '其他', '角色': '人物' };
 
-/* 固定关系 R1–R7（与编辑器 REL_DEFS 同构） */
+/* 固定关系 R1–R8（与编辑器 REL_DEFS 同构） */
 const RELS = {
   '角色关系': { kind: 'role', a: { cat: '角色', sub: '人物' }, b: { cat: '角色', sub: '人物' }, label: 'ab' },
   '常住地址': { kind: 'addr', a: { cat: '角色', sub: '人物' }, b: { cat: '地理环境' }, perA: 1 },
   '归属': { kind: 'own', a: { cat: '器物' }, b: { cat: '角色', sub: '人物' }, perA: 1 },
   '属于': { kind: 'own', a: { cat: '器物' }, b: { cat: '角色', sub: '人物' }, perA: 1 },
   '隶属': { kind: 'affil', a: { cat: '角色', sub: '人物' }, b: { cat: '势力组织' }, label: 'a', perPair: 1 },
+  '位置': { kind: 'place', a: { cat: '势力组织' }, b: { cat: '地理环境' }, label: 'a?', perPair: 1 },
+  '所在地': { kind: 'place', a: { cat: '势力组织' }, b: { cat: '地理环境' }, label: 'a?', perPair: 1 },
   '势力关系': { kind: 'orgrel', a: { cat: '势力组织' }, b: { cat: '势力组织' }, label: 'ab' },
   '主人': { kind: 'master', a: { cat: '角色', sub: '动物' }, b: { cat: '角色', sub: '人物' }, perA: 1 },
   '关联': { kind: 'about', a: { cat: '历史' }, bAny: [{ cat: '地理环境' }, { cat: '角色', sub: '人物' }, { cat: '势力组织' }] },
@@ -122,7 +124,7 @@ if (Array.isArray(raw.cats) && !Array.isArray(raw.分类)) {
     关系: [],
   };
   const rc = raw.cats.find((c) => c.name === REL_CAT);
-  const lk = { role: '角色关系', addr: '常住地址', own: '归属', affil: '隶属', orgrel: '势力关系', master: '主人', about: '关联' };
+  const lk = { role: '角色关系', addr: '常住地址', own: '归属', affil: '隶属', place: '位置', orgrel: '势力关系', master: '主人', about: '关联' };
   for (const e of ((rc && rc.items) || [])) {
     if (!e || !e.rel) continue;
     const k = lk[e.rel.kind] || '角色关系';
@@ -131,6 +133,7 @@ if (Array.isArray(raw.cats) && !Array.isArray(raw.分类)) {
     else if (e.rel.kind === 'addr') port.关系.push({ 类型: k, 角色: a, 地点: b });
     else if (e.rel.kind === 'own') port.关系.push({ 类型: k, 器物: a, 角色: b });
     else if (e.rel.kind === 'affil') port.关系.push({ 类型: k, 角色: a, 势力: b, 称谓: e.rel.ab || '' });
+    else if (e.rel.kind === 'place') port.关系.push({ 类型: k, 势力: a, 地点: b, 称谓: e.rel.ab || '' });
     else if (e.rel.kind === 'orgrel') port.关系.push({ 类型: k, 甲: a, 乙: b, 甲称: e.rel.ab || '', 乙称: e.rel.ba || '' });
     else if (e.rel.kind === 'master') port.关系.push({ 类型: k, 动物: a, 角色: b });
     else if (e.rel.kind === 'about') port.关系.push({ 类型: k, 历史: a, 对象: b });
@@ -273,12 +276,13 @@ for (let i = 0; i < rels.length; i++) {
   if (!r || typeof r !== 'object') { E('[' + where + '] 不是对象'); continue; }
   const tw = String(r.类型 || '').trim();
   const def = RELS[tw];
-  if (!def) { E('[' + where + '] 不认的关系类型「' + (tw || '(空)') + '」（可用：角色关系 / 常住地址 / 归属 / 隶属 / 势力关系 / 主人 / 关联）'); continue; }
+  if (!def) { E('[' + where + '] 不认的关系类型「' + (tw || '(空)') + '」（可用：角色关系 / 常住地址 / 归属 / 隶属 / 位置 / 势力关系 / 主人 / 关联）'); continue; }
   let aN = '', bN = '', ab = '', ba = '';
   if (def.kind === 'role' || def.kind === 'orgrel') { aN = r.甲; bN = r.乙; ab = String(r.甲称 || '').trim(); ba = String(r.乙称 || '').trim(); }
   else if (def.kind === 'addr') { aN = r.角色; bN = r.地点 != null ? r.地点 : r.目标; }
   else if (def.kind === 'own') { aN = r.器物; bN = r.角色; }
   else if (def.kind === 'affil') { aN = r.角色; bN = r.势力; ab = String(r.称谓 != null ? r.称谓 : (r.甲称 || '')).trim(); }
+  else if (def.kind === 'place') { aN = r.势力; bN = r.地点; ab = String(r.称谓 != null ? r.称谓 : (r.甲称 || '')).trim(); }
   else if (def.kind === 'master') { aN = r.动物; bN = r.角色; }
   else if (def.kind === 'about') { aN = r.历史; }
   const A = findOne(aN, where);

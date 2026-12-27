@@ -281,9 +281,10 @@ console.log('\n=== 5. 角色二级与模板切换（人物 / 动物 / 势力组�
 
   openAdd('势力组织');
   const orgSubs = Array.from(doc.querySelector('[data-d-f-sub]').options).map((o) => o.textContent);
-  check('势力组织二级固定 6 项，默认「其他」', orgSubs.join('|') === '国家|协会|宗门帮派|教会|公司|其他' && doc.querySelector('[data-d-f-sub]').value === '其他', orgSubs.join('|'));
+  check('势力组织二级固定 13 项（国家 / 政府机构 / 军队 / 协会 / 宗门帮派 / 教会 / 家族 / 公司 / 学校 / 医院 / 基金会 / 俱乐部 / 其他），默认「其他」',
+    orgSubs.join('|') === '国家|政府机构|军队|协会|宗门帮派|教会|家族|公司|学校|医院|基金会|俱乐部|其他' && doc.querySelector('[data-d-f-sub]').value === '其他', orgSubs.join('|'));
   const orgKeys = Array.from(doc.querySelectorAll('.sjda-field[data-d-field]')).map((x) => x.getAttribute('data-d-field'));
-  check('势力组织字段：类型 / 标题 / 介绍 / 主要成员（关系型）/ 势力关系（关系区）', orgKeys.join('|') === '二级|标题|介绍|主要成员|势力关系', orgKeys.join('|'));
+  check('势力组织字段：类型 / 标题 / 介绍 / 位置（关系型）/ 主要成员（关系型）/ 势力关系（关系区）', orgKeys.join('|') === '二级|标题|介绍|位置|主要成员|势力关系', orgKeys.join('|'));
   setT('青龙会'); setF('介绍', '盘踞城东的帮会。');
   const s2 = doc.querySelector('[data-d-f-sub]'); s2.value = '宗门帮派'; fire(s2, 'change');
   save();
@@ -526,6 +527,35 @@ console.log('\n=== 7. 固定关系（R1–R7）：选条目 / 双栏称谓 / 改
     check('点「删」解除关系（关联势力清空，其余保留）', st().rels.filter((x) => x.kind === 'about').length === 2 && /空着也行/.test(doc.querySelector('.sjda-field[data-d-field="关联势力"]').textContent));
   }
   back();
+
+  /* R8 位置：势力 → 地理（可多个地点 + 标签可空） */
+  editItem('势力组织', '青龙会');
+  {
+    pickRel('place');
+    const box = modalBox();
+    const opts = Array.from(box.querySelectorAll('[data-d-rl-target] option')).map((o) => o.textContent.trim());
+    check('位置弹框：只列「地理环境」并带路径标签（不含势力）', opts.join('|') === '（从下面选一个）|中国|中国 > 北京|中国 > 北京 > 海淀区|中国 > 上海', opts.join('|'));
+    check('位置弹框：标签可留空（无必填 *）', (() => { const inp = box.querySelector('[data-d-rl-one]'); const f = inp && inp.closest('.sjda-field'); return !!inp && !!f && !f.querySelector('.sjda-freq'); })());
+    finishRel('中国 > 北京', { one: '主校区' });
+  }
+  check('位置落库（青龙会 → 北京，主校区）', st().rels.some((e) => e.kind === 'place' && e.a === idOf('势力组织', '青龙会') && e.b === idOf('地理环境', '北京') && e.ab === '主校区'), JSON.stringify(st().rels.filter((e) => e.kind === 'place')));
+  check('势力页显示「北京（主校区）」', /北京（主校区）/.test(doc.querySelector('.sjda-field[data-d-field="位置"]').textContent));
+  pickRel('place');
+  { finishRel('中国 > 上海', {}); }
+  check('位置可多地点：北京（主校区）+ 上海（无标签），共 2 条', st().rels.filter((e) => e.kind === 'place').length === 2
+    && /北京（主校区）/.test(doc.querySelector('.sjda-field[data-d-field="位置"]').textContent)
+    && /上海/.test(doc.querySelector('.sjda-field[data-d-field="位置"]').textContent)
+    && !/上海（/.test(doc.querySelector('.sjda-field[data-d-field="位置"]').textContent));
+  {
+    const editBtns = Array.from(doc.querySelectorAll('.sjda-field[data-d-field="位置"] [data-d-reledge]'));
+    click(editBtns.find((b) => String(b.getAttribute('data-d-reledge') || '').includes('place|')));
+    const box = modalBox();
+    check('位置「改」：预选当前地点并预填标签（主校区）', !!box && box.querySelector('[data-d-rl-target]').selectedOptions[0].textContent.trim() === '中国 > 北京' && box.querySelector('[data-d-rl-one]').value === '主校区');
+    box.querySelector('[data-d-rl-one]').value = '本部';
+    click(box.querySelector('[data-d-rladdok]'));
+    check('位置改标签（同一地点）：主校区 → 本部，仍 2 条', st().rels.filter((e) => e.kind === 'place').length === 2 && st().rels.some((e) => e.kind === 'place' && e.ab === '本部'), JSON.stringify(st().rels.filter((e) => e.kind === 'place')));
+  }
+  back();
 }
 
 console.log('\n=== 8. 新建条目时直接加关系（方案 A：先校验落盘 → 再弹关系框） ===');
@@ -592,7 +622,7 @@ let exportedPortable = null;
     const cw = runCheckWorld(exportedPortable);
     check('导出便携设定通过 check-world（0 错误）', cw.code === 0, cw.out);
     const relTypes = exportedPortable['关系'].map((r) => r['类型']);
-    check('七种关系类型导出齐全（角色关系/常住地址/归属/隶属/势力关系/主人/关联）', ['角色关系', '常住地址', '归属', '隶属', '势力关系', '主人', '关联'].every((t) => relTypes.includes(t)), relTypes.join('|'));
+    check('八种关系类型导出齐全（角色关系/常住地址/归属/隶属/位置/势力关系/主人/关联）', ['角色关系', '常住地址', '归属', '隶属', '位置', '势力关系', '主人', '关联'].every((t) => relTypes.includes(t)), relTypes.join('|'));
   }
 
   // 清空 → 用「导入新格式」载入导出的模板备份

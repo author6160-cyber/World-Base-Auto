@@ -500,6 +500,55 @@ click(dlgAddrE.querySelector('[data-sjda-rladdok]'));
 }
 closeP();
 
+/* ---------- 5g. 势力组织：位置字段（R8，只列地理 / 标签可空 / 多地点 / 可改） ---------- */
+console.log('\n=== 5g. 势力组织：位置字段（只列地理 / 标签可空 / 多地点 / 改标签） ===');
+meta.sjda_base = v2Seed([
+  { name: '势力组织', items: [orgSpec('青藤中学', '学校', {}, { id: 'o1' })] },
+  { name: '地理环境', items: [geoSpec('中国', {}, { id: 'g1' }), geoSpec('北京', {}, { id: 'g2', parent: 'g1' }), geoSpec('上海', {}, { id: 'g3', parent: 'g1' })] },
+]);
+fire('G'); openCur(); openCat('势力组织'); click(P().querySelector('[data-sjda-edititem="o1"]'));
+{
+  const names = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
+  check('势力编辑页字段顺序：类型|标题|介绍|位置|主要成员|势力关系（直填在上、关系在下）', names.join('|') === '二级|标题|介绍|位置|主要成员|势力关系', names.join('|'));
+}
+click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'place|'));
+const dlgPlace = P().querySelector('.sjda-sheet');
+{
+  const texts = dlgPlace ? Array.from(dlgPlace.querySelectorAll('[data-sjda-rl-target] option')).map((o) => o.textContent) : [];
+  check('位置弹框只列地理环境（带路径），不含势力', texts.indexOf('中国 > 北京') >= 0 && texts.indexOf('中国 > 上海') >= 0 && texts.indexOf('青藤中学') < 0, JSON.stringify(texts));
+  check('位置标签可留空（无必填 *）', (() => { const inp = dlgPlace.querySelector('[data-sjda-rl-one]'); const f = inp && inp.closest('.sjda-field'); return !!inp && !!f && !f.querySelector('.sjda-freq'); })());
+  dlgPlace.querySelector('[data-sjda-rl-target]').value = 'g2';
+  dlgPlace.querySelector('[data-sjda-rl-one]').value = '主校区';
+  click(dlgPlace.querySelector('[data-sjda-rladdok]'));
+}
+{
+  const es = ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.filter((x) => x.rel.kind === 'place');
+  check('位置落库（青藤中学 → 北京，主校区）', es.length === 1 && es[0].rel.a === 'o1' && es[0].rel.b === 'g2' && es[0].rel.ab === '主校区', JSON.stringify(es));
+}
+check('势力页显示「北京（主校区）」', /北京（主校区）/.test(P().querySelector('.sjda-field[data-sjda-field="位置"]').textContent));
+click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'place|'));
+{
+  const d = P().querySelector('.sjda-sheet');
+  d.querySelector('[data-sjda-rl-target]').value = 'g3';
+  click(d.querySelector('[data-sjda-rladdok]'));
+}
+check('位置多地点：北京（主校区）+ 上海（无标签，不带括号）', (() => {
+  const t = P().querySelector('.sjda-field[data-sjda-field="位置"]').textContent;
+  return /北京（主校区）/.test(t) && /上海/.test(t) && !/上海（/.test(t) && ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.filter((x) => x.rel.kind === 'place').length === 2;
+})());
+click(pickAttr('[data-sjda-reledge]', 'data-sjda-reledge', 'place|o1|g2'));
+{
+  const d = P().querySelector('.sjda-sheet');
+  check('位置「改」：预选当前地点并预填标签（主校区）', !!d && d.querySelector('[data-sjda-rl-target]').value === 'g2' && d.querySelector('[data-sjda-rl-one]').value === '主校区');
+  d.querySelector('[data-sjda-rl-one]').value = '本部';
+  click(d.querySelector('[data-sjda-rladdok]'));
+}
+{
+  const es = ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.filter((x) => x.rel.kind === 'place');
+  check('位置改标签：主校区 → 本部（同一地点，仍 2 条）', es.length === 2 && es.some((x) => x.rel.a === 'o1' && x.rel.b === 'g2' && x.rel.ab === '本部'), JSON.stringify(es));
+}
+closeP();
+
 /* ---------- 6. 搜索：显示分类路径 ---------- */
 console.log('\n=== 6. 搜索：匹配字段内容 + 显示分类路径 ===');
 meta.sjda_base = v2Seed([
