@@ -15,7 +15,7 @@
 1. **旧测试迁移（最大剩余）**：以下仍是 v1 夹具 / 旧 DOM，在 dev 上失败或抛错，需改用 `_test/_fixtures.mjs`（`v2Seed/mkBase/roleSpec/geoSpec…`）与新 UI 选择器：
    `test-autosave / test-base / test-bugfix-268 / test-hint / test-item-template / test-panel(2414 行，建议按 test-ui-v2 重写) / test-persist / test-persona-template / test-rel-cascade / test-rel-inline / test-rel-multi / test-search / test-snapshot / test-tplbackup / test-trash / test-trigger / test-world-edit(核心协议已被 test-v2 覆盖) / test-extension(1 项：黑石桥) / verify-bug`
    当前已全绿：`test-v2(110) / test-ui-v2(79) / test-desktop(22) / test-worldbook(41) / test-worldbook-sync(45) / test-drift(31) / test-special-drift(35) / test-special-worldbook(33) / test-special-panel(63) / test-menu(28)`
-2. 真机 A/B：注入体量 / 记录率 / 世界书 03 扩字（3306/3400）影响；**「不详」补全是否真的触发 ~ 更新**（本轮改了提示词，待实测）；记忆表格 `deep ≥ 1`（待实测）；旧聊天只读提示与桌面编辑器迁移一份旧模板实测
+2. 真机 A/B：注入体量 / 记录率 / 世界书 03 扩字（3306/3400）影响；**「不详」补全 / `~` 主动修改已于 2026-12-27 真机确认「会改，没有问题」**；记忆表格 `deep ≥ 1`（待实测）；旧聊天只读提示与桌面编辑器迁移一份旧模板实测
 3. 用户实测稳定后：HANDOFF 重置为空闲 → 常规 merge `dev → main`（严禁强推 / rebase）
 
 ## 已拍板决策与避坑（勿推翻）
