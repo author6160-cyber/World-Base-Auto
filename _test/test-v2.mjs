@@ -1026,6 +1026,39 @@ console.log('\n=== 18. 改条目名：关系名称 / 关系型字段 / 玩家块
   check('改名后旧名定位不到条目（不会误改）', itemOf(h, '角色', '陈默').fields['年龄'] === '18' && openBlocks(h).some((x) => /找不到/.test(String(x.problem || ''))), JSON.stringify(openBlocks(h).slice(-1)));
 }
 
+console.log('\n=== 19. 占位值保护：AI 不能用「不详」覆盖已有明确值（v5.0.0 修） ===');
+{
+  const h = makeHarness();
+  h.ctx.name1 = '白鹭';
+  h.meta.sjda_base = v2Seed([
+    { name: '角色', items: [
+      { title: '<user>', player: true, fields: { '性别': '女', '年龄': '17', '种族': '人类' }, playerExt: {} },
+      roleSpec('姚曦', { '性别': '女', '年龄': '34', '性格': '从容温和', '种族': '人类', '外貌': '深栗色长发' }, { id: 'y1' }),
+      roleSpec('无名氏', { '性别': '男', '年龄': '不详', '性格': '不详', '种族': '人类', '外貌': '不详' }, { id: 'n1' }),
+    ] },
+  ]);
+  run(h);
+  fire(h, 'GENERATION_AFTER_COMMANDS');
+  const yao = () => itemOf(h, '角色', '姚曦');
+  const probs = () => openBlocks(h).map((x) => String(x.problem || ''));
+  aiWrite(h, ['~ 角色｜姚曦｜年龄:不详']);
+  check('~ 用「不详」覆盖明确年龄 34 → 挡下（年龄仍是 34，不进反馈之外不改数据）', yao().fields['年龄'] === '34' && probs().some((x) => /已有明确值「34」/.test(x) && /不能用「不详」覆盖/.test(x)), JSON.stringify({ f: yao().fields, p: probs().slice(-1) }));
+  aiWrite(h, ['+ 角色｜姚曦｜性别:女｜年龄:不详｜性格:换一个｜种族:人类｜外貌:换一个']);
+  check('+ 撞同名整条写回含「年龄:不详」→ 合并被挡（年龄 34 / 性格与原外貌都不动）', yao().fields['年龄'] === '34' && yao().fields['性格'] === '从容温和' && yao().fields['外貌'] === '深栗色长发' && probs().some((x) => /合并被挡/.test(x) && /已有明确值「34」/.test(x)), JSON.stringify({ f: yao().fields, p: probs().slice(-1) }));
+  aiWrite(h, ['+ 角色｜姚曦｜性别:女｜年龄:34｜性格:更沉稳｜种族:人类｜外貌:新描写']);
+  check('+ 撞同名写回的值与现值一致（年龄 34 相同）+ 其余明确值更新 → 允许并按字段合并', yao().fields['年龄'] === '34' && yao().fields['性格'] === '更沉稳' && yao().fields['外貌'] === '新描写' && (catOf(h, '角色').items || []).filter((x) => x && !x.rel && x.title === '姚曦').length === 1, JSON.stringify(yao().fields));
+  aiWrite(h, ['~ 角色｜姚曦｜年龄:35']);
+  check('~ 明确值 → 明确值（34→35）→ 允许', yao().fields['年龄'] === '35', JSON.stringify(yao().fields));
+  aiWrite(h, ['~ 角色｜姚曦｜年龄:未知']);
+  check('~ 用「未知」覆盖明确值同样挡下', yao().fields['年龄'] === '35' && probs().some((x) => /不能用「未知」覆盖/.test(x)), JSON.stringify(probs().slice(-1)));
+  aiWrite(h, ['~ 角色｜无名氏｜年龄:不详']);
+  check('原本就是「不详」的字段再写「不详」→ 不挡（无明确值可丢）', itemOf(h, '角色', '无名氏').fields['年龄'] === '不详');
+  aiWrite(h, ['~ 角色｜<user>｜年龄:不详']);
+  check('玩家字段：~ 用「不详」覆盖明确年龄 17 → 挡下（仍是 17）', itemOf(h, '角色', '<user>').fields['年龄'] === '17' && probs().some((x) => /已有明确值「17」/.test(x) && /不能用「不详」覆盖/.test(x)), JSON.stringify(probs().slice(-1)));
+  const v = injBase(h);
+  check('动态规则写明：正文写明的照抄 / 不许用「不详」盖掉已有值 / + 只新建、改已有用 ~', /正文写明的照抄/.test(v) && /不许用「不详」盖掉已有值/.test(v) && /\+ 只新建，改已有用 ~/.test(v), v.slice(-500));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

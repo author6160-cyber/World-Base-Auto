@@ -4193,7 +4193,7 @@ export function bootEditor() {
       '关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：= 沈砚｜林知夏｜甲称:同学｜乙称:同桌；= 林知夏｜北京｜常住地址；= 青锋剑｜林知夏｜归属；= 林知夏｜青龙会｜甲称:学生；= 青藤中学｜北京｜位置｜甲称:主校区；= 三年前的大火｜林知夏｜关联。',
       '位置只挂最具体一处（有下级就别再挂上级）；多校区各一条、甲称写校区名。',
       '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。',
-      '· 本轮最多 ' + cap + ' 条新增（字段键照常驻「写入协议」，必填拿不准写「不详」、别省字段）；'
+      '· 本轮最多 ' + cap + ' 条新增（字段键照常驻协议；正文写明的照抄，不许用「不详」盖掉已有值；+ 只新建，改已有用 ~）；'
         + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 ' + WE_MAX_NEW + ' 条）；改、关系、删、提问不限')
         + '。',
       '</world_edit_rule>',
@@ -7770,6 +7770,16 @@ export function bootEditor() {
     }
     return miss;
   }
+  /* v5.0.0 修：占位值（不详 / 未知 / 不明 / 未知晓）—— 只能填进空字段或原本就是占位的字段。
+   * AI 写入时若用占位值覆盖已有的明确值（如把「年龄:34」写成「年龄:不详」）一律挡下，
+   * 防模型在 + 合并 / ~ 更新时把正文已写明或以前记下的值洗掉。 */
+  function weIsPlaceholderVal(v) {
+    const t = String(v == null ? '' : v).trim().replace(/[。.！!？?\s]+$/g, '');
+    return t === '不详' || t === '未知' || t === '不明' || t === '未知晓';
+  }
+  function wePlaceholderOverwriteWhy(k, oldV, newV) {
+    return '「' + k + '」已有明确值「' + String(oldV).trim() + '」，不能用「' + String(newV).trim() + '」覆盖（正文没写就保留原值，不要改）';
+  }
 
   /* 地理路径切段（`/ ／ > ＞ ›`）；单段返回 [title]。 */
   function weGeoPathSegs(s) {
@@ -7982,6 +7992,15 @@ export function bootEditor() {
     if (hit) {
       if (isPlayerItem(hit)) return { ok: false, why: '「' + title + '」是玩家条目：改年龄/种族/外貌/衣装/爱好/补充用 ~ 角色｜玩家名｜字段:值；金钱物品用 $ 行（不要用 +）' };
       if (hit.lock === true) return { ok: false, why: '「' + title + '」已锁定，AI 不可修改' };
+      /* v5.0.0 修：+ 撞同名走字段合并时，不许用「不详」等占位值盖掉已有明确值 */
+      const overwriteBad = [];
+      for (const k of Object.keys(fields)) {
+        const ov = String((hit.fields && hit.fields[k]) == null ? '' : hit.fields[k]);
+        if (weIsPlaceholderVal(fields[k]) && ov.trim() && !weIsPlaceholderVal(ov)) overwriteBad.push(k);
+      }
+      if (overwriteBad.length) {
+        return { ok: false, why: '合并被挡：' + overwriteBad.map((k) => wePlaceholderOverwriteWhy(k, hit.fields[k], fields[k])).join('；') + '（改已有条目请用 ~ 只写变化的字段；+ 只用于新建条目）' };
+      }
       const draft = JSON.parse(JSON.stringify(hit));
       draft.fields = Object.assign({}, draft.fields || {}, fields);
       if (def.subs) draft.sub = sub;
@@ -7992,13 +8011,13 @@ export function bootEditor() {
       if (lock === true) draft.lock = true;
       if (off === true) draft.on = false; else if (off === false) delete draft.on;
       const miss = weCheckRequired(cat, draft.sub || sub, draft.fields);
-      if (miss.length) return { ok: false, why: '合并后仍缺必填字段：' + miss.join('、') + '（拿不准写「不详」）' };
+      if (miss.length) return { ok: false, why: '合并后仍缺必填字段：' + miss.join('、') + '（正文没提的必填才写「不详」）' };
       for (const k of Object.keys(hit)) delete hit[k];
       Object.assign(hit, draft);
       return { ok: true, title: title, cat: cat, id: hit.id, updated: true, wantParent: wantParent };
     }
     const miss = weCheckRequired(cat, sub, fields);
-    if (miss.length) return { ok: false, why: '缺必填字段：' + miss.join('、') + '（拿不准写「不详」）' };
+    if (miss.length) return { ok: false, why: '缺必填字段：' + miss.join('、') + '（正文没提的必填才写「不详」）' };
     if (items.filter((x) => x && !x.rel && !x.player).length >= MAX_ITEMS) return { ok: false, why: '「' + cat + '」条目已达上限 ' + MAX_ITEMS + ' 条' };
     if (ctx.canAdd === false) {
       return { ok: false, quota: true, why: '超过本轮新增上限 ' + (ctx.maxNew || WE_BASE_NEW) + ' 条' + (ctx.allowAdd ? '' : '（加一条「设定方向」可放宽到 ' + WE_MAX_NEW + ' 条）') };
@@ -8091,7 +8110,12 @@ export function bootEditor() {
       if (v === '') {
         if (fd && fd.req) return { ok: false, why: '必填字段「' + fk + '」不能清空' };
         delete draft.fields[fk]; touched++;
-      } else { draft.fields[fk] = String(v); touched++; }
+      } else {
+        const nv = String(v);
+        const ov = String((draft.fields && draft.fields[fk]) == null ? '' : draft.fields[fk]);
+        if (weIsPlaceholderVal(nv) && ov.trim() && !weIsPlaceholderVal(ov)) return { ok: false, why: wePlaceholderOverwriteWhy(fk, ov, nv) };
+        draft.fields[fk] = nv; touched++;
+      }
     }
     if (pending.length) {
       for (const tok of pending) {
@@ -8182,7 +8206,13 @@ export function bootEditor() {
       if (k === '关系') return { ok: false, why: '关系不写在 ~ 行：建用 = 行，删用 - = 行' };
       if (k === '正文') return { ok: false, why: '玩家条目没有自由正文；AI 可改：' + PLAYER_AI_FIELDS.join('、') };
       if (PLAYER_AI_FIELDS.indexOf(k) < 0) return { ok: false, why: '玩家不能改「' + k + '」；AI 可改：' + PLAYER_AI_FIELDS.join('、') + '（名称 / 性别 不可改）' };
-      if (v === '') { delete draft.fields[k]; touched++; } else { draft.fields[k] = String(v); touched++; }
+      if (v === '') { delete draft.fields[k]; touched++; }
+      else {
+        const nv = String(v);
+        const ov = String((draft.fields && draft.fields[k]) == null ? '' : draft.fields[k]);
+        if (weIsPlaceholderVal(nv) && ov.trim() && !weIsPlaceholderVal(ov)) return { ok: false, why: wePlaceholderOverwriteWhy(k, ov, nv) };
+        draft.fields[k] = nv; touched++;
+      }
     }
     if (!touched) return { ok: false, why: '没有可识别的字段（玩家可改：' + PLAYER_AI_FIELDS.join('、') + '）' };
     for (const k of Object.keys(it)) delete it[k];
