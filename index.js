@@ -6,11 +6,9 @@
  *      · ST 1.14+：通过 WORLDINFO_ENTRIES_LOADED 纯内存注入 data.globalLore
  *        （零世界书文件、不占下拉框；01/04 进 Before Char，02/03/05 进 customDepthWI_1_0）
  *      · ST <1.14：自动回退创建/同步并勾选真实全局世界书【世界基底（自动）】
- *   2. 内置 <world_edit> 三层隐藏（方案 A）：
+ *   2. 内置 <world_edit> 双层隐藏（方案 A，无需手动挂载全局正则）：
  *      · 提示词层：通过 manifest.generate_interceptor 浅克隆消息去块（绝不修改原始 chat[i].mes）
- *      · 正则层：自动维护一条 **Global 且置顶** 的 ST 正则「隐藏 <world_edit>」（markdownOnly）
- *        —— ST 执行顺序 Global → Scoped → Preset，置顶后任何预设自带的正则（含美化）都看不到块
- *      · 显示层：监听渲染/编辑/滑动/流式事件，用 messageFormatting 重绘干净视图（钩子/兜底）
+ *      · 显示层：监听渲染/编辑/滑动/流式事件，用 messageFormatting 重绘干净视图
  *   3. 内置两个零耦合原版面板模块（注入与存放 100% 沿用 v3.2.0）：
  *      · 世界基底（自动）编辑器（魔棒菜单 + 扩展设置抽屉入口）
  *      · 特殊系统面板（导演指令 + 上帝模式）
@@ -685,82 +683,6 @@ function syncHideFlag() {
   globalThis.__sjdaExtBuiltinHide = isBuiltinHideOn();
 }
 
-/* ---------- 4.1 Global 隐藏正则自动维护（v5.0.0 增补） ----------
- * 为什么要有这一条：内置钩子（messageFormatter BEFORE_REGEX）只在 ST 1.15+ 可用；
- * 而没有钩子的环境里，ST 的正则链（Global → Scoped → Preset）会先被预设自带的正则处理 ——
- * 若美化正则（如 <now_plot> 整页卡片）排在世界基底之前，它可能把 <world_edit> 块吃掉。
- * 把隐藏做成一条 **Global 且置顶** 的 ST 正则后，任何预设（Preset）正则都排在它后面，
- * 看不到块（与记忆类插件的成熟做法一致）。与内置钩子并存：钩子先删时本正则不匹配，安全。 */
-const HIDE_RX_ID = 'sjda-world-edit-hide';
-const HIDE_RX_NAME = '【世界基底（自动）】隐藏 <world_edit>';
-const HIDE_RX_FIND = '/[<＜]\\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\\s*[>＞][\\s\\S]*?[<＜]\\s*[\\/／]\\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\\s*[>＞]/gi';
-
-export function buildHideRegexScript() {
-  return {
-    id: HIDE_RX_ID,
-    scriptName: HIDE_RX_NAME,
-    findRegex: HIDE_RX_FIND,
-    replaceString: '',
-    trimStrings: [],
-    placement: [2],          // AI_OUTPUT
-    disabled: false,
-    markdownOnly: true,
-    promptOnly: false,
-    runOnEdit: true,
-    substituteRegex: 0,
-    minDepth: null,
-    maxDepth: null,
-  };
-}
-
-function getGlobalRegexList() {
-  try {
-    const es = ctx().extensionSettings;
-    if (!es || typeof es !== 'object') return null;
-    if (!Array.isArray(es.regex)) es.regex = [];
-    return es.regex;
-  } catch (e) { return null; }
-}
-
-function saveRegexSettings() {
-  try {
-    const c = ctx();
-    if (typeof c.saveSettingsDebounced === 'function') { c.saveSettingsDebounced(); return; }
-    if (typeof c.saveSettings === 'function') c.saveSettings();
-  } catch (e) { warn('保存隐藏正则设置失败', e); }
-}
-
-function hideRegexIndex(arr) {
-  if (!Array.isArray(arr)) return -1;
-  return arr.findIndex((x) => x && (x.id === HIDE_RX_ID || String(x.scriptName || '') === HIDE_RX_NAME));
-}
-
-/* 开启内置隐藏 → 确保 Global 列表首位有我们的脚本（字段对齐 + 置顶）；关闭/停用 → 移除。幂等。 */
-function syncHideRegex() {
-  const arr = getGlobalRegexList();
-  if (!arr) return false;
-  const idx = hideRegexIndex(arr);
-  const want = !!(extActive && isBuiltinHideOn());
-  if (!want) {
-    if (idx >= 0) { arr.splice(idx, 1); saveRegexSettings(); }
-    return false;
-  }
-  const fresh = buildHideRegexScript();
-  if (idx < 0) { arr.unshift(fresh); saveRegexSettings(); return true; }
-  const cur = arr[idx];
-  const same = !!cur && cur.findRegex === fresh.findRegex
-    && cur.replaceString === fresh.replaceString
-    && cur.markdownOnly === true && cur.promptOnly === false
-    && cur.disabled === false && cur.runOnEdit === true
-    && cur.substituteRegex === 0 && cur.minDepth == null && cur.maxDepth == null
-    && Array.isArray(cur.placement) && cur.placement.length === 1 && cur.placement[0] === 2;
-  if (same && idx === 0) return false;
-  arr.splice(idx, 1);
-  arr.unshift(same ? cur : Object.assign(cur || {}, fresh));
-  saveRegexSettings();
-  return true;
-}
-
 function getChatDocument() {
   return (typeof document !== 'undefined') ? document : null;
 }
@@ -1001,7 +923,6 @@ function bindDisplayHooks() {
   const onChat = () => {
     isStreamingNow = false;
     clearLegacyRuleSlots();
-    syncHideRegex();
     hideAllRenderedMessages();
     refreshSettingsDrawer();
   };
@@ -1032,7 +953,6 @@ function bindDisplayHooks() {
   hookExt('WORLDINFO_ENTRIES_LOADED', handleWorldInfoEntriesLoaded);
   hookExt('APP_READY', () => {
     if (extActive && readSettings().builtinWorldInfo) syncRulesRuntime({ reason: 'app_ready' });
-    syncHideRegex();
   });
   hookExt('WORLDINFO_SETTINGS_UPDATED', () => {
     if (extActive) refreshSettingsDrawer();
@@ -1078,9 +998,6 @@ function startChatObserver() {
 function syncModules() {
   const s = readSettings();
   syncHideFlag();
-  /* 先建/对齐 Global 隐藏正则，再启动编辑器模块 —— 这样 bootEditor 启动日志里的
-   * 「隐藏正则 = …」能读到真实状态（在位·置顶/未建），而不是永远「未建」。 */
-  syncHideRegex();
 
   if (s.enableWorldBase && !editorHandle) {
     try { editorHandle = bootEditor() || null; }
@@ -1177,7 +1094,7 @@ function mountSettingsDrawer() {
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="builtinWorldInfo">',
       '      <span><b>内置 5 条常驻规则（原生世界书引擎注入）</b><span class="sjda-exts-sub">ST 1.14+ 通过 WORLDINFO_ENTRIES_LOADED 纯内存注入（Before Char + @D depth 1，零文件不占下拉框，共 ' + RULES_TOTAL_CHARS + ' 字）；旧版 ST 自动回退同步全局世界书</span></span></label>',
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="builtinHide">',
-      '      <span><b>内置隐藏 &lt;world_edit&gt;</b><span class="sjda-exts-sub">自动维护一条 Global 隐藏正则并置顶（先于预设正则）+ 内置钩子 + 提示词去块</span></span></label>',
+      '      <span><b>内置隐藏 &lt;world_edit&gt;</b><span class="sjda-exts-sub">聊天显示与历史提示词双隐藏，无需手动挂载全局正则</span></span></label>',
       '    <div class="sjda-exts-warn" data-sjda-exts-warn style="display:none"></div>',
       '  </div>',
       '</div>',
@@ -1360,7 +1277,6 @@ export function teardownExtension() {
   const shouldUnselectFallback = rulesMode === 'worldbook_fallback' && !!readSettings().builtinWorldInfo;
   extActive = false;
   isStreamingNow = false;
-  syncHideRegex();          // 停用即移除 Global 隐藏正则，不留幽灵配置
   clearPendingHideTimers();
   wbSyncEpoch++;
   rulesMode = 'idle';

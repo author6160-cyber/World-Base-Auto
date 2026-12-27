@@ -13,7 +13,7 @@
 本仓库本身就是 SillyTavern 原生第三方扩展（根目录 `manifest.json` + `index.js` + `style.css` + `ext/*`）：
 - **零外部依赖**：无需安装酒馆助手，无需手动导入世界书 / 脚本 / 正则。
 - **5 条常驻规则走原生世界书引擎**：ST `>= 1.14.0` 通过 `WORLDINFO_ENTRIES_LOADED` 纯内存注入 `data.globalLore`（`01`/`04` 进 `Before Char`，`02`/`03`/`05` 进 `customDepthWI_1_0`，双 `ignoreBudget`）；ST `< 1.14.0` 自动回退同步真实全局世界书 `【世界基底（自动）】`。
-- **`<world_edit>` 三层隐藏**：`generate_interceptor` 提示词层去块 + 自动维护的 **Global 置顶 ST 正则**（先于任何预设正则，`markdownOnly`）+ ST 1.15+/1.18+ `messageFormatter` 同步去块 + DOM 双指纹 / 脱标签行探针 + `makeLast`/延迟复核兜底。
+- **`<world_edit>` 三层隐藏**：`generate_interceptor` 提示词层去块 + ST 1.15+/1.18+ `messageFormatter` 同步去块 + DOM 双指纹 / 脱标签行探针 + `makeLast`/延迟复核兜底。
 - **双面板**：魔棒菜单「编辑世界基底（自动）」/「编辑特殊系统」+ 扩展抽屉热启停。
 - **安装**：酒馆「扩展 → 安装扩展」粘贴 `https://github.com/author6160-cyber/World-Base-Auto.git`（分支 `dev` 或留空用 `main`）。
 - **与必装插件共存**：与 `st-memory-enhancement`（记忆增强表格）、`ST-Prompt-Template` 同场运行；详见证 `经验库/常配生态插件.md`。建议把记忆表格的注入深度设为 **`deep ≥ 1`**（**待实测**，避免它的表格提示词排在 `<world_edit_rule>` 之后）。设定文本含 `<%` 时保存会提示（Prompt Template 可能当模板执行；不静默改原文）。
@@ -31,7 +31,6 @@
 | 7 | **模板 / 导出 / 桌面** | 便携设定顶层可选 `玩家`（分类不含玩家条目）；模板备份随基础模板保存/套用；桌面编辑器加「玩家｜设定」页签，导入导出往返一致；`check-world` 校验 `玩家` |
 | 8 | **顺带修** | 无关系分类（世界规则 / 律法制度 / 力量体系）不再显示「跟随关系」勾选与提示（`REL_CATS` 由 `REL_DEFS.ends` 派生；地理环境保留） |
 | 9 | **AI 写入保护 + 字段级修（同日）** | 正文写明的照原文写，只有正文没提的必填才写「不详」；`~` / `+` 同名合并 / 玩家字段均**禁止用「不详 / 未知 / 不明」覆盖已有明确值**（挡下进反馈）；写入协议强调改已有条目只用 `~`、`+` 只用于新建；改条目名时关系显示与等于旧名的触发词自动跟随；`$ 负债` 债主自动挂条目引用（改名跟随、新旧名都能对上） |
-| 10 | **隐藏正则自动置顶（同日）** | 启用后自动在 ST 的 **Global 正则列表首位**维护一条「【世界基底（自动）】隐藏 `<world_edit>`」（`markdownOnly`、`promptOnly:false`、`placement:[2]`、`runOnEdit`、无深度限制；覆盖别名与全角、整块删）；ST 顺序 Global→Scoped→Preset，置顶后预设自带的正则（含 `<now_plot>` 整页美化）都看不到块；关闭「内置隐藏」或停用扩展时移除；被改动/挪位后下次同步自动复位 |
 
 ## v4.0.0 改了什么（2026-12-27，设定页大改）
 

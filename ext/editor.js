@@ -7564,19 +7564,9 @@ export function bootEditor() {
   ];
   function hideRegexState() {
     try {
+      if (globalThis.__sjdaExtBuiltinHide) return 'OK（插件内置隐藏，无需全局正则）';
       const es = ctx().extensionSettings;
       const arr = es && Array.isArray(es.regex) ? es.regex : null;
-      const it0 = HIDE_RX_LIST[0];
-      const r0 = arr ? arr.find((x) => x && (x.id === it0.id || String(x.scriptName || '') === it0.name)) : null;
-      if (globalThis.__sjdaExtBuiltinHide) {
-        /* v5.0.0：内置隐藏 = 自动维护的 Global 置顶正则（v5.0.0 增补）+ messageFormatter 钩子。
-         * 两个都报出来，免得再出现「明明有钩子/正则却没生效」时无从判断。 */
-        const mf = !!(ctx().messageFormatter && typeof ctx().messageFormatter.addHook === 'function');
-        const rx = r0
-          ? ((r0.disabled ? '停用' : '在位') + '·' + (arr.indexOf(r0) === 0 ? '置顶' : ('第' + (arr.indexOf(r0) + 1) + '位')))
-          : '未建';
-        return 'OK（内置隐藏：Global 正则 ' + rx + '；钩子' + (mf ? '可用' : '不可用') + '）';
-      }
       if (!arr) return '查不到（当前 ST 没暴露 extensionSettings.regex）';
       const one = (it) => {
         const r = arr.find((x) => x && (x.id === it.id || String(x.scriptName || '') === it.name));

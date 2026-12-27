@@ -134,26 +134,8 @@ const chat = [
   },
 ];
 let chatMetadata = {};
-/* 预置一条「预设式」美化 Global 正则（模拟用户已有美化脚本）：验证扩展启动后把自己那条
- * Global 隐藏正则置顶到它前面（ST 顺序 Global→Scoped→Preset，置顶才能先删块）。 */
-const beautifyRegex = {
-  id: 'test-now-plot-beautify',
-  scriptName: '通用正文美化',
-  findRegex: '/<now_plot>([\\s\\S]*)<\\/now_plot>/gi',
-  replaceString: '<div class="beautified">$1</div>',
-  trimStrings: [],
-  placement: [2],
-  disabled: false,
-  markdownOnly: true,
-  promptOnly: false,
-  runOnEdit: true,
-  substituteRegex: 0,
-  minDepth: null,
-  maxDepth: null,
-};
 const extensionSettings = {
   world_info: {},
-  regex: [beautifyRegex],
 };
 
 const fakeST = {
@@ -340,44 +322,6 @@ console.log('\n=== 3. 无酒馆助手启动：魔棒入口 + 设置抽屉 + 纯�
   check('★★ 初始聊天楼层的 <world_edit> 已在显示层隐藏',
     mes1Html.includes('码头上雾气弥漫') && !mes1Html.includes('world_edit') && !mes1Html.includes('老陈'), mes1Html);
   check('★★ 原始 chat[1].mes 一字未动（供脚本读取与回滚）', chat[1].mes.includes('<world_edit>') && chat[1].mes.includes('老陈'));
-
-  /* v5.0.0 增补：Global 隐藏正则自动维护（置顶在美化正则之前） */
-  const rx0 = extensionSettings.regex[0];
-  check('★★★ 启动后在 Global 正则列表首位自动创建「隐藏 <world_edit>」（置顶在美化脚本之前）',
-    extensionSettings.regex.length === 2
-    && rx0 && rx0.id === 'sjda-world-edit-hide'
-    && rx0.scriptName === '【世界基底（自动）】隐藏 <world_edit>'
-    && extensionSettings.regex[1] && extensionSettings.regex[1].id === 'test-now-plot-beautify',
-    JSON.stringify(extensionSettings.regex.map((x) => x && x.id)));
-  check('★★ 该正则字段：markdownOnly=true / promptOnly=false / placement=[2] / runOnEdit / 无深度限制 / 替换为空',
-    !!rx0 && rx0.markdownOnly === true && rx0.promptOnly === false
-    && Array.isArray(rx0.placement) && rx0.placement.length === 1 && rx0.placement[0] === 2
-    && rx0.runOnEdit === true && rx0.disabled === false && rx0.replaceString === ''
-    && rx0.minDepth == null && rx0.maxDepth == null);
-  {
-    const mm = String(rx0 && rx0.findRegex || '').match(/^\/([\s\S]*)\/([a-z]*)$/);
-    const mkRe = () => (mm ? new RegExp(mm[1], mm[2]) : null);
-    const sample = '正文 <div class="card">状态栏</div>\n\n<now_plot>\n故事内容\n</now_plot>\n\n<world_edit>\n~ 角色｜姚曦｜爱好:瑜伽、健身、骑行、与林洋oo\n! 设定方向｜姚曦的爱好增加与林洋oo｜达成\n</world_edit>\n尾注';
-    const out = mkRe() ? sample.replace(mkRe(), '') : sample;
-    check('★★ 该正则整块删 <world_edit>（含 ~/! 行与块内任意内容），不碰 <now_plot> 与前后正文',
-      !!mm && out.includes('故事内容') && out.includes('状态栏') && out.includes('尾注')
-      && !out.includes('world_edit') && !out.includes('设定方向') && !out.includes('与林洋oo'),
-      JSON.stringify(out));
-    const aliases = '前文＜世界编辑＞\n+ 角色｜甲｜介绍:x\n＜／世界编辑＞\n<设定编辑>\n! 设定方向｜a｜达成\n</设定编辑>后文';
-    const out2 = mkRe() ? aliases.replace(mkRe(), '') : aliases;
-    check('★ 该正则兼容中文别名与全角尖括号/斜杠',
-      !!mm && out2.replace(/\s+/g, '') === '前文后文' && !/世界编辑|设定编辑/.test(out2), JSON.stringify(out2));
-  }
-  fire('chat_id_changed');
-  check('★ 重复同步幂等：不会重复建第二条（仍为 2 条：ours + 美化）',
-    extensionSettings.regex.filter((x) => x && x.id === 'sjda-world-edit-hide').length === 1
-    && extensionSettings.regex.length === 2 && extensionSettings.regex[0].id === 'sjda-world-edit-hide');
-  extensionSettings.regex[0].disabled = true;      // 模拟被用户/ST 改动
-  extensionSettings.regex.push(extensionSettings.regex.shift()); // 模拟次序被挪到美化后面
-  fire('chat_id_changed');
-  check('★ 被改动/挪位后下次同步自动复位（启用 + 置顶）',
-    extensionSettings.regex[0].id === 'sjda-world-edit-hide' && extensionSettings.regex[0].disabled === false,
-    JSON.stringify(extensionSettings.regex.map((x) => [x.id, x.disabled])));
 }
 
 console.log('\n=== 4. 提示词拦截器 worldBaseAutoInterceptor（浅克隆不污染原聊天） ===');
@@ -480,19 +424,12 @@ console.log('\n=== 6. 扩展设置抽屉打开双面板 + 旧世界书冲突提�
   const restoredHtml = dom.window.document.querySelector('#chat .mes[mesid="1"] .mes_text').innerHTML;
   check('关闭内置隐藏后 __sjdaExtBuiltinHide=false 且回显原文',
     globalThis.__sjdaExtBuiltinHide === false && restoredHtml.includes('world_edit'));
-  check('★ 关闭内置隐藏同时移除 Global 隐藏正则（只留用户的美化脚本）',
-    extensionSettings.regex.length === 1 && extensionSettings.regex[0].id === 'test-now-plot-beautify',
-    JSON.stringify(extensionSettings.regex.map((x) => x && x.id)));
 
   hideChk.checked = true;
   hideChk.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   const rehiddenHtml = dom.window.document.querySelector('#chat .mes[mesid="1"] .mes_text').innerHTML;
   check('重新开启内置隐藏后再次隐藏',
     globalThis.__sjdaExtBuiltinHide === true && !rehiddenHtml.includes('world_edit'));
-  check('★ 重新开启后 Global 隐藏正则回到首位（仍在美化脚本之前）',
-    extensionSettings.regex.length === 2 && extensionSettings.regex[0].id === 'sjda-world-edit-hide'
-    && extensionSettings.regex[1].id === 'test-now-plot-beautify',
-    JSON.stringify(extensionSettings.regex.map((x) => x && x.id)));
   check('开关改动触发了 saveSettingsDebounced', savedSettingsCount >= 4, String(savedSettingsCount));
 }
 
@@ -513,9 +450,6 @@ console.log('\n=== 7. onDisable() 彻底卸载清理 ===');
     && !dom.window.document.getElementById('tsxt-ext-menu-item')
     && !dom.window.document.getElementById('sjda-ext-settings'));
   check('卸载后 __sjdaExtBuiltinHide 归零', globalThis.__sjdaExtBuiltinHide === false);
-  check('★ 卸载后自动撤销 Global 隐藏正则（不留幽灵配置，用户美化脚本保留）',
-    extensionSettings.regex.length === 1 && extensionSettings.regex[0].id === 'test-now-plot-beautify',
-    JSON.stringify(extensionSettings.regex.map((x) => x && x.id)));
 }
 
 /* 恢复全局，退出 */
