@@ -110,8 +110,8 @@ console.log('\n=== 5. 最高铁律 / 写入协议 ===');
 console.log('\n=== 6. 体量 ===');
 {
   const rTotal = arr.reduce((n, e) => n + String(e.content || '').length, 0);
-  check('★★ 总字数 ≤ 3400（tokenBudget 3600 的余量）', rTotal <= 3400, rTotal + ' 字');
-  check('★★ skeleton.tokenBudget = 3600（允许扩字；用户 2026-12-27 批准）', Number(skeleton.tokenBudget) === 3600 && Number(skeleton.extensions && skeleton.extensions.budget) === 3600, String(skeleton.tokenBudget));
+  check('★★ 总字数 ≤ 5000（护栏 3400 → 5000；tokenBudget 5200 的余量，用户 2026-12-28 批准）', rTotal <= 5000, rTotal + ' 字');
+  check('★★ skeleton.tokenBudget = 5200（护栏随主模式解放上调；2026-12-28 用户批准）', Number(skeleton.tokenBudget) === 5200 && Number(skeleton.extensions && skeleton.extensions.budget) === 5200, String(skeleton.tokenBudget));
   check('★ 5 条规则的 position / depth / order 与改前逐项一致（摆放位置不动）',
     arr.map((e) => [e.position, e.depth, e.order].join(',')).join('|') === '0,4,-2|4,1,1|4,1,2|0,4,0|4,1,3',
     arr.map((e) => [e.position, e.depth, e.order].join(',')).join('|'));
