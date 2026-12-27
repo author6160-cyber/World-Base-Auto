@@ -1619,8 +1619,10 @@ export function bootEditor() {
   function playerInjectOn() {
     try { const gs = globalStore(); if (!gs) return true; return String(gs.get(PLAYER_INJECT_KEY)) !== '0'; } catch (e) { return true; }
   }
-  /* 常驻 `【玩家】` 块（放在 <world_auto> 最前；无玩家 / 开关关 → ''）。 */
-  function playerBlockText(full) {
+  /* 常驻 `【玩家】` 块（放在 <world_auto> 最前；无玩家 / 开关关 → ''）。
+   * withHowto=false（副 API 接管模式给主 AI 的注入）：去掉尾行「【玩家维护】…」——
+   * 主 AI 只写正文，维护语法只给管理员看（mgrUserPrompt 走默认 true）。 */
+  function playerBlockText(full, withHowto) {
     if (!full || !playerInjectOn()) return '';
     const pl = playerOf(full);
     if (!pl || !isItemOn(pl)) return '';
@@ -1677,13 +1679,16 @@ export function bootEditor() {
     const fmtIt = (x) => x.name + (x.qty > 1 ? '×' + x.qty : '');
     if (eq.length) lines.push('物品：' + eq.map(fmtIt).join('、'));
     if (oth.length) lines.push('其他物品：' + oth.map((x) => fmtIt(x) + '（' + x.loc + '）').join('、'));
-    lines.push('【玩家维护】改年龄/种族/外貌/衣装/爱好/补充：~ 角色｜' + title + '｜字段:值；金钱：$ 金钱｜账户｜±金额；负债：$ 负债｜债主｜±金额（须正文写明借贷）；物品：$ 物品｜+名｜随身｜数量:1（- 减 / ~ 改）；名称/性别不可改。');
+    if (withHowto !== false) {
+      lines.push('【玩家维护】改年龄/种族/外貌/衣装/爱好/补充：~ 角色｜' + title + '｜字段:值；金钱：$ 金钱｜账户｜±金额；负债：$ 负债｜债主｜±金额（须正文写明借贷）；物品：$ 物品｜+名｜随身｜数量:1（- 减 / ~ 改）；名称/性别不可改。');
+    }
     return '【玩家】\n' + lines.join('\n');
   }
-  /* 注入正文（核心）：【玩家】块置顶 + 设定正文（预览 / 统计 / 真正注入共用）。 */
-  function coreText(base, full) {
+  /* 注入正文（核心）：【玩家】块置顶 + 设定正文（预览 / 统计 / 真正注入共用）。
+   * withHowto=false：不带【玩家维护】尾行（副模式主 AI 注入用；管理员上下文保持 true）。 */
+  function coreText(base, full, withHowto) {
     const fb = full || base;
-    const ptext = playerBlockText(fb);
+    const ptext = playerBlockText(fb, withHowto);
     const body = renderText(base, renderCtx(fb));
     return [ptext, body].filter(Boolean).join('\n\n');
   }
@@ -2293,7 +2298,8 @@ export function bootEditor() {
     const full = readBase();
     if (!full || !(full.cats || []).length) return '';
     const base = baseOverride || full;
-    const text = coreText(base, full);    // v5.0.0：【玩家】块置顶 + 设定正文
+    // v5.0.0：【玩家】块置顶 + 设定正文；v5.2.0 副模式主 AI 只写正文 → 不带【玩家维护】行
+    const text = coreText(base, full, !mgrIsSub());
     if (!text) return '';                 // 空设定（且无玩家）→ 注入空串，不污染上下文
     return BEGIN + '\n' + text + '\n' + END;
   }
@@ -2900,7 +2906,7 @@ export function bootEditor() {
         <div class="sjda-itemhead">
           <span class="sjda-itemtitle">${it.title ? bodyHtml(it.title) : '（无标题）'}</span>
           ${it.lock === true ? '<span class="sjda-lockbadge" title="已锁定：AI 不能改或删这一条">🔒</span>' : ''}
-          ${it.orgLock === true ? '<span class="sjda-kind" title="禁止整理：自动整理不改这一条的关系与触发词">禁整</span>' : ''}
+          ${it.orgLock === true ? '<span class="sjda-kind" title="禁止整理：副 API 管理员不改/不删这一条，也不动它的关系与触发词">禁整</span>' : ''}
           ${on ? '' : '<span class="sjda-offbadge">已停用</span>'}
           ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
           ${(on && it.follow === true && canRelCat(c.name)) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : ''}
@@ -2944,7 +2950,7 @@ export function bootEditor() {
         <div class="sjda-geohead">
           <span class="sjda-geotitle">${esc(it.title || '（无标题）')}</span>
           ${it.lock === true ? '<span class="sjda-lockbadge" title="已锁定：AI 不能改或删这一条">🔒</span>' : ''}
-          ${it.orgLock === true ? '<span class="sjda-kind" title="禁止整理：自动整理不改这一条的关系与触发词">禁整</span>' : ''}
+          ${it.orgLock === true ? '<span class="sjda-kind" title="禁止整理：副 API 管理员不改/不删这一条，也不动它的关系与触发词">禁整</span>' : ''}
           ${on ? '' : '<span class="sjda-offbadge">已停用</span>'}
           ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
           ${on ? hitBadge(it, hits, len, dirText) : ''}
@@ -3233,7 +3239,7 @@ export function bootEditor() {
           <label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-lock${editing && editing.lock === true ? ' checked' : ''}> 锁定
             <span><b>AI 不能改、不能删这一条。</b>你自己仍可随时改。</span></label>
           <label class="sjda-secrow" style="margin-top:6px"><input type="checkbox" data-sjda-f-orglock${editing && editing.orgLock === true ? ' checked' : ''}> 禁止整理
-            <span><b>自动整理不改这一条的关系与触发词</b>（和「锁定」相互独立）。</span></label>
+            <span><b>副 API 接管时管理员不改 / 不删这一条，也不动它的关系与触发词</b>（主 API 写入模式只约束旧版整理；和「锁定」相互独立）。</span></label>
         </details>
         ${editing ? `<button class="sjda-btn sjda-formdel" data-sjda-delitem="${esc(editing.id)}">删除这一条</button>` : ''}
       </div>`;
@@ -3270,8 +3276,9 @@ export function bootEditor() {
       }
     }
     items.sort((a, b) => b.chars - a.chars);
-    const ptext = macroResolve(playerBlockText(fullBase));    // 玩家名含 <user> 时按解析后长度计
-    return { cats, items, player: ptext.length, total: macroResolve(coreText(base, fullBase)).length, sumCats };
+    const withHowto = !mgrIsSub();
+    const ptext = macroResolve(playerBlockText(fullBase, withHowto));    // 玩家名含 <user> 时按解析后长度计
+    return { cats, items, player: ptext.length, total: macroResolve(coreText(base, fullBase, withHowto)).length, sumCats };
   }
 
   /* 旧结构只读壳（legacy）：不渲染表单 / 树 / 不调 activeBase。 */
@@ -3730,7 +3737,7 @@ export function bootEditor() {
     }
     const base = readBase();
     const ab = activeBase();                 // 只取一次（内部会刷新命中记录，有副作用）
-    const injText = macroResolve(coreText(ab, base));
+    const injText = macroResolve(coreText(ab, base, !mgrIsSub()));
     const nChars = injText.length;
     const nInj = countRenderItems(ab);
     const injHint = '本轮真正会发给 AI 的设定正文：' + nInj + ' 条 · ' + nChars + ' 字符'
@@ -4012,8 +4019,9 @@ export function bootEditor() {
           + fbCardsHtml(fb.items.filter((x) => x && x.state !== 'open')) + '</div>' : '')
       : '';
 
-    /* 说明块只在真有卡片时出现 —— 空态正文已经解释过同一件事。 */
-    return head + (open.length ? note : '') + list + more;
+    /* 说明块只在真有卡片时出现 —— 空态正文已经解释过同一件事。
+     * v5.2.0 迁移：「最近 AI 设定变更」明细卡从「注入」页移到本页底部（撤销本楼 / 锁定条目的入口与 AI 提问同页）。 */
+    return head + (open.length ? note : '') + list + more + weRecentHtml();
   }
 
 
@@ -4250,6 +4258,26 @@ export function bootEditor() {
    * 它是"看状态"的分诊台，不是作弊能力；想确认"这轮记了没"去注入页看，与注入原文同页核对。
    * 三态：没写区块（none）/ 区块在旧楼（stale）/ 区块没可识别行（empty）/ 正常（计数）。 */
   function weDiagCardHtml() {
+    /* v5.2.0：副 API 接管模式 —— 维护结果看管理员状态，不提示主 AI 写区块 / 新增额度。 */
+    if (mgrIsSub()) {
+      const o = readOps();
+      const ml = o.mgrLast || null;
+      let diag;
+      if (!ml) {
+        diag = '还没有管理员管理记录：主 AI 回复落定后会自动调用副 API 管理员；也可点标题栏「管理本层」。';
+      } else if (ml.err) {
+        diag = '最近一次管理（第 ' + (ml.floor || '?') + ' 楼）失败：' + String(ml.err);
+      } else {
+        diag = '最近一次管理：第 ' + (ml.floor || '?') + ' 楼 · 生效 ' + (ml.n || 0) + ' 条'
+          + (ml.skipN ? '，跳过 ' + ml.skipN + ' 条（原因见「反馈」页）' : '')
+          + (ml.undo ? ' · 已撤销本层' : '') + '。';
+      }
+      return '<div class="sjda-sheetnote" style="margin-top:0">'
+        + '<b>最近一次设定维护 · 副 API 管理员</b><br>' + esc(diag)
+        + '<br>管理员单批上限：<b>' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增</b>'
+        + '（主 AI 只写正文：不注入 &lt;world_edit_rule&gt; / 设定方向 / 玩家维护提示；记录与整理由管理员一次完成，改动明细见「反馈」页）'
+        + '</div>';
+    }
     const info = weLastInfo();
     let diag;
     if (info.state === 'none') {
@@ -4384,7 +4412,8 @@ export function bootEditor() {
     return true;
   }
 
-  /* 3B：「最近 AI 设定变更」明细卡（仅展示最近 5 层有生效改动的楼层，绝不挂到聊天每楼层）。 */
+  /* 3B：「最近 AI 设定变更」明细卡（仅展示最近 5 层有生效改动的楼层，绝不挂到聊天每楼层）。
+   * v5.2.0：挂在「反馈」页底部（不再放注入页）。 */
   function weRecentHtml() {
     const o = readOps();
     let arr = [];
@@ -4614,7 +4643,7 @@ export function bootEditor() {
       ? hitRows.join('')
       : '<div class="sjda-injtip">本轮没有靠触发词命中的条目（常驻条目不需要命中）。</div>';
 
-    return weDiagCardHtml() + weRecentHtml()
+    return weDiagCardHtml()
       + `
       <div class="sjda-injblock">
         <div class="sjda-injhead">注入原文<span class="sjda-injmeta">${nInj} 条 · ${sz.total} 字</span></div>
@@ -5708,7 +5737,7 @@ export function bootEditor() {
         }
         const tags = [];
         if (pl) tags.push('玩家（常驻，触发词不动；关系可整理）');
-        if (orgLockOf(it)) tags.push('禁整');
+        if (orgLockOf(it)) tags.push('禁整（管理员不改/不删，也不动关系与触发词）');
         if (it.lock === true) tags.push('锁定');
         if (it.on === false) tags.push('停用');
         const ent = { no, id: String(it.id), cat: c.name, sub, title: String(it.title || ''), player: pl, orgLock: orgLockOf(it), on: it.on !== false, trigger: tr };
@@ -6376,8 +6405,9 @@ export function bootEditor() {
     if (cur && !seen[cur]) opts += '<option value="' + esc(cur) + '" selected>' + esc(cur + '（找不到）') + '</option>';
     return opts;
   }
-  function orgPresetCountLine(n, total) {
-    return '已勾选 <b>' + n + '</b> / 共 ' + total + ' 段。通常只留破限（Jailbreak / 越狱），把文风、格式、角色、世界书等取消勾选；片段按下面顺序插在【整理规则】与【条目目录】之间。';
+  function orgPresetCountLine(n, total, subMode) {
+    return '已勾选 <b>' + n + '</b> / 共 ' + total + ' 段。通常只留破限（Jailbreak / 越狱），把文风、格式、角色、世界书等取消勾选；片段按下面顺序插在'
+      + (subMode ? '【管理员规则】与【上下文】' : '【整理规则】与【条目目录】') + '之间。';
   }
   function orgPickBoxEl() {
     const sh = sheetEl();
@@ -6387,8 +6417,10 @@ export function bootEditor() {
   }
   function orgPresetPicksHtml(presetName, picks) {
     const name = String(presetName || '');
+    const subMode = mgrIsSub();
     if (!name) {
-      return '<div class="sjda-formhint" data-sjda-orgpickcount="1" style="margin-top:6px">未选预设片段：整理请求只发【整理规则】+【条目目录】。</div>';
+      return '<div class="sjda-formhint" data-sjda-orgpickcount="1" style="margin-top:6px">未选预设片段：'
+        + (subMode ? '管理员请求只发【管理员规则】+【上下文】。' : '整理请求只发【整理规则】+【条目目录】。') + '</div>';
     }
     const ps = orgChatPresetGet(name);
     if (!ps) {
@@ -6401,7 +6433,7 @@ export function bootEditor() {
     const pickSet = {};
     for (const id of (Array.isArray(picks) ? picks : [])) pickSet[String(id)] = 1;
     const picked = entries.filter((e) => pickSet[e.identifier]).length;
-    let html = '<div class="sjda-formhint" data-sjda-orgpickcount="1" style="margin-top:6px">' + orgPresetCountLine(picked, entries.length) + '</div>'
+    let html = '<div class="sjda-formhint" data-sjda-orgpickcount="1" style="margin-top:6px">' + orgPresetCountLine(picked, entries.length, subMode) + '</div>'
       + '<div class="sjda-itemrelacts" style="margin-top:4px"><button class="sjda-mini" data-sjda-orgpickreset="1">按预设启用状态重选</button></div>';
     for (const e of entries) {
       const on = !!pickSet[e.identifier];
@@ -6459,9 +6491,9 @@ export function bootEditor() {
       + '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
       + '<span class="sjda-formhint">模型名</span><input class="sjda-input" data-sjda-orgmodelname="1" style="flex:1 1 160px;min-width:140px" placeholder="可空；如 gemini-2.5-flash / gpt-4o-mini" value="' + esc(cfg.model || '') + '">'
       + '</div>'
-      + '<div class="sjda-formhint">填了「模型名」就用它替换所选连接的模型（<b>同 API 配置只换模型</b>：选「跟随主 API」时沿用主 API 的源/密钥/端点，只把模型名换成轻量模型；选了连接配置则覆盖该配置的模型）。不填 = 用所选连接自己的模型。整理请求默认只发 system + user 两条消息：<b>不带整份主预设 / 角色卡 / 聊天历史</b>；需要破限就在下面「破限 / 预设片段」里勾选。</div>'
+      + '<div class="sjda-formhint">填了「模型名」就用它替换所选连接的模型（<b>同 API 配置只换模型</b>：选「跟随主 API」时沿用主 API 的源/密钥/端点，只把模型名换成轻量模型；选了连接配置则覆盖该配置的模型）。不填 = 用所选连接自己的模型。' + (subMode ? '管理员请求' : '整理请求') + '默认只发 system + user 两条消息：<b>不带整份主预设 / 角色卡 / 聊天历史</b>；需要破限就在下面「破限 / 预设片段」里勾选。</div>'
       + '<div class="sjda-field" style="margin-top:8px" data-sjda-orgpresetbox="1">'
-      + '<label class="sjda-flabel">破限 / 预设片段<span class="sjda-formnote">从 ST 聊天补全预设里挑片段拼进整理请求；不选 = 不带</span></label>'
+      + '<label class="sjda-flabel">破限 / 预设片段<span class="sjda-formnote">从 ST 聊天补全预设里挑片段拼进' + (subMode ? '管理员请求' : '整理请求') + '；不选 = 不带</span></label>'
       + '<select class="sjda-input" data-sjda-orgpreset="1">' + orgPresetOptionsHtml(cfg.preset) + '</select>'
       + '<div data-sjda-orgpickbox="1">' + orgPresetPicksHtml(cfg.preset, cfg.picks) + '</div>'
       + '</div>'
@@ -6474,10 +6506,12 @@ export function bootEditor() {
    * ------------------------------------------------------------
    * 用户 2026-12-27 22:25 拍板：1A 每轮 AI 回复后自动；2A 全部权限（新建/修改/删除/关系/触发词/
    * 玩家金钱物品/设定方向，删除进回收站）；3B 两模式直接切换 + 独立配置页；4A 整库正文+目录+最近 N 轮。
-   * 副 API 模式：主 AI 只写正文（世界书 01/02/03 换 books/sub 文本、不注入 world_edit_rule / goal），
-   * 每轮回复落定后管理员模型读整库+最近对话 → 输出 <world_edit> 行协议 → 走与主 AI 完全相同的
-   * weParseLine / weApply（占位保护、lock、玩家权限、回收站）→ 成功行作为该楼层 patch 存进
+   * 副 API 模式：主 AI 只写正文（世界书 01/02/03 换 books/sub 文本、不注入 world_edit_rule / goal /
+   * 玩家维护提示），每轮回复落定后管理员模型读整库+最近对话 → 输出 <world_edit> 行协议 → 走与主 AI 完全
+   * 相同的 weParseLine / weApply（占位保护、lock、玩家权限、回收站）→ 成功行作为该楼层 patch 存进
    * sjda_ops.patches（src:'sub'）→ 删楼 / 编辑 / swipe 由 weRebuild 重放自动回退。
+   * v5.2.0 优化：管理员单批上限放宽到 MGR_MAX_OPS=30（记录 + 原「整理」合并为同一批一次完成；
+   * 重放同样按 30 行/30 条新增）；触发词写入统一走 weNormTriggers（只留最短不重叠）。
    * ============================================================ */
   const MGR_CFG_KEY = 'sjda_mgrcfg';
   const MGR_DEFAULT_ROUNDS = 6;
@@ -6570,18 +6604,20 @@ export function bootEditor() {
   }
   function mgrSystemPrompt() {
     return [
-      '你是「世界基底」设定库的后台管理员：作者（主 AI）写完正文后，你负责把本轮正文里新出现 / 新变化 / 新揭示的设定，按下面的协议记进设定库。你只维护设定，不写剧情。',
+      '你是「世界基底」设定库的后台管理员，全权负责设定维护：主 AI 只写正文；每轮正文落定后，你把正文里新出现 / 新变化 / 新揭示的设定记进设定库，并在同一批里顺手整理整个设定库（触发词、关系）。你只维护设定，不写剧情。',
       '',
       '【最高原则 · 最小改动】',
-      '1. 只记录「本轮正文（最后一条 AI 回复）明确写到的事实 / 变化 / 新名字 / 新揭示」；已存在且正文没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写的一律不写。',
+      '1. 记录只认「本轮正文（最后一条 AI 回复）明确写到的事实 / 变化 / 新名字 / 新揭示」；已存在且正文没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写的一律不写。',
       '2. 正文写明的照原文写；不许用「不详 / 未知 / 不明 / 未知晓」覆盖已有明确值；仅新建时正文完全没提的必填才写「不详」。',
-      '3. 改已有条目只用 ~，只写本轮有新信息的字段；+ 只用于新建；删除用 -；关系用 = 行；解除关系用 - = …；玩家金钱/物品/负债用 $ 行；设定方向达成用 ! 行；拿不准用 ? 行。',
-      '4. 标了「锁定」或「禁整」的条目不能改、不能删、关系也不能动；标了「停用」的当它不在场（不要改）。玩家条目不能删；玩家的名称、性别不能改。',
-      '5. 只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有值得记录的变化就输出 <world_edit></world_edit>。',
+      '3. 整理与记录合并成一批（原「整理」功能已并入）：先记录本轮正文的新事实；再顺手整理整库——① 触发词：补齐该有的叫法、把冗余收敛为彼此不重叠的最短叫法；② 关系：补齐设定里已经明确写出但还缺的关系边、修正写反或写错的称谓、去掉重复边。整理只依据【设定库现状】/【条目目录】里能明确找到的依据，拿不准就不动；不要借整理改写已有条目的内容字段（内容只按本轮正文的新事实改）。',
+      '4. 改已有条目只用 ~，只写本轮有新信息的字段（或要整理的 触发 / 粘性 / 停用 / 标题 / 上级 等控制项）；+ 只用于新建；删除用 -；关系用 = 行；解除关系用 - = …；玩家金钱/物品/负债用 $ 行；设定方向达成用 ! 行；拿不准用 ? 行。',
+      '5. 标了「锁定」或「禁整」的条目不能改、不能删、关系也不能动；标了「停用」的当它不在场（不要改）。玩家条目的触发词不动；玩家条目不能删；玩家的名称、性别不能改。',
+      '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：先保证本轮正文，再顺手整理。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有值得记录的变化且无需整理就输出 <world_edit></world_edit>。',
       '',
       '【写入格式】一行一条，全角｜分隔，字段写成 字段名:值（符号照抄，不认识的会被挡下）：',
-      '+ 分类｜标题｜字段:值…              （新建条目）',
-      '~ 分类｜标题｜字段:新值…            （修改已有条目，只写有变化的字段）',
+      '+ 分类｜标题｜字段:值…              （新建条目；可加 类别/类型:…、触发:词1,词2、粘性:N、跟随:是）',
+      '~ 分类｜标题｜字段:新值…            （修改已有条目，只写有变化的字段 / 控制项）',
+      '  控制项（写在 + 或 ~ 行的字段位置）：触发:词1,词2（留空 = 清空触发词变常驻）；粘性:轮数(0-9)；停用:是/否；跟随:是/否；标题:新名（改名；触发词里的旧名自动跟随）；地理专用 上级:地名',
       '- 分类｜标题                        （删除条目；进回收站）',
       '= 甲｜乙｜甲称:称谓｜乙称:称谓       （关系；按下方八种写）',
       '- = 甲｜乙｜关系类型                 （解除关系）',
@@ -6608,10 +6644,21 @@ export function bootEditor() {
       '  解除：- = 甲｜乙｜关系类型',
       '  器物不能与器物连；世界规则 / 律法制度 / 力量体系不参与关系。',
       '',
+      '【触发词整理（原整理功能合并进来）】',
+      '  - 触发词是正文里真会出现的叫法 / 别名（2–20 字，不用虚词 / 代词，不要与其他条目的标题完全相同）。',
+      '  - 只留彼此不重叠的最短叫法：正文出现短词就会触发，包含短词的长词永远多余。已有「麦格」就不要再加「麦格教授」；已有长词而短词更常用，用 ~ …｜触发:麦格 收敛（同批也只留最短）。不同称呼（全名 / 姓氏 / 名字 / 昵称，如「麦格」「米勒娃」）互不包含才各留一个。',
+      '  - 常驻 ↔ 触发要克制：给常驻条目加非空触发词会把它变成「提到才注入」；清空触发词会变常驻。除非设定明显只该在特定情境出现（或明显该常驻），否则别动。玩家条目常驻、没有触发词字段，不要写。',
+      '  - ~ 行里不写 触发:… = 不动触发词；要清空写 触发:（冒号后留空）。',
+      '',
+      '【关系整理】',
+      '  - 补齐：设定正文 / 条目目录里明确写了关系（如 归属 / 隶属 / 常住地址 / 主人 / 关联 / 位置），但关系里还没有 → 用 = 补上；同一对同类的边不重复加。',
+      '  - 修正：称谓写反 / 明显笔误 → 先 - = 甲｜乙｜关系类型 删旧边，再用 = 重写（同批内可完成）；解除关系才用 - =；拿不准不删不改。',
+      '  - 两端分类不符合 / 器物连器物 / 世界规则·律法制度·力量体系参与关系都会被挡下。',
+      '',
       '【例（只示范格式，不要照抄里面的名字）】',
       '<world_edit>',
       '+ 角色｜林知夏｜性别:女｜年龄:17｜性格:沉静｜种族:人类｜外貌:短发｜类别:人物｜触发:林知夏',
-      '~ 角色｜沈砚｜年龄:20｜外貌:换了风衣',
+      '~ 角色｜沈砚｜年龄:20｜外貌:换了风衣｜触发:沈砚',
       '= 沈砚｜林知夏｜甲称:同学｜乙称:同桌',
       '= 林知夏｜北京｜常住地址',
       '$ 金钱｜现金｜-30元',
@@ -6652,7 +6699,7 @@ export function bootEditor() {
       secs.push('【设定方向 · 跟踪中】\n' + goals.map((g) => '- ' + String(g.text || '') + (g.kind === 'build' ? ('（建设；目标条数 ' + (g.need || '不限') + '）') : (g.kind === 'modify' ? '（修改：' + String(g.target || '') + '）' : '（自动判断）'))).join('\n'));
     }
     secs.push('【最近对话（最近 ' + cfg.rounds + ' 轮；最后一条是待处理的本轮正文）】\n' + (mgrRecentDialogue(cfg.rounds) || '（没有对话）'));
-    secs.push('【任务】\n只处理最后一条 AI 正文：按「最高原则 · 最小改动」把本轮新出现 / 新变化 / 新揭示的设定记进设定库；没有新信息就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+    secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     return secs.join('\n\n');
   }
   function mgrExtractBody(raw) {
@@ -6781,14 +6828,14 @@ export function bootEditor() {
         allowedOps.push(op);
       }
       const r = allowedOps.length
-        ? weApply(allowedOps, { allowAdd: true, manual: true, base: work, dry: true, layerKey: key })
+        ? weApply(allowedOps, { allowAdd: true, manual: true, base: work, dry: true, layerKey: key, maxOps: MGR_MAX_OPS, maxNew: MGR_MAX_OPS })
         : { done: [], skip: [], changed: false };
       for (const s of preSkip) r.skip.push(s);
       const nDone = r.done.length, nSkip = r.skip.length;
       const lines = r.done.map((x) => x.raw).filter(Boolean);
       const idxs = r.done.map((x) => x.idx);
       if (r.changed) weCommit({ base: work });
-      if (ops.length && lines.length) o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', model: orgModelLabel() };
+      if (ops.length && lines.length) o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel() };
       o.last = { mesId: id, fp: weFp(msg, id), snap: '', at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length, lines, src: 'sub' };
       o.mgrLast = { floor: id + 1, at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, model: orgModelLabel(), err: '' };
       writeOps(o);
@@ -6881,20 +6928,20 @@ export function bootEditor() {
     return '<div class="sjda-cfgpage" data-sjda-cfgpage="1">'
       + '<div class="sjda-sheetnote" style="margin-top:0">设定维护方式（全局设置，不随设定导出）。'
       + '<b>主 API 写入</b> = 沿用现状：主 AI 在正文末尾输出 &lt;world_edit&gt;。'
-      + '<b>副 API 接管</b> = 主 AI 只写正文，每轮回复落定后由副 API 管理员读取整库 + 最近 N 轮对话，自动输出设定变更（新建 / 修改 / 删除 / 关系 / 触发词 / 玩家 / 设定方向，全部走同一套校验与回收站）。</div>'
+      + '<b>副 API 接管</b> = 主 AI 只写正文，每轮回复落定后由副 API 管理员读取整库 + 最近 N 轮对话，自动输出设定变更（新建 / 修改 / 删除 / 关系 / 触发词 / 玩家 / 设定方向，全部走同一套校验与回收站），并在同一批顺手整理整库（触发词最短不重叠 + 补齐明确关系；单批最多 ' + MGR_MAX_OPS + ' 行）—— 原「主 API 记录」与「整理」合并为一次完成。</div>'
       + '<div class="sjda-field" data-sjda-mgrbox="1" style="margin-top:8px"><label class="sjda-flabel">设定维护模式</label>'
       + '<label class="sjda-secrow" style="align-items:flex-start;margin-top:6px;cursor:pointer"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="main"' + (!sub ? ' checked' : '') + '> <span><b>主 API 写入（现状）</b>：主 AI 在正文末尾写 &lt;world_edit&gt;；规则 01/02/03 为写入协议版。</span></label>'
-      + '<label class="sjda-secrow" style="align-items:flex-start;margin-top:6px;cursor:pointer"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="sub"' + (sub ? ' checked' : '') + '> <span><b>副 API 接管（每轮自动）</b>：主 AI 只写正文（不注入 &lt;world_edit_rule&gt; / 设定方向）；每轮 AI 回复落定后管理员自动记录设定；删楼 / 编辑 / swipe 自动回退本层改动。</span></label>'
+      + '<label class="sjda-secrow" style="align-items:flex-start;margin-top:6px;cursor:pointer"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="sub"' + (sub ? ' checked' : '') + '> <span><b>副 API 接管（每轮自动）</b>：主 AI 只写正文（不注入 &lt;world_edit_rule&gt; / 设定方向 / 玩家维护提示）；每轮 AI 回复落定后管理员自动记录并整理设定；删楼 / 编辑 / swipe 自动回退本层改动。</span></label>'
       + (sub
         ? '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">'
           + '<span class="sjda-formhint">最近对话轮数</span><input class="sjda-input" type="number" min="1" max="' + MGR_MAX_ROUNDS + '" data-sjda-mgrrounds="1" value="' + cfg.rounds + '" style="width:84px;flex:0 0 auto">'
           + '<span class="sjda-formhint">（发给管理员：整库设定正文 + 条目目录 + 最近 N 轮对话）</span></div>'
           + statusHtml
           + '<div class="sjda-itemrelacts" style="margin-top:6px"><button class="sjda-btn" data-sjda-mgrnow="1">立即管理本层</button><button class="sjda-btn" data-sjda-mgrundo="1">撤销本层管理</button></div>'
-          + '<div class="sjda-formhint" style="margin-top:4px">切换模式会把当前设定定为新基线（之前的楼层补丁 / 整理批次不再回退）。删楼回退仍按楼层生效；删除条目进「最近删除」回收站。管理员请求 = 管理员规则 + 破限片段（如有）+ 上下文；输出 &lt;world_edit&gt; 行协议。</div>'
+          + '<div class="sjda-formhint" style="margin-top:4px">切换模式会把当前设定定为新基线（之前的楼层补丁 / 整理批次不再回退）。删楼回退仍按楼层生效；删除条目进「最近删除」回收站。管理员请求 = 管理员规则 + 破限片段（如有）+ 上下文；输出 &lt;world_edit&gt; 行协议；单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；管理员在同一批里完成「记录本轮」+「整理整库（触发词 / 关系）」。</div>'
         : '')
       + '</div>'
-      + '<div class="sjda-secthead" style="margin-top:12px"><span class="sjda-secttitle">副 API 模型 / 破限 / 旧版整理</span></div>'
+      + '<div class="sjda-secthead" style="margin-top:12px"><span class="sjda-secttitle">' + (sub ? '副 API 管理员 · 模型 / 破限' : '整理模型 / 破限（旧版整理）') + '</span></div>'
       + orgSheetHtml()
       + '</div>';
   }
@@ -9063,6 +9110,7 @@ export function bootEditor() {
    *   把历史快照都塞进 chatMetadata 只会让聊天文件无限膨胀。
    * ============================================================ */
   const WE_MAX_OPS = 12;              // 每块最多行数（v4.0.1：8 → 12，配 5 条新增 + 若干修改）
+  const MGR_MAX_OPS = 30;             // v5.2.0 副 API 管理员单批上限（12 → 30：专职维护设定，同时完成记录 + 整理）
   const WE_MAX_NEW = 5;               // 有「设定方向」跟踪时的每轮新增额度（v4.0.1：3 → 5）
   const WE_BASE_NEW = 3;              // 无方向时的每轮新增额度（v4.0.1：1 → 3；1 条太少）
   const OPS_KEY = 'sjda_ops';
@@ -9461,6 +9509,18 @@ export function bootEditor() {
 
   /* 新增（v2）：`+ 分类｜标题｜字段:值…｜控制键:值…`
    * 先合并同名（写出的字段覆盖、其余保留）→ 合并后整条校验必填；新条目直接校验必填。 */
+  /* v5.2.0：触发词只留彼此不重叠的最短叫法（与旧整理引擎同一口径，覆盖所有行协议写入）。
+   * 正文按 indexOf 子串匹配：包含短词的长词永远轮不到它触发（「麦格教授」⊃「麦格」）。
+   * 保留原顺序里存活的词；同批短长并存只留短词。 */
+  function weNormTriggers(arr) {
+    const raw = [];
+    for (const x of (Array.isArray(arr) ? arr : [])) {
+      const w = String(x == null ? '' : x).trim();
+      if (w && raw.indexOf(w) < 0) raw.push(w);
+    }
+    return raw.filter((w) => !raw.some((k) => k.length < w.length && w.indexOf(k) >= 0));
+  }
+
   function weAddV2(base, parts, ctx) {
     ctx = ctx || {};
     const rc = weResolveCat(parts[0]);
@@ -9499,7 +9559,7 @@ export function bootEditor() {
         continue;
       }
       const k = s.k, v = s.v;
-      if (k === '触发' || k === '触发词') { hasTriggerCtrl = true; trigger = v.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean); continue; }
+      if (k === '触发' || k === '触发词') { hasTriggerCtrl = true; trigger = weNormTriggers(v.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean)); continue; }
       if (k === '粘性') { const n = parseInt(v, 10); if (Number.isFinite(n) && n >= 0) sticky = Math.min(n, 9); continue; }
       if (k === '跟随' || k === '跟随关系') { follow = /^(是|true|1|y|yes)$/i.test(v); continue; }
       if (k === '锁定') { lock = /^(是|true|1|y|yes)$/i.test(v); continue; }
@@ -9653,7 +9713,7 @@ export function bootEditor() {
         if (!def.tree) return { ok: false, why: '只有地理环境能写「上级」' };
         pending.push(v.trim()); continue;
       }
-      if (k === '触发' || k === '触发词') { const arr = v.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean); if (arr.length) draft.trigger = arr; else delete draft.trigger; touched++; continue; }
+      if (k === '触发' || k === '触发词') { const arr = weNormTriggers(v.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean)); if (arr.length) draft.trigger = arr; else delete draft.trigger; touched++; continue; }
       if (k === '粘性') { const n = parseInt(v, 10); if (Number.isFinite(n) && n >= 0) draft.sticky = Math.min(n, 9); else delete draft.sticky; touched++; continue; }
       if (k === '跟随' || k === '跟随关系') { if (/^(是|true|1|y|yes)$/i.test(v)) draft.follow = true; else delete draft.follow; touched++; continue; }
       if (k === '锁定') { if (/^(是|true|1|y|yes)$/i.test(v)) draft.lock = true; else delete draft.lock; touched++; continue; }
@@ -10088,7 +10148,14 @@ export function bootEditor() {
     opts = opts || {};
     const allowAdd = !!opts.allowAdd;
     const manual = !!opts.manual;
-    const maxNew = manual ? WE_MAX_OPS : (allowAdd ? WE_MAX_NEW : WE_BASE_NEW);
+    /* v5.2.0：行数 / 新增上限可由调用方覆盖（副 API 管理员 maxOps=maxNew=30）；
+     * 不传时保持原口径（主 AI 每轮 12 行、新增 3/5 条；手动重试 12 行 12 条新增）。 */
+    const capOverridden = (opts.maxOps != null && Number.isFinite(Number(opts.maxOps)));
+    const maxOps = capOverridden ? Math.max(1, Math.floor(Number(opts.maxOps))) : WE_MAX_OPS;
+    const maxNew = (opts.maxNew != null && Number.isFinite(Number(opts.maxNew)))
+      ? Math.max(0, Math.floor(Number(opts.maxNew)))
+      : (manual ? WE_MAX_OPS : (allowAdd ? WE_MAX_NEW : WE_BASE_NEW));
+    const capTag = capOverridden ? '单批' : '每轮';
     const dry = !!opts.dry;
     const noFx = !!opts.noFx;
     const silent = !!opts.silent;
@@ -10109,7 +10176,7 @@ export function bootEditor() {
         relOps.push({ op: op, opIdx: ri });
         continue;
       }
-      if (done.length + skip.length >= WE_MAX_OPS) { skip.push({ raw: op.raw, why: '超过每轮 ' + WE_MAX_OPS + ' 行上限' }); continue; }
+      if (done.length + skip.length >= maxOps) { skip.push({ raw: op.raw, why: '超过' + capTag + ' ' + maxOps + ' 行上限' }); continue; }
       let r;
       const usedIdx = (op.idx != null) ? op.idx : opIdx++;
       if (op.idx != null && op.idx >= opIdx) opIdx = op.idx + 1;
@@ -10150,7 +10217,7 @@ export function bootEditor() {
     /* `=` 关系行后置：同一块里 `+` 新建的条目可能先被 `=` 引用（顺序写反也能成）。 */
     for (const it0 of relOps) {
       const op = it0.op;
-      if (done.length + skip.length >= WE_MAX_OPS) { skip.push({ raw: op.raw, why: '超过每轮 ' + WE_MAX_OPS + ' 行上限' }); continue; }
+      if (done.length + skip.length >= maxOps) { skip.push({ raw: op.raw, why: '超过' + capTag + ' ' + maxOps + ' 行上限' }); continue; }
       let r = null;
       try {
         r = op.del ? weRelDelV2(base, op.parts, { dry: noFx, layerKey: layerKey, opIdx: it0.opIdx })
@@ -10293,8 +10360,12 @@ export function bootEditor() {
         }).filter(Boolean);
         if (list.length) {
           /* 走与当初完全相同的解析与校验；manual 让它不受"本轮额度"影响（重放不是新生效），
-           * dry 拦住落盘/回收站/反馈箱这些副作用。 */
-          weApply(list, { manual: true, base: base, dry: true, noFx: true, silent: true, layerKey: weKey(msg) });
+           * dry 拦住落盘/回收站/反馈箱这些副作用。
+           * v5.2.0：副 API 管理员楼层补丁必须按 MGR_MAX_OPS（30 行/30 条新增）重放 ——
+           * 否则超过 12 行的部分会在重放时被截掉 → 重放结果与当前设定不一致（删后楼层补丁/外部改写守卫全乱）。 */
+          const ro = { manual: true, base: base, dry: true, noFx: true, silent: true, layerKey: weKey(msg) };
+          if (p.src === 'sub') { ro.maxOps = MGR_MAX_OPS; ro.maxNew = MGR_MAX_OPS; }
+          weApply(list, ro);
           layerUsed = true;
         }
       }

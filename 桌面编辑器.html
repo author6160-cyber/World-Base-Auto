@@ -650,7 +650,7 @@
     var on = it.off !== true;
     var hasTrig = Array.isArray(it.trigger) && it.trigger.length;
     return (it.lock === true ? '<span class="sjda-lockbadge" title="已锁定：AI 不能改或删这一条">🔒</span>' : '')
-      + (it.orgLock === true ? '<span class="sjda-kind" title="禁止整理：自动整理不改这一条的关系与触发词">禁整</span>' : '')
+      + (it.orgLock === true ? '<span class="sjda-kind" title="禁止整理：副 API 管理员不改/不删这一条，也不动它的关系与触发词">禁整</span>' : '')
       + (on ? '' : '<span class="sjda-offbadge">已停用</span>')
       + (on && hasTrig ? '<span class="sjda-kind">触发</span>' : '')
       + (on && it.follow === true && canRelCat(catName) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : '');
@@ -947,7 +947,7 @@
       + '<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-d-f-lock' + (d.lock === true ? ' checked' : '') + '> 锁定'
       + '<span><b>AI 不能改、不能删这一条。</b>你自己仍可随时改。</span></label>'
       + '<label class="sjda-secrow" style="margin-top:6px"><input type="checkbox" data-d-f-orglock' + (d.orgLock === true ? ' checked' : '') + '> 禁止整理'
-      + '<span><b>自动整理不改这一条的关系与触发词</b>（和「锁定」相互独立）。</span></label>'
+      + '<span><b>副 API 接管时管理员不改 / 不删这一条，也不动它的关系与触发词</b>（主 API 写入模式只约束旧版整理；和「锁定」相互独立）。</span></label>'
       + '</details>'
       + (editing ? '<button class="sjda-btn sjda-formdel" data-d-delitem="' + esc(editing.id) + '">删除这一条</button>' : '')
       + '</div>';

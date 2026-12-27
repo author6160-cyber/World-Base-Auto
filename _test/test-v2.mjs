@@ -1647,6 +1647,111 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
       JSON.stringify(r));
   }
 
+  /* F3. v5.2.0 优化：管理员单批 30 行 + 合并旧版整理（主 API 记录 + 整理一次完成） */
+  {
+    const h = mkMgr();
+    const cc = mkCC(['<world_edit>\n~ 角色｜姚曦｜年龄:35｜触发:姚曦,姚曦老师\n= 姚曦｜北京｜常住地址\n</world_edit>']);
+    h.ctx.ChatCompletionService = cc.svc;
+    const r = await h.win.__sjdaMgrNow();
+    const sys = String(((cc.calls[0] || {}).msgs[0] || {}).content || '');
+    const usr = String(((cc.calls[0] || {}).msgs[1] || {}).content || '');
+    check('管理员规则 = 主 API 记录 + 旧版整理合并：含「整理与记录合并成一批」「触发词整理」「关系整理」「单批最多 30 行」与控制项（触发 / 粘性 / 停用 / 标题）',
+      /整理与记录合并成一批/.test(sys) && /【触发词整理（原整理功能合并进来）】/.test(sys) && /【关系整理】/.test(sys)
+      && /单批最多 30 行、最多 30 条新增/.test(sys) && /只留彼此不重叠的最短叫法/.test(sys) && /麦格教授/.test(sys)
+      && /控制项/.test(sys) && /触发:词1,词2/.test(sys) && /粘性:轮数/.test(sys) && /停用:是\/否/.test(sys) && /标题:新名/.test(sys),
+      sys.slice(0, 200));
+    check('管理员任务 = 记录本轮 + 顺手整理整库（同一批，最多 30 行）',
+      /记录本轮新出现/.test(usr) && /顺手整理整库/.test(usr) && /单批最多 30 行/.test(usr), usr.slice(-260));
+    check('同批完成：改字段（年龄 35）+ 触发词收敛（姚曦,姚曦老师 → 姚曦）+ 补齐关系（姚曦→北京 常住地址）',
+      r && r.ok === true && itemOf(h, '角色', '姚曦').fields['年龄'] === '35'
+      && JSON.stringify(itemOf(h, '角色', '姚曦').trigger) === JSON.stringify(['姚曦'])
+      && relsNow(h).some((x) => x.k === 'addr' && x.a === 'c1' && x.b === 'g1'),
+      JSON.stringify({ r, tr: itemOf(h, '角色', '姚曦').trigger, rels: relsNow(h) }));
+  }
+
+  /* F4. 管理员单批 30 行上限（旧 12）：31 行 → 30 生效 1 跳过；删后楼层时 30 行补丁按 30 行重放（不被截回 12） */
+  {
+    const h = mkMgr();
+    const lines = [];
+    for (let i = 1; i <= 30; i++) lines.push('+ 历史｜旧事' + i + '｜历史内容:第' + i + '件旧事');
+    lines.push('~ 角色｜姚曦｜年龄:99');
+    const cc = mkCC([
+      '<world_edit>\n' + lines.join('\n') + '\n</world_edit>',
+      '<world_edit>\n~ 角色｜林洋｜年龄:18\n</world_edit>',
+    ]);
+    h.ctx.ChatCompletionService = cc.svc;
+    const r = await h.win.__sjdaMgrNow();
+    const o1 = JSON.parse(h.meta.sjda_ops || '{}');
+    const key1 = Object.keys(o1.patches || {})[0];
+    check('管理员单批 30 行（原 12）：31 行中 30 条新建历史全部落地，第 31 行「~ 姚曦 年龄:99」被挡（超过单批 30 行上限进反馈）',
+      r && r.ok === true && r.done === 30 && r.skipped === 1
+      && !!itemOf(h, '历史', '旧事1') && !!itemOf(h, '历史', '旧事30')
+      && itemOf(h, '角色', '姚曦').fields['年龄'] === '34'
+      && openBlocks(h).some((x) => /超过单批 30 行上限/.test(String(x.problem || ''))),
+      JSON.stringify({ r, fb: openBlocks(h).slice(-1), has30: !!itemOf(h, '历史', '旧事30') }));
+    check('30 行补丁完整存入楼层 patch（lines=30 / src=sub / cap=30）且 mgrLast 记 n=30 skipN=1',
+      !!key1 && o1.patches[key1].src === 'sub' && o1.patches[key1].cap === 30
+      && o1.patches[key1].lines.length === 30 && o1.patches[key1].idxs.length === 30
+      && o1.mgrLast && o1.mgrLast.n === 30 && o1.mgrLast.skipN === 1 && o1.mgrLast.raw === 31,
+      JSON.stringify({ key1, len: key1 && o1.patches[key1].lines.length, mgrLast: o1.mgrLast }));
+    /* 加第 3 层并管理成功，再删第 3 层 → 必须重放第 2 层的 30 行补丁 */
+    h.ctx.chat.push({ is_user: false, mes: '林洋今年十八岁。' });
+    const r2 = await h.win.__sjdaMgrNow();
+    check('第 3 层管理成功（林洋 年龄 17→18），此时共 2 个楼层补丁',
+      r2 && r2.ok === true && itemOf(h, '角色', '林洋').fields['年龄'] === '18'
+      && Object.keys(JSON.parse(h.meta.sjda_ops || '{}').patches || {}).length === 2,
+      JSON.stringify(r2));
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    check('删第 3 层 → weRebuild 按 30 行重放第 2 层补丁：30 条历史都还在、林洋回 17（不被截回 12 行）',
+      !!itemOf(h, '历史', '旧事30') && !!itemOf(h, '历史', '旧事1') && itemOf(h, '角色', '林洋').fields['年龄'] === '17',
+      JSON.stringify({ h30: !!itemOf(h, '历史', '旧事30'), age: itemOf(h, '角色', '林洋').fields['年龄'] }));
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    check('再删第 2 层 → 回到基线：30 条历史全消失、姚曦年龄回 34',
+      !itemOf(h, '历史', '旧事1') && !itemOf(h, '历史', '旧事30') && itemOf(h, '角色', '姚曦').fields['年龄'] === '34',
+      JSON.stringify({ h1: !!itemOf(h, '历史', '旧事1'), h30: !!itemOf(h, '历史', '旧事30'), age: itemOf(h, '角色', '姚曦').fields['年龄'] }));
+  }
+
+  /* F5. 副模式主 AI 注入：维护相关提示全部不下发（规则 / 方向 / 玩家维护行），管理员上下文照常拿到 */
+  {
+    const h = makeHarness();
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+    h.ctx.mainApi = 'openai';
+    h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h.ctx.getChatCompletionModel = () => 'mgr-model';
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开始吧，姚曦在客厅。' }, { is_user: false, mes: '正文。' }];
+    h.meta.sjda_base = baseSeed();
+    goalOn(h);
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    const v = injBase(h);
+    const cc = mkCC(['<world_edit></world_edit>']);
+    h.ctx.ChatCompletionService = cc.svc;
+    await h.win.__sjdaMgrNow();
+    const usr = String(((cc.calls[0] || {}).msgs[1] || {}).content || '');
+    check('副模式主 AI 注入不含任何维护提示：无 <world_edit_rule> / 设定写入协议 / <setting_goal> / 【玩家维护】（保留【玩家】块与设定）',
+      v.includes('【玩家】') && v.includes('姚曦') && !v.includes('<world_edit_rule>') && !v.includes('设定写入协议')
+      && !v.includes('<setting_goal>') && !v.includes('【玩家维护】')
+      && String((h.injections['sjda_before'] || {}).value || '') === '',
+      JSON.stringify({ tail: v.slice(-200), before: (h.injections['sjda_before'] || {}).value }));
+    check('管理员上下文仍含【玩家维护】与跟踪中的设定方向',
+      /【玩家维护】/.test(usr) && /【设定方向 · 跟踪中】/.test(usr) && /搭一套测试设定/.test(usr), usr.slice(0, 160));
+  }
+
+  /* F6. 行协议触发词统一收敛（v5.2.0：+ / ~ 写入都只留彼此不重叠的最短叫法） */
+  {
+    const h = makeHarness();
+    h.meta.sjda_base = baseSeed();
+    goalOn(h);
+    run(h);
+    aiWrite(h, ['~ 角色｜林洋｜触发:林洋,林洋同学', '+ 角色｜小明｜性别:男｜年龄:16｜性格:开朗｜种族:人类｜外貌:短发｜类别:人物｜触发:明明,明明同学']);
+    check('行协议触发词收敛：~ 触发:林洋,林洋同学 → 只留「林洋」；+ 触发:明明,明明同学 → 只留「明明」',
+      JSON.stringify(itemOf(h, '角色', '林洋').trigger) === JSON.stringify(['林洋'])
+      && !!itemOf(h, '角色', '小明') && JSON.stringify(itemOf(h, '角色', '小明').trigger) === JSON.stringify(['明明']),
+      JSON.stringify({ ly: itemOf(h, '角色', '林洋') && itemOf(h, '角色', '林洋').trigger, xm: itemOf(h, '角色', '小明') && itemOf(h, '角色', '小明').trigger }));
+  }
+
   /* G. 主模式（默认）不走管理员：切回 main 后 MESSAGE_RECEIVED 不调用管理员，注入恢复 world_edit_rule */
   {
     const h = makeHarness();

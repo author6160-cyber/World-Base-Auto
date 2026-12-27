@@ -1352,6 +1352,23 @@ console.log('\n=== 5p. 配置页：维护模式（主 API / 副 API）+ 副 API 
     check('配置页状态显示最近一次管理：楼层 + 生效 1 条；标题栏出现撤销按钮',
       !!pg && /最近一次管理/.test(pg.querySelector('[data-sjda-mgrlast]').textContent) && /生效 1 条/.test(pg.querySelector('[data-sjda-mgrlast]').textContent)
       && !!P().querySelector('.sjda-title [data-sjda-mgrundo]'), pg && pg.querySelector('[data-sjda-mgrlast]').textContent);
+    /* v5.2.0 优化：最近 AI 设定变更 从注入页移到反馈页；注入页诊断卡按副 API 管理员口径 */
+    click(P().querySelector('[data-sjda-tab="fb"]'));
+    {
+      const rc = P().querySelector('[data-sjda-werecent]');
+      check('「最近 AI 设定变更」已移到反馈页：反馈页底部出现明细卡（林洋 / 撤销本楼按钮），注入页不再有',
+        !!rc && /最近 AI 设定变更/.test(rc.textContent) && /林洋/.test(rc.textContent) && !!rc.querySelector('[data-sjda-weundo]'),
+        rc ? rc.textContent.slice(0, 120) : 'no recent card');
+    }
+    click(P().querySelector('[data-sjda-tab="inj"]'));
+    {
+      const wrap = P().querySelector('.sjda-body-wrap');
+      check('注入页不再显示「最近 AI 设定变更」；诊断卡改为副 API 管理员口径（单批上限 30 行 / 30 条新增）',
+        !P().querySelector('[data-sjda-werecent]') && /最近一次设定维护 · 副 API 管理员/.test(wrap.textContent)
+        && /30 行 \/ 30 条新增/.test(wrap.textContent),
+        wrap.textContent.slice(0, 140));
+    }
+    click(P().querySelector('[data-sjda-tab="cfg"]'));
     click(P().querySelector('[data-sjda-cfgpage] [data-sjda-mgrundo]'));
     check('点「撤销本层管理」：林洋 年龄回 17、状态标已撤销本层', itemOf('角色', '林洋').fields['年龄'] === '17'
       && /已撤销本层/.test(P().querySelector('[data-sjda-mgrlast]').textContent),
