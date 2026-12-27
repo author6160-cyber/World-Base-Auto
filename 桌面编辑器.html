@@ -1064,6 +1064,7 @@
     { var n = Math.floor(Number(d.sticky)); if (String(d.sticky || '').trim() !== '' && isFinite(n) && n >= 0) stickyNum = Math.min(n, 9); }
     var item;
     var oldParent = editing ? String(editing.parent || '') : '';
+    var oldTitle = editing ? String(editing.title || '') : '';
     if (editing) {
       item = editing;
       item.title = title;
@@ -1071,6 +1072,7 @@
       item.fields = fields;
       if (def.tree) { if (parent) item.parent = parent; else delete item.parent; }
       if (trig.length) item.trigger = trig; else delete item.trigger;
+      if (oldTitle && oldTitle !== title) followTriggerRenameD(item, oldTitle, title);
       if (stickyNum != null) item.sticky = stickyNum; else delete item.sticky;
       if (d.follow) item.follow = true; else delete item.follow;
       if (d.lock) item.lock = true; else delete item.lock;
@@ -1544,6 +1546,19 @@
     if (d && d.ref) { var it = itemOf(d.ref); if (it && String(it.title || '').trim()) return String(it.title).trim(); }
     return (d && d.creditor) || '';
   }
+  /* 改条目名时：触发词里与旧标题完全相同的词跟着换成新标题（地理默认触发词=标题 同理；别名可手动保留）。 */
+  function followTriggerRenameD(item, oldTitle, newTitle) {
+    var oldT = String(oldTitle == null ? '' : oldTitle).trim();
+    var newT = String(newTitle == null ? '' : newTitle).trim();
+    if (!item || !oldT || !newT || oldT === newT) return;
+    if (!Array.isArray(item.trigger) || !item.trigger.length) return;
+    var hit = false, out = [];
+    item.trigger.forEach(function (x) {
+      var nx = (String(x).trim() === oldT) ? (hit = true, newT) : x;
+      if (out.indexOf(nx) < 0) out.push(nx);
+    });
+    if (hit) item.trigger = out;
+  }
   function playerSaveIdentityD() {
     var ed = $('editor'); if (!ed) return;
     var pl = ensurePlayerD();
@@ -1703,7 +1718,7 @@
     var refOpts = '<option value="">（不关联条目，只写名字）</option>' + refs.map(function (r) { return '<option value="' + esc(r.id) + '"' + (d && d.ref === r.id ? ' selected' : '') + '>' + esc(r.txt) + '</option>'; }).join('');
     return modalShellHtml(d ? '修改负债' : '添加负债',
       '<div class="sjda-sheetnote" style="margin-top:0">负债单独记（和手上现金/存款分开）：可以欠多个个人或组织。</div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">债主<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-d-pd-cred value="' + esc(d ? d.creditor : '') + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">债主<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-d-pd-cred value="' + esc(d ? creditorNameD(d) : '') + '"></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">关联条目<span class="sjda-formnote">可空</span></label><select class="sjda-input sjda-finput" data-d-pd-ref>' + refOpts + '</select></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">金额<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-d-pd-amt value="' + esc(d && cur ? fmtMoneyD(cur, d.amount) : '') + '"></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">币种<span class="sjda-freq">*</span></label><select class="sjda-input sjda-finput" data-d-pd-cur>' + curOpts + '</select></div>'
@@ -1715,7 +1730,8 @@
     var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
     var refId = playerModalValD('data-d-pd-ref');
     var cred = playerModalValD('data-d-pd-cred');
-    if (!cred && refId) { var ri = itemOf(refId); if (ri) cred = String(ri.title || '').trim(); }
+    /* 选了关联条目 → 债主名以条目当前标题为准（改条目名后这里也始终是现行名字） */
+    if (refId) { var ri = itemOf(refId); if (ri) cred = String(ri.title || '').trim(); }
     if (!cred) { dlgErr('债主必填。'); return; }
     var cur = ext.money.currencies.filter(function (c) { return c.id === playerModalValD('data-d-pd-cur'); })[0];
     if (!cur) { dlgErr('先选一个币种。'); return; }

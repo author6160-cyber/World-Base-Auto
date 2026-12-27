@@ -955,6 +955,44 @@ console.log('\n=== 9c. 玩家页（v5.0.0）：页签 / 身份 / 关系 / 金钱
       check('桌面导出便携：玩家名 <user> 保留，关系端点写 <user>', outP['玩家']['名称'] === '<user>' && (outP['关系'] || []).some((r) => r['角色'] === '<user>' || r['甲'] === '<user>'), JSON.stringify(outP['关系'] || []).slice(0, 160));
     }
   }
+  /* 改条目名：关系按 id 关联 → 两端显示 / 导出名称跟着变；触发词等于旧名的跟着改（v5.0.0 回归） */
+  {
+    click(doc.getElementById('newClearBtn'));
+    click(doc.querySelector('[data-d-tab="set"]'));
+    quickAdd('角色', '陈墨', { 性别: '女', 年龄: '18', 性格: '静', 种族: '人类', 外貌: '黑发' });
+    quickAdd('角色', '沈砚', { 性别: '男', 年龄: '20', 性格: '冷', 种族: '人类', 外貌: '高' });
+    quickAdd('势力组织', '青龙会', { 介绍: '帮会' }, { sub: '宗门帮派' });
+    const idBefore = findIt('角色', '陈墨').id;
+    editItem('角色', '陈墨');
+    setVal(doc.querySelector('[data-d-f-trigger]'), '陈墨,墨哥');
+    save();
+    editItem('角色', '陈墨');
+    pickRel('role');
+    finishRel('沈砚', { my: '同学', back: '朋友' });
+    pickRel('affil');
+    finishRel('青龙会', { one: '成员' });
+    check('桌面改名之前：陈墨表单关系显示「沈砚（同学）」', /沈砚（同学）/.test(formText()), formText().slice(0, 160));
+    setT('陈默');
+    save();
+    {
+      const it = findIt('角色', '陈默');
+      const e = (st().rels || []).find((x) => x.kind === 'role');
+      check('桌面改条目名 陈墨→陈默：标题更新、id 不变、关系边仍指向同一 id', !!it && it.id === idBefore && !findIt('角色', '陈墨') && !!e && (e.a === idBefore || e.b === idBefore), JSON.stringify({ e, titles: itemsOf('角色').map((x) => [x.id, x.title]) }));
+      check('桌面改名：触发词里等于旧名的词跟着改（陈默 / 墨哥 保留）', JSON.stringify(it.trigger) === JSON.stringify(['陈默', '墨哥']), JSON.stringify(it.trigger));
+    }
+    editItem('角色', '沈砚');
+    check('桌面改名后：对方条目关系显示「陈默（朋友）」', /陈默（朋友）/.test(formText()), formText().slice(0, 160));
+    back();
+    editItem('势力组织', '青龙会');
+    check('桌面改名后：势力端 主要成员显示「陈默（成员）」', /陈默（成员）/.test(formText()), formText().slice(0, 200));
+    back();
+    click(doc.getElementById('exportPortableBtn'));
+    {
+      const outP = JSON.parse(doc.getElementById('outArea').value);
+      const relRole = (outP['关系'] || []).find((r) => r['类型'] === '角色关系');
+      check('桌面改名后导出便携：关系端点写新名（陈默）', !!relRole && (relRole['甲'] === '陈默' || relRole['乙'] === '陈默') && (relRole['甲'] === '沈砚' || relRole['乙'] === '沈砚'), JSON.stringify(relRole));
+    }
+  }
   /* 恢复 §9 的模板备份，后续 §10/§11 仍用原设定 */
   if (typeof exportedTemplateText === 'string' && exportedTemplateText) {
     if (doc.querySelector('[data-d-formback]')) back();

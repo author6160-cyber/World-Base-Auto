@@ -950,6 +950,82 @@ console.log('\n=== 17. 玩家页引擎：数据 / 注入 / AI 维护 / 回退（
   }
 }
 
+console.log('\n=== 18. 改条目名：关系名称 / 关系型字段 / 玩家块 / 负债 / 触发词全链路跟着变（v5.0.0） ===');
+{
+  const h = makeHarness();
+  h.ctx.name1 = '白鹭';
+  h.meta.sjda_base = v2Seed([
+    { name: '角色', items: [
+      { title: '<user>', player: true, fields: { '性别': '女', '年龄': '17', '种族': '人类' }, playerExt: {
+        money: {
+          base: 'c1',
+          currencies: [{ id: 'c1', name: '人民币', units: [{ name: '元', step: 1 }, { name: '角', step: 10 }, { name: '分', step: 10 }] }],
+          accounts: [{ id: 'a1', name: '现金', cur: 'c1', balance: 10000 }],
+          debts: [],
+        },
+        items: [],
+      } },
+      roleSpec('陈墨', { '性别': '女', '年龄': '18', '种族': '人类', '外貌': '黑发' }, { id: 'r1', trigger: ['陈墨', '墨哥'] }),
+      roleSpec('沈砚', { '性别': '男', '年龄': '20', '种族': '人类', '外貌': '高' }, { id: 'r2' }),
+      animalSpec('旺财', {}, { id: 'a1' }),
+    ] },
+    { name: '势力组织', items: [orgSpec('青龙会', '宗门帮派', { '介绍': '本地帮会' }, { id: 'o1' })] },
+    { name: '地理环境', items: [geoSpec('北京', { '介绍': '一座古城' }, { id: 'g1', trigger: ['北京'] })] },
+    { name: '器物', items: [{ title: '青锋剑', fields: { '介绍': '一把剑' }, id: 'it1' }] },
+    { name: '历史', items: [{ title: '三年前的大火', fields: { '历史内容': '一场大火' }, id: 'hi1' }] },
+    { name: '人物关系', items: [
+      { rel: { kind: 'role', a: 'r1', b: 'r2', ab: '同学', ba: '朋友' } },
+      { rel: { kind: 'affil', a: 'r1', b: 'o1', ab: '成员' } },
+      { rel: { kind: 'own', a: 'it1', b: 'r1' } },
+      { rel: { kind: 'master', a: 'a1', b: 'r1' } },
+      { rel: { kind: 'addr', a: 'r1', b: 'g1' } },
+      { rel: { kind: 'about', a: 'hi1', b: 'r1' } },
+      { rel: { kind: 'about', a: 'hi1', b: 'g1' } },
+      { rel: { kind: 'affil', a: 'player', b: 'o1', ab: '学生' } },
+    ] },
+  ]);
+  run(h);
+  fire(h, 'GENERATION_AFTER_COMMANDS');
+  const pOf = () => itemOf(h, '角色', '<user>');
+  aiWrite(h, ['$ 负债｜青龙会｜+500元｜说明:赌债']);
+  check('$ 负债 新债主能对上条目 → 自动挂 ref（之后改条目名跟着变）', pOf().playerExt.money.debts[0].ref === 'o1', JSON.stringify(pOf().playerExt.money.debts));
+  /* 改角色名（AI ~ 标题:） */
+  aiWrite(h, ['~ 角色｜陈墨｜标题:陈默']);
+  {
+    const it = itemOf(h, '角色', '陈默');
+    check('AI 改条目名：标题更新、id 不变、旧名不复存在', !!it && it.id === 'r1' && !itemOf(h, '角色', '陈墨'), JSON.stringify(catOf(h, '角色').items.map((x) => [x.id, x.title])));
+    check('触发词里等于旧名的词跟着改（陈默 / 墨哥 保留）', JSON.stringify(it.trigger) === JSON.stringify(['陈默', '墨哥']), JSON.stringify(it.trigger));
+    const v = autoOnly(h);
+    check('注入：角色关系两端名称都替换（陈默（同学）/ 沈砚（朋友））', v.includes('陈默（同学）') && v.includes('沈砚（朋友）') && !v.includes('陈墨'), v.slice(0, 900));
+    check('注入：势力端 主要成员：陈默（成员）', v.includes('主要成员：陈默（成员）'), v.slice(0, 900));
+    check('注入：器物端 属于：陈默', v.includes('属于：陈默'), v.slice(0, 900));
+    check('注入：动物端 主人：陈默', v.includes('主人：陈默'), v.slice(0, 900));
+    check('注入：历史端 关联人物：陈默', v.includes('关联人物：陈默'), v.slice(0, 900));
+  }
+  /* 改地理名 */
+  aiWrite(h, ['~ 地理环境｜北京｜标题:燕京']);
+  {
+    const v = autoOnly(h);
+    check('地理改名 北京→燕京：常住地址 / 历史关联地理 跟着变，触发词跟着变', v.includes('常住地址：燕京') && v.includes('关联地理环境：燕京') && !v.includes('北京') && JSON.stringify(itemOf(h, '地理环境', '燕京').trigger) === JSON.stringify(['燕京']), v.slice(0, 900));
+  }
+  /* 改另一方角色名 */
+  aiWrite(h, ['~ 角色｜沈砚｜标题:沈言']);
+  check('角色改名 沈砚→沈言：陈默端关系显示 沈言（朋友）', autoOnly(h).includes('沈言（朋友）') && !autoOnly(h).includes('沈砚'), autoOnly(h).slice(0, 900));
+  /* 改势力名 → 玩家块 所属 + 负债（ref）跟着变；$ 负债 用新名 / 旧名都能对上 */
+  aiWrite(h, ['~ 势力组织｜青龙会｜标题:青藤会']);
+  {
+    const v = autoOnly(h);
+    check('势力改名 青龙会→青藤会：玩家块 所属：青藤会（学生）+ 负债：青藤会 500.00元（赌债）', v.includes('所属：青藤会（学生）') && v.includes('负债：青藤会 500.00元（赌债）') && !v.includes('青龙会'), v.slice(0, 400));
+  }
+  aiWrite(h, ['$ 负债｜青藤会｜-100元']);
+  check('$ 负债 用改名后的新名还款 → 对得上（挂 ref 的负债按条目现名匹配）', pOf().playerExt.money.debts[0].amount === 40000, JSON.stringify(pOf().playerExt.money.debts));
+  aiWrite(h, ['$ 负债｜青龙会｜-50元']);
+  check('$ 负债 用旧名也能对上同一笔（存储的 creditor 文本兜底）', pOf().playerExt.money.debts[0].amount === 35000, JSON.stringify(pOf().playerExt.money.debts));
+  /* 旧名不再能定位条目；新名能 */
+  aiWrite(h, ['~ 角色｜陈墨｜年龄:99']);
+  check('改名后旧名定位不到条目（不会误改）', itemOf(h, '角色', '陈默').fields['年龄'] === '18' && openBlocks(h).some((x) => /找不到/.test(String(x.problem || ''))), JSON.stringify(openBlocks(h).slice(-1)));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

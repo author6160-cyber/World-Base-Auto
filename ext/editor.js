@@ -1584,6 +1584,34 @@ export function bootEditor() {
     if (d && d.ref) { const loc = findItemById(base, d.ref); if (loc && loc.item && String(loc.item.title || '').trim()) return String(loc.item.title).trim(); }
     return (d && d.creditor) || '';
   }
+  /* 债主名 → 唯一对应的 角色·人物 / 势力组织 条目（`$ 负债` 新建或累加时自动挂 ref，改条目名时负债里的债主名跟着变；不唯一不挂）。 */
+  function findCreditorRef(base, name) {
+    const nm = String(name == null ? '' : name).trim();
+    if (!nm) return null;
+    const hits = [];
+    for (const cn of ['角色', '势力组织']) {
+      const c = (base.cats || []).find((x) => x.name === cn);
+      for (const it of ((c && c.items) || [])) {
+        if (!it || it.rel || isPlayerItem(it)) continue;
+        if (String(it.title || '').trim() === nm) hits.push(it);
+      }
+    }
+    return hits.length === 1 ? hits[0] : null;
+  }
+  /* 改条目名时：触发词里与旧标题完全相同的词跟着换成新标题（地理默认触发词=标题 同理；别名可手动保留）。 */
+  function followTriggerRename(item, oldTitle, newTitle) {
+    const oldT = String(oldTitle == null ? '' : oldTitle).trim();
+    const newT = String(newTitle == null ? '' : newTitle).trim();
+    if (!item || !oldT || !newT || oldT === newT) return;
+    if (!Array.isArray(item.trigger) || !item.trigger.length) return;
+    let hit = false;
+    const out = [];
+    for (const x of item.trigger) {
+      const nx = (String(x).trim() === oldT) ? (hit = true, newT) : x;
+      if (out.indexOf(nx) < 0) out.push(nx);
+    }
+    if (hit) item.trigger = out;
+  }
   function playerInjectOn() {
     try { const gs = globalStore(); if (!gs) return true; return String(gs.get(PLAYER_INJECT_KEY)) !== '0'; } catch (e) { return true; }
   }
@@ -3465,7 +3493,7 @@ export function bootEditor() {
     openSheet({
       title: dbt ? '修改负债' : '添加负债',
       body: '<div class="sjda-sheetnote" style="margin-top:0">负债单独记（和手上现金/存款分开）：可以欠多个个人或组织。金额写带单位，如 500元 / 2金加隆；日常增减由 AI 按正文借贷写 $ 行。</div>'
-        + '<div class="sjda-field"><label class="sjda-flabel">债主<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-sjda-pd-cred value="' + esc(dbt ? dbt.creditor : '') + '"></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">债主<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-sjda-pd-cred value="' + esc(dbt ? creditorName(base, dbt) : '') + '"></div>'
         + '<div class="sjda-field"><label class="sjda-flabel">关联条目<span class="sjda-formnote">可空（角色 / 势力组织）</span></label><select class="sjda-input sjda-finput" data-sjda-pd-ref>' + refOpts + '</select></div>'
         + '<div class="sjda-field"><label class="sjda-flabel">金额<span class="sjda-freq">*</span></label><input class="sjda-input sjda-finput" data-sjda-pd-amt value="' + esc(dbt && cur ? fmtMoney(cur, dbt.amount) : '') + '"></div>'
         + '<div class="sjda-field"><label class="sjda-flabel">币种<span class="sjda-freq">*</span></label><select class="sjda-input sjda-finput" data-sjda-pd-cur>' + curOpts + '</select></div>'
@@ -3480,7 +3508,8 @@ export function bootEditor() {
     const ext = normPlayerExt(pl.playerExt);
     const refId = playerSheetVal(sh, 'data-sjda-pd-ref');
     let cred = playerSheetVal(sh, 'data-sjda-pd-cred');
-    if (!cred && refId) { const loc = findItemById(base, refId); if (loc && loc.item) cred = String(loc.item.title || '').trim(); }
+    /* 选了关联条目 → 债主名以条目当前标题为准（改条目名后这里也始终是现行名字） */
+    if (refId) { const loc = findItemById(base, refId); if (loc && loc.item) cred = String(loc.item.title || '').trim(); }
     if (!cred) { relLabelErr('债主必填（写名字，或选一个关联条目）。'); return; }
     const cur = curOf(ext, playerSheetVal(sh, 'data-sjda-pd-cur'));
     if (!cur) { relLabelErr('先选一个币种。'); return; }
@@ -5351,12 +5380,14 @@ export function bootEditor() {
     { const n = Math.floor(Number(vals.sticky)); if (vals.sticky !== '' && Number.isFinite(n) && n >= 0) stickyNum = Math.min(n, 9); }
     let target = editing;
     const oldParent = editing ? String(editing.parent || '') : '';
+    const oldTitle = editing ? String(editing.title || '') : '';
     if (editing) {
       editing.title = vals.title;
       if (def.subs) editing.sub = sub;
       editing.fields = vals.fields;
       if (def.tree) { if (parent) editing.parent = parent; else delete editing.parent; }
       if (trig.length) editing.trigger = trig; else delete editing.trigger;
+      if (oldTitle && oldTitle !== vals.title) followTriggerRename(editing, oldTitle, vals.title);
       if (stickyNum != null) editing.sticky = stickyNum; else delete editing.sticky;
       if (vals.follow) editing.follow = true; else delete editing.follow;
       if (vals.lock) editing.lock = true; else delete editing.lock;
@@ -7999,6 +8030,7 @@ export function bootEditor() {
     const it = loc.item;
     if (isPlayerItem(it)) return weUpdV2Player(it, parts);
     if (it.lock === true) return { ok: false, why: '「' + it.title + '」已锁定，AI 不可修改' };
+    const oldTitleW = String(it.title || '').trim();
     const segs = weScanKV(parts, 2);
     const oldSub = def.subs ? String(it.sub || def.defaultSub || '') : '';
     let sub = oldSub, subChanged = false;
@@ -8089,6 +8121,7 @@ export function bootEditor() {
     if (miss.length) return { ok: false, why: '缺必填字段：' + miss.join('、') };
     for (const k of Object.keys(it)) delete it[k];
     Object.assign(it, draft);
+    if (oldTitleW && oldTitleW !== String(it.title || '').trim()) followTriggerRename(it, oldTitleW, it.title);
     return { ok: true, title: draft.title, cat: cat, updated: true };
   }
 
@@ -8201,16 +8234,21 @@ export function bootEditor() {
       if (!cur) return { ok: false, why: '看不出用哪种币种：请在金额里带单位（现有：' + (mny.currencies.map((c) => c.name).join('、') || '无') + '）' + (mny.currencies.length ? '' : '—— 先在面板「玩家」页 · 金钱 → ＋ 币种 里添加币种') };
       const ps = parseSignedMoney(cur, expr);
       if (!ps) return { ok: false, why: '金额写不对：「' + expr + '」' };
+      /* v5.0.0：挂了自己条目（ref）的负债，债主名以条目当前标题为准 —— AI 写新名也能对上；
+       * 新债主能唯一对上条目时自动挂 ref（改条目名时负债里的债主名跟着变）。 */
+      const refHit = findCreditorRef(base, cred);
+      const debtMatches = (x) => x.cur === cur.id && (x.creditor === cred || creditorName(base, x) === cred);
       if (ps.sign > 0) {
-        const d = mny.debts.find((x) => x.creditor === cred && x.cur === cur.id);
-        if (d) { d.amount += ps.minor; if (note) d.note = note; }
+        const d = mny.debts.find(debtMatches);
+        if (d) { d.amount += ps.minor; if (note) d.note = note; if (!d.ref && refHit) d.ref = refHit.id; }
         else {
           const one = { id: nextListId(mny.debts, 'd'), creditor: cred, cur: cur.id, amount: ps.minor };
           if (note) one.note = note;
+          if (refHit) one.ref = refHit.id;
           mny.debts.push(one);
         }
       } else {
-        const mine = mny.debts.filter((x) => x.creditor === cred && x.cur === cur.id);
+        const mine = mny.debts.filter(debtMatches);
         if (!mine.length) return { ok: false, why: '没有欠「' + cred + '」的「' + cur.name + '」负债' };
         const total = mine.reduce((n, x) => n + x.amount, 0);
         if (ps.minor > total) return { ok: false, why: '还款超过欠款：' + cred + ' 共欠 ' + fmtMoney(cur, total) };

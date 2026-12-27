@@ -911,6 +911,28 @@ click(P().querySelector('[data-sjda-pacctnew]'));
 closeP();
 ctx.name1 = '';
 
+/* ---------- 5m. 面板改条目名：关系里显示的对方名称自动跟着变（v5.0.0 回归） ---------- */
+console.log('\n=== 5m. 改条目名：关系显示名称跟着变 ===');
+meta.sjda_base = v2Seed([
+  { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' }), roleSpec('沈砚', {}, { id: 'r2' })] },
+  { name: '人物关系', items: [{ rel: { kind: 'role', a: 'r1', b: 'r2', ab: '同学', ba: '同学' } }] },
+]);
+fire('G');
+openCur(); openCat('角色');
+click(P().querySelector('[data-sjda-edititem="r1"]'));
+setInput(P().querySelector('[data-sjda-f-title]'), '林夏');
+click(P().querySelector('[data-sjda-saveitem]'));
+{
+  const e = ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.find((x) => x.rel && x.rel.kind === 'role');
+  check('面板改标题 林知夏→林夏：id 不变、关系边仍指向同一 id', !!itemOf('角色', '林夏') && itemOf('角色', '林夏').id === 'r1' && !!e && e.rel.a === 'r1' && e.rel.b === 'r2', JSON.stringify(e && e.rel));
+  openCat('角色');
+  click(P().querySelector('[data-sjda-edititem="r2"]'));
+  const relField = P().querySelector('.sjda-field[data-sjda-field="关系"]');
+  check('改名后对方条目关系显示「林夏（同学）」', !!relField && /林夏（同学）/.test(relField.textContent), relField ? relField.textContent : 'no field');
+}
+closeP();
+ctx.name1 = '';
+
 /* ---------- 6. 搜索：显示分类路径 ---------- */
 console.log('\n=== 6. 搜索：匹配字段内容 + 显示分类路径 ===');
 meta.sjda_base = v2Seed([
