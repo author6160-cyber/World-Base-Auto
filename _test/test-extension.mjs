@@ -65,6 +65,7 @@ console.log('\n=== 1. manifest.json 与产物零漂移守卫 ===');
   check('manifest.generate_interceptor 已注册', manifest.generate_interceptor === 'worldBaseAutoInterceptor');
   check('manifest.hooks 含 activate / enable / disable / delete',
     manifest.hooks && manifest.hooks.activate && manifest.hooks.enable && manifest.hooks.disable && manifest.hooks.delete);
+  check('manifest.hooks.chatSurface = registerChatSurface（TauriTavern 内容处理器入口）', manifest.hooks && manifest.hooks.chatSurface === 'registerChatSurface');
 
   let ok = true, err = '';
   try { execFileSync(process.execPath, [path.join(ROOT, 'ext/build-ext.mjs'), '--check'], { stdio: 'pipe' }); }
@@ -134,6 +135,14 @@ const chat = [
   },
 ];
 let chatMetadata = {};
+let messageFormattingCalls = 0;
+/* 模拟 TauriTavern(1.19.1) / ST 1.15+ 的 MessageFormatter 单例：钩子注册后可被测试直接调用 */
+const formatterHooks = [];
+const fakeMessageFormatter = {
+  stage: { BEFORE_REGEX: 'beforeRegex', AFTER_REGEX: 'afterRegex', AFTER_MARKDOWN: 'afterMarkdown' },
+  order: { EARLIEST: 0, EARLY: 10, NORMAL: 50, LATE: 90, LATEST: 100 },
+  addHook(fn, opts) { formatterHooks.push({ fn, opts: opts || {} }); },
+};
 const extensionSettings = {
   world_info: {},
   /* 预置上一版（dd87ff6，已撤回）遗留的 Global 隐藏正则 + 一条用户自己的美化正则：
@@ -223,7 +232,9 @@ const fakeST = {
         },
       },
     },
+    messageFormatter: fakeMessageFormatter,
     messageFormatting(mes) {
+      messageFormattingCalls++;
       return '<p>' + String(mes).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>') + '</p>';
     },
   }),
@@ -409,18 +420,97 @@ console.log('\n=== 5b. 显示层隐藏「就地清理」（保住正文美化 if
   check('★★ DOM 干净（渲染期已删块）时绝不整条重绘（美化卡片保留）',
     htmlB.includes('data-mark="2"') && htmlB.includes('kept'), htmlB);
 
-  /* C. 块文本与正文混在同一段 → 就地清不干净 → 回退整条重绘，块不泄漏 */
+  /* C. 块文本与正文混在同一段 → 就地只剪掉探针文字（不再整条重绘） */
   const mC = addMes(5,
     '混排正文。\n<world_edit>\n~ 角色｜测试｜爱好:跑步\n</world_edit>',
     '<p>混排正文。~ 角色｜测试｜爱好:跑步</p>');
+  const callsBeforeC = messageFormattingCalls;
   fire('character_message_rendered', 5);
   const htmlC = mC.querySelector('.mes_text').innerHTML;
-  check('★ 混排段落就地清不干净 → 回退重绘，块不泄漏',
-    htmlC.includes('混排正文') && !htmlC.includes('跑步') && !htmlC.includes('world_edit'), htmlC);
+  check('★★ 混排段落就地剪掉块行（不整条重绘），块不泄漏、正文保留',
+    htmlC.includes('混排正文') && !htmlC.includes('跑步') && !htmlC.includes('world_edit')
+    && messageFormattingCalls === callsBeforeC, htmlC);
+
+  /* D. 块行被卷进美化代码块（pre>code，模拟「<now_plot> 里包了 <world_edit>」）→ 剪探针但保留 TH-render iframe 卡片 */
+  const mD = addMes(6,
+    '正文。\n<world_edit>\n~ 角色｜卡片｜爱好:飞行\n</world_edit>',
+    '<div class="TH-render" data-mark="3"><pre><code>&lt;!DOCTYPE html&gt;&lt;body&gt;正文 ~~~ 角色｜卡片｜爱好:飞行 ~~~&lt;/body&gt;</code></pre><iframe srcdoc="beauty"></iframe></div>');
+  const callsBeforeD = messageFormattingCalls;
+  fire('character_message_rendered', 6);
+  const htmlD = mD.querySelector('.mes_text').innerHTML;
+  check('★★ 块行卷进代码块时：保住 TH-render + iframe 卡片，剪掉块行，绝不整条重绘',
+    htmlD.includes('class="TH-render"') && htmlD.includes('<iframe') && htmlD.includes('DOCTYPE')
+    && !htmlD.includes('爱好:飞行') && !htmlD.includes('world_edit')
+    && messageFormattingCalls === callsBeforeD, htmlD);
+
+  /* D2. 残留清不掉（标签字面藏在属性里）但含 TH-render 卡片 → 跳过整条重绘（不拆卡片），诊断行记录 */
+  const mD2 = addMes(7,
+    '正文。\n<world_edit>\n~ 角色｜测试｜爱好:下棋\n</world_edit>',
+    '<div class="TH-render" data-mark="4"><pre><code>x</code></pre><iframe srcdoc="beauty"></iframe></div>');
+  const attrNode = dom.window.document.createElement('div');
+  attrNode.setAttribute('data-note', '<world_edit>');
+  mD2.querySelector('.mes_text').appendChild(attrNode);
+  const callsBeforeD2 = messageFormattingCalls;
+  fire('character_message_rendered', 7);
+  const htmlD2 = mD2.querySelector('.mes_text').innerHTML;
+  check('★★ 清不干净且含前端卡片 → 跳过整条重绘（iframe 卡片保留）',
+    htmlD2.includes('class="TH-render"') && htmlD2.includes('<iframe') && htmlD2.includes('data-mark="4"')
+    && messageFormattingCalls === callsBeforeD2, htmlD2);
+  {
+    const diag = dom.window.document.querySelector('#sjda-ext-settings [data-sjda-exts-diag]');
+    check('★★ 设置抽屉有隐藏诊断行（钩子已挂 + 最近楼层状态）',
+      !!diag && /钩子已挂/.test(diag.textContent) && /最近 #7/.test(diag.textContent), diag && diag.textContent);
+  }
+
+  /* E. messageFormatter BEFORE_REGEX 钩子：直接删块（含未闭合尾部） */
+  {
+    const hk = formatterHooks.find((x) => x.opts && x.opts.stage === 'beforeRegex');
+    check('★ messageFormatter BEFORE_REGEX 钩子已注册（EARLIEST）', !!hk && hk.opts.order === 0);
+    let res = '';
+    try { res = hk ? hk.fn('正文。\n<world_edit>\n~ 角色｜钩子｜爱好:游泳', { isUser: false, isReasoning: false }) : ''; } catch (e) {}
+    check('★★ 钩子直接删块（完整块 / 漏写闭标签的尾部都删）',
+      res.includes('正文') && !res.includes('角色｜钩子') && !res.includes('world_edit'), res);
+  }
+
+  /* F. TauriTavern ChatSurface 内容处理器：在交给运行时前从 HTML 字符串剪块 */
+  {
+    let captured = null;
+    globalThis.__TAURITAVERN__ = {
+      api: {
+        chatSurface: {
+          isManagedOwnershipRequired: () => true,
+          registerContentProcessor(def) { captured = def; return { refresh() {} }; },
+        },
+      },
+    };
+    extMod.registerChatSurface();
+    check('★ registerChatSurface 注册内容处理器（world-base-auto/world-edit-hide）',
+      !!captured && captured.id === 'world-base-auto/world-edit-hide');
+    const out = captured
+      ? await captured.prepare(
+        { message: { mes: '正文一句。\n\n<world_edit>\n~ 角色｜处理器｜爱好:钓鱼\n</world_edit>' }, mesid: 9 },
+        async () => '<p>正文一句。</p><p>~ 角色｜处理器｜爱好:钓鱼</p>')
+      : '';
+    check('★★ 内容处理器在交给运行时前剪掉块（正文保留、块行消失）',
+      out.includes('正文一句') && !out.includes('钓鱼') && !out.includes('world_edit'), out);
+    const outInside = captured
+      ? await captured.prepare(
+        { message: { mes: '正文。\n<world_edit>\n~ 角色｜内嵌｜爱好:画画\n</world_edit>' }, mesid: 10 },
+        async () => '<div class="TH-render"><pre><code>&lt;body&gt;正文 ~~~ 角色｜内嵌｜爱好:画画&lt;/body&gt;</code></pre></div>')
+      : '';
+    check('★★ 块行在代码块里也能剪掉（预处理阶段 HTML 已干净，运行时不会再看到块）',
+      outInside.includes('TH-render') && outInside.includes('正文') && !outInside.includes('画画'), outInside);
+    const clean = '<p>正文一句。</p>';
+    const out2 = captured
+      ? await captured.prepare({ message: { mes: '正文一句。' }, mesid: 11 }, async () => clean)
+      : '';
+    check('★ 无 <world_edit> 的楼层 HTML 原样返回（不解析不改写）', out2 === clean, out2);
+    delete globalThis.__TAURITAVERN__;
+  }
 
   /* 清理测试楼层 */
   chat.length = before;
-  [3, 4, 5].forEach((id) => { const n = chatEl.querySelector('.mes[mesid="' + id + '"]'); if (n) n.remove(); });
+  [3, 4, 5, 6, 7].forEach((id) => { const n = chatEl.querySelector('.mes[mesid="' + id + '"]'); if (n) n.remove(); });
 }
 
 console.log('\n=== 6. 扩展设置抽屉打开双面板 + 旧世界书冲突提醒 + 热启停开关 ===');

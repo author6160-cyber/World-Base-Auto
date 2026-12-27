@@ -14,6 +14,7 @@
     "activate": "activate",
     "enable": "onEnable",
     "disable": "onDisable",
-    "delete": "onDelete"
+    "delete": "onDelete",
+    "chatSurface": "registerChatSurface"
   }
 }

@@ -675,6 +675,30 @@ export function syncManagedWorldbook(opts = {}) {
 let formatterHookedObj = null;
 let isStreamingNow = false;
 const pendingHideTimers = new Set();
+/* 隐藏诊断（2026-12-27）：真机排查「有设定方向就不美化」时无法开控制台，把关键状态写进
+ * 扩展设置抽屉的一行（钩子是否挂上/命中次数/是否 TauriTavern 托管/最近一次处理的楼层）。 */
+const hideDiag = { hookReg: false, hookHits: 0, last: null };
+
+function isManagedChatRuntime() {
+  try {
+    const api = globalThis.__TAURITAVERN__ && globalThis.__TAURITAVERN__.api && globalThis.__TAURITAVERN__.api.chatSurface;
+    if (!api || typeof api.isManagedOwnershipRequired !== 'function') return false;
+    return api.isManagedOwnershipRequired() === true;
+  } catch (e) { return false; }
+}
+
+function updateDiagLine() {
+  try {
+    const doc = getChatDocument();
+    if (!doc) return;
+    const el = doc.querySelector('#' + SETTINGS_DOM_ID + ' [data-sjda-exts-diag]');
+    if (!el) return;
+    const last = hideDiag.last;
+    let s = '隐藏诊断：钩子' + (hideDiag.hookReg ? '已挂' : '未挂') + '（命中' + hideDiag.hookHits + '）｜TauriTavern托管：' + (isManagedChatRuntime() ? '是' : '否');
+    if (last) s += '｜最近 #' + last.id + (last.leaked ? ' 泄漏' : ' 无泄漏') + (last.act ? '·' + last.act : '');
+    el.textContent = s;
+  } catch (e) {}
+}
 
 function isBuiltinHideOn() {
   const s = readSettings();
@@ -731,22 +755,30 @@ function scheduleHidePass(mesId, delays = [60, 250]) {
   }
 }
 
-/* 层 1：ST 1.15+/1.18+ 官方同步格式化钩子（在 Showdown / DOMPurify / applyStreamFadeIn 之前去块，零闪烁零竞态） */
+/* 层 1：ST 1.15+/1.18+ 官方同步格式化钩子（在 Showdown / DOMPurify / applyStreamFadeIn 之前去块，零闪烁零竞态）
+ * v5.0.0 修：① 注册失败不再把 formatterHookedObj 置成半成品（可重试）；② 一律按「流式尾部」规则删块
+ * —— 完整块照删，AI 漏写 </world_edit> 时连尾部一起删，绝不把块漏给后续正则/美化/运行时。 */
 function ensureMessageFormatterHook() {
   try {
     const mf = ctx().messageFormatter;
-    if (!mf || typeof mf.addHook !== 'function' || formatterHookedObj === mf) return false;
-    formatterHookedObj = mf;
+    if (!mf || typeof mf.addHook !== 'function') { hideDiag.hookReg = false; return false; }
+    if (formatterHookedObj === mf) { hideDiag.hookReg = true; return true; }
     const stage = (mf.stage && mf.stage.BEFORE_REGEX) ? mf.stage.BEFORE_REGEX : 'beforeRegex';
     const order = (mf.order && mf.order.EARLIEST != null) ? mf.order.EARLIEST : 0;
     mf.addHook((mes, fmtCtx) => {
       if (!extActive || !isBuiltinHideOn()) return mes;
       if (!fmtCtx || fmtCtx.isUser || fmtCtx.isReasoning) return mes;
       if (typeof mes !== 'string' || !WE_OPEN_RE.test(mes)) return mes;
-      return stripWorldEdit(mes, { streaming: isStreamingNow });
+      const out = stripWorldEdit(mes, { streaming: true });
+      if (out !== mes) hideDiag.hookHits++;
+      return out;
     }, { stage, order });
+    formatterHookedObj = mf;
+    hideDiag.hookReg = true;
+    log('messageFormatter 钩子已注册（BEFORE_REGEX，展示前先去 <world_edit>）');
     return true;
   } catch (e) {
+    hideDiag.hookReg = false;
     warn('注册 messageFormatter 钩子失败', e);
     return false;
   }
@@ -832,14 +864,39 @@ function cleanLeakedWorldEditInDom(el, sourceMes, streaming) {
     if (stripMarkers(target.nodeValue) === '') {
       if (target.parentNode) { target.parentNode.removeChild(target); changed = true; continue; }
     }
+    /* 混排节点（同一段里既有正文又有块行）：只把命中的块行 / 标签字面从文本里剪掉，
+     * 不再依赖整条重绘（整条重绘会拆掉正文美化 iframe 等第三方后处理）。 */
+    let txt2 = String(target.nodeValue || '');
+    const raw2 = txt2;
+    txt2 = txt2.replace(TAG_RE, '');
+    for (const p of probes) {
+      if (!p) continue;
+      if (txt2.includes(p)) txt2 = txt2.split(p).join('');
+      if (p.length > 24) {
+        const head = p.slice(0, 24);
+        if (txt2.includes(head)) txt2 = txt2.split(head).join('');
+      }
+    }
+    if (txt2 !== raw2) {
+      txt2 = txt2.replace(/^[ \t]*[~!+＋＝=＃#?？][ \t]*$/gm, '').replace(/[ \t]{2,}/g, ' ').trim();
+      target.nodeValue = txt2;
+      changed = true;
+      continue;
+    }
     skipped.add(target);
   }
   return changed;
 }
 
-/* 层 2：双指纹（源指纹 + DOM 指纹）+ DOMPurify 脱标签行探测，防流式/覆写漏隐且不破坏第三方卡片 */
+/* 层 2：双指纹（源指纹 + DOM 指纹）+ DOMPurify 脱标签行探测，防流式/覆写漏隐且不破坏第三方卡片
+ * v5.0.0 修（真机：TauriTavern「有设定方向 → 不美化、显示 HTML 代码」）：
+ *   ① 即使渲染期钩子已删块（DOM 干净）也只记指纹，绝不整条重绘；
+ *   ② 有泄漏先就地清理（含混排文本节点剪探针），保住正文美化 iframe；
+ *   ③ **含 iframe / .TH-render 等前端卡片时绝不整条重绘**（重绘会把卡片拆成裸 HTML 代码块，且 TauriTavern
+ *      的 ChatSurface 运行时一旦发现被替换的 source 失联会 fault 整个 epoch，后续楼层也不再渲染）。 */
 function hideOneMessageDisplay(mesId, opts = {}) {
   if (!isBuiltinHideOn()) return false;
+  if (!hideDiag.hookReg) ensureMessageFormatterHook();
   const doc = getChatDocument();
   if (!doc) return false;
   const c = ctx();
@@ -857,12 +914,23 @@ function hideOneMessageDisplay(mesId, opts = {}) {
   if (!el) return false;
 
   const streaming = !!(opts && opts.streaming);
-  const cleanMes = stripWorldEdit(sourceMes, { streaming });
+  let usedStreaming = streaming;
+  let cleanMes = stripWorldEdit(sourceMes, { streaming });
+  if (cleanMes === sourceMes && !streaming) {
+    /* AI 漏写 </world_edit> 等残缺块：用流式尾部规则兜底再试一次 */
+    cleanMes = stripWorldEdit(sourceMes, { streaming: true });
+    if (cleanMes !== sourceMes) usedStreaming = true;
+  }
   if (cleanMes === sourceMes) return false;
+
+  const noteDiag = (leaked, act) => {
+    hideDiag.last = { id, leaked, act };
+    updateDiagLine();
+  };
 
   const fp = textHash((streaming ? 'S|' : 'F|') + sourceMes);
   const curDomFp = textHash(el.innerHTML || '');
-  const leaked = hasLeakedWorldEditInDom(el, sourceMes, streaming, cleanMes);
+  const leaked = hasLeakedWorldEditInDom(el, sourceMes, usedStreaming, cleanMes);
 
   if (el.dataset && el.dataset.sjdaHideFp === fp) {
     if (el.dataset.sjdaDomFp === curDomFp) {
@@ -870,26 +938,34 @@ function hideOneMessageDisplay(mesId, opts = {}) {
     }
     if (!leaked) {
       el.dataset.sjdaDomFp = curDomFp;
+      noteDiag(false, '未改动');
       return false;
     }
   } else if (!leaked) {
-    /* v5.0.0 修：DOM 里已无块（渲染期钩子/正则已删）→ 只记指纹，**绝不再整条重绘**。
-     * 以前只在 formatterHookedObj === c.messageFormatter 时才跳过重绘；无钩子或对象换壳时
-     * 会走「整条重绘」，把美化 iframe 等 DOM 后处理冲掉（用户看到的是 HTML 代码）。 */
+    /* DOM 里已无块（渲染期钩子/正则已删）→ 只记指纹，**绝不再整条重绘**。 */
     if (el.dataset) {
       el.dataset.sjdaHideFp = fp;
       el.dataset.sjdaDomFp = curDomFp;
     }
+    noteDiag(false, '未改动');
     return false;
   }
 
-  /* 有泄漏：先就地清理（保住美化 iframe 等后处理）；清不干净才回退整条重绘。 */
-  const cleaned = cleanLeakedWorldEditInDom(el, sourceMes, streaming);
-  if (!cleaned || hasLeakedWorldEditInDom(el, sourceMes, streaming, cleanMes)) {
-    if (typeof c.messageFormatting === 'function') {
+  /* 有泄漏：先就地清理（保住美化 iframe 等后处理）；清不干净时——有前端卡片就保卡片，绝不重绘。 */
+  const cleaned = cleanLeakedWorldEditInDom(el, sourceMes, usedStreaming);
+  let stillLeaked = hasLeakedWorldEditInDom(el, sourceMes, usedStreaming, cleanMes);
+  let act = cleaned ? '就地清理' : '无改动';
+  if (stillLeaked) {
+    const hasRuntime = typeof el.querySelector === 'function'
+      && !!el.querySelector('iframe, .TH-render, .xiaobaix-iframe-wrapper');
+    if (hasRuntime) {
+      act = '残留保留(保前端卡片)';
+      log('楼层 #' + id + ' 的 <world_edit> 文本未清干净，但含前端卡片（iframe），跳过整条重绘以免拆掉卡片');
+    } else if (typeof c.messageFormatting === 'function') {
       try {
         const html = c.messageFormatting(cleanMes, msg.name, msg.is_system, msg.is_user, id);
         if (typeof html === 'string' && el.innerHTML !== html) el.innerHTML = html;
+        act = '整条重绘';
       } catch (e) {
         warn('重绘隐藏区块失败', e);
       }
@@ -898,16 +974,19 @@ function hideOneMessageDisplay(mesId, opts = {}) {
         const nodes = el.querySelectorAll('world_edit, custom-world_edit');
         nodes.forEach((n) => n.remove());
         const cur = el.innerHTML;
-        const next = stripWorldEdit(cur, { streaming });
+        const next = stripWorldEdit(cur, { streaming: usedStreaming });
         if (next !== cur) el.innerHTML = next;
+        act = '整条重绘(兜底)';
       } catch (e) {}
     }
+    stillLeaked = hasLeakedWorldEditInDom(el, sourceMes, usedStreaming, cleanMes);
   }
 
   if (el.dataset) {
     el.dataset.sjdaHideFp = fp;
     el.dataset.sjdaDomFp = textHash(el.innerHTML || '');
   }
+  noteDiag(stillLeaked, act);
   return true;
 }
 
@@ -963,6 +1042,48 @@ export async function worldBaseAutoInterceptor(chat, contextSize, abort, type) {
   }
 }
 globalThis.worldBaseAutoInterceptor = worldBaseAutoInterceptor;
+
+/* TauriTavern（ChatSurface 托管模式）内容处理器（v5.0.0，2026-12-27）：
+ * 在宿主把消息 HTML 交给运行时（酒馆助手 iframe / 小白盒等）**之前**，从显示 HTML 里剪掉残留的
+ * <world_edit> 块。为什么不靠事后改 DOM：ChatSurface 的 DOM 归宿主所有，事后整条重绘会把已渲染的
+ * 正文美化 iframe 卡片拆掉，还可能让运行时 source 失联、fault 整个 epoch（真机症状：有设定方向 →
+ * 不美化、显示 HTML 代码）。在 HTML 字符串阶段清理则运行时根本看不到块。
+ * 上游 SillyTavern 不会调用 manifest.hooks.chatSurface；本函数**绝不抛错**（TauriTavern 启动时该 hook
+ * 抛错会拒绝 ChatSurface）。 */
+export function cleanDisplayHtml(html, sourceMes) {
+  if (typeof html !== 'string' || !html) return html;
+  if (typeof sourceMes !== 'string' || !WE_OPEN_RE.test(sourceMes)) return html;
+  try { if (!isBuiltinHideOn()) return html; } catch (e) {}
+  const doc = getChatDocument();
+  if (!doc) return html;
+  try {
+    const box = doc.createElement('div');
+    box.innerHTML = html;
+    const changed = cleanLeakedWorldEditInDom(box, sourceMes, true);
+    return changed ? box.innerHTML : html;
+  } catch (e) { return html; }
+}
+
+let chatSurfaceRegistered = false;
+export function registerChatSurface() {
+  try {
+    if (chatSurfaceRegistered) return;
+    const api = globalThis.__TAURITAVERN__ && globalThis.__TAURITAVERN__.api && globalThis.__TAURITAVERN__.api.chatSurface;
+    if (!api || typeof api.registerContentProcessor !== 'function') return;
+    api.registerContentProcessor({
+      id: 'world-base-auto/world-edit-hide',
+      async prepare(ctx, renderBase) {
+        const html = await renderBase();
+        const src = (ctx && ctx.message && typeof ctx.message.mes === 'string') ? ctx.message.mes : '';
+        return cleanDisplayHtml(html, src);
+      },
+    });
+    chatSurfaceRegistered = true;
+    log('已注册 TauriTavern ChatSurface 内容处理器（world-base-auto/world-edit-hide）');
+  } catch (e) {
+    warn('注册 ChatSurface 内容处理器失败（忽略，显示层兜底）', e);
+  }
+}
 
 /* ---------- 5. 扩展事件与 DOM 观察器 ---------- */
 
@@ -1021,6 +1142,7 @@ function bindDisplayHooks() {
   };
   const onChat = () => {
     isStreamingNow = false;
+    ensureMessageFormatterHook();
     clearLegacyRuleSlots();
     hideAllRenderedMessages();
     refreshSettingsDrawer();
@@ -1051,6 +1173,7 @@ function bindDisplayHooks() {
   hookExt('STREAM_TOKEN_RECEIVED', onStream);
   hookExt('WORLDINFO_ENTRIES_LOADED', handleWorldInfoEntriesLoaded);
   hookExt('APP_READY', () => {
+    ensureMessageFormatterHook();
     if (extActive && readSettings().builtinWorldInfo) syncRulesRuntime({ reason: 'app_ready' });
   });
   hookExt('WORLDINFO_SETTINGS_UPDATED', () => {
@@ -1180,6 +1303,7 @@ function mountSettingsDrawer() {
       '  </div>',
       '  <div class="inline-drawer-content">',
       '    <div class="sjda-exts-meta" data-sjda-exts-status></div>',
+      '    <div class="sjda-exts-meta" data-sjda-exts-diag></div>',
       '    <div class="sjda-exts-actions">',
       '      <button type="button" class="menu_button" data-sjda-exts-open="editor">打开世界基底面板</button>',
       '      <button type="button" class="menu_button" data-sjda-exts-open="special">打开特殊系统面板</button>',
@@ -1327,6 +1451,7 @@ function refreshSettingsDrawer() {
       }
     }
   }
+  updateDiagLine();
 }
 
 function removeSettingsDrawer() {
@@ -1348,6 +1473,7 @@ export function activate() {
   syncHideFlag();
   cleanupLegacyHideRegex();
   ensureMessageFormatterHook();
+  registerChatSurface();
   bindDisplayHooks();
   syncModules();
   mountSettingsDrawer();
