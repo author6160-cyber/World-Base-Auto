@@ -19,6 +19,8 @@ export function makeHarness() {
     chatId: 'fake-chat-id',
     getCurrentChatId: () => 'fake-chat-id',
     chat: [{ is_user: true, mes: '开始' }],
+    name1: '',
+    substituteParams(s) { return String(s == null ? '' : s).replace(/<\s*user\s*>/gi, () => String(ctx.name1 || '')).replace(/\{\{\s*user\s*\}\}/gi, () => String(ctx.name1 || '')); },
     event_types: {
       MESSAGE_RECEIVED: 'message_received', MESSAGE_DELETED: 'message_deleted', MESSAGE_EDITED: 'message_edited',
       MESSAGE_SWIPED: 'message_swiped', CHAT_CHANGED: 'chat_id_changed', CHAT_LOADED: 'chat_loaded',

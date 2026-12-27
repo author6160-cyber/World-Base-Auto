@@ -1349,7 +1349,10 @@ export function bootEditor() {
    * 需求 / 方案见 _docs/需求-玩家页.md、_docs/优化方案-玩家页.md
    * ===================================================================== */
   const PLAYER_ID = 'player';
-  const PLAYER_FALLBACK_NAME = '玩家';
+  /* v5.0.0 修正：默认名存 ST 宏 `<user>` —— 注入前由 ST 的 substituteParams 换成当前用户角色名
+   *（桌面编辑器没有 persona，也统一存宏；导入旧数据 / 旧默认「玩家」读取时迁移成宏）。 */
+  const PLAYER_DEFAULT_NAME = '<user>';
+  const PLAYER_LEGACY_NAME = '玩家';       // 初版默认名：迁移用 + AI 写 `~ 角色｜玩家｜…` 的兼容别名
   const PLAYER_FIELDS = [
     { k: '性别', t: 'line' }, { k: '年龄', t: 'line' }, { k: '种族', t: 'line' },
     { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' }, { k: '爱好', t: 'line' }, { k: '补充', t: 'text' },
@@ -1358,6 +1361,25 @@ export function bootEditor() {
   const PLAYER_INJECT_KEY = 'sjda_pinject';                                  // 全局开关（默认开；'0' 关）
 
   function isPlayerItem(it) { return !!(it && it.player === true); }
+  function isUserMacroName(s) {
+    const t = String(s == null ? '' : s).trim();
+    return /^<\s*user\s*>$/i.test(t) || /^\{\{\s*user\s*\}\}$/i.test(t);
+  }
+  /* 名称命中（v5.0.0 修）：普通条目按标题全等；玩家条目标题为 <user> 宏时，额外认
+   * <user> / {{user}} / 当前 persona 名 / 「玩家」——AI 在 prompt 里看到的是替换后的真名，
+   * 写 ~ 或 = 时可能写真名；玩家改成自定义名字后只认自定义名（防与同名 persona 冲突）。 */
+  function titleHitsItem(it, target) {
+    if (!it) return false;
+    const t = String(target == null ? '' : target).trim();
+    if (!t) return false;
+    if (String(it.title || '').trim() === t) return true;
+    if (!isPlayerItem(it)) return false;
+    const own = String(it.title || '').trim();
+    if (!isUserMacroName(own)) return false;
+    if (isUserMacroName(t) || t === PLAYER_LEGACY_NAME) return true;
+    try { const w = curPersona(); const pn = String((w && w.name) || '').trim(); if (pn && pn === t) return true; } catch (e) {}
+    return false;
+  }
   function playerOf(base) {
     for (const c of ((base && base.cats) || [])) {
       if (!c || c.name !== '角色') continue;
@@ -1437,7 +1459,8 @@ export function bootEditor() {
     return { money, items };
   }
   function normPlayerItem(it) {
-    const title = String(stripRefs(it && it.title)).trim() || PLAYER_FALLBACK_NAME;
+    let title = String(stripRefs(it && it.title)).trim();
+    if (!title || title === PLAYER_LEGACY_NAME) title = PLAYER_DEFAULT_NAME;   // 旧默认「玩家」→ <user> 宏
     const src = (it && it.fields && typeof it.fields === 'object') ? it.fields : {};
     const fields = {};
     for (const f of PLAYER_FIELDS) {
@@ -1447,16 +1470,13 @@ export function bootEditor() {
     }
     return { id: PLAYER_ID, title, sub: '人物', player: true, fields, playerExt: normPlayerExt(it && it.playerExt) };
   }
-  /* 首次打开玩家页且本聊天无玩家 → 建条目（名称取当前 <user> 名，取不到用「玩家」）。读路径绝不调用。 */
+  /* 首次打开玩家页且本聊天无玩家 → 建条目。名称固定写 <user> 宏，注入时由 ST 换成当前用户角色名。读路径绝不调用。 */
   function ensurePlayer(base) {
     const pl = playerOf(base);
     if (pl) return { ok: true, item: pl, created: false };
     const c = playerCatOf(base);
     if (!c) return { ok: false, why: '缺少角色分类' };
-    let name = '';
-    try { const w = curPersona(); name = String((w && w.name) || '').trim(); } catch (e) {}
-    if (!name) name = PLAYER_FALLBACK_NAME;
-    const it = { id: PLAYER_ID, title: name, sub: '人物', player: true, fields: {}, playerExt: emptyPlayerExt() };
+    const it = { id: PLAYER_ID, title: PLAYER_DEFAULT_NAME, sub: '人物', player: true, fields: {}, playerExt: emptyPlayerExt() };
     c.items = c.items || [];
     c.items.push(it);
     return { ok: true, item: it, created: true };
@@ -1574,7 +1594,7 @@ export function bootEditor() {
     if (!pl || !isItemOn(pl)) return '';
     const R = relIndex(full);
     const F = pl.fields || {};
-    const title = String(pl.title || '').trim() || PLAYER_FALLBACK_NAME;
+    const title = String(pl.title || '').trim() || PLAYER_DEFAULT_NAME;
     const lines = [];
     const headBits = [];
     for (const k of ['性别', '年龄', '种族']) { const v = String(F[k] || '').trim(); if (v) headBits.push(v); }
@@ -2337,6 +2357,22 @@ export function bootEditor() {
       + (before ? '\n\n（以上走 IN_CHAT d1，以下走 BEFORE_PROMPT、位置在用户消息之前）\n' + before : '');
   }
 
+  /* ST 宏解析（v5.0.0 修）：注入前交给 ST 的 substituteParams —— `<user>` / `{{user}}` / `<bot>` 等
+   * 都会换成当前用户角色名 / 角色名（玩家默认名存 `<user>` 就靠它变成真名）。
+   * 扩展注入槽（setExtensionPrompt）在部分 ST 版本不走宏替换，所以这里主动做一遍；没有该接口时
+   * 只兜底替换 `<user>` / `{{user}}` → name1。 */
+  function macroResolve(text) {
+    const s = String(text == null ? '' : text);
+    if (!s) return s;
+    try {
+      const c = ctx();
+      if (c && typeof c.substituteParams === 'function') return String(c.substituteParams(s));
+      const nm = String((c && c.name1) || '').trim();
+      if (nm) return s.replace(/<\s*user\s*>/gi, () => nm).replace(/\{\{\s*user\s*\}\}/gi, () => nm);
+    } catch (e) {}
+    return s;
+  }
+
   function inject() {
     const c = ctx();
     if (typeof c.setExtensionPrompt !== 'function') return;
@@ -2351,7 +2387,7 @@ export function bootEditor() {
       }
       /* 设定：IN_CHAT depth 1 —— 2026-10-11 实测出来的位置（再远就压不住聊天历史惯性）。 */
       const v = injectView();
-      const injTxt = injectCore(v);
+      const injTxt = macroResolve(injectCore(v));
       c.setExtensionPrompt(TAG_INJECT, injTxt, posChat, INJECT_DEPTH, false);
       try {
         let nInj0 = 0;
@@ -2362,7 +2398,7 @@ export function bootEditor() {
        * 为什么每次都要设（哪怕为空）：不设会残留上一轮的内容 —— 清空的唯一方式是写入空串。
        * 空内容时 setExtensionPrompt 传空串，ST 不会为它占位，等于没有。 */
       const posBefore = (PT.BEFORE_PROMPT != null) ? PT.BEFORE_PROMPT : 2;
-      c.setExtensionPrompt(TAG_BEFORE, beforeBlock(), posBefore, 0, false);
+      c.setExtensionPrompt(TAG_BEFORE, macroResolve(beforeBlock()), posBefore, 0, false);
       /* 一次性清理 v2.1.0 之前的三个旧 key（首跑各写一次空串；ST 空串 = 删除该 key）。 */
       if (!legacyCleared) {
         legacyCleared = true;
@@ -3184,8 +3220,8 @@ export function bootEditor() {
       }
     }
     items.sort((a, b) => b.chars - a.chars);
-    const ptext = playerBlockText(fullBase);
-    return { cats, items, player: ptext.length, total: coreText(base, fullBase).length, sumCats };
+    const ptext = macroResolve(playerBlockText(fullBase));    // 玩家名含 <user> 时按解析后长度计
+    return { cats, items, player: ptext.length, total: macroResolve(coreText(base, fullBase)).length, sumCats };
   }
 
   /* 旧结构只读壳（legacy）：不渲染表单 / 树 / 不调 activeBase。 */
@@ -3518,7 +3554,7 @@ export function bootEditor() {
         : '<input class="sjda-input sjda-pinput" data-sjda-pf="' + esc(k) + '" value="' + esc(v) + '">';
       return '<div class="sjda-field" data-sjda-pfield="' + esc(k) + '"><label class="sjda-flabel">' + esc(k) + '</label>' + inp + '</div>';
     };
-    const nameField = '<div class="sjda-field" data-sjda-pfield="名称"><label class="sjda-flabel">名称<span class="sjda-freq">*</span><span class="sjda-formnote">自动取 &lt;user&gt; 名；改过后不再自动变</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="名称" value="' + esc(pl.title || '') + '"></div>';
+    const nameField = '<div class="sjda-field" data-sjda-pfield="名称"><label class="sjda-flabel">名称<span class="sjda-freq">*</span><span class="sjda-formnote">&lt;user&gt; 注入时自动换成用户角色名；也可改成固定名字</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="名称" value="' + esc(pl.title || '') + '"></div>';
     /* 关系（复用设定页组件；角色关系单独一组用于标注玩家） */
     const relBlk = (label, f, note) => '<div class="sjda-field" data-sjda-pfield="' + esc(label) + '"><label class="sjda-flabel">' + esc(label) + (note ? '<span class="sjda-formnote">' + esc(note) + '</span>' : '') + '</label>' + relFieldHtml(base, '角色', '人物', f, pl) + '</div>';
     const roleEdges = itemRelEdges(base, pl.id, 'role');
@@ -3615,7 +3651,7 @@ export function bootEditor() {
     }
     const base = readBase();
     const ab = activeBase();                 // 只取一次（内部会刷新命中记录，有副作用）
-    const injText = coreText(ab, base);
+    const injText = macroResolve(coreText(ab, base));
     const nChars = injText.length;
     const nInj = countRenderItems(ab);
     const injHint = '本轮真正会发给 AI 的设定正文：' + nInj + ' 条 · ' + nChars + ' 字符'
@@ -4425,7 +4461,7 @@ export function bootEditor() {
   function injPageHtml() {
     const v = injectView();                        // 与真正注入**同源**（v2.6.1）
     const ab = v.base;
-    const body = injectFullText(v);
+    const body = macroResolve(injectFullText(v));
     const nInj = countRenderItems(ab);
     let nConst = 0, nTrig = 0;
     for (const c of (ab.cats || [])) for (const it of (c.items || [])) {
@@ -6022,7 +6058,7 @@ export function bootEditor() {
   /* 玩家 → 便携 `玩家` 对象（v5.0.0）：身份字段 + 金钱（币种/账户/负债，金额用可读表达式）+ 物品；关系仍在 关系 数组里按名称引用 */
   function playerToPortable(base, pl) {
     const ext = normPlayerExt(pl.playerExt);
-    const o = { 名称: String(pl.title || '').trim() || PLAYER_FALLBACK_NAME };
+    const o = { 名称: String(pl.title || '').trim() || PLAYER_DEFAULT_NAME };
     const F = pl.fields || {};
     for (const k of ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充']) {
       const v = String(F[k] == null ? '' : F[k]);
@@ -6062,8 +6098,9 @@ export function bootEditor() {
   function playerFromPortable(base, obj, errors) {
     const W = '玩家';
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { errors.push('[' + W + '] 必须是对象'); return null; }
-    const name = String(obj.名称 != null ? obj.名称 : '').trim();
+    let name = String(obj.名称 != null ? obj.名称 : '').trim();
     if (!name) { errors.push('[' + W + '] 缺必填「名称」'); return null; }
+    if (name === PLAYER_LEGACY_NAME) name = PLAYER_DEFAULT_NAME;   // 旧默认「玩家」→ <user> 宏
     const fields = {};
     for (const k of ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充']) {
       if (obj[k] != null && String(obj[k]) !== '') fields[k] = String(obj[k]);
@@ -7744,7 +7781,7 @@ export function bootEditor() {
       else if (def && def.subs && SUB_ALIAS[p1] && def.subs.indexOf(SUB_ALIAS[p1]) >= 0) cand = SUB_ALIAS[p1];
       if (cand) { subFilter = cand; title = mm[2].trim(); }
     }
-    const hit = items.filter((x) => String(x.title || '').trim() === title
+    const hit = items.filter((x) => titleHitsItem(x, title)
       && (!subFilter || !def || !def.subs || String(x.sub || def.defaultSub || '') === subFilter));
     if (!hit.length) return { ok: false, why: '「' + cat + (subFilter ? '·' + subFilter : '') + '」里找不到「' + title + '」' };
     if (hit.length > 1) {
@@ -7781,7 +7818,7 @@ export function bootEditor() {
       if (catFilter && c.name !== catFilter) continue;
       for (const it of (c.items || [])) {
         if (!it || it.rel) continue;
-        if (String(it.title || '').trim() !== title) continue;
+        if (!titleHitsItem(it, title)) continue;
         if (subFilter && String(it.sub || '') !== subFilter) continue;
         hits.push({ cat: c.name, item: it });
       }
@@ -7872,10 +7909,10 @@ export function bootEditor() {
     if (def.tree) {
       hit = items.find((x) => x && !x.rel && String(x.title || '').trim() === title && String(x.parent || '') === String(parentId || '')) || null;
     } else {
-      hit = items.find((x) => x && !x.rel && String(x.title || '').trim() === title
+      hit = items.find((x) => x && !x.rel && titleHitsItem(x, title)
         && String(x.sub || def.defaultSub || '') === String(def.subs ? sub : '')) || null;
       if (!hit) {
-        const other = items.find((x) => x && !x.rel && String(x.title || '').trim() === title);
+        const other = items.find((x) => x && !x.rel && titleHitsItem(x, title));
         if (other && def.subs) {
           return { ok: false, why: '同名条目「' + title + '」在另一二级（' + String(other.sub || '') + '）；要改二级请用 ~ 改类别，或换个标题' };
         }

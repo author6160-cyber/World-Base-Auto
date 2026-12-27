@@ -1356,6 +1356,8 @@
   /* ============================================================
    * 玩家（v5.0.0）：单玩家 = 隐藏「角色·人物」条目（id=player）+ playerExt
    * ============================================================ */
+  var PLAYER_DEFAULT_NAME = '<user>';    // 与插件一致：默认名存 ST 宏，导入酒馆后注入时换成用户角色名
+  var PLAYER_LEGACY_NAME = '玩家';        // 初版默认名：旧数据迁移
   function playerOfState(st) {
     st = st || state;
     var arr = (st.cats && st.cats['角色']) || [];
@@ -1425,7 +1427,7 @@
     var pl = playerOfState();
     if (pl) return pl;
     if (!state.cats['角色']) state.cats['角色'] = [];
-    var it = { id: 'player', title: '玩家', sub: '人物', fields: {}, player: true, playerExt: emptyPlayerExtD() };
+    var it = { id: 'player', title: PLAYER_DEFAULT_NAME, sub: '人物', fields: {}, player: true, playerExt: emptyPlayerExtD() };
     state.cats['角色'].push(it);
     return it;
   }
@@ -1760,7 +1762,7 @@
         : '<input class="sjda-input sjda-pinput" data-d-pf="' + esc(k) + '" value="' + esc(v) + '">';
       return '<div class="sjda-field" data-d-pfield="' + esc(k) + '"><label class="sjda-flabel">' + esc(k) + '</label>' + inp + '</div>';
     };
-    var nameField = '<div class="sjda-field" data-d-pfield="名称"><label class="sjda-flabel">名称<span class="sjda-freq">*</span><span class="sjda-formnote">同一聊天只 1 个玩家</span></label><input class="sjda-input sjda-pinput" data-d-pf="名称" value="' + esc(pl.title || '') + '"></div>';
+    var nameField = '<div class="sjda-field" data-d-pfield="名称"><label class="sjda-flabel">名称<span class="sjda-freq">*</span><span class="sjda-formnote">&lt;user&gt; 酒馆注入时自动换成用户角色名；也可改成固定名字</span></label><input class="sjda-input sjda-pinput" data-d-pf="名称" value="' + esc(pl.title || '') + '"></div>';
     var relBlk = function (label, key, note) {
       return '<div class="sjda-field" data-d-pfield="' + esc(label) + '"><label class="sjda-flabel">' + esc(label) + (note ? '<span class="sjda-formnote">' + esc(note) + '</span>' : '') + '</label>' + relFieldHtml(key, pl.id) + '</div>';
     };
@@ -1809,7 +1811,7 @@
   /* 玩家 → 便携玩家对象；便携玩家对象 → 玩家条目（先于关系解析） */
   function playerToPortableD(st, pl) {
     var ext = normPlayerExtD(pl.playerExt);
-    var o = { 名称: String(pl.title || '').trim() || '玩家' };
+    var o = { 名称: String(pl.title || '').trim() || PLAYER_DEFAULT_NAME };
     var F = pl.fields || {};
     ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充'].forEach(function (k) { var v = String(F[k] == null ? '' : F[k]); if (v.trim()) o[k] = v; });
     var m = ext.money, curById = {}; m.currencies.forEach(function (c) { curById[c.id] = c; });
@@ -1840,6 +1842,7 @@
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { errors.push('[' + W + '] 必须是对象'); return null; }
     var name = String(obj.名称 != null ? obj.名称 : '').trim();
     if (!name) { errors.push('[' + W + '] 缺必填「名称」'); return null; }
+    if (name === PLAYER_LEGACY_NAME) name = PLAYER_DEFAULT_NAME;   // 旧默认「玩家」→ <user> 宏
     var F = {};
     ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充'].forEach(function (k) { if (obj[k] != null && String(obj[k]) !== '') F[k] = String(obj[k]); });
     var ext = emptyPlayerExtD();

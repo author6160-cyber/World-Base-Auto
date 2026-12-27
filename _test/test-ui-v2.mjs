@@ -679,11 +679,12 @@ if (!P().querySelector('[data-sjda-player]')) click(P().querySelector('[data-sjd
 {
   const tabs = Array.from(P().querySelectorAll('[data-sjda-tab]')).map((b) => b.textContent.trim());
   check('页签顺序：玩家在最前（玩家｜设定｜设定方向｜反馈｜注入）', tabs.slice(0, 5).join('|') === '玩家|设定|设定方向|反馈|注入', tabs.join('|'));
-  const pl = itemOf('角色', '林知夏');
-  check('首次打开玩家页自动创建玩家（id=player、player:true、名称取 <user> 名）', !!pl && pl.player === true && pl.id === 'player' && pl.sub === '人物', JSON.stringify(pl));
+  const pl = itemOf('角色', '<user>');
+  check('首次打开玩家页自动创建玩家（id=player、player:true、默认名存 <user> 宏）', !!pl && pl.player === true && pl.id === 'player' && pl.sub === '人物' && pl.title === '<user>', JSON.stringify(pl));
+  check('注入时 <user> 宏换成当前用户角色名（【玩家】头行 = 林知夏｜玩家）', injTxt().includes('【玩家】\n林知夏｜玩家'), injTxt().slice(0, 120));
   check('玩家页渲染：身份字段（名称* / 性别 / 年龄 / 种族 / 外貌 / 衣装 / 爱好 / 补充）', (() => {
     const names = Array.from(P().querySelectorAll('[data-sjda-player] [data-sjda-pfield]')).map((el) => el.getAttribute('data-sjda-pfield'));
-    return ['名称', '性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '所属势力', '宠物', '角色关系', '常住地址', '金钱', '物品'].every((k) => names.indexOf(k) >= 0) && P().querySelector('[data-sjda-pf="名称"]').value === '林知夏';
+    return ['名称', '性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '所属势力', '宠物', '角色关系', '常住地址', '金钱', '物品'].every((k) => names.indexOf(k) >= 0) && P().querySelector('[data-sjda-pf="名称"]').value === '<user>';
   })());
 }
 /* 改名后切 persona 不再自动同步 */

@@ -784,7 +784,7 @@ console.log('\n=== 9c. 玩家页（v5.0.0）：页签 / 身份 / 关系 / 金钱
   check('桌面编辑器顶部有「玩家｜设定」两个页签', !!tabBtn && !!doc.querySelector('[data-d-tab="set"]') && tabBtn.textContent === '玩家' && doc.querySelector('[data-d-tab="set"]').textContent === '设定');
   click(tabBtn);
   const plOf = () => (st().cats['角色'] || []).filter((x) => x && x.player)[0] || null;
-  check('切到玩家页：自动创建玩家条目（id=player、player:true）', !!plOf() && plOf().id === 'player' && !!doc.querySelector('[data-d-player]'));
+  check('切到玩家页：自动创建玩家条目（id=player、player:true、默认名 <user> 宏）', !!plOf() && plOf().id === 'player' && plOf().title === '<user>' && doc.querySelector('[data-d-pf="名称"]').value === '<user>' && !!doc.querySelector('[data-d-player]'));
   const pf = (k, v) => { const el = doc.querySelector('[data-d-pf="' + k + '"]'); el.value = v; fire(el, 'input'); };
   pf('名称', '林知夏'); pf('性别', '女'); pf('年龄', '17'); pf('种族', '人类'); pf('外貌', '短发'); pf('衣装', '校服'); pf('爱好', '看书');
   click(doc.querySelector('[data-d-psave]'));

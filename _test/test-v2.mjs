@@ -22,6 +22,8 @@ function makeHarness() {
     chatId: 'fake-chat-id',
     getCurrentChatId: () => 'fake-chat-id',
     chat: [{ is_user: true, mes: '开始' }],
+    name1: '',
+    substituteParams(s) { return String(s == null ? '' : s).replace(/<\s*user\s*>/gi, () => String(ctx.name1 || '')).replace(/\{\{\s*user\s*\}\}/gi, () => String(ctx.name1 || '')); },
     event_types: {
       MESSAGE_RECEIVED: 'message_received', MESSAGE_DELETED: 'message_deleted', MESSAGE_EDITED: 'message_edited',
       MESSAGE_SWIPED: 'message_swiped', CHAT_CHANGED: 'chat_id_changed', CHAT_LOADED: 'chat_loaded',
@@ -885,6 +887,52 @@ console.log('\n=== 17. 玩家页引擎：数据 / 注入 / AI 维护 / 回退（
   h2.ctx.chat.push({ is_user: false, mes: '正文。\n<world_edit>\n$ 金钱｜银行卡｜-12.50美元\n</world_edit>' });
   fire(h2, 'message_received');
   check('十进制外币带小数扣款（100.00 - 12.50 = 87.50 美元）', itemOf(h2, '角色', '林知夏').playerExt.money.accounts.find((a) => a.name === '银行卡').balance === 8750 && autoOnly(h2).includes('银行卡 87.50美元'), JSON.stringify(itemOf(h2, '角色', '林知夏').playerExt.money.accounts));
+
+  /* v5.0.0 修：玩家默认名存 <user> 宏 —— 注入时由 ST 换成当前用户角色名；AI 写真名 / 宏 / 「玩家」都认 */
+  const h3 = makeHarness();
+  h3.ctx.name1 = '林知夏';
+  h3.meta.sjda_base = v2Seed([
+    { name: '角色', items: [
+      { title: '<user>', player: true, fields: { '性别': '女', '年龄': '17', '种族': '人类', '外貌': '短发' }, playerExt: {} },
+      roleSpec('沈砚', {}, { id: 'r2' }),
+    ] },
+  ]);
+  run(h3);
+  fire(h3, 'GENERATION_AFTER_COMMANDS');
+  const relsOf = (hh) => ((baseOf(hh).cats || []).find((c) => c.name === '人物关系') || { items: [] }).items || [];
+  {
+    const v = autoOnly(h3);
+    check('玩家名 <user>：注入时换成当前用户角色名（头行 + 维护指引示例名）', v.includes('林知夏（女·17·人类）｜玩家') && v.includes('~ 角色｜林知夏｜字段:值') && !v.includes('<user>'), v.slice(0, 300));
+  }
+  aiWrite(h3, ['~ 角色｜林知夏｜年龄:18']);
+  check('AI 写解析后的真名（林知夏）能改到 <user> 玩家', itemOf(h3, '角色', '<user>').fields['年龄'] === '18', JSON.stringify(itemOf(h3, '角色', '<user>').fields));
+  aiWrite(h3, ['~ 角色｜<user>｜衣装:风衣']);
+  check('AI 照抄宏名（<user>）也能改', itemOf(h3, '角色', '<user>').fields['衣装'] === '风衣', JSON.stringify(itemOf(h3, '角色', '<user>').fields));
+  aiWrite(h3, ['~ 角色｜玩家｜爱好:跑步']);
+  check('AI 写「玩家」别名也能改', itemOf(h3, '角色', '<user>').fields['爱好'] === '跑步', JSON.stringify(itemOf(h3, '角色', '<user>').fields));
+  aiWrite(h3, ['= 沈砚｜林知夏｜甲称:同学']);
+  check('关系端点写解析后的真名 → 绑到玩家条目 id（player）', relsOf(h3).some((e) => e.rel && e.rel.kind === 'role' && ((e.rel.a === 'player' && e.rel.b === 'r2') || (e.rel.b === 'player' && e.rel.a === 'r2'))), JSON.stringify(relsOf(h3)));
+  aiWrite(h3, ['+ 角色｜林知夏｜年龄:99']);
+  check('+ 用真名撞玩家条目仍挡下', openBlocks(h3).some((x) => /是玩家条目/.test(String(x.problem || ''))), JSON.stringify(openBlocks(h3).slice(-1)));
+  aiWrite(h3, ['- 角色｜林知夏']);
+  check('- 用真名删玩家条目仍挡下', !!itemOf(h3, '角色', '<user>') && openBlocks(h3).some((x) => /玩家条目不能删除/.test(String(x.problem || ''))), JSON.stringify(openBlocks(h3).slice(-1)));
+  /* 玩家改成自定义名后：只认自定义名（不再把 persona 名当别名） */
+  const h5 = makeHarness();
+  h5.ctx.name1 = '林知夏';
+  h5.meta.sjda_base = v2Seed([{ name: '角色', items: [{ title: '林夏', player: true, fields: { '性别': '女' }, playerExt: {} }, roleSpec('林知夏', {}, { id: 'r9' })] }]);
+  run(h5);
+  fire(h5, 'GENERATION_AFTER_COMMANDS');
+  aiWrite(h5, ['~ 角色｜林知夏｜年龄:30']);
+  check('玩家自定义名后：AI 写 persona 同名改的是同名角色，不是玩家', itemOf(h5, '角色', '林夏').fields['年龄'] == null && itemOf(h5, '角色', '林知夏').fields['年龄'] === '30', JSON.stringify(itemOf(h5, '角色', '林知夏').fields));
+  /* 旧默认名「玩家」读取时迁移成 <user> 宏 */
+  const h4 = makeHarness();
+  h4.ctx.name1 = '林知夏';
+  h4.meta.sjda_base = JSON.stringify({ v: 2, cats: [{ id: 'c5', name: '角色', items: [{ id: 'player', title: '玩家', sub: '人物', player: true, fields: { '性别': '女' }, playerExt: {} }] }] });
+  run(h4);
+  fire(h4, 'GENERATION_AFTER_COMMANDS');
+  check('旧默认名「玩家」→ 读取时迁移为 <user> 宏并按角色名注入', autoOnly(h4).includes('林知夏（女）｜玩家') && !autoOnly(h4).includes('<user>'), autoOnly(h4).slice(0, 120));
+  aiWrite(h4, ['~ 角色｜林知夏｜年龄:18']);
+  check('迁移后的 <user> 标题落盘（写一次后存储为 <user> 而非「玩家」）', !!itemOf(h4, '角色', '<user>') && itemOf(h4, '角色', '<user>').fields['年龄'] === '18', JSON.stringify(catOf(h4, '角色').items));
 
   /* 无玩家：注入与旧流程一致；`$` 被挡 */
   const h0 = makeHarness();
