@@ -132,6 +132,11 @@ check('字段标签在输入框上方（DOM 顺序：label 在 input 前）', ((
   const kids = Array.from(f.children);
   return kids.findIndex((k) => k.classList.contains('sjda-flabel')) < kids.findIndex((k) => k.classList.contains('sjda-finput'));
 })());
+check('高级区有「跟随关系」勾选 + 写清作用/限制（最多 3 条、必须先填触发词）', (() => {
+  const adv = P().querySelector('.sjda-adv');
+  return !!adv && !!adv.querySelector('[data-sjda-f-follow]') && /跟随关系/.test(adv.textContent) && /最多 3 条/.test(adv.textContent) && /必须先填触发词/.test(adv.textContent);
+})());
+check('有关系区的分类表单有跟随提示（指向高级）', (() => { const h = P().querySelector('.sjda-relfollowhint'); return !!h && /跟随关系/.test(h.textContent); })());
 /* 保存字段修改 */
 setInput(P().querySelector('[data-sjda-f="性格"]'), '开朗');
 click(P().querySelector('[data-sjda-saveitem]'));

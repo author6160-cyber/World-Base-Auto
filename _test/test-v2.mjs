@@ -437,6 +437,90 @@ console.log('\n=== 10. 新增额度：无方向 3 条/轮，有方向 5 条/轮�
   check('有方向：一轮 6 条新增 → 5 条进、1 条被挡（新增上限 5 条）', (catOf(h, '世界规则').items || []).length === 6 && fbItems(h).some((x) => /新增上限 5 条/.test(String(x.problem || ''))), JSON.stringify((catOf(h, '世界规则').items || []).map((x) => x.title)));
 }
 
+console.log('\n=== 11. 跟随关系唤醒（v4 回归：器物/势力/历史随关联条目进入；不勾不唤醒；一跳；最多 3 条） ===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] })] },
+    { name: '器物', items: [
+      { id: 'k1', title: '青锋剑', fields: { '介绍': '一柄剑' }, trigger: ['青锋剑'], follow: true },
+      { id: 'k2', title: '断水刀', fields: { '介绍': '一把刀' }, trigger: ['断水刀'] },
+    ] },
+    { name: '势力组织', items: [orgSpec('青龙会', '宗门帮派', {}, { id: 'o1', trigger: ['青龙会'], follow: true })] },
+    { name: '历史', items: [{ id: 'h1', title: '三年前的大火', fields: { '历史内容': '烧了半座城' }, trigger: ['大火'], follow: true }] },
+    { name: '人物关系', items: [
+      { rel: { kind: 'own', a: 'k1', b: 'r1' } },
+      { rel: { kind: 'own', a: 'k2', b: 'r1' } },
+      { rel: { kind: 'affil', a: 'r1', b: 'o1', ab: '学生' } },
+      { rel: { kind: 'about', a: 'h1', b: 'r1' } },
+    ] },
+  ]);
+  h.ctx.chat = [{ is_user: false, mes: '林知夏走进来。' }];
+  run(h);
+  const v = injBase(h);
+  check('角色触发 → 器物（勾跟随+有关系边）被唤醒', v.includes('- 青锋剑'), v.slice(0, 400));
+  check('没勾跟随的器物不唤醒（断水刀）', !v.includes('- 断水刀'), v.slice(0, 400));
+  check('势力条目被唤醒（角色所属）', v.includes('- 青龙会'));
+  check('历史条目被唤醒（关联角色）', v.includes('- 三年前的大火'));
+  check('被唤醒的器物仍带关系行（属于：林知夏）', v.includes('  属于：林知夏'));
+}
+{
+  /* 谁都不在场 → 不注入；只跳一跳 */
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] }),
+      roleSpec('沈砚', {}, { id: 'r2', trigger: ['沈砚'], follow: true }),
+      roleSpec('老陈', {}, { id: 'r3', trigger: ['老陈'], follow: true })] },
+    { name: '器物', items: [
+      { id: 'k1', title: '物一', fields: { '介绍': 'x' }, trigger: ['物一'], follow: true },
+      { id: 'k2', title: '物二', fields: { '介绍': 'x' }, trigger: ['物二'], follow: true },
+      { id: 'k3', title: '物三', fields: { '介绍': 'x' }, trigger: ['物三'], follow: true },
+      { id: 'k4', title: '物四', fields: { '介绍': 'x' }, trigger: ['物四'], follow: true },
+    ] },
+    { name: '人物关系', items: [
+      { rel: { kind: 'role', a: 'r1', b: 'r2', ab: '同学' } },
+      { rel: { kind: 'role', a: 'r2', b: 'r3', ab: '老板' } },
+      { rel: { kind: 'own', a: 'k1', b: 'r1' } },
+      { rel: { kind: 'own', a: 'k2', b: 'r1' } },
+      { rel: { kind: 'own', a: 'k3', b: 'r1' } },
+      { rel: { kind: 'own', a: 'k4', b: 'r1' } },
+    ] },
+  ]);
+  h.ctx.chat = [{ is_user: true, mes: '开始' }];
+  run(h);
+  const v0 = injBase(h);
+  check('谁都不在场 → 勾跟随的条目不注入（不是常驻）', !v0.includes('- 沈砚') && !v0.includes('- 物一'), v0.slice(0, 300));
+
+  h.ctx.chat = [{ is_user: false, mes: '林知夏走进来。' }];
+  run(h);
+  const v1 = injBase(h);
+  check('只跳一跳：林知夏 → 沈砚被唤醒；沈砚的关系人老陈不跟着来', v1.includes('- 沈砚') && !v1.includes('- 老陈'), v1.slice(0, 500));
+}
+{
+  /* 最多 3 条 */
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] })] },
+    { name: '器物', items: [
+      { id: 'k1', title: '物一', fields: { '介绍': 'x' }, trigger: ['物一'], follow: true },
+      { id: 'k2', title: '物二', fields: { '介绍': 'x' }, trigger: ['物二'], follow: true },
+      { id: 'k3', title: '物三', fields: { '介绍': 'x' }, trigger: ['物三'], follow: true },
+      { id: 'k4', title: '物四', fields: { '介绍': 'x' }, trigger: ['物四'], follow: true },
+    ] },
+    { name: '人物关系', items: [
+      { rel: { kind: 'own', a: 'k1', b: 'r1' } },
+      { rel: { kind: 'own', a: 'k2', b: 'r1' } },
+      { rel: { kind: 'own', a: 'k3', b: 'r1' } },
+      { rel: { kind: 'own', a: 'k4', b: 'r1' } },
+    ] },
+  ]);
+  h.ctx.chat = [{ is_user: false, mes: '林知夏走进来。' }];
+  run(h);
+  const v = injBase(h);
+  const got = ['物一', '物二', '物三', '物四'].filter((t) => v.includes('- ' + t));
+  check('跟随唤醒每轮最多 3 条', got.length === 3, got.join(','));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

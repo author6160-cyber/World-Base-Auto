@@ -2498,6 +2498,9 @@
           <div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-reladdk="${esc(kind + '|' + (editing ? editing.id : ''))}">＋ 添加${asked}</button></div>
         </div>`;
     }
+    const relFollowNote = (c.name === '角色' || c.name === '势力组织' || c.name === '器物' || c.name === '历史')
+      ? '<div class="sjda-formhint sjda-relfollowhint">想让它跟着关系里的对方出现（主人在场 → 器物也来；成员在场 → 势力也来；相关人物在场 → 旧事也来）？展开下面「高级」勾<b>跟随关系</b>并填<b>触发词</b>。</div>'
+      : '';
     const advOpen = editing && (editing.sticky != null || (Array.isArray(editing.trigger) && editing.trigger.length) || editing.follow === true);
     return `
       <div class="sjda-detailhead sjda-detailhead-edit">
@@ -2516,6 +2519,7 @@
         ${parentSel}
         ${fieldHtml}
         ${extraRel}
+        ${relFollowNote}
         <details class="sjda-adv"${advOpen ? ' open' : ''}>
           <summary>高级：触发词 / 粘性 / 跟随关系 / 锁定</summary>
           <div class="sjda-frow">
@@ -2524,7 +2528,7 @@
           </div>
           <div class="sjda-formhint"><b>留空 = 常驻</b>（每轮都注入）。填了<b>触发词</b>（逗号分隔）→ 这条只在最近几条消息里出现该词、或还在<b>粘性轮数</b>内时才注入。地理子条目新建时默认用标题作触发词。</div>
           <label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-follow${editing && editing.follow === true ? ' checked' : ''}> 跟随关系
-            <span>勾上后：<b>与它有关系的人在场时，这条也跟着注入</b>。仍需填触发词（否则就是常驻，跟随无意义）。</span></label>
+            <span>勾上后：<b>与它有关系的条目在场时（主人 / 所属势力 / 关联人物 / 关联地点…），这条没被点名也会一起注入</b>（只拉一跳、每轮最多 3 条）。<b>必须先填触发词</b>，否则本来就常驻，勾了没用。</span></label>
           <label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-lock${editing && editing.lock === true ? ' checked' : ''}> 锁定
             <span><b>AI 不能改、不能删这一条。</b>你自己仍可随时改。</span></label>
         </details>
