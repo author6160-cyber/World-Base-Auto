@@ -127,10 +127,13 @@ check('输入框 placeholder 不含字段名', (inpGender.getAttribute('placehol
 check('必填字段带 * 标记', !!fGender.querySelector('.sjda-freq'));
 const fieldNames = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
 check('人物字段全渲染：直填字段在上（性别…外貌、爱好、补充），关系字段在下（所属势力组织、器物、宠物、常住地址、关系）',
-  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|爱好|补充|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
+  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|爱好|补充|当前状态|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
 check('「补充」字段可空（没带必填 *）且排在关系字段上方',
   !!P().querySelector('.sjda-field[data-sjda-field="补充"] [data-sjda-f="补充"]') && !P().querySelector('.sjda-field[data-sjda-field="补充"] .sjda-freq')
   && fieldNames.indexOf('补充') < fieldNames.indexOf('所属势力组织'));
+check('「当前状态」字段可空（没带必填 *），紧跟在「补充」下面、关系字段上方',
+  !!P().querySelector('.sjda-field[data-sjda-field="当前状态"] [data-sjda-f="当前状态"]') && !P().querySelector('.sjda-field[data-sjda-field="当前状态"] .sjda-freq')
+  && fieldNames.indexOf('当前状态') === fieldNames.indexOf('补充') + 1 && fieldNames.indexOf('当前状态') < fieldNames.indexOf('所属势力组织'));
 check('字段标签在输入框上方（DOM 顺序：label 在 input 前）', (() => {
   const f = P().querySelector('.sjda-field[data-sjda-field="性格"]');
   if (!f) return false;
@@ -154,7 +157,7 @@ openCat('角色');
 click(P().querySelector('[data-sjda-edititem="a1"]'));
 {
   const fieldNamesA = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
-  check('动物表单分区：性别|年龄|性格|种族|补充 在 主人 上方', fieldNamesA.join('|') === '二级|标题|性别|年龄|性格|种族|补充|主人', fieldNamesA.join('|'));
+  check('动物表单分区：性别|年龄|性格|种族|补充 在 主人 上方', fieldNamesA.join('|') === '二级|标题|性别|年龄|性格|种族|补充|当前状态|主人', fieldNamesA.join('|'));
 }
 click(P().querySelector('[data-sjda-canceledit="1"]'));
 
@@ -684,7 +687,7 @@ if (!P().querySelector('[data-sjda-player]')) click(P().querySelector('[data-sjd
   check('注入时 <user> 宏换成当前用户角色名（【玩家】头行 = 林知夏｜玩家）', injTxt().includes('【玩家】\n林知夏｜玩家'), injTxt().slice(0, 120));
   check('玩家页渲染：身份字段（名称* / 性别 / 年龄 / 种族 / 外貌 / 衣装 / 爱好 / 补充）', (() => {
     const names = Array.from(P().querySelectorAll('[data-sjda-player] [data-sjda-pfield]')).map((el) => el.getAttribute('data-sjda-pfield'));
-    return ['名称', '性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '所属势力', '宠物', '角色关系', '常住地址', '金钱', '物品'].every((k) => names.indexOf(k) >= 0) && P().querySelector('[data-sjda-pf="名称"]').value === '<user>';
+    return ['名称', '性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前状态', '所属势力', '宠物', '角色关系', '常住地址', '金钱', '物品'].every((k) => names.indexOf(k) >= 0) && P().querySelector('[data-sjda-pf="名称"]').value === '<user>';
   })());
 }
 /* 改名后切 persona 不再自动同步 */
@@ -696,10 +699,11 @@ setInput(P().querySelector('[data-sjda-pf="外貌"]'), '短发');
 setInput(P().querySelector('[data-sjda-pf="衣装"]'), '校服');
 setInput(P().querySelector('[data-sjda-pf="爱好"]'), '看书');
 setInput(P().querySelector('[data-sjda-pf="补充"]'), '左眼角有痣');
+setInput(P().querySelector('[data-sjda-pf="当前状态"]'), '在教室等人，准备回家');
 click(P().querySelector('[data-sjda-psave]'));
 {
   const pl = itemOf('角色', '林夏');
-  check('保存资料：名称 + 玩家独有字段 衣装 + 其余字段落库', !!pl && pl.player === true && pl.fields['衣装'] === '校服' && pl.fields['年龄'] === '17' && pl.fields['补充'] === '左眼角有痣', JSON.stringify(pl && pl.fields));
+  check('保存资料：名称 + 玩家独有字段 衣装 + 其余字段（含当前状态）落库', !!pl && pl.player === true && pl.fields['衣装'] === '校服' && pl.fields['年龄'] === '17' && pl.fields['补充'] === '左眼角有痣' && pl.fields['当前状态'] === '在教室等人，准备回家', JSON.stringify(pl && pl.fields));
 }
 {
   ctx.name1 = '别人';

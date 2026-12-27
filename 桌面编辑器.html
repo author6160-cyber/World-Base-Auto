@@ -212,11 +212,11 @@
         { k: '种族', req: true, t: 'line' }, { k: '外貌', req: true, t: 'text' },
         { k: '所属势力组织', t: 'rel', rel: 'affil' }, { k: '器物', t: 'rel', rel: 'own', agg: true },
         { k: '爱好', t: 'line' }, { k: '宠物', t: 'rel', rel: 'pet', agg: true },
-        { k: '补充', t: 'text' } ],
+        { k: '补充', t: 'text' }, { k: '当前状态', t: 'text' } ],
       '动物': [
         { k: '性别', req: true, t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' },
         { k: '种族', req: true, t: 'line' }, { k: '主人', t: 'rel', rel: 'master' },
-        { k: '补充', t: 'text' } ] } },
+        { k: '补充', t: 'text' }, { k: '当前状态', t: 'text' } ] } },
     { name: '器物', fields: [ { k: '介绍', req: true, t: 'text' }, { k: '特殊功能', t: 'text' }, { k: '属于', t: 'rel', rel: 'owner' } ] },
     { name: '历史', fields: [ { k: '历史内容', req: true, t: 'text' },
       { k: '关联人物', t: 'rel', rel: 'aboutRole' }, { k: '关联势力', t: 'rel', rel: 'aboutOrg' }, { k: '关联地理环境', t: 'rel', rel: 'aboutGeo' } ] },
@@ -1576,7 +1576,7 @@
     if (dup) { setMsg('warn', '已有同名角色「' + name + '」—— 玩家名不能与角色重名。'); return; }
     pl.title = name;
     var F = {};
-    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充'].forEach(function (k) { var v = val(k); if (v) F[k] = v; });
+    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前状态'].forEach(function (k) { var v = val(k); if (v) F[k] = v; });
     pl.fields = F;
     render(); setMsg('ok', '玩家资料已保存。');
   }
@@ -1815,7 +1815,7 @@
     var ext = normPlayerExtD(pl.playerExt);
     var fld = function (k) {
       var v = String(F[k] == null ? '' : F[k]);
-      var isText = (k === '外貌' || k === '衣装' || k === '补充');
+      var isText = (k === '外貌' || k === '衣装' || k === '补充' || k === '当前状态');
       var inp = isText
         ? '<textarea class="sjda-textarea sjda-pinput" data-d-pf="' + esc(k) + '">' + esc(v) + '</textarea>'
         : '<input class="sjda-input sjda-pinput" data-d-pf="' + esc(k) + '" value="' + esc(v) + '">';
@@ -1864,7 +1864,7 @@
       + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-pitemnew="1">＋ 物品</button></div></div>';
     return '<div class="sjda-form sjda-formpage sjda-playerpage" data-d-player="1">'
       + '<div class="sjda-detailhead sjda-detailhead-edit"><span class="sjda-detailname">玩家</span><span class="sjda-grow"></span><button class="sjda-btn sjda-btn-primary" data-d-psave="1">保存资料</button></div>'
-      + nameField + fld('性别') + fld('年龄') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('补充')
+      + nameField + fld('性别') + fld('年龄') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('补充') + fld('当前状态')
       + relBlk('所属势力', 'affil', '身份 / 职位必填') + relBlk('宠物', 'pet') + roleBlk + relBlk('常住地址', 'addr')
       + moneySec + itemSec + '</div>';
   }
@@ -1873,7 +1873,7 @@
     var ext = normPlayerExtD(pl.playerExt);
     var o = { 名称: String(pl.title || '').trim() || PLAYER_DEFAULT_NAME };
     var F = pl.fields || {};
-    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充'].forEach(function (k) { var v = String(F[k] == null ? '' : F[k]); if (v.trim()) o[k] = v; });
+    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前状态'].forEach(function (k) { var v = String(F[k] == null ? '' : F[k]); if (v.trim()) o[k] = v; });
     var m = ext.money, curById = {}; m.currencies.forEach(function (c) { curById[c.id] = c; });
     var baseCur = curById[m.base] || m.currencies[0] || null;
     if (m.currencies.length) {
@@ -1904,7 +1904,7 @@
     if (!name) { errors.push('[' + W + '] 缺必填「名称」'); return null; }
     if (name === PLAYER_LEGACY_NAME) name = PLAYER_DEFAULT_NAME;   // 旧默认「玩家」→ <user> 宏
     var F = {};
-    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充'].forEach(function (k) { if (obj[k] != null && String(obj[k]) !== '') F[k] = String(obj[k]); });
+    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前状态'].forEach(function (k) { if (obj[k] != null && String(obj[k]) !== '') F[k] = String(obj[k]); });
     var ext = emptyPlayerExtD();
     var moneyIn = (obj.金钱 && typeof obj.金钱 === 'object') ? obj.金钱 : null;
     var curByName = {};

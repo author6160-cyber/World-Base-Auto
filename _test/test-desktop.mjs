@@ -261,13 +261,14 @@ console.log('\n=== 5. 角色二级与模板切换（人物 / 动物 / 势力组�
   const subOpts = Array.from(doc.querySelector('[data-d-f-sub]').options).map((o) => o.textContent);
   check('角色二级固定：人物 / 动物（默认人物）', subOpts.join('|') === '人物|动物' && doc.querySelector('[data-d-f-sub]').value === '人物', subOpts.join('|'));
   const keys = Array.from(doc.querySelectorAll('.sjda-field[data-d-field]')).map((x) => x.getAttribute('data-d-field'));
-  check('人物字段分区：直填在上（性别…外貌、爱好、补充）→ 关系在下（所属势力组织、器物、宠物、常住地址、关系）', keys.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|爱好|补充|所属势力组织|器物|宠物|常住地址|关系', keys.join('|'));
+  check('人物字段分区：直填在上（性别…外貌、爱好、补充）→ 关系在下（所属势力组织、器物、宠物、常住地址、关系）', keys.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|爱好|补充|当前状态|所属势力组织|器物|宠物|常住地址|关系', keys.join('|'));
   check('人物 5 个必填栏位（性别/年龄/性格/种族/外貌）都带 *', ['性别', '年龄', '性格', '种族', '外貌'].every((k) => doc.querySelector('.sjda-field[data-d-field="' + k + '"] .sjda-freq')));
   check('「补充」字段可空（无必填 *）且排在关系字段上方', !!doc.querySelector('.sjda-field[data-d-field="补充"]') && !doc.querySelector('.sjda-field[data-d-field="补充"] .sjda-freq') && keys.indexOf('补充') < keys.indexOf('所属势力组织'));
+  check('「当前状态」字段可空（无必填 *），紧跟在「补充」下面、关系字段上方', !!doc.querySelector('.sjda-field[data-d-field="当前状态"]') && !doc.querySelector('.sjda-field[data-d-field="当前状态"] .sjda-freq') && keys.indexOf('当前状态') === keys.indexOf('补充') + 1 && keys.indexOf('当前状态') < keys.indexOf('所属势力组织'));
   const s = doc.querySelector('[data-d-f-sub]');
   s.value = '动物'; fire(s, 'change');
   const keysA = Array.from(doc.querySelectorAll('.sjda-field[data-d-field]')).map((x) => x.getAttribute('data-d-field'));
-  check('切到动物：字段换成 性别|年龄|性格|种族|补充|主人（直填在上、主人关系在下；无 外貌 / 所属势力组织 / 宠物 / 常住地址 / 关系）', keysA.join('|') === '二级|标题|性别|年龄|性格|种族|补充|主人', keysA.join('|'));
+  check('切到动物：字段换成 性别|年龄|性格|种族|补充|主人（直填在上、主人关系在下；无 外貌 / 所属势力组织 / 宠物 / 常住地址 / 关系）', keysA.join('|') === '二级|标题|性别|年龄|性格|种族|补充|当前状态|主人', keysA.join('|'));
   setT('旺财'); setF('性别', '雄'); setF('种族', '犬');
   save();
   const pet = findIt('角色', '旺财');
@@ -276,8 +277,9 @@ console.log('\n=== 5. 角色二级与模板切换（人物 / 动物 / 势力组�
   quickAdd('角色', '林知夏', { 性别: '女', 年龄: '17', 性格: '沉静', 种族: '人类', 外貌: '短发', 爱好: '读书' });
   editItem('角色', '林知夏');
   setF('补充', '左眼角有颗泪痣。');
+  setF('当前状态', '在图书馆查档案，准备今晚潜入钟楼。');
   save();
-  check('角色「补充」字段可填写并落库', !!findIt('角色', '林知夏') && findIt('角色', '林知夏').fields['补充'] === '左眼角有颗泪痣。', JSON.stringify(findIt('角色', '林知夏') && findIt('角色', '林知夏').fields));
+  check('角色「补充」与「当前状态」字段可填写并落库（当前状态排在补充之后）', !!findIt('角色', '林知夏') && findIt('角色', '林知夏').fields['补充'] === '左眼角有颗泪痣。' && findIt('角色', '林知夏').fields['当前状态'] === '在图书馆查档案，准备今晚潜入钟楼。', JSON.stringify(findIt('角色', '林知夏') && findIt('角色', '林知夏').fields));
 
   openAdd('势力组织');
   const orgSubs = Array.from(doc.querySelector('[data-d-f-sub]').options).map((o) => o.textContent);
@@ -786,9 +788,9 @@ console.log('\n=== 9c. 玩家页（v5.0.0）：页签 / 身份 / 关系 / 金钱
   const plOf = () => (st().cats['角色'] || []).filter((x) => x && x.player)[0] || null;
   check('切到玩家页：自动创建玩家条目（id=player、player:true、默认名 <user> 宏）', !!plOf() && plOf().id === 'player' && plOf().title === '<user>' && doc.querySelector('[data-d-pf="名称"]').value === '<user>' && !!doc.querySelector('[data-d-player]'));
   const pf = (k, v) => { const el = doc.querySelector('[data-d-pf="' + k + '"]'); el.value = v; fire(el, 'input'); };
-  pf('名称', '林知夏'); pf('性别', '女'); pf('年龄', '17'); pf('种族', '人类'); pf('外貌', '短发'); pf('衣装', '校服'); pf('爱好', '看书');
+  pf('名称', '林知夏'); pf('性别', '女'); pf('年龄', '17'); pf('种族', '人类'); pf('外貌', '短发'); pf('衣装', '校服'); pf('爱好', '看书'); pf('当前状态', '在车站等人，准备北上');
   click(doc.querySelector('[data-d-psave]'));
-  check('保存玩家资料（名称 + 衣装 + 性别 / 年龄 / 种族 / 外貌 / 爱好）', plOf().title === '林知夏' && plOf().fields['衣装'] === '校服' && plOf().fields['性别'] === '女' && plOf().fields['年龄'] === '17', JSON.stringify(plOf().fields));
+  check('保存玩家资料（名称 + 衣装 + 性别 / 年龄 / 种族 / 外貌 / 爱好 / 当前状态）', plOf().title === '林知夏' && plOf().fields['衣装'] === '校服' && plOf().fields['性别'] === '女' && plOf().fields['年龄'] === '17' && plOf().fields['当前状态'] === '在车站等人，准备北上', JSON.stringify(plOf().fields));
   /* 关系：复用选条目 + 双栏称谓 / 单栏 */
   pickRel('affil');
   finishRel('青藤中学', { one: '学生' });
@@ -883,7 +885,7 @@ console.log('\n=== 9c. 玩家页（v5.0.0）：页签 / 身份 / 关系 / 金钱
     const port = JSON.parse(doc.getElementById('outArea').value);
     portPlayer = port;
     const roleCat = port['分类'].find((c) => c['名称'] === '角色');
-    check('导出便携：顶层含「玩家」（名称 / 衣装 / 金钱 / 物品），分类里不含玩家条目', !!port['玩家'] && port['玩家']['名称'] === '林知夏' && port['玩家']['衣装'] === '校服' && port['玩家']['金钱']['账户'].length === 2 && port['玩家']['物品'].length === 3 && port['玩家']['金钱']['负债'][0]['债主'] === '房东' && !(roleCat['条目'] || []).some((x) => x['标题'] === '林知夏'), JSON.stringify(port['玩家']).slice(0, 260));
+    check('导出便携：顶层含「玩家」（名称 / 衣装 / 金钱 / 物品），分类里不含玩家条目', !!port['玩家'] && port['玩家']['名称'] === '林知夏' && port['玩家']['衣装'] === '校服' && port['玩家']['当前状态'] === '在车站等人，准备北上' && port['玩家']['金钱']['账户'].length === 2 && port['玩家']['物品'].length === 3 && port['玩家']['金钱']['负债'][0]['债主'] === '房东' && !(roleCat['条目'] || []).some((x) => x['标题'] === '林知夏'), JSON.stringify(port['玩家']).slice(0, 260));
     const cw = runCheckWorld(port);
     check('导出便携（含玩家）通过 check-world（0 错误）', cw.code === 0, cw.out);
     check('模板备份导出：inner 设定带 玩家', (() => { click(doc.getElementById('exportBtn')); const out = JSON.parse(doc.getElementById('outArea').value); const s = out['基础模板'][0]['设定']; return !!s['玩家'] && s['玩家']['名称'] === '林知夏' && !s['分类'].some((c) => (c['条目'] || []).some((x) => x['标题'] === '林知夏' && c['名称'] === '角色')); })());
@@ -899,7 +901,7 @@ console.log('\n=== 9c. 玩家页（v5.0.0）：页签 / 身份 / 关系 / 金钱
   }
   {
     const pl = plOf();
-    check('导入含玩家的便携：玩家还原（名称 / 衣装 / 2 账户 / 1 负债 / 3 物品）+ 关系重绑', !!pl && pl.title === '林知夏' && pl.fields['衣装'] === '校服' && pl.playerExt.money.accounts.length === 2 && pl.playerExt.money.debts.length === 1 && pl.playerExt.items.length === 3 && st().rels.some((e) => e.kind === 'affil' && e.a === 'player' && e.ab === '学生'), JSON.stringify(pl && pl.playerExt && pl.playerExt.money));
+    check('导入含玩家的便携：玩家还原（名称 / 衣装 / 2 账户 / 1 负债 / 3 物品）+ 关系重绑', !!pl && pl.title === '林知夏' && pl.fields['衣装'] === '校服' && pl.fields['当前状态'] === '在车站等人，准备北上' && pl.playerExt.money.accounts.length === 2 && pl.playerExt.money.debts.length === 1 && pl.playerExt.items.length === 3 && st().rels.some((e) => e.kind === 'affil' && e.a === 'player' && e.ab === '学生'), JSON.stringify(pl && pl.playerExt && pl.playerExt.money));
     click(doc.querySelector('[data-d-tab="player"]'));
     check('导入后玩家页显示：衣装 / 资产合计 / 物品', /衣装/.test(doc.querySelector('[data-d-player]').textContent) && /资产合计\s*1040\.00元/.test(doc.querySelector('[data-d-pfield="金钱"]').textContent) && /钥匙 ×2/.test(doc.querySelector('[data-d-pfield="物品"]').textContent));
   }
