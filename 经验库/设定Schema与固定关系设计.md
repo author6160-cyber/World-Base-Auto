@@ -102,3 +102,10 @@
 - 桌面同构：`foldPlacesIn / normalizePlacesIn / geoStrictAncIn`；`addRelIn` place 分支同插件；`relFieldHtml('place')` 折叠显示 + 合并提示；`relModalHtml` 用折叠后标签预填；`confirmRelAdd` 消息带合并去向；`saveForm` 地理 parent 变更调 `normalizePlacesIn`；`portableOfState` 只导出保留边（继承标签）。
 - 提示词：`03` 贴线（3383/3400）不加字，改放动态规则：`位置只挂最具体一处（有下级就别再挂上级）；多校区各一条、甲称写校区名。`（动态块 522/540 字符）。
 - 测试：`test-v2` §15（16 项：写时归一/继承/反向吸收/多校区/标签不同两处/祖先空后代有标签两处/读时折叠非破坏/补位/地理改上级触发）；`test-ui-v2` 5h（7 项）；`test-desktop` 9b（12 项，含导入旧数据归一与导出只留保留边；换状态后恢复 `exportedTemplateText` 再跑后续段落）。全量 **28 支 927 项全绿**。
+
+### 地理环境「位置」改可空（v4.0.15，用户定）
+
+- 原 PDF 字段模板把地理「位置 / 介绍」都定为必填；语义上「位置」是方位 / 大区（北京 → 华北，海淀区 → 北京西北部），当上级已表达包含关系、方位又不重要时（海淀区 ⊂ 北京）是噪音 → 改为**可空**，「介绍」仍必填；空字段注入整行省略（`itemRenderLines` 本来 `if (!val) continue`）。
+- 同步 5 处：`CAT_DEFS`（插件 `script/编辑器.src.js` + 桌面 `桌面编辑器.html`，`test-desktop` Schema 防漂移自动抓）、`_test/check-world.mjs` 的 `FIELDS`、`books/frag/03-写入格式.md` 键表（`必填：介绍。可写 位置:方位、上级:地名` → 3386 字 ≤ 3400；改后跑 `node books/build.mjs` + `node ext/build-ext.mjs`）、`test-worldbook` 断言；面板 / 桌面表单的必填 `*` 由 Schema `req` 自动派生，无需另改。
+- 新测：`test-v2` §16（5 项：只写介绍可建 / 注入省略空位置行 / 缺介绍仍挡且只报介绍 / 写位置仍可用 / 有介绍无位置顶级可建）；`test-ui-v2` 5i（2 项：表单无必填 *、只填介绍可保存）；`test-desktop` §6（3 项：表单 * / 保存 / 清理）+ §10（3 项：validate 与 check-world 通过、缺介绍报错）。全量 **28 支 940 项全绿**。
+- 经验：地理「位置」是方位描述、不是层级（层级用 `parent`）；字段模板来自 PDF 也不是不可改——语义上冗余的必填应早改，成本集中在 Schema 真源 + 4 处手抄副本。

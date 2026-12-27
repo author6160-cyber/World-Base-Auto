@@ -725,6 +725,37 @@ console.log('\n=== 15. 位置 R8 按地理树归并（v4.0.14） ===');
   }
 }
 
+console.log('\n=== 16. 地理环境「位置」改可空（v4.0.15） ===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '地理环境', items: [geoSpec('北京', {}, { id: 'g_bj' })] },
+  ]);
+  run(h);
+  aiWrite(h, ['+ 地理环境｜海淀区｜介绍:科教区｜上级:北京']);
+  const hd = itemOf(h, '地理环境', '海淀区');
+  check('只写 介绍（不写 位置）可建地理子条目', !!hd && hd.parent === itemOf(h, '地理环境', '北京').id && hd.fields['介绍'] === '科教区' && !hd.fields['位置'], JSON.stringify(hd));
+  {
+    const h2 = makeHarness();
+    h2.meta.sjda_base = v2Seed([
+      { name: '地理环境', items: [
+        { title: '北京', fields: { '介绍': '首府' }, id: 'g_bj2' },
+        { title: '海淀区', fields: { '介绍': '科教区' }, parent: 'g_bj2', id: 'g_hd2' },
+      ] },
+    ]);
+    run(h2);
+    fire(h2, 'GENERATION_AFTER_COMMANDS');
+    const v = autoOnly(h2);
+    check('注入：可空字段整行省略（海淀区条目下无「位置：」行，介绍照常）', /- 海淀区（所在：北京）\n\s+介绍：科教区/.test(v) && !/- 海淀区（所在：北京）\n\s+位置：/.test(v), v);
+  }
+  aiWrite(h, ['+ 地理环境｜东城区｜位置:北京中心']);
+  check('缺「介绍」仍被挡（说明只缺 介绍、不要求 位置）', !itemOf(h, '地理环境', '东城区') && openBlocks(h).some((x) => /缺必填字段：介绍（/.test(String(x.problem || ''))), JSON.stringify(openBlocks(h).slice(-1)));
+  aiWrite(h, ['+ 地理环境｜西城区｜位置:北京西部｜介绍:老城']);
+  check('写了 位置 仍照常可用', !!itemOf(h, '地理环境', '西城区') && itemOf(h, '地理环境', '西城区').fields['位置'] === '北京西部', JSON.stringify(itemOf(h, '地理环境', '西城区')));
+  aiWrite(h, ['+ 地理环境｜朝阳区｜介绍:城区']);
+  check('无上级、无位置、只有介绍的顶级地理条目也可建', !!itemOf(h, '地理环境', '朝阳区') && itemOf(h, '地理环境', '朝阳区').fields['介绍'] === '城区', JSON.stringify(itemOf(h, '地理环境', '朝阳区')));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

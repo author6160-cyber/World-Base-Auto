@@ -344,6 +344,22 @@ console.log('\n=== 6. 地理环境：条目树 / 上级下拉 / 默认触发词 
     check('同一上级下重名 → 拦下', /同一上级下已有同名「北京」/.test(msg()) && itemsOf('地理环境').filter((x) => x.title === '北京').length === 1, msg());
     back();
   }
+  // v4.0.15：地理位置可空（只填介绍可建；建完删掉，不影响后续关系用例的候选列表）
+  {
+    const rC = Array.from(catRow('地理环境').querySelectorAll('.sjda-georow')).find((r) => r.querySelector('.sjda-geotitle').textContent === '中国');
+    click(rC.querySelector('[data-d-addchild]'));
+    const posFld = doc.querySelector('.sjda-field[data-d-field="位置"]');
+    const introFld = doc.querySelector('.sjda-field[data-d-field="介绍"]');
+    check('地理表单：「位置」无必填 *，「介绍」保留必填 *', !!posFld && !!introFld && !posFld.querySelector('.sjda-freq') && !!introFld.querySelector('.sjda-freq'));
+    setT('天津'); setF('介绍', '港口城市。');
+    save();
+    const tj = findIt('地理环境', '天津');
+    check('只填 介绍（不填 位置）可保存地理子条目', !!tj && tj.parent === findIt('地理环境', '中国').id && tj.fields['介绍'] === '港口城市。' && !tj.fields['位置'], JSON.stringify(tj));
+    openCat('地理环境');
+    const rTj = Array.from(catRow('地理环境').querySelectorAll('.sjda-georow')).find((r) => r.querySelector('.sjda-geotitle').textContent === '天津');
+    click(rTj.querySelector('[data-d-delitem]'));
+    check('（清理）删除临时地理条目 天津', !findIt('地理环境', '天津'));
+  }
   // 级联删除（临时子树：火星 → 奥林帕斯）
   quickAdd('地理环境', '火星', { 位置: '太阳系', 介绍: '红色星球。' });
   openCat('地理环境');
@@ -800,6 +816,18 @@ console.log('\n=== 10. 校验器（validate / parsePortable）边界 ===');
     const o = base(); o['分类'][1]['条目'].push({ 标题: '市', 字段: { 位置: 'y', 介绍: 'y' } });
     const r = V(o);
     check('地理不同上级下允许同名（无重复错误）', r.ok, JSON.stringify(r.errors));
+  }
+  {
+    const o = base(); o['分类'][1]['条目'][0]['字段'] = { 介绍: '山城' };
+    const r = V(o);
+    check('地理「位置」可空（v4.0.15）：只填 介绍 → 校验通过', r.ok, JSON.stringify(r.errors));
+    const cw = runCheckWorld(o);
+    check('check-world 同步：地理位置可空（0 错误）', cw.code === 0, cw.out);
+  }
+  {
+    const o = base(); delete o['分类'][1]['条目'][0]['字段']['介绍'];
+    const r = V(o);
+    check('地理缺「介绍」仍报错（介绍必填）', !r.ok && r.errors.some((x) => /缺必填字段/.test(x) && /介绍/.test(x)), JSON.stringify(r.errors));
   }
   {
     const o = base(); o['关系'] = [{ 类型: '朋友', 甲: '甲', 乙: '会' }];

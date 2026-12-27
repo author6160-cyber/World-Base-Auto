@@ -621,6 +621,27 @@ openCur(); openCat('地理环境'); click(P().querySelector('[data-sjda-edititem
 }
 closeP();
 
+/* ---------- 5i. 地理环境「位置」可空（v4.0.15）：表单无必填 * / 只填介绍可保存 ---------- */
+console.log('\n=== 5i. 地理环境「位置」可空（表单 / 保存） ===');
+meta.sjda_base = v2Seed([
+  { name: '地理环境', items: [geoSpec('北京', {}, { id: 'g2' })] },
+]);
+openCur(); openCat('地理环境');
+click(P().querySelector('[data-sjda-addchild="g2"]'));
+{
+  const posField = P().querySelector('.sjda-field[data-sjda-field="位置"]');
+  const introField = P().querySelector('.sjda-field[data-sjda-field="介绍"]');
+  check('地理表单：「位置」无必填 *，「介绍」保留必填 *', !!posField && !!introField && !posField.querySelector('.sjda-freq') && !!introField.querySelector('.sjda-freq'));
+  setInput(P().querySelector('[data-sjda-f-title]'), '海淀区');
+  setInput(P().querySelector('[data-sjda-f="介绍"]'), '科教区');
+  click(P().querySelector('[data-sjda-saveitem]'));
+}
+{
+  const hd = itemOf('地理环境', '海淀区');
+  check('只填 介绍（不填 位置）可保存地理子条目', !!hd && hd.parent === 'g2' && hd.fields['介绍'] === '科教区' && !hd.fields['位置'], JSON.stringify(hd));
+}
+closeP();
+
 /* ---------- 6. 搜索：显示分类路径 ---------- */
 console.log('\n=== 6. 搜索：匹配字段内容 + 显示分类路径 ===');
 meta.sjda_base = v2Seed([

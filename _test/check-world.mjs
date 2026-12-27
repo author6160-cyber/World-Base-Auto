@@ -28,7 +28,7 @@ const REL_CAT = '人物关系';
 const FIELDS = {
   '世界规则': [ { k: '适用范围', req: true }, { k: '规则内容', req: true } ],
   '力量体系': [ { k: '体系内容', req: true }, { k: '适用范围', req: true } ],
-  '地理环境': [ { k: '位置', req: true }, { k: '介绍', req: true } ],
+  '地理环境': [ { k: '位置' }, { k: '介绍', req: true } ],
   '律法制度': [ { k: '内容', req: true }, { k: '适用范围', req: true } ],
   '势力组织': [ { k: '介绍', req: true }, { k: '位置', rel: 'place' }, { k: '主要成员', rel: 'member' } ],
   '角色': {

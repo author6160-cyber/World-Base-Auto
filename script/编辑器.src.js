@@ -116,7 +116,7 @@
   const SCHEMA_VER = 2;
   const CAT_DEFS = [
     { name: '世界规则', fields: [ { k: '适用范围', req: true, t: 'line' }, { k: '规则内容', req: true, t: 'text' } ] },
-    { name: '地理环境', tree: true, fields: [ { k: '位置', req: true, t: 'line' }, { k: '介绍', req: true, t: 'text' } ] },
+    { name: '地理环境', tree: true, fields: [ { k: '位置', t: 'line' }, { k: '介绍', req: true, t: 'text' } ] },
     { name: '律法制度', fields: [ { k: '内容', req: true, t: 'text' }, { k: '适用范围', req: true, t: 'line' } ] },
     { name: '势力组织', subs: ['国家', '政府机构', '军队', '协会', '宗门帮派', '教会', '家族', '公司', '学校', '医院', '基金会', '俱乐部', '其他'], defaultSub: '其他', fields: [
       { k: '介绍', req: true, t: 'text' }, { k: '位置', t: 'rel', rel: 'place', agg: true },
