@@ -3,8 +3,8 @@
 > 规范见 [_agents/PROTOCOL.md](./PROTOCOL.md)。本文件严格控制在 **40 行以内**，每次 `wip` 提交顺手更新；合回 `main` 前重置为空闲状态。
 
 - **活跃分支**：dev（与 origin/dev 齐平；GCM 已登录 author6160-cyber）
-- **当前目标**：玩家页（v5.0.0）+ 隐藏层修复（有设定方向时不美化）——保前端卡片不重绘 + TauriTavern ChatSurface 内容处理器，待用户真机复验
-- **当前状态**：**待实测**（`main` 仍为 `v4.0.15` = `355b8a3`，禁止把 wip 合入 `main`）
+- **当前目标**：玩家页（v5.0.0）+ 隐藏层修复（有设定方向时不美化）——**修复已真机确认（2026-12-27，TauriTavern 2.5.1 / ST 1.19.1）**
+- **当前状态**：**dev 可用 · `main` 暂不合并**（用户 2026-12-27 指示「暂不推送 main」；`main` 仍为 `v4.0.15` = `355b8a3`，未经用户明确确认不得动 `main`）
 - **最近更新**：2026-12-27
 
 ## 已完成（对应 commit）
@@ -21,9 +21,9 @@
 - 全量 **28 支断言测试 1108 项 0 失败**（test-v2 220 / test-ui-v2 145 / test-desktop 187 / test-snapshot 17 / test-worldbook 43 / test-worldbook-sync 45 / test-extension 63 / test-drift 34 等）；文档 README / 需求 / 方案 §12 / 经验库
 
 ## 下一步最小动作（Next Action）
-1. **用户真机复验**：① TauriTavern 更新 `dev` 后**重启 app（清 WebView 缓存）** → 有设定方向时重新生成 → 正文美化应正常；若仍异常：看 扩展设置 →「世界基底（自动）」里的「隐藏诊断」一行 + 发一条出问题楼层的原文（是否存在 `<now_plot>` 外的 `<world_edit>` / 块是否漏闭标签）；② 桌面刷新（Ctrl+F5）→ 便携导出校验 0 错误；③ 玩家页币种常显 / `$ 金钱` 生效；④ 注入 `【玩家】` 头行显示角色名；⑤ 改名跟随、模板/便携带玩家
-2. **隐藏策略（已定论）**：保持内置三层隐藏（interceptor + messageFormatter 钩子 + DOM 重绘兜底），**不自动写 `extensionSettings.regex`**；用户侧如需和预设美化抢先后，在**预设自带正则**加删块脚本（与预设美化同处）。用户运行环境记为 **TauriTavern**（2.5.1 / 兼容 1.19.1）
-3. 复验通过后：HANDOFF 置空闲 → 常规 `git merge` 将 `dev` 合入 `main`（禁强推/rebase）→ 回复用户合入回执
+1. **用户真机复验**：✅ 隐藏层（有设定方向时不美化 / 显示 HTML 代码）已确认解决（2026-12-27）；其余 v5.0.0 项（玩家页 / 模板 / 桌面 / 改名跟随）按需继续反馈
+2. **隐藏策略（已定论）**：四层隐藏 = interceptor + `messageFormatter` BEFORE_REGEX 钩子 + TauriTavern ChatSurface 内容处理器（`hooks.chatSurface`）+ 显示层就地清理（含前端卡片绝不重绘）；**不自动写 `extensionSettings.regex`**（要抢先后放预设侧）。用户运行环境：**TauriTavern 2.5.1 / 兼容基线 ST 1.19.1（移动端）**
+3. **合 main**：用户 2026-12-27 明确「暂不推送 main」→ 保持 `main` 不动；等用户再次明确指示后，HANDOFF 置空闲 → 常规 `git merge` 将 `dev` 合入 `main`（禁强推/rebase）
 4. 待定：`VERSION` 常量 / `manifest.json` 版本仍为 `4.0.0`，是否随 v5.0.0 升号需用户拍板
 
 ## 已拍板决策与避坑（勿推翻）
