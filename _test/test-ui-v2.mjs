@@ -1186,6 +1186,112 @@ console.log('\n=== 5n. 自动整理：设置抽屉（开关/间隔/模型/立即
   ctx.name1 = '';
 }
 
+console.log('\n=== 5o. 整理：破限 / 预设片段（从聊天补全预设手动勾选） ===');
+{
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const presetObj = {
+    prompts: [
+      { identifier: 'main', name: '主提示', role: 'system', content: '主提示内容' },
+      { identifier: 'style', name: '文风', role: 'system', content: '文风华丽' },
+      { identifier: 'jailbreak', name: '破限', role: 'system', content: '破限指令' },
+      { identifier: 'format', name: '格式', role: 'user', content: '格式要求' },
+      { identifier: 'chatHistory', name: '聊天记录', marker: true, content: '{{history}}' },
+      { identifier: 'blank', name: '空条目', role: 'system', content: '   ' },
+    ],
+    prompt_order: [{ character_id: 100001, order: [
+      { identifier: 'main', enabled: true }, { identifier: 'chatHistory', enabled: true },
+      { identifier: 'style', enabled: true }, { identifier: 'jailbreak', enabled: true },
+      { identifier: 'format', enabled: false }, { identifier: 'blank', enabled: true },
+    ] }],
+  };
+  const pmMock = {
+    getPresetList: () => ({ presets: [presetObj], preset_names: { 破限预设: 0 }, settings: {} }),
+    getCompletionPresetByName: (n) => (n === '破限预设' ? presetObj : undefined),
+    getSelectedPresetName: () => '破限预设',
+    getAllPresets: () => ['破限预设'],
+  };
+  ctx.getPresetManager = (api) => (api === 'openai' ? pmMock : null);
+  ctx.mainApi = 'openai';
+  ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+  ctx.getChatCompletionModel = () => 'heavy-model';
+  const ccCalls = [];
+  ctx.ChatCompletionService = {
+    async processRequest(payload) { ccCalls.push(JSON.parse(JSON.stringify(payload))); return { content: '{}' }; },
+  };
+  ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: 'flash-mini', preset: '', picks: [] }));
+  openCur();
+  click(P().querySelector('[data-sjda-settings]'));
+  {
+    const sel = P().querySelector('.sjda-sheet [data-sjda-orgpreset]');
+    check('设置抽屉有「破限 / 预设片段」：下拉 = 不使用预设片段 + 聊天补全预设（当前预设标注）',
+      !!sel && sel.options.length === 2 && sel.options[0].value === '' && sel.options[1].value === '破限预设' && /当前预设/.test(sel.options[1].textContent),
+      sel && Array.from(sel.options).map((o) => o.value + ':' + o.textContent).join(' | '));
+    check('未选预设：提示未选片段、没有片段勾选框',
+      !!P().querySelector('.sjda-sheet [data-sjda-orgpickcount]') && /未选预设片段/.test(P().querySelector('.sjda-sheet [data-sjda-orgpickcount]').textContent)
+      && !P().querySelector('.sjda-sheet [data-sjda-orgpick]'));
+    sel.value = '破限预设';
+    sel.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+  }
+  {
+    const cfg = JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}');
+    check('选预设后：落盘 preset + 默认勾选预设里启用的片段（main/style/jailbreak；format 未启用不勾）',
+      cfg.preset === '破限预设' && JSON.stringify(cfg.picks) === JSON.stringify(['main', 'style', 'jailbreak']), JSON.stringify({ preset: cfg.preset, picks: cfg.picks }));
+    const boxes = Array.from(P().querySelectorAll('.sjda-sheet [data-sjda-orgpick]'));
+    check('片段列表逐条排开（4 条：主提示/文风/破限/格式；marker 与空条目不列），带角色徽标与内容预览',
+      boxes.length === 4 && boxes.map((b) => b.getAttribute('data-sjda-orgpick')).join(',') === 'main,style,jailbreak,format'
+      && boxes[0].checked && boxes[1].checked && boxes[2].checked && !boxes[3].checked
+      && /破限指令/.test(P().querySelector('.sjda-sheet [data-sjda-orgpickbox]').textContent)
+      && /文风华丽/.test(P().querySelector('.sjda-sheet [data-sjda-orgpickbox]').textContent)
+      && /user/.test(P().querySelector('.sjda-sheet [data-sjda-orgpick="format"]').parentNode.textContent),
+      boxes.map((b) => b.getAttribute('data-sjda-orgpick') + ':' + b.checked).join(' | '));
+    const un = (id) => { const el = P().querySelector('.sjda-sheet [data-sjda-orgpick="' + id + '"]'); el.checked = false; el.dispatchEvent(new parentWin.Event('change', { bubbles: true })); };
+    un('style'); un('main');
+  }
+  {
+    const cfg = JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}');
+    check('取消勾选「文风」「主提示」→ 落盘 picks 只剩 jailbreak，计数更新为 1 / 4',
+      JSON.stringify(cfg.picks) === JSON.stringify(['jailbreak'])
+      && /已勾选\s*1\s*\/\s*共 4 段/.test(P().querySelector('.sjda-sheet [data-sjda-orgpickcount]').textContent.replace(/<[^>]+>/g, '')),
+      JSON.stringify(cfg.picks) + ' | ' + P().querySelector('.sjda-sheet [data-sjda-orgpickcount]').textContent);
+  }
+  click(P().querySelector('.sjda-sheet [data-sjda-orgnow]'));
+  await sleep(80);
+  {
+    const call = ccCalls[ccCalls.length - 1];
+    check('整理请求带上勾选的「破限」：3 条消息（整理规则 system → 破限 system → 目录 user），不含文风/主提示/格式',
+      !!call && call.messages.length === 3
+      && call.messages[0].role === 'system' && /索引整理员/.test(call.messages[0].content)
+      && call.messages[1].role === 'system' && /破限指令/.test(call.messages[1].content)
+      && call.messages[2].role === 'user' && /【条目目录】/.test(call.messages[2].content)
+      && !/文风华丽/.test(JSON.stringify(call.messages)) && !/主提示内容/.test(JSON.stringify(call.messages)) && !/格式要求/.test(JSON.stringify(call.messages)),
+      JSON.stringify(call && call.messages.map((m) => [m.role, m.content.slice(0, 24)])));
+  }
+  click(P().querySelector('.sjda-sheet [data-sjda-sheetclose]'));
+  /* 重开设置 → 按预设启用状态重选 → 回到 3 段；再切「不使用预设片段」 */
+  click(P().querySelector('[data-sjda-settings]'));
+  click(P().querySelector('.sjda-sheet [data-sjda-orgpickreset]'));
+  {
+    const cfg = JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}');
+    const boxes = Array.from(P().querySelectorAll('.sjda-sheet [data-sjda-orgpick]'));
+    check('点「按预设启用状态重选」→ picks 回到 main/style/jailbreak、勾选框恢复 3 勾 1 不勾',
+      JSON.stringify(cfg.picks) === JSON.stringify(['main', 'style', 'jailbreak'])
+      && boxes.length === 4 && boxes[0].checked && boxes[1].checked && boxes[2].checked && !boxes[3].checked,
+      JSON.stringify(cfg.picks));
+    const sel = P().querySelector('.sjda-sheet [data-sjda-orgpreset]');
+    sel.value = '';
+    sel.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+    const cfg2 = JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}');
+    check('切回「不使用预设片段」→ preset/picks 清空、片段区回到未选提示',
+      cfg2.preset === '' && Array.isArray(cfg2.picks) && cfg2.picks.length === 0
+      && /未选预设片段/.test(P().querySelector('.sjda-sheet [data-sjda-orgpickcount]').textContent),
+      JSON.stringify({ preset: cfg2.preset, picks: cfg2.picks }));
+  }
+  closeP();
+  delete ctx.getPresetManager; delete ctx.mainApi; delete ctx.chatCompletionSettings;
+  delete ctx.getChatCompletionModel; delete ctx.ChatCompletionService;
+  ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '' }));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

@@ -5485,7 +5485,7 @@ export function bootEditor() {
   let orgSchedTimer = null;
 
   function orgCfg() {
-    const def = { on: false, every: 10, profile: '', model: '' };
+    const def = { on: false, every: 10, profile: '', model: '', preset: '', picks: [] };
     try {
       const gs = globalStore();
       if (!gs) return def;
@@ -5500,6 +5500,10 @@ export function bootEditor() {
         /* v5.1.0：模型名覆盖（可空）。非空时：选了连接配置 → 覆盖该 profile 的模型（同配置换模型）；
          * 未选 profile → 主 API 同配置只换 model（不换 API 源/密钥/端点）。 */
         model: String((o && o.model) || '').trim().slice(0, 120),
+        /* v5.1.0 增补：破限 / 预设片段。preset = 聊天补全预设名（空 = 不带片段）；
+         * picks = 手动勾选的 prompt 条目 identifier（只取非标记、有内容的条目）。 */
+        preset: String((o && o.preset) || '').trim().slice(0, 120),
+        picks: Array.isArray(o && o.picks) ? o.picks.map((x) => String(x == null ? '' : x).trim().slice(0, 80)).filter(Boolean).slice(0, 120) : [],
       };
     } catch (e) { return def; }
   }
@@ -5510,6 +5514,10 @@ export function bootEditor() {
       every: (patch && Object.prototype.hasOwnProperty.call(patch, 'every')) ? (ORG_EVERY_OPTS.indexOf(Math.floor(Number(patch.every))) >= 0 ? Math.floor(Number(patch.every)) : cur.every) : cur.every,
       profile: (patch && Object.prototype.hasOwnProperty.call(patch, 'profile')) ? String(patch.profile || '') : cur.profile,
       model: (patch && Object.prototype.hasOwnProperty.call(patch, 'model')) ? String(patch.model || '').trim().slice(0, 120) : cur.model,
+      preset: (patch && Object.prototype.hasOwnProperty.call(patch, 'preset')) ? String(patch.preset || '').trim().slice(0, 120) : cur.preset,
+      picks: (patch && Object.prototype.hasOwnProperty.call(patch, 'picks'))
+        ? (Array.isArray(patch.picks) ? patch.picks.map((x) => String(x == null ? '' : x).trim().slice(0, 80)).filter(Boolean).slice(0, 120) : [])
+        : cur.picks,
     };
     try { const gs = globalStore(); if (gs) gs.set(ORG_CFG_KEY, JSON.stringify(next)); } catch (e) {}
     return next;
@@ -5525,6 +5533,114 @@ export function bootEditor() {
         id: String(p.id), name: String(p.name || p.id), model: String(p.model || ''),
       }));
     } catch (e) { return []; }
+  }
+  /* ---------- v5.1.0 增补：破限 / 预设片段（从 ST 聊天补全预设里手动挑要带的条目） ----------
+   * 背景：整理请求默认只发【整理规则】+【条目目录】两条消息（不套主预设）。某些模型/供应方会因安全策略
+   * 拒答整理任务，需要带破限；但整份主预设又会把文风、格式、角色卡式指令全带进来。
+   * 做法：读 ST「聊天补全」预设（ctx().getPresetManager('openai')），把它里面**非标记、有内容**的片段
+   * 逐条列出来（默认勾选预设里启用的那些），用户手动取消文风/格式，只留破限 —— 勾选结果存进 orgCfg.picks，
+   * 发整理请求时把这些片段按预设顺序插在【整理规则】与【条目目录】之间（role 照条目：system/user/assistant）。
+   * 不走 ST 的 presetName 机制：不触发 CHAT_COMPLETION_PROMPT_READY 等事件，也不会带聊天历史/世界书。 */
+  function orgPresetManager() {
+    try {
+      const c = ctx();
+      const pm = (typeof c.getPresetManager === 'function') ? c.getPresetManager('openai') : null;
+      return pm || null;
+    } catch (e) { return null; }
+  }
+  function orgChatPresetNames() {
+    const pm = orgPresetManager();
+    if (!pm) return [];
+    try {
+      const list = typeof pm.getPresetList === 'function' ? pm.getPresetList() : null;
+      const names = list && list.preset_names;
+      if (Array.isArray(names)) return names.map(String);
+      if (names && typeof names === 'object') return Object.keys(names).sort((a, b) => Number(names[a]) - Number(names[b]));
+    } catch (e) {}
+    try { return (typeof pm.getAllPresets === 'function' ? (pm.getAllPresets() || []) : []).map(String); } catch (e) { return []; }
+  }
+  function orgChatPresetCurrent() {
+    const pm = orgPresetManager();
+    try { return pm && typeof pm.getSelectedPresetName === 'function' ? String(pm.getSelectedPresetName() || '') : ''; } catch (e) { return ''; }
+  }
+  function orgChatPresetGet(name) {
+    const pm = orgPresetManager();
+    if (!pm || !name) return null;
+    try {
+      if (typeof pm.getCompletionPresetByName === 'function') {
+        const p = pm.getCompletionPresetByName(name);
+        if (p && typeof p === 'object') return p;
+      }
+    } catch (e) {}
+    try {
+      const list = typeof pm.getPresetList === 'function' ? pm.getPresetList() : null;
+      const names = list && list.preset_names;
+      let idx = -1;
+      if (Array.isArray(names)) idx = names.indexOf(name);
+      else if (names && typeof names === 'object') idx = Number(names[name]);
+      if (Number.isInteger(idx) && idx >= 0 && list.presets && list.presets[idx]) return list.presets[idx];
+    } catch (e) {}
+    return null;
+  }
+  function orgChatPresetEntries(preset) {
+    const prompts = Array.isArray(preset && preset.prompts) ? preset.prompts : [];
+    const lists = Array.isArray(preset && preset.prompt_order) ? preset.prompt_order : [];
+    let order = null;
+    for (const l of lists) if (l && String(l.character_id) === '100001' && Array.isArray(l.order)) { order = l.order; break; }
+    if (!order) for (const l of lists) if (l && Array.isArray(l.order)) { order = l.order; break; }
+    const enabledMap = {};
+    const seq = [];
+    for (const o of (order || [])) {
+      if (!o || !o.identifier) continue;
+      const id = String(o.identifier);
+      if (!(id in enabledMap)) seq.push(id);
+      enabledMap[id] = o.enabled !== false;
+    }
+    const byId = {};
+    for (const p of prompts) if (p && p.identifier != null) byId[String(p.identifier)] = p;
+    const out = [];
+    const seen = {};
+    const push = (id) => {
+      if (seen[id]) return;
+      seen[id] = 1;
+      const p = byId[id];
+      if (!p || p.marker === true) return;
+      const content = String(p.content == null ? '' : p.content);
+      if (!content.trim()) return;
+      const role = (p.role === 'user' || p.role === 'assistant') ? p.role : 'system';
+      out.push({ identifier: id, name: String(p.name || id), role, content, enabled: enabledMap[id] !== false });
+    };
+    for (const id of seq) push(id);
+    for (const p of prompts) if (p && p.identifier != null) push(String(p.identifier));
+    return out;
+  }
+  /* 所选片段的最终消息列表（按预设顺序；内容过 substituteParams 做 {{user}}/<user> 等宏替换）。
+   * 未配置 preset / 没勾选 / 找不到预设 → []（整理请求退回只有 system+user 两条）。 */
+  function orgPresetFragments() {
+    const cfg = orgCfg();
+    if (!cfg.preset || !cfg.picks.length) return [];
+    const ps = orgChatPresetGet(cfg.preset);
+    if (!ps) return [];
+    const pickSet = {};
+    for (const id of cfg.picks) pickSet[id] = 1;
+    const c = ctx();
+    const out = [];
+    for (const e of orgChatPresetEntries(ps)) {
+      if (!pickSet[e.identifier]) continue;
+      let txt = e.content;
+      try { if (typeof c.substituteParams === 'function') txt = String(c.substituteParams(txt)); } catch (err) {}
+      if (!String(txt).trim()) continue;
+      out.push({ role: e.role, content: String(txt), name: e.name });
+    }
+    return out;
+  }
+  function orgPresetLabelSuffix() {
+    const cfg = orgCfg();
+    if (!cfg.preset) return '';
+    const ps = orgChatPresetGet(cfg.preset);
+    if (!ps) return ' · 预设「' + cfg.preset + '」找不到（未带片段）';
+    const n = orgPresetFragments().length;
+    return n ? (' · 预设片段 ' + n + ' 段（' + cfg.preset + '）') : '';
   }
   function orgLockOf(it) { return !!(it && it.orgLock === true); }
   /* 新基线已包含整理结果时调用：把还在参与重放的批次移入 orgLog（只读记录），不再二次套用。 */
@@ -5933,16 +6049,18 @@ export function bootEditor() {
   function orgModelLabel() {
     const cfg = orgCfg();
     const mdl = String(cfg.model || '').trim();
+    const suf = orgPresetLabelSuffix();
     if (cfg.profile) {
       const p = orgProfiles().find((x) => x.id === cfg.profile);
       const base = p ? (p.name + (p.model ? '（' + p.model + '）' : '')) : ('连接配置 ' + cfg.profile);
-      return base + (mdl ? (' → 模型 ' + mdl) : '');
+      return base + (mdl ? (' → 模型 ' + mdl) : '') + suf;
     }
-    return mdl ? ('主 API 同配置 · ' + mdl) : '主 API（当前模型）';
+    return (mdl ? ('主 API 同配置 · ' + mdl) : '主 API（当前模型）') + suf;
   }
   /* 用当前主 API 连接配置组装请求体（只换 model / messages）：沿用 chat_completion_source、代理、
-   * 自定义端点、secret_id 等；**不套主预设、不带角色卡/聊天历史/世界书/破限**，也不触发
-   * CHAT_COMPLETION_PROMPT_READY 等事件（Prompt Template / 记忆表格等扩展插不上手）。 */
+   * 自定义端点、secret_id 等；**不套整份主预设、不带角色卡/聊天历史/世界书**，也不触发
+   * CHAT_COMPLETION_PROMPT_READY 等事件（Prompt Template / 记忆表格等扩展插不上手）。
+   * 唯一会附带的预设内容是用户自己在「破限 / 预设片段」里手动勾选的条目（orgPresetFragments）。 */
   function orgMainPayload(messages, model) {
     const c = ctx();
     const st = c.chatCompletionSettings || {};
@@ -5968,15 +6086,19 @@ export function bootEditor() {
   }
   /* 调整理模型：
    *   ① 选了连接配置（profile）：ConnectionManagerRequestService.sendRequest（includePreset/includeInstruct=false，
-   *      不带主预设/破限）；若还填了「模型名」→ 用 overridePayload 只换模型（同配置换轻量模型）。
+   *      不带 ST 整份主预设）；若还填了「模型名」→ 用 overridePayload 只换模型（同配置换轻量模型）。
    *   ② 没选 profile：走当前主 API 同配置 —— 直接 ChatCompletionService.processRequest（options={}，无预设、无事件）；
    *      填了「模型名」→ 只替换 payload.model（同 API 配置调用 flash 轻量模型）；没填 → 用当前主模型。
    *   ③ 兜底：ChatCompletionService 不可用/非 chat 主 API → generateRaw（仍不带主预设/历史/角色卡）。
+   * 消息顺序：整理规则(system) → 用户勾选的预设片段（破限等，role 照预设条目）→ 条目目录(user)。
    * 显式指定了 profile 或模型名时失败直接报错（不悄悄回退到主模型，免得用户以为在用轻量模型、实际烧了重模型）。 */
   async function orgCallModel(sys, user) {
     const c = ctx();
     const cfg = orgCfg();
-    const msgs = [{ role: 'system', content: sys }, { role: 'user', content: user }];
+    const extras = orgPresetFragments();
+    const msgs = [{ role: 'system', content: sys }]
+      .concat(extras.map((e) => ({ role: (e.role === 'user' || e.role === 'assistant') ? e.role : 'system', content: e.content })))
+      .concat([{ role: 'user', content: user }]);
     const customModel = String(cfg.model || '').trim();
     if (cfg.profile) {
       const svc = c.ConnectionManagerRequestService;
@@ -6014,7 +6136,9 @@ export function bootEditor() {
       }
     }
     if (typeof c.generateRaw === 'function') {
-      const r = await c.generateRaw({ systemPrompt: sys, prompt: user, responseLength: 4096 });
+      /* generateRaw 只有 systemPrompt + prompt 两个槽：勾选的预设片段按顺序并在 systemPrompt 末尾 */
+      const rawSys = extras.length ? [sys].concat(extras.map((e) => e.content)).join('\n\n') : sys;
+      const r = await c.generateRaw({ systemPrompt: rawSys, prompt: user, responseLength: 4096 });
       return String(r == null ? '' : r);
     }
     throw new Error('当前酒馆没有可用的对话接口（ChatCompletionService / generateRaw 均不可用）');
@@ -6168,6 +6292,54 @@ export function bootEditor() {
     });
   }
 
+  /* ---------- v5.1.0 增补：破限 / 预设片段 UI（设置抽屉内） ---------- */
+  function orgPresetOptionsHtml(cur) {
+    const names = orgChatPresetNames();
+    const curName = orgChatPresetCurrent();
+    let opts = '<option value="">不使用预设片段</option>';
+    const seen = {};
+    for (const n of names) {
+      seen[n] = 1;
+      opts += '<option value="' + esc(n) + '"' + (cur === n ? ' selected' : '') + '>' + esc(n + (n === curName ? '（当前预设）' : '')) + '</option>';
+    }
+    if (cur && !seen[cur]) opts += '<option value="' + esc(cur) + '" selected>' + esc(cur + '（找不到）') + '</option>';
+    return opts;
+  }
+  function orgPresetCountLine(n, total) {
+    return '已勾选 <b>' + n + '</b> / 共 ' + total + ' 段。通常只留破限（Jailbreak / 越狱），把文风、格式、角色、世界书等取消勾选；片段按下面顺序插在【整理规则】与【条目目录】之间。';
+  }
+  function orgPresetPicksHtml(presetName, picks) {
+    const name = String(presetName || '');
+    if (!name) {
+      return '<div class="sjda-formhint" data-sjda-orgpickcount="1" style="margin-top:6px">未选预设片段：整理请求只发【整理规则】+【条目目录】。</div>';
+    }
+    const ps = orgChatPresetGet(name);
+    if (!ps) {
+      return '<div class="sjda-formhint" data-sjda-orgpickcount="1" style="margin-top:6px">找不到预设「' + esc(name) + '」（可能已改名或删除）：换一个，或选「不使用预设片段」。</div>';
+    }
+    const entries = orgChatPresetEntries(ps);
+    if (!entries.length) {
+      return '<div class="sjda-formhint" data-sjda-orgpickcount="1" style="margin-top:6px">这个预设里没有可挑的文字片段（只有标记或空内容）。</div>';
+    }
+    const pickSet = {};
+    for (const id of (Array.isArray(picks) ? picks : [])) pickSet[String(id)] = 1;
+    const picked = entries.filter((e) => pickSet[e.identifier]).length;
+    let html = '<div class="sjda-formhint" data-sjda-orgpickcount="1" style="margin-top:6px">' + orgPresetCountLine(picked, entries.length) + '</div>'
+      + '<div class="sjda-itemrelacts" style="margin-top:4px"><button class="sjda-mini" data-sjda-orgpickreset="1">按预设启用状态重选</button></div>';
+    for (const e of entries) {
+      const on = !!pickSet[e.identifier];
+      html += '<label class="sjda-secrow" style="align-items:flex-start;flex-wrap:nowrap;gap:7px;margin-top:6px;cursor:pointer">'
+        + '<input type="checkbox" data-sjda-orgpick="' + esc(e.identifier) + '"' + (on ? ' checked' : '') + ' style="flex:0 0 auto;margin-top:3px">'
+        + '<span style="flex:1 1 auto;min-width:0;display:block;font-size:12px;color:var(--sjda-text-2)">'
+        + '<b style="color:var(--sjda-text);font-size:12.5px">' + esc(e.name) + '</b>'
+        + ' <span class="sjda-kind">' + esc(e.role) + '</span>'
+        + (e.enabled ? '' : ' <span class="sjda-kind">预设里未启用</span>')
+        + '<div class="sjda-formhint" style="margin-top:2px;white-space:pre-wrap;word-break:break-word;color:var(--sjda-muted)">' + esc(orgClip(e.content, 100)) + '</div>'
+        + '</span></label>';
+    }
+    return html;
+  }
+
   /* 设置抽屉里的「自动整理」区（HTML 片段，插入 openSettingsSheet）。 */
   function orgSheetHtml() {
     const cfg = orgCfg();
@@ -6196,7 +6368,12 @@ export function bootEditor() {
       + '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
       + '<span class="sjda-formhint">模型名</span><input class="sjda-input" data-sjda-orgmodelname="1" style="flex:1 1 160px;min-width:140px" placeholder="可空；如 gemini-2.5-flash / gpt-4o-mini" value="' + esc(cfg.model || '') + '">'
       + '</div>'
-      + '<div class="sjda-formhint">填了「模型名」就用它替换所选连接的模型（<b>同 API 配置只换模型</b>：选「跟随主 API」时沿用主 API 的源/密钥/端点，只把模型名换成轻量模型；选了连接配置则覆盖该配置的模型）。不填 = 用所选连接自己的模型。整理请求只发 system + user 两条消息：<b>不套主预设 / 破限 / 角色卡 / 聊天历史</b>。</div>'
+      + '<div class="sjda-formhint">填了「模型名」就用它替换所选连接的模型（<b>同 API 配置只换模型</b>：选「跟随主 API」时沿用主 API 的源/密钥/端点，只把模型名换成轻量模型；选了连接配置则覆盖该配置的模型）。不填 = 用所选连接自己的模型。整理请求默认只发 system + user 两条消息：<b>不带整份主预设 / 角色卡 / 聊天历史</b>；需要破限就在下面「破限 / 预设片段」里勾选。</div>'
+      + '<div class="sjda-field" style="margin-top:8px" data-sjda-orgpresetbox="1">'
+      + '<label class="sjda-flabel">破限 / 预设片段<span class="sjda-formnote">从 ST 聊天补全预设里挑片段拼进整理请求；不选 = 不带</span></label>'
+      + '<select class="sjda-input" data-sjda-orgpreset="1">' + orgPresetOptionsHtml(cfg.preset) + '</select>'
+      + '<div data-sjda-orgpickbox="1">' + orgPresetPicksHtml(cfg.preset, cfg.picks) + '</div>'
+      + '</div>'
       + '<div class="sjda-itemrelacts" style="margin-top:6px"><button class="sjda-btn" data-sjda-orgnow="1">立即整理</button>'
       + '<button class="sjda-btn" data-sjda-orgundo="1"' + (lb && lb.undoable ? '' : ' disabled') + '>撤销最近一次</button></div>'
       + '<div class="sjda-formhint" style="margin-top:4px">手动入口：面板标题栏的「整理」按钮——跑完直接显示「整理结果」，不满意可立即「撤销这次整理」。整理只会：增删改关系边 + 触发词（每条都带理由）。不改标题/字段/分类/上级/启停/锁定。玩家条目的触发词不动（它本身常驻），涉及玩家的<b>关系</b>可以整理。标了「禁止整理」的条目两种都不动。该设置是全局的，不随设定导出。</div>'
@@ -7925,6 +8102,38 @@ export function bootEditor() {
         orgCfgSave({ model: String(t.value || '') });
         return;
       }
+      /* v5.1.0 增补：破限 / 预设片段 —— 换预设（默认勾选该预设启用的片段）或单个片段勾选 */
+      if (t.getAttribute('data-sjda-orgpreset') != null) {
+        const name = String(t.value || '');
+        let picks = [];
+        if (name) {
+          const ps = orgChatPresetGet(name);
+          picks = ps ? orgChatPresetEntries(ps).filter((e) => e.enabled).map((e) => e.identifier) : [];
+        }
+        orgCfgSave({ preset: name, picks });
+        const box = sheetEl() && sheetEl().querySelector('[data-sjda-orgpickbox]');
+        if (box) box.innerHTML = orgPresetPicksHtml(name, picks);
+        return;
+      }
+      if (t.getAttribute('data-sjda-orgpick') != null) {
+        const id = String(t.getAttribute('data-sjda-orgpick') || '');
+        if (!id) return;
+        const c0 = orgCfg();
+        const set = {};
+        for (const x of c0.picks) set[x] = 1;
+        if (t.checked) set[id] = 1; else delete set[id];
+        const picks = Object.keys(set);
+        orgCfgSave({ picks });
+        const box = sheetEl() && sheetEl().querySelector('[data-sjda-orgpickbox]');
+        const cnt = box && box.querySelector('[data-sjda-orgpickcount]');
+        if (cnt) {
+          const ps = orgChatPresetGet(c0.preset);
+          const ents = ps ? orgChatPresetEntries(ps) : [];
+          const n = ents.filter((e) => set[e.identifier]).length;
+          cnt.innerHTML = orgPresetCountLine(n, ents.length);
+        }
+        return;
+      }
       /* 设定方向：落到分类改了 → 只重绘「二级」下拉容器（不动已输入的文本） */
       if (t.getAttribute('data-sjda-goalcat') != null) {
         const def = catDef(String(t.value || ''));
@@ -8060,6 +8269,14 @@ export function bootEditor() {
         },
         'data-sjda-orgnow':     () => { toast('info', '开始整理…'); try { orgRun('manual'); } catch (e) {} },
         'data-sjda-orgundo':    () => { try { orgUndoLast(); } catch (e) {} },
+        'data-sjda-orgpickreset': () => {
+          const cfg = orgCfg();
+          if (!cfg.preset) return;
+          const ps = orgChatPresetGet(cfg.preset);
+          const picks = ps ? orgChatPresetEntries(ps).filter((e) => e.enabled).map((e) => e.identifier) : [];
+          orgCfgSave({ picks });
+          try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
+        },
         'data-sjda-pickfile':   (v) => pickImportFile(v),
         'data-sjda-tpl':        () => doTemplates(),
         'data-sjda-tplsave':    () => tplStoreCurrent(),

@@ -1276,6 +1276,115 @@ console.log('\n=== 20. 自动整理（副 API）：只改关系与触发词 / �
       rp && rp.ok === true && rp.applied === false && !!profCall && profCall.pid === 'p1' && profCall.msgs === 2 && profCall.custom.includePreset === false && profCall.custom.includeInstruct === false && profCall.override && profCall.override.model === 'flash-mini',
       JSON.stringify(profCall));
   }
+
+  /* H. 破限 / 预设片段（v5.1.0 增补）：从聊天补全预设手动勾选片段拼进整理请求 */
+  {
+    const presetObj = {
+      prompts: [
+        { identifier: 'main', name: '主提示', role: 'system', content: '主提示内容 {{user}}' },
+        { identifier: 'style', name: '文风', role: 'system', content: '文风华丽' },
+        { identifier: 'jailbreak', name: '破限', role: 'system', content: '破限指令 <user>' },
+        { identifier: 'format', name: '格式', role: 'user', content: '格式要求' },
+        { identifier: 'chatHistory', name: '聊天记录', marker: true, content: '{{history}}' },
+        { identifier: 'blank', name: '空条目', role: 'system', content: '   ' },
+      ],
+      prompt_order: [{ character_id: 100001, order: [
+        { identifier: 'main', enabled: true }, { identifier: 'chatHistory', enabled: true },
+        { identifier: 'style', enabled: true }, { identifier: 'jailbreak', enabled: true },
+        { identifier: 'format', enabled: false }, { identifier: 'blank', enabled: true },
+      ] }],
+    };
+    const pmMock = {
+      getPresetList: () => ({ presets: [presetObj], preset_names: { 破限预设: 0 }, settings: {} }),
+      getCompletionPresetByName: (n) => (n === '破限预设' ? presetObj : undefined),
+      getSelectedPresetName: () => '破限预设',
+      getAllPresets: () => ['破限预设'],
+    };
+    const mkP = (cfg) => {
+      const hp2 = mkOrg();
+      hp2.ctx.name1 = '林夏';
+      hp2.ctx.mainApi = 'openai';
+      hp2.ctx.getPresetManager = (api) => (api === 'openai' ? pmMock : null);
+      hp2.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+      hp2.ctx.getChatCompletionModel = () => 'heavy-model';
+      if (cfg) hp2.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify(cfg));
+      return hp2;
+    };
+    /* H1. 只勾「破限」→ 3 条消息：整理规则(system) → 破限(system，宏已替换) → 目录(user)；不出现未勾选的片段 */
+    {
+      const hb = mkP({ on: false, every: 10, profile: '', model: 'flash-mini', preset: '破限预设', picks: ['jailbreak'] });
+      let seen = null;
+      hb.ctx.ChatCompletionService = {
+        async processRequest(payload) {
+          seen = JSON.parse(JSON.stringify(payload));
+          const iYX = noOf(payload.messages[payload.messages.length - 1].content, '姚曦');
+          return { content: JSON.stringify({ triggers: [{ item: iYX, op: 'add', words: ['小姚'], why: '带破限测试' }], relations: [] }) };
+        },
+      };
+      const rb = await hb.win.__sjdaOrgNow();
+      check('预设片段（只勾破限）：消息顺序 = 整理规则(system) → 破限(system) → 目录(user)，破限里的 <user> 已替换为角色名',
+        rb && rb.ok === true && !!seen && seen.messages.length === 3
+        && seen.messages[0].role === 'system' && /索引整理员/.test(seen.messages[0].content)
+        && seen.messages[1].role === 'system' && seen.messages[1].content === '破限指令 林夏'
+        && seen.messages[2].role === 'user' && /【条目目录】/.test(seen.messages[2].content),
+        JSON.stringify(seen && seen.messages.map((m) => [m.role, m.content.slice(0, 30)])));
+      check('未勾选片段（主提示/文风/格式）、marker 条目、空条目都没有进请求',
+        !!seen && !/主提示内容/.test(JSON.stringify(seen.messages)) && !/文风华丽/.test(JSON.stringify(seen.messages)) && !/格式要求/.test(JSON.stringify(seen.messages)) && !/history/.test(JSON.stringify(seen.messages)));
+      check('批次 model 标注附带了几段预设片段（含预设名）',
+        rb && rb.ok === true && /主 API 同配置 · flash-mini/.test(String(rb.batch && rb.batch.model)) && /预设片段 1 段（破限预设）/.test(String(rb.batch && rb.batch.model)), JSON.stringify(rb && rb.batch && rb.batch.model));
+    }
+    /* H2. 勾多段（含 user 角色）→ 按预设顺序全部带上 */
+    {
+      const hc = mkP({ on: false, every: 10, profile: '', model: 'flash-mini', preset: '破限预设', picks: ['main', 'jailbreak', 'format'] });
+      let seen = null;
+      hc.ctx.ChatCompletionService = {
+        async processRequest(payload) { seen = JSON.parse(JSON.stringify(payload)); return { content: '{}' }; },
+      };
+      await hc.win.__sjdaOrgNow();
+      check('预设片段（勾多段）：按预设顺序带上 main / jailbreak / format，role 照条目（user 段保持 user）',
+        !!seen && seen.messages.length === 5
+        && seen.messages[1].content === '主提示内容 林夏' && seen.messages[2].content === '破限指令 林夏'
+        && seen.messages[3].role === 'user' && seen.messages[3].content === '格式要求'
+        && seen.messages[4].role === 'user' && /【条目目录】/.test(seen.messages[4].content),
+        JSON.stringify(seen && seen.messages.map((m) => [m.role, m.content.slice(0, 20)])));
+    }
+    /* H3. 连接配置路径同样带上勾选片段 */
+    {
+      const hd = mkP({ on: false, every: 10, profile: 'p1', model: 'flash-mini', preset: '破限预设', picks: ['jailbreak'] });
+      let profMsgs = null;
+      hd.ctx.ConnectionManagerRequestService = {
+        async sendRequest(pid, msgs) { profMsgs = JSON.parse(JSON.stringify(msgs)); return { content: '{}' }; },
+      };
+      await hd.win.__sjdaOrgNow();
+      check('预设片段 + 连接配置路径：sendRequest 也收到 3 条消息（整理规则 → 破限 → 目录）',
+        Array.isArray(profMsgs) && profMsgs.length === 3 && profMsgs[1].content === '破限指令 林夏' && /【条目目录】/.test(profMsgs[2].content),
+        JSON.stringify(profMsgs && profMsgs.map((m) => [m.role, m.content.slice(0, 20)])));
+    }
+    /* H4. 预设被改名/删除 → 不带片段，整理照常进行，模型标注里说明找不到 */
+    {
+      const he = mkP({ on: false, every: 10, profile: '', model: 'flash-mini', preset: '已删掉的预设', picks: ['jailbreak'] });
+      let seen = null;
+      he.ctx.ChatCompletionService = {
+        async processRequest(payload) { seen = JSON.parse(JSON.stringify(payload)); return { content: '{}' }; },
+      };
+      const re = await he.win.__sjdaOrgNow();
+      check('预设找不到：整理照常（2 条消息），批次模型标注「预设「…」找不到（未带片段）」',
+        re && re.ok === true && !!seen && seen.messages.length === 2 && /找不到（未带片段）/.test(String(re.batch && re.batch.model)), JSON.stringify(re && re.batch && re.batch.model));
+    }
+    /* H5. generateRaw 兜底路径：勾选片段并入 systemPrompt（generateRaw 只有 systemPrompt/prompt 两槽） */
+    {
+      const hf2 = mkP({ on: false, every: 10, profile: '', model: '', preset: '破限预设', picks: ['jailbreak'] });
+      hf2.ctx.mainApi = 'textgenerationwebui';
+      let rawSeen = null;
+      hf2.ctx.generateRaw = async (o) => { rawSeen = o; return '{}'; };
+      const rf2 = await hf2.win.__sjdaOrgNow();
+      check('预设片段 + generateRaw 兜底：systemPrompt = 整理规则 + 破限（顺序拼接），prompt = 目录',
+        rf2 && rf2.ok === true && !!rawSeen && /索引整理员/.test(rawSeen.systemPrompt) && /破限指令 林夏/.test(rawSeen.systemPrompt)
+        && rawSeen.systemPrompt.indexOf('索引整理员') < rawSeen.systemPrompt.indexOf('破限指令 林夏')
+        && /【条目目录】/.test(rawSeen.prompt),
+        JSON.stringify(rawSeen && { sys: rawSeen.systemPrompt.slice(0, 60), hasJ: /破限指令/.test(rawSeen.systemPrompt) }));
+    }
+  }
 }
 
 console.log('\n----------------------------------------');
