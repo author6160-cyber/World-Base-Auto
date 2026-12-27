@@ -77,3 +77,9 @@
 - 顺序**只有一个真源**：`CAT_DEFS` 数组顺序 → `CAT_NAMES` → 面板总览 / 空设定骨架 / `normBase` 归一重排 / 注入渲染 / 导出顺序 / 桌面编辑器 / `check-world` 全部派生。改顺序只改数组，旧数据读取时由 `normBase` 自动按新序重排，无需迁移。
 - 但**手写副本必须同步**，共 5 处（漏一处就被守卫或断言抓到）：`桌面编辑器.html` 内嵌 `CAT_DEFS`（`test-desktop` Schema 防漂移）、`_test/check-world.mjs` 的 `CAT_NAMES`（`test-drift`）、`_test/_fixtures.mjs` 的 `CAT_NAMES`、`books/frag/03-写入格式.md` 的 8 类键表顺序（世界书重跑 `books/build.mjs` + `ext/build-ext.mjs`）、测试里的固定顺序断言（`test-base` 骨架 / `test-ui-v2` 分类行 / `test-desktop` 初始渲染 / `test-drift`）。
 - 经验：顺序是「展示口径」不是数据语义；`normBase` 按 schema 重排的设计让顺序改动零迁移成本，但**任何手动抄写的列表都是漂移风险点**——改完先全量跑测试与 `test-drift`。
+### 角色「补充」字段与编辑页字段分区（v4.0.12，用户提出）
+
+- 角色（人物 / 动物）末尾加 `补充` 字段（类型 text，可空多行文本）：写标准模板以外的细节；不填不注入。同步点：插件 `CAT_DEFS` + 桌面内嵌 `CAT_DEFS` + `_test/check-world.mjs` 的 `FIELDS` + 世界书 `03` 角色键表（`另有 爱好、补充` / `另有 年龄、性格、补充`，3312 字 ≤ 3400）+ 测试断言。
+- **Schema 顺序 ≠ 编辑页顺序**：`fields` 里关系型字段会穿插（人物原序：性别…外貌、所属势力组织(rel)、器物(rel)、爱好、宠物(rel)）。编辑页要「直接填写的在上、关系类选择字段在下」：把 `fields` 按 `t === 'rel'` 拆成 `plainFieldsHtml`（非 rel，按模板顺序）+ `relFieldsHtml`（rel，按模板顺序），再接 `extraRel`（常住地址、关系 / 势力关系）。这样 `补充`（schema 末尾）自然落在直填区末尾、关系区上方；插件与桌面编辑器同构，保存逻辑按字段名取值不受渲染顺序影响。
+- 顺带修：带二级的分类（角色 / 势力组织）`~` / `-` 未显式写二级时，`weResolveCat` 会填 `defaultSub`，`weLocateItem` 按默认子过滤 → `~ 角色｜旺财｜补充:…` 找不到动物条目。加 `weCatExplicitSub(raw)`（有 `·`/`/` 分隔或别名带子才算显式），`weUpdV2` / `weDelV2` 定位时未显式就不传 `subHint`（全类按标题找，重名再要求写 `二级:标题`）；`+` 仍用默认子（新建默认人物）。
+- 经验：新增角色字段要同时改 5 处（插件 Schema、桌面 Schema、check-world FIELDS、世界书 03、测试字段序断言）；凡 Schema 里 rel 与非 rel 混排，渲染端必须显式分区，不要按数组顺序一把渲染。

@@ -124,8 +124,12 @@ check('字段标签在输入框外（块级 label），不是占位', !!fGender 
 const inpGender = fGender.querySelector('[data-sjda-f="性别"]');
 check('输入框 placeholder 不含字段名', (inpGender.getAttribute('placeholder') || '') === '');
 check('必填字段带 * 标记', !!fGender.querySelector('.sjda-freq'));
-check('人物 9 栏字段全渲染（按模板顺序）', Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean).join('|').includes('性别|年龄|性格|种族|外貌|所属势力组织|器物|爱好|宠物'),
-  Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).join('|'));
+const fieldNames = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
+check('人物字段全渲染：直填字段在上（性别…外貌、爱好、补充），关系字段在下（所属势力组织、器物、宠物、常住地址、关系）',
+  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|爱好|补充|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
+check('「补充」字段可空（没带必填 *）且排在关系字段上方',
+  !!P().querySelector('.sjda-field[data-sjda-field="补充"] [data-sjda-f="补充"]') && !P().querySelector('.sjda-field[data-sjda-field="补充"] .sjda-freq')
+  && fieldNames.indexOf('补充') < fieldNames.indexOf('所属势力组织'));
 check('字段标签在输入框上方（DOM 顺序：label 在 input 前）', (() => {
   const f = P().querySelector('.sjda-field[data-sjda-field="性格"]');
   if (!f) return false;
@@ -137,10 +141,21 @@ check('高级区有「跟随关系」勾选 + 写清作用/限制（最多 3 条
   return !!adv && !!adv.querySelector('[data-sjda-f-follow]') && /跟随关系/.test(adv.textContent) && /最多 3 条/.test(adv.textContent) && /必须先填触发词/.test(adv.textContent);
 })());
 check('有关系区的分类表单有跟随提示（指向高级）', (() => { const h = P().querySelector('.sjda-relfollowhint'); return !!h && /跟随关系/.test(h.textContent); })());
-/* 保存字段修改 */
+/* 保存字段修改（含 v4.0.12 新增的 补充 字段） */
 setInput(P().querySelector('[data-sjda-f="性格"]'), '开朗');
+setInput(P().querySelector('[data-sjda-f="补充"]'), '左眼角有颗泪痣。');
 click(P().querySelector('[data-sjda-saveitem]'));
-check('保存修改写回 base（字段级）', itemOf('角色', '林知夏').fields['性格'] === '开朗' && itemOf('角色', '林知夏').fields['年龄'] === '18');
+check('保存修改写回 base（字段级，含 补充）', itemOf('角色', '林知夏').fields['性格'] === '开朗' && itemOf('角色', '林知夏').fields['年龄'] === '18' && itemOf('角色', '林知夏').fields['补充'] === '左眼角有颗泪痣。');
+
+/* 动物表单：直填字段（…种族、补充）在上，主人（关系）在下 */
+openCur();
+openCat('角色');
+click(P().querySelector('[data-sjda-edititem="a1"]'));
+{
+  const fieldNamesA = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
+  check('动物表单分区：性别|年龄|性格|种族|补充 在 主人 上方', fieldNamesA.join('|') === '二级|标题|性别|年龄|性格|种族|补充|主人', fieldNamesA.join('|'));
+}
+click(P().querySelector('[data-sjda-canceledit="1"]'));
 
 /* ---------- 3. 必填校验 ---------- */
 console.log('\n=== 3. 新建条目：缺必填在表单拦截 ===');

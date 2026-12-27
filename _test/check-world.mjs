@@ -33,8 +33,8 @@ const FIELDS = {
   '势力组织': [ { k: '介绍', req: true }, { k: '主要成员', rel: 'member' } ],
   '角色': {
     '人物': [ { k: '性别', req: true }, { k: '年龄', req: true }, { k: '性格', req: true }, { k: '种族', req: true }, { k: '外貌', req: true },
-      { k: '所属势力组织', rel: 'affil' }, { k: '器物', rel: 'own' }, { k: '爱好' }, { k: '宠物', rel: 'pet' } ],
-    '动物': [ { k: '性别', req: true }, { k: '年龄' }, { k: '性格' }, { k: '种族', req: true }, { k: '主人', rel: 'master' } ],
+      { k: '所属势力组织', rel: 'affil' }, { k: '器物', rel: 'own' }, { k: '爱好' }, { k: '宠物', rel: 'pet' }, { k: '补充' } ],
+    '动物': [ { k: '性别', req: true }, { k: '年龄' }, { k: '性格' }, { k: '种族', req: true }, { k: '主人', rel: 'master' }, { k: '补充' } ],
   },
   '器物': [ { k: '介绍', req: true }, { k: '特殊功能' }, { k: '属于', rel: 'owner' } ],
   '历史': [ { k: '历史内容', req: true }, { k: '关联人物', rel: 'aboutRole' }, { k: '关联势力', rel: 'aboutOrg' }, { k: '关联地理环境', rel: 'aboutGeo' } ],

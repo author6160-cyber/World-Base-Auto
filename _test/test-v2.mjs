@@ -556,6 +556,24 @@ console.log('\n=== 12. 诊断日志（sjda_diaglog）：每轮写入结果 / 注
   check('注入日志：记条数与字数（>0）', !!i && i.c > 0 && i.n >= 1, JSON.stringify(i));
 }
 
+console.log('\n=== 13. 角色「补充」字段（v4.0.12：标准模板以外的细节，可空） ===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' }), animalSpec('旺财', {}, { id: 'a1' })] },
+  ]);
+  run(h);
+  aiWrite(h, ['~ 角色｜林知夏｜补充:左眼角有颗泪痣，擅长短刀', '~ 角色｜旺财｜补充:爱追蝴蝶']);
+  const lin = itemOf(h, '角色', '林知夏'), dog = itemOf(h, '角色', '旺财');
+  check('人物可写 补充（~ 字段级，不动其它字段）', !!lin && lin.fields['补充'] === '左眼角有颗泪痣，擅长短刀' && lin.fields['性别'] === '女', JSON.stringify(lin && lin.fields));
+  check('动物也可写 补充', !!dog && dog.fields['补充'] === '爱追蝴蝶', JSON.stringify(dog && dog.fields));
+  const v = injBase(h);
+  check('注入：补充按模板顺序排在 外貌 之后、关系行之前', v.includes('- 林知夏\n  性别：女\n  年龄：18\n  性格：沉稳\n  种族：人类\n  外貌：黑发\n  补充：左眼角有颗泪痣，擅长短刀'), v);
+  aiWrite(h, ['+ 角色｜沈砚｜性别:男｜年龄:20｜性格:冷｜种族:人类｜外貌:高｜补充:旧伤未愈｜类别:人物']);
+  const shen = itemOf(h, '角色', '沈砚');
+  check('+ 新建人物可带 补充 字段', !!shen && shen.fields['补充'] === '旧伤未愈', JSON.stringify(shen && shen.fields));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

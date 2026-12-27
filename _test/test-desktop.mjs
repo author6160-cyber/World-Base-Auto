@@ -261,18 +261,23 @@ console.log('\n=== 5. 角色二级与模板切换（人物 / 动物 / 势力组�
   const subOpts = Array.from(doc.querySelector('[data-d-f-sub]').options).map((o) => o.textContent);
   check('角色二级固定：人物 / 动物（默认人物）', subOpts.join('|') === '人物|动物' && doc.querySelector('[data-d-f-sub]').value === '人物', subOpts.join('|'));
   const keys = Array.from(doc.querySelectorAll('.sjda-field[data-d-field]')).map((x) => x.getAttribute('data-d-field'));
-  check('人物字段按模板顺序（含关系型字段与 常住地址 / 关系 区）', keys.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|所属势力组织|器物|爱好|宠物|常住地址|关系', keys.join('|'));
+  check('人物字段分区：直填在上（性别…外貌、爱好、补充）→ 关系在下（所属势力组织、器物、宠物、常住地址、关系）', keys.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|爱好|补充|所属势力组织|器物|宠物|常住地址|关系', keys.join('|'));
   check('人物 5 个必填栏位（性别/年龄/性格/种族/外貌）都带 *', ['性别', '年龄', '性格', '种族', '外貌'].every((k) => doc.querySelector('.sjda-field[data-d-field="' + k + '"] .sjda-freq')));
+  check('「补充」字段可空（无必填 *）且排在关系字段上方', !!doc.querySelector('.sjda-field[data-d-field="补充"]') && !doc.querySelector('.sjda-field[data-d-field="补充"] .sjda-freq') && keys.indexOf('补充') < keys.indexOf('所属势力组织'));
   const s = doc.querySelector('[data-d-f-sub]');
   s.value = '动物'; fire(s, 'change');
   const keysA = Array.from(doc.querySelectorAll('.sjda-field[data-d-field]')).map((x) => x.getAttribute('data-d-field'));
-  check('切到动物：字段换成 性别|年龄|性格|种族|主人（无 外貌 / 所属势力组织 / 宠物 / 常住地址 / 关系）', keysA.join('|') === '二级|标题|性别|年龄|性格|种族|主人', keysA.join('|'));
+  check('切到动物：字段换成 性别|年龄|性格|种族|补充|主人（直填在上、主人关系在下；无 外貌 / 所属势力组织 / 宠物 / 常住地址 / 关系）', keysA.join('|') === '二级|标题|性别|年龄|性格|种族|补充|主人', keysA.join('|'));
   setT('旺财'); setF('性别', '雄'); setF('种族', '犬');
   save();
   const pet = findIt('角色', '旺财');
   check('动物保存成功（sub=动物，只存已填字段，未填可空字段省略）', pet && pet.sub === '动物' && pet.fields['性别'] === '雄' && pet.fields['种族'] === '犬' && !('年龄' in pet.fields || '性格' in pet.fields), JSON.stringify(pet));
 
   quickAdd('角色', '林知夏', { 性别: '女', 年龄: '17', 性格: '沉静', 种族: '人类', 外貌: '短发', 爱好: '读书' });
+  editItem('角色', '林知夏');
+  setF('补充', '左眼角有颗泪痣。');
+  save();
+  check('角色「补充」字段可填写并落库', !!findIt('角色', '林知夏') && findIt('角色', '林知夏').fields['补充'] === '左眼角有颗泪痣。', JSON.stringify(findIt('角色', '林知夏') && findIt('角色', '林知夏').fields));
 
   openAdd('势力组织');
   const orgSubs = Array.from(doc.querySelector('[data-d-f-sub]').options).map((o) => o.textContent);

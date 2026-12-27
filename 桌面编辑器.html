@@ -210,10 +210,12 @@
         { k: '性别', req: true, t: 'line' }, { k: '年龄', req: true, t: 'line' }, { k: '性格', req: true, t: 'line' },
         { k: '种族', req: true, t: 'line' }, { k: '外貌', req: true, t: 'text' },
         { k: '所属势力组织', t: 'rel', rel: 'affil' }, { k: '器物', t: 'rel', rel: 'own', agg: true },
-        { k: '爱好', t: 'line' }, { k: '宠物', t: 'rel', rel: 'pet', agg: true } ],
+        { k: '爱好', t: 'line' }, { k: '宠物', t: 'rel', rel: 'pet', agg: true },
+        { k: '补充', t: 'text' } ],
       '动物': [
         { k: '性别', req: true, t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' },
-        { k: '种族', req: true, t: 'line' }, { k: '主人', t: 'rel', rel: 'master' } ] } },
+        { k: '种族', req: true, t: 'line' }, { k: '主人', t: 'rel', rel: 'master' },
+        { k: '补充', t: 'text' } ] } },
     { name: '器物', fields: [ { k: '介绍', req: true, t: 'text' }, { k: '特殊功能', t: 'text' }, { k: '属于', t: 'rel', rel: 'owner' } ] },
     { name: '历史', fields: [ { k: '历史内容', req: true, t: 'text' },
       { k: '关联人物', t: 'rel', rel: 'aboutRole' }, { k: '关联势力', t: 'rel', rel: 'aboutOrg' }, { k: '关联地理环境', t: 'rel', rel: 'aboutGeo' } ] },
@@ -752,7 +754,8 @@
 
     var fields = fieldsOf(f.cat, sub);
     var selfId = f.id || '';
-    var fieldHtml = fields.map(function (fd) {
+    /* v4.0.12：编辑页分区——直接填写的字段在上，关系类（选条目）字段统一放到下方 */
+    var fieldOne = function (fd) {
       var req = fd.req ? '<span class="sjda-freq">*</span>' : '';
       if (fd.t === 'rel') {
         return '<div class="sjda-field" data-d-field="' + esc(fd.k) + '"><label class="sjda-flabel">' + esc(fd.k) + '</label>' + relFieldHtml(fd.rel, selfId) + '</div>';
@@ -763,7 +766,9 @@
         : '<input class="sjda-input sjda-finput" data-d-f="' + esc(fd.k) + '" value="' + esc(val) + '">';
       return '<div class="sjda-field' + (miss.indexOf(fd.k) >= 0 ? ' sjda-field-miss' : '') + '" data-d-field="' + esc(fd.k) + '">'
         + '<label class="sjda-flabel">' + esc(fd.k) + req + '</label>' + input + '</div>';
-    }).join('');
+    };
+    var plainFieldsHtml = fields.filter(function (fd) { return fd.t !== 'rel'; }).map(fieldOne).join('');
+    var relFieldsHtml = fields.filter(function (fd) { return fd.t === 'rel'; }).map(fieldOne).join('');
 
     var extraRel = '';
     if (f.cat === '角色' && sub === '人物') {
@@ -792,7 +797,8 @@
       + '<div class="sjda-field' + (miss.indexOf('标题') >= 0 ? ' sjda-field-miss' : '') + '" data-d-field="标题"><label class="sjda-flabel">标题<span class="sjda-freq">*</span><span class="sjda-formnote">条目名，会原样注入给 AI</span></label>'
       + '<input class="sjda-input sjda-finput" data-d-f-title value="' + esc(d.title || '') + '"></div>'
       + parentSel
-      + fieldHtml
+      + plainFieldsHtml
+      + relFieldsHtml
       + extraRel
       + relFollowNote
       + '<details class="sjda-adv"' + (advOpen ? ' open' : '') + '>'

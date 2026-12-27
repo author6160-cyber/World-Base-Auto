@@ -125,10 +125,12 @@
         { k: '性别', req: true, t: 'line' }, { k: '年龄', req: true, t: 'line' }, { k: '性格', req: true, t: 'line' },
         { k: '种族', req: true, t: 'line' }, { k: '外貌', req: true, t: 'text' },
         { k: '所属势力组织', t: 'rel', rel: 'affil' }, { k: '器物', t: 'rel', rel: 'own', agg: true },
-        { k: '爱好', t: 'line' }, { k: '宠物', t: 'rel', rel: 'pet', agg: true } ],
+        { k: '爱好', t: 'line' }, { k: '宠物', t: 'rel', rel: 'pet', agg: true },
+        { k: '补充', t: 'text' } ],
       '动物': [
         { k: '性别', req: true, t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' },
-        { k: '种族', req: true, t: 'line' }, { k: '主人', t: 'rel', rel: 'master' } ] } },
+        { k: '种族', req: true, t: 'line' }, { k: '主人', t: 'rel', rel: 'master' },
+        { k: '补充', t: 'text' } ] } },
     { name: '器物', fields: [ { k: '介绍', req: true, t: 'text' }, { k: '特殊功能', t: 'text' }, { k: '属于', t: 'rel', rel: 'owner' } ] },
     { name: '历史', fields: [
       { k: '历史内容', req: true, t: 'text' },
@@ -2517,7 +2519,8 @@
           <select class="sjda-input sjda-finput" data-sjda-f-parent>${opts.join('')}</select>
         </div>`;
     }
-    const fieldHtml = fields.map((f) => {
+    /* v4.0.12：编辑页分区——直接填写的字段在上，关系类（选条目）字段统一放到下方，方便先填完本条目再连关系。 */
+    const fieldOne = (f) => {
       const req = f.req ? '<span class="sjda-freq">*</span>' : '';
       if (f.t === 'rel') {
         return `<div class="sjda-field" data-sjda-field="${esc(f.k)}"><label class="sjda-flabel">${esc(f.k)}</label>${relFieldHtml(base, c.name, sub, f, editing)}</div>`;
@@ -2531,7 +2534,9 @@
           <label class="sjda-flabel">${esc(f.k)}${req}</label>
           ${input}
         </div>`;
-    }).join('');
+    };
+    const plainFieldsHtml = fields.filter((f) => f.t !== 'rel').map(fieldOne).join('');
+    const relFieldsHtml = fields.filter((f) => f.t === 'rel').map(fieldOne).join('');
     /* R1 角色关系 / R2 常住地址 / R5 势力关系：不是模板字段，以「关系」区追加在字段后 */
     let extraRel = '';
     if (c.name === '角色' && sub === '人物') {
@@ -2583,7 +2588,8 @@
           <input class="sjda-input sjda-finput" data-sjda-f-title placeholder="" value="${editing ? esc(editing.title) : esc(pre ? pre.title : '')}">
         </div>
         ${parentSel}
-        ${fieldHtml}
+        ${plainFieldsHtml}
+        ${relFieldsHtml}
         ${extraRel}
         ${relFollowNote}
         <details class="sjda-adv"${advOpen ? ' open' : ''}>
@@ -6550,6 +6556,13 @@
     return { ok: false, dup: cand.length > 1 };
   }
 
+  /* 分类 token 是否显式写了二级（`角色·动物` / `角色/动物` / 别名 `动物` / `宠物`）；只写 `角色` 不算 ——
+   * 新建时仍用默认子，但 `~` / `-` 定位不按默认子过滤（否则不写类别就改不到动物等非默认子条目）。 */
+  function weCatExplicitSub(raw) {
+    const s0 = String(raw == null ? '' : raw).trim().replace(/^[\[【（(]+/g, '').replace(/[\]】）)]+$/g, '').trim();
+    if (/[\/／·•]/.test(s0)) return true;
+    return !!(CAT_ALIAS[s0] && CAT_ALIAS[s0][1]);
+  }
   /* 条目定位（v2）：地理按路径 / 唯一标题；其余按标题（`二级:标题` / `分类:标题` 消歧）。 */
   function weLocateItem(base, cat, token, subHint) {
     const c = (base.cats || []).find((x) => x.name === cat);
@@ -6763,7 +6776,7 @@
     if (rc.badSub) return { ok: false, why: '「' + rc.cat + '」的二级只能是：' + subsOf(rc.cat).join(' / ') + '（你写的是「' + rc.badSub + '」）' };
     const cat = rc.cat;
     const def = catDef(cat);
-    const loc = weLocateItem(base, cat, parts[1], rc.sub);
+    const loc = weLocateItem(base, cat, parts[1], weCatExplicitSub(parts[0]) ? rc.sub : '');
     if (!loc.ok) return loc;
     const it = loc.item;
     if (it.lock === true) return { ok: false, why: '「' + it.title + '」已锁定，AI 不可修改' };
@@ -6870,7 +6883,7 @@
     const rc = weResolveCat(parts[0]);
     if (!rc || rc.badSub) return { ok: false, why: '分类固定为 8 类（' + CAT_NAMES.join(' / ') + '），不认「' + String(parts[0] || '') + '」' };
     const cat = rc.cat;
-    const loc = weLocateItem(base, cat, parts[1], rc.sub);
+    const loc = weLocateItem(base, cat, parts[1], weCatExplicitSub(parts[0]) ? rc.sub : '');
     if (!loc.ok) return loc;
     const it = loc.item;
     const c = (base.cats || []).find((x) => x.name === cat);
