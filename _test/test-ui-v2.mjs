@@ -358,6 +358,96 @@ check('历史·关联地理环境 只列地理，且带路径标签（中国 > �
 click(dlgGeo.querySelector('[data-sjda-sheetclose]'));
 closeP();
 
+/* ---------- 5e. 全分类关系「改」：无称谓类换对象 / 主要成员改身份（v4.0.4） ---------- */
+console.log('\n=== 5e. 每个分类的关系行都有「改」并能改到位 ===');
+
+/* ① 器物页「属于」：改 → 选条目框预选当前 → 换一个角色 */
+meta.sjda_base = v2Seed([
+  { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' }), roleSpec('沈砚', {}, { id: 'r2' })] },
+  { name: '器物', items: [{ id: 'k1', title: '青锋剑', fields: { '介绍': '一柄剑' } }] },
+]);
+fire('G'); openCur(); openCat('器物'); click(P().querySelector('[data-sjda-edititem="k1"]'));
+click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'owner|'));
+{ const d = P().querySelector('.sjda-sheet'); d.querySelector('[data-sjda-rl-target]').value = 'r1'; click(d.querySelector('[data-sjda-rladdok]')); }
+{
+  const rc = (baseOf().cats || []).find((c) => c.name === '人物关系');
+  check('器物·属于：已加关系（青锋剑 → 林知夏）', !!rc && rc.items.some((x) => x.rel.kind === 'own' && x.rel.a === 'k1' && x.rel.b === 'r1'));
+}
+check('器物页「属于」行有「改」按钮', !!pickAttr('[data-sjda-reledge]', 'data-sjda-reledge', 'owner|k1|r1'));
+click(pickAttr('[data-sjda-reledge]', 'data-sjda-reledge', 'owner|k1|r1'));
+const dlgOwnE = P().querySelector('.sjda-sheet');
+check('「改」弹选条目框并预选当前对象（林知夏）', !!dlgOwnE && !!dlgOwnE.querySelector('[data-sjda-rl-target]') && dlgOwnE.querySelector('[data-sjda-rl-target]').value === 'r1');
+dlgOwnE.querySelector('[data-sjda-rl-target]').value = 'r2';
+click(dlgOwnE.querySelector('[data-sjda-rladdok]'));
+{
+  const es = ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.filter((x) => x.rel.kind === 'own');
+  check('器物·属于 已换成沈砚（旧边删、新边建）', es.length === 1 && es[0].rel.a === 'k1' && es[0].rel.b === 'r2', JSON.stringify(es));
+}
+check('面板回显换成沈砚', /沈砚/.test(P().querySelector('.sjda-formpage').textContent));
+closeP();
+
+/* ② 势力组织页「主要成员」：改身份/职位（prompt） */
+meta.sjda_base = v2Seed([
+  { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] },
+  { name: '势力组织', items: [orgSpec('青龙会', '宗门帮派', {}, { id: 'o1' })] },
+]);
+fire('G'); openCur(); openCat('势力组织'); click(P().querySelector('[data-sjda-edititem="o1"]'));
+click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'member|'));
+{ const d = P().querySelector('.sjda-sheet'); d.querySelector('[data-sjda-rl-target]').value = 'r1'; setInput(d.querySelector('[data-sjda-rl-one]'), '成员'); click(d.querySelector('[data-sjda-rladdok]')); }
+check('势力·主要成员：已加（林知夏 成员）', ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.some((x) => x.rel.kind === 'affil' && x.rel.a === 'r1' && x.rel.b === 'o1' && x.rel.ab === '成员'));
+check('势力页主要成员行有「改」按钮', !!pickAttr('[data-sjda-reledge]', 'data-sjda-reledge', 'affil|r1|o1'));
+seq = ['干部'];
+parentWin.prompt = (msg, def) => { promptLog.push(msg); return seq.shift(); };
+click(pickAttr('[data-sjda-reledge]', 'data-sjda-reledge', 'affil|r1|o1'));
+{
+  const e = ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.find((x) => x.rel.kind === 'affil' && x.rel.a === 'r1' && x.rel.b === 'o1');
+  check('主要成员「改」→ 身份/职位改成干部', !!e && e.rel.ab === '干部', JSON.stringify(e));
+}
+closeP();
+
+/* ③ 历史页「关联人物」：改 → 换一个对象 */
+meta.sjda_base = v2Seed([
+  { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' }), roleSpec('沈砚', {}, { id: 'r2' })] },
+  { name: '地理环境', items: [geoSpec('中国', {}, { id: 'g1' }), geoSpec('北京', {}, { id: 'g2', parent: 'g1' })] },
+  { name: '历史', items: [{ id: 'h1', title: '三年前的大火', fields: { '历史内容': '烧了半座城' } }] },
+]);
+fire('G'); openCur(); openCat('历史'); click(P().querySelector('[data-sjda-edititem="h1"]'));
+click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'aboutRole|'));
+{ const d = P().querySelector('.sjda-sheet'); d.querySelector('[data-sjda-rl-target]').value = 'r1'; click(d.querySelector('[data-sjda-rladdok]')); }
+check('历史·关联人物：已加（林知夏）', ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.some((x) => x.rel.kind === 'about' && x.rel.a === 'h1' && x.rel.b === 'r1'));
+click(pickAttr('[data-sjda-reledge]', 'data-sjda-reledge', 'aboutRole|h1|r1'));
+const dlgAbout = P().querySelector('.sjda-sheet');
+check('历史关联「改」预选当前（林知夏）', !!dlgAbout && !!dlgAbout.querySelector('[data-sjda-rl-target]') && dlgAbout.querySelector('[data-sjda-rl-target]').value === 'r1');
+dlgAbout.querySelector('[data-sjda-rl-target]').value = 'r2';
+click(dlgAbout.querySelector('[data-sjda-rladdok]'));
+{
+  const es = ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.filter((x) => x.rel.kind === 'about' && x.rel.a === 'h1');
+  check('历史·关联人物 已换成沈砚（旧边删、新边建）', es.length === 1 && es[0].rel.b === 'r2', JSON.stringify(es));
+}
+closeP();
+
+/* ④ 角色·人物「宠物」：改 → 只列动物、预选当前、换一只 */
+meta.sjda_base = v2Seed([
+  { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' }), roleSpec('沈砚', {}, { id: 'r2' }), animalSpec('旺财', {}, { id: 'a1' }), animalSpec('小黑', {}, { id: 'a2' })] },
+]);
+fire('G'); openCur(); openCat('角色'); click(P().querySelector('[data-sjda-edititem="r1"]'));
+click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'pet|'));
+{ const d = P().querySelector('.sjda-sheet'); d.querySelector('[data-sjda-rl-target]').value = 'a1'; click(d.querySelector('[data-sjda-rladdok]')); }
+check('角色·宠物：已加（旺财）', ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.some((x) => x.rel.kind === 'master' && x.rel.a === 'a1' && x.rel.b === 'r1'));
+click(pickAttr('[data-sjda-reledge]', 'data-sjda-reledge', 'pet|r1|a1'));
+const dlgPet = P().querySelector('.sjda-sheet');
+{
+  const vals = dlgPet ? Array.from(dlgPet.querySelectorAll('[data-sjda-rl-target] option')).map((o) => o.value) : [];
+  check('宠物「改」只列动物（旺财/小黑 在；人物不在）并预选旺财', !!dlgPet && dlgPet.querySelector('[data-sjda-rl-target]').value === 'a1' && vals.indexOf('a1') >= 0 && vals.indexOf('a2') >= 0 && vals.indexOf('r1') < 0 && vals.indexOf('r2') < 0, JSON.stringify(vals));
+}
+dlgPet.querySelector('[data-sjda-rl-target]').value = 'a2';
+click(dlgPet.querySelector('[data-sjda-rladdok]'));
+{
+  const es = ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.filter((x) => x.rel.kind === 'master');
+  check('宠物已换成小黑（旧边删、新边建）', es.length === 1 && es[0].rel.a === 'a2' && es[0].rel.b === 'r1', JSON.stringify(es));
+}
+closeP();
+
 /* ---------- 6. 搜索：显示分类路径 ---------- */
 console.log('\n=== 6. 搜索：匹配字段内容 + 显示分类路径 ===');
 meta.sjda_base = v2Seed([

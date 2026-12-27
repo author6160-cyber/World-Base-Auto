@@ -2353,6 +2353,8 @@
     const delAttr = (kind, a, b, ab, ba) => esc([kind, a, b, encodeURIComponent(ab || ''), encodeURIComponent(ba || '')].join('|'));
     const delBtn = (kind, a, b, ab, ba) => '<button class="sjda-mini sjda-mini-danger" data-sjda-reldelr="' + delAttr(kind, a, b, ab, ba) + '">删</button>';
     const addBtn = (key, label) => '<button class="sjda-mini sjda-mini-ai" data-sjda-reladdk="' + esc(key + '|' + itId) + '">＋ ' + label + '</button>';
+    /* v4.0.4：每一行关系都要能「改」——称谓类改称谓，无称谓类换对象（选条目框预选当前）。 */
+    const editBtn = (key, selfId, otherId) => '<button class="sjda-mini" data-sjda-reledge="' + esc([key, selfId, otherId].join('|')) + '">改</button>';
     const rowOf = (txt, acts) => '<div class="sjda-relrow"><span>' + txt + '</span><span class="sjda-grow"></span>' + acts + '</div>';
     const L = (label) => '<div class="sjda-formhint">' + label + '</div>';
     if (f.rel === 'affil') {
@@ -2363,33 +2365,33 @@
     }
     if (f.rel === 'own') {
       const list = R.ownBy[itId] || [];
-      return (list.length ? list.map((x) => rowOf(esc(x.name), delBtn('own', x.id, itId))).join('') : L('还没有器物。'))
+      return (list.length ? list.map((x) => rowOf(esc(x.name), editBtn('own', itId, x.id) + delBtn('own', x.id, itId))).join('') : L('还没有器物。'))
         + '<div class="sjda-itemrelacts">' + addBtn('own', '添加器物') + '</div>';
     }
     if (f.rel === 'owner') {
       const x = R.ownerOf[itId];
-      return (x ? rowOf(esc(x.name), delBtn('own', itId, x.id)) : L('还没有主人。'))
-        + '<div class="sjda-itemrelacts">' + addBtn('owner', x ? '更换' : '选择角色') + '</div>';
+      return (x ? rowOf(esc(x.name), editBtn('owner', itId, x.id) + delBtn('own', itId, x.id)) : L('还没有主人。'))
+        + (x ? '' : '<div class="sjda-itemrelacts">' + addBtn('owner', '选择角色') + '</div>');
     }
     if (f.rel === 'master') {
       const x = R.masterOf[itId];
-      return (x ? rowOf(esc(x.name), delBtn('master', itId, x.id)) : L('还没有主人。'))
-        + '<div class="sjda-itemrelacts">' + addBtn('master', x ? '更换' : '选择主人') + '</div>';
+      return (x ? rowOf(esc(x.name), editBtn('master', itId, x.id) + delBtn('master', itId, x.id)) : L('还没有主人。'))
+        + (x ? '' : '<div class="sjda-itemrelacts">' + addBtn('master', '选择主人') + '</div>');
     }
     if (f.rel === 'pet') {
       const list = R.petsOf[itId] || [];
-      return (list.length ? list.map((x) => rowOf(esc(x.name), delBtn('master', x.id, itId))).join('') : L('没有宠物就空着。'))
+      return (list.length ? list.map((x) => rowOf(esc(x.name), editBtn('pet', itId, x.id) + delBtn('master', x.id, itId))).join('') : L('没有宠物就空着。'))
         + '<div class="sjda-itemrelacts">' + addBtn('pet', '添加宠物') + '</div>';
     }
     if (f.rel === 'member') {
       const list = R.membersOf[itId] || [];
-      return (list.length ? list.map((x) => rowOf(esc(x.name) + '（' + esc(x.label || '') + '）', delBtn('affil', x.id, itId))).join('') : L('还没有主要成员。'))
+      return (list.length ? list.map((x) => rowOf(esc(x.name) + '（' + esc(x.label || '') + '）', editBtn('affil', x.id, itId) + delBtn('affil', x.id, itId))).join('') : L('还没有主要成员。'))
         + '<div class="sjda-itemrelacts">' + addBtn('member', '添加成员') + '</div>';
     }
     if (f.rel === 'aboutRole' || f.rel === 'aboutOrg' || f.rel === 'aboutGeo') {
       const want = FIELD_REL[f.rel].cat;
       const list = (R.aboutOf[itId] || []).filter((x) => x.cat === want);
-      return (list.length ? list.map((x) => rowOf(esc(x.name), delBtn('about', itId, x.id))).join('') : L('空着也行。'))
+      return (list.length ? list.map((x) => rowOf(esc(x.name), editBtn(f.rel, itId, x.id) + delBtn('about', itId, x.id))).join('') : L('空着也行。'))
         + '<div class="sjda-itemrelacts">' + addBtn(f.rel, '添加') + '</div>';
     }
     return '';
@@ -4403,13 +4405,13 @@
   const REL_PICK_SPEC = {
     affil:     { kind: 'affil',  cat: '势力组织', sub: '',     first: 'self',   labels: 1, title: '添加所属势力', lab: '身份 / 职位', labHint: '必填，如 学生 / 成员' },
     member:    { kind: 'affil',  cat: '角色',     sub: '人物', first: 'target', labels: 1, title: '添加主要成员', lab: '身份 / 职位', labHint: '必填，如 学生 / 成员' },
-    own:       { kind: 'own',    cat: '器物',     sub: '',     first: 'target', labels: 0, title: '添加器物' },
-    owner:     { kind: 'own',    cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '选择归属角色' },
-    master:    { kind: 'master', cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '选择主人' },
-    pet:       { kind: 'master', cat: '角色',     sub: '动物', first: 'target', labels: 0, title: '添加宠物' },
-    aboutRole: { kind: 'about',  cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '关联人物' },
-    aboutOrg:  { kind: 'about',  cat: '势力组织', sub: '',     first: 'self',   labels: 0, title: '关联势力' },
-    aboutGeo:  { kind: 'about',  cat: '地理环境', sub: '',     first: 'self',   labels: 0, title: '关联地理环境' },
+    own:       { kind: 'own',    cat: '器物',     sub: '',     first: 'target', labels: 0, title: '添加器物',     editTitle: '更换器物' },
+    owner:     { kind: 'own',    cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '选择归属角色', editTitle: '更换归属角色' },
+    master:    { kind: 'master', cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '选择主人',     editTitle: '更换主人' },
+    pet:       { kind: 'master', cat: '角色',     sub: '动物', first: 'target', labels: 0, title: '添加宠物',     editTitle: '更换宠物' },
+    aboutRole: { kind: 'about',  cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '关联人物',     editTitle: '更改关联人物' },
+    aboutOrg:  { kind: 'about',  cat: '势力组织', sub: '',     first: 'self',   labels: 0, title: '关联势力',     editTitle: '更改关联势力' },
+    aboutGeo:  { kind: 'about',  cat: '地理环境', sub: '',     first: 'self',   labels: 0, title: '关联地理环境', editTitle: '更改关联地理环境' },
     role:      { kind: 'role',   cat: '角色',     sub: '人物', first: 'target', labels: 2, title: '添加角色关系' },
     orgrel:    { kind: 'orgrel', cat: '势力组织', sub: '',     first: 'target', labels: 2, title: '添加势力关系' },
   };
@@ -4426,14 +4428,15 @@
     return ((c && c.items) || []).filter((x) => x && !x.rel && x.id !== selfId
       && (!spec.sub || String(x.sub || dsub) === spec.sub));
   }
-  function openRelAddSheet(key, base, selfItem, cands) {
+  function openRelAddSheet(key, base, selfItem, cands, extra) {
     const spec = REL_PICK_SPEC[key];
+    const oldT = (extra && extra.oldTargetId) || '';
     rlDlg = null;
-    relAddDlg = { key: key, spec: spec, selfId: selfItem.id };
+    relAddDlg = { key: key, spec: spec, selfId: selfItem.id, oldTargetId: oldT };
     const selfName = titleOf(base, selfItem.id) || '';
     const opts = '<option value="">（从下面选一个）</option>' + cands.map((it) => {
       const txt = spec.cat === '地理环境' ? relGeoPath(base, it) : String(it.title || '');
-      return '<option value="' + esc(it.id) + '">' + esc(txt) + '</option>';
+      return '<option value="' + esc(it.id) + '"' + (it.id === oldT ? ' selected' : '') + '>' + esc(txt) + '</option>';
     }).join('');
     let labHtml = '';
     if (spec.labels === 1) {
@@ -4454,8 +4457,8 @@
     }
     const subTxt = spec.cat + (spec.sub ? ' · ' + spec.sub : '');
     openSheet({
-      title: spec.title,
-      body: '<div class="sjda-sheetnote" style="margin-top:0">给「' + esc(selfName) + '」添加关系：只列出「' + esc(subTxt) + '」里已有的条目（要去别处先建）。</div>'
+      title: oldT ? (spec.editTitle || ('改' + spec.title)) : spec.title,
+      body: '<div class="sjda-sheetnote" style="margin-top:0">' + (oldT ? '改「' : '给「') + esc(selfName) + '」' + (oldT ? '的这条关系' : '添加关系') + '：只列出「' + esc(subTxt) + '」里已有的条目（要去别处先建）。</div>'
         + '<div class="sjda-field">'
         + '<label class="sjda-flabel">选择条目<span class="sjda-freq">*</span></label>'
         + '<select class="sjda-input sjda-finput" data-sjda-rl-target>' + opts + '</select>'
@@ -4463,7 +4466,7 @@
         + labHtml
         + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
       foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>'
-        + '<button class="sjda-btn sjda-btn-primary" data-sjda-rladdok="1">添加</button>',
+        + '<button class="sjda-btn sjda-btn-primary" data-sjda-rladdok="1">' + (oldT ? '保存' : '添加') + '</button>',
     });
   }
   function relAddOk() {
@@ -4487,17 +4490,31 @@
       if (!my) { relLabelErr('第一栏必填：对方是此人的什么（如 同学 / 盟友）'); return; }
       if (!back) { relLabelErr('第二栏也要填：此人是对方的什么（相同就点「同词」）'); return; }
     }
+    const oldT = d.oldTargetId || '';
+    if (oldT && targetId === oldT) { relLabelErr('选的还是原来那一个；要删请点「删」。'); return; }
     const selfId = d.selfId;
     const aId = spec.first === 'target' ? targetId : selfId;
     const bId = spec.first === 'target' ? selfId : targetId;
     const ab = spec.labels === 1 ? oneV : (spec.labels === 2 ? my : '');
     const ba = spec.labels === 2 ? back : '';
+    /* 先校验新端点合法（免得删了旧的却建不上新的）。 */
+    const locA = findItemById(base, aId), locB = findItemById(base, bId);
+    if (!locA || !locB || !relEndsOk(spec.kind, locA, locB)) {
+      relLabelErr('这两个条目之间不允许「' + ((REL_DEFS[spec.kind] && REL_DEFS[spec.kind].label) || spec.kind) + '」关系。');
+      return;
+    }
+    if (oldT) {
+      const oldA = spec.first === 'target' ? oldT : selfId;
+      const oldB = spec.first === 'target' ? selfId : oldT;
+      const rd = relDelete(base, spec.kind, oldA, oldB, '', '', { noFx: true });
+      if (!rd || !rd.ok) { relLabelErr('原来的关系找不到了（可能已被删）。'); return; }
+    }
     const r = relUpsert(base, spec.kind, aId, bId, ab, ba);
     if (!r || !r.ok) { relLabelErr((r && r.why) || '关系没保存成功'); return; }
     relAddDlg = null;
     closeSheet();
     writeBase(base); inject(); rerender();
-    toast('success', r.existed ? '这条关系已经有了。' : '关系已保存。');
+    toast('success', oldT ? '已更改关系。' : (r.existed ? '这条关系已经有了。' : '关系已保存。'));
   }
   function panelRelAdd(key, itemId) {
     /* v4.0.1（方案 A）：新建页直接点「＋ 添加xx」→ 先按「添加」同一套校验落盘（拿 id），再选关系。 */
@@ -4549,6 +4566,18 @@
         myLabel: isA0 ? oba : oab, backLabel: isA0 ? oab : oba,
         hint: '改「' + selfName0 + '」与「' + otherName0 + '」的关系：两个方向各填一个称谓（可以不同）。',
       });
+      return;
+    }
+    if (REL_PICK_SPEC[kind] && kind !== 'affil') {
+      /* v4.0.4：own / owner / master / pet / about* 的「改」= 换对象（选条目框预选当前）。 */
+      const selfId = parts[1] || '', otherId = parts[2] || '';
+      const base = readBase();
+      const locS = findItemById(base, selfId), locT = findItemById(base, otherId);
+      if (!locS || !locT) { toast('warning', '这条关系已失效（条目可能被删了）。'); return; }
+      const spec = REL_PICK_SPEC[kind];
+      const cands = relPickCands(base, spec, selfId);
+      if (!cands.length) { toast('warning', '还没有可选的「' + spec.cat + (spec.sub ? ' · ' + spec.sub : '') + '」条目。'); return; }
+      openRelAddSheet(kind, base, locS.item, cands, { oldTargetId: otherId });
       return;
     }
     const selfId = parts[1] || '', otherId = parts[2] || '';

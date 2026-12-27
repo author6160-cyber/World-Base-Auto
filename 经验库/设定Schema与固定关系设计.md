@@ -64,3 +64,4 @@
 - 本机 `core.autocrlf=true`：工作区文件会被 checkout 成 CRLF，而仓库守卫 `test-drift` 要求**纯 LF** —— 编辑（含 Edit 工具整文件改写）后先统一 LF 再跑守卫；`ext/build-ext.mjs` 重建后再提交。
 - 大段源码替换用「标记区间 splice」比逐处 Edit 稳，但注意**拼接端点别重复**（`repl` 若已含 endMark 而切片又保留了它 → 出现重复行 / 重复对象键）。
 - 新面板 UI 测试（jsdom）里：`UI.catOpen` 是模块级状态、跨开面板保留 → 点「展开分类」前先判 `sjda-catrow-open`；`data-*` 值里带 `|` 时用 JS 过滤而非 `^=` 属性选择器（nwsapi 不稳）。
+- 每一行关系都能改（v4.0.4，用户反馈「势力组织页只能删不能改」后全量审计）：称谓类改称谓（affil 身份/职位走 prompt、role/orgrel 走双栏对话框）；无称谓类（own/owner/master/pet/about*）「改」= 换对象——弹同一个选条目框并预选当前对象，确认后先删旧边（noFx）再建新边（先校验 `relEndsOk` 免得删了建不上）；单槽位（owner/master）有值后不再显示「更换」按钮，只留「改/删」。**新增任何关系行必须同时给 改+删 两个按钮**。
