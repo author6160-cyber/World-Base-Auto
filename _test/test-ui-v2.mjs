@@ -240,7 +240,7 @@ click(P().querySelector('[data-sjda-canceledit="1"]'));
 click(P().querySelector('[data-sjda-edititem="r2"]'));
 check('对方（沈砚）条目也显示称谓「林知夏（同桌）」', /林知夏（同桌）/.test(P().textContent), P().textContent.slice(0, 300));
 
-/* 只有单向称谓（AI 只写 甲称）：另一端用「本人是对方的X」，不再只给裸名字 */
+/* 只有单向称谓（AI 只写 甲称）：另一端也用同一个称谓词（林知夏（同学）），不再只给裸名字 */
 {
   const b1 = baseOf();
   const rc1 = (b1.cats || []).find((c) => c.name === '人物关系');
@@ -248,7 +248,7 @@ check('对方（沈砚）条目也显示称谓「林知夏（同桌）」', /林
   meta.sjda_base = JSON.stringify(b1);
 }
 openCur(); openCat('角色'); click(P().querySelector('[data-sjda-edititem="r2"]'));
-check('单向称谓时，沈砚端显示「林知夏（本人是对方的同学）」', /林知夏（本人是对方的同学）/.test(P().textContent), P().textContent.slice(0, 300));
+check('单向称谓时，沈砚端显示「林知夏（同学）」（与林知夏端同词）', /林知夏（同学）/.test(P().textContent), P().textContent.slice(0, 300));
 
 /* 「改」：双向改名（在沈砚端：my=好友，back 留空） */
 seq = ['好友', ''];
@@ -258,6 +258,42 @@ const rc2 = (baseOf().cats || []).find((c) => c.name === '人物关系');
 const edge2 = rc2 && rc2.items.find((x) => x.rel && x.rel.kind === 'role');
 check('改称谓：ba=好友、ab 清空', !!edge2 && edge2.rel.ba === '好友' && !edge2.rel.ab, JSON.stringify(edge2));
 check('改后本端显示「林知夏（好友）」', /林知夏（好友）/.test(P().textContent), P().textContent.slice(0, 300));
+closeP();
+
+/* ---------- 5c. 新建条目直接加关系（方案 A：点按钮先校验落盘再选） ---------- */
+console.log('\n=== 5c. 新建条目页直接点关系按钮（自动先保存拿 id / 校验不过不落盘） ===');
+meta.sjda_base = v2Seed([
+  { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] },
+  { name: '势力组织', items: [orgSpec('青龙会', '宗门帮派', {}, { id: 'o1' })] },
+]);
+fire('G');
+openCur();
+openCat('角色');
+{ const roleRow5c = Array.from(P().querySelectorAll('.sjda-catrow')).find((c) => c.querySelector('.sjda-cardname').textContent === '角色'); click(roleRow5c.querySelector('[data-sjda-additem]')); }
+check('新建页：关系区有按钮（不再写「保存这一条后再添加」）', !/保存这一条后再添加/.test(P().textContent) && !!pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'affil|'), P().querySelector('.sjda-formpage').textContent.slice(0, 200));
+/* 先不填必填 → 点「＋ 添加势力」：校验不过不落盘 */
+seq = ['青龙会', '学生'];
+parentWin.prompt = (msg, def) => { promptLog.push(msg); return seq.shift(); };
+const pl0 = promptLog.length;
+click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'affil|'));
+check('必填没填就点关系按钮 → 不保存（条目数不变，不弹关系输入）', (catOf('角色').items || []).length === 1 && promptLog.length === pl0, JSON.stringify((catOf('角色').items || []).map((x) => x.title)) + ' prompts+' + (promptLog.length - pl0));
+/* 填好必填（标题 + 5 必填）再点：先落盘，再进关系输入 */
+(() => {
+  const q = (sel) => P().querySelector(sel);
+  setInput(q('[data-sjda-f-title]'), '沈砚');
+  setInput(q('[data-sjda-f="性别"]'), '男');
+  setInput(q('[data-sjda-f="年龄"]'), '18');
+  setInput(q('[data-sjda-f="性格"]'), '寡言');
+  setInput(q('[data-sjda-f="种族"]'), '人类');
+  setInput(q('[data-sjda-f="外貌"]'), '高瘦');
+})();
+seq = ['青龙会', '学生'];
+click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'affil|'));
+const newItem = itemOf('角色', '沈砚');
+const relCatNew = (baseOf().cats || []).find((c) => c.name === '人物关系');
+check('新建页点「添加势力」→ 条目自动落盘（沈砚）', !!newItem, JSON.stringify((catOf('角色').items || []).map((x) => x.title)));
+check('关系同时落库（沈砚 → 青龙会, 学生）', !!newItem && !!relCatNew && relCatNew.items.some((x) => x.rel.kind === 'affil' && x.rel.a === newItem.id && x.rel.b === 'o1' && x.rel.ab === '学生'), JSON.stringify(relCatNew));
+check('关系加完仍停在沈砚的编辑页（不是跳回列表）', !!P().querySelector('.sjda-formpage') && /沈砚/.test(P().querySelector('.sjda-detailname').textContent), P().querySelector('.sjda-detailname') && P().querySelector('.sjda-detailname').textContent);
 closeP();
 
 /* ---------- 6. 搜索：显示分类路径 ---------- */

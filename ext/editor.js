@@ -1065,20 +1065,12 @@ export function bootEditor() {
       const aOn = Object.prototype.hasOwnProperty.call(pos, e.a);
       const bOn = Object.prototype.hasOwnProperty.call(pos, e.b);
       if (!aOn && !bOn) continue;
-      let host = '';
-      if (!aOn) host = e.b;
-      else if (!bOn) host = e.a;
-      else {
-        /* 只有单向称谓时挂到**称谓说得通的那一端**（甲称:X = 甲是乙的X → 挂在乙条目下：关系：甲（X））；
-         * 两端都有称谓才按文档顺序单边挂。 */
-        const hasAb = !!(e.ab || ''), hasBa = !!(e.ba || '');
-        if (hasAb && !hasBa) host = e.b;
-        else if (hasBa && !hasAb) host = e.a;
-        else host = (pos[e.a] <= pos[e.b] ? e.a : e.b);
-      }
-      const other = host === e.a ? e.b : e.a;
-      const role = host === e.a ? (e.ba || '') : (e.ab || '');
-      push(host, other, role);
+      /* v4.0.1：R1/R5 两端都挂（以前单边挂 → 另一端条目注入时不知道有这条关系）。
+       * 本端称谓优先：a 端用 ba（b 是 a 的X），b 端用 ab（a 是 b 的X）；
+       * 只填了一个称谓时两端都用它（= 甲｜乙｜甲称:同学 → 甲乙两边都写「对方（同学）」）。 */
+      const ab = e.ab || '', ba = e.ba || '';
+      if (aOn) push(e.a, e.b, ba || ab);
+      if (bOn) push(e.b, e.a, ab || ba);
     }
     for (const hid of Object.keys(rows)) {
       out[hid] = rows[hid].map((x) => '关系：' + ((R && R.nameMap && R.nameMap[x.id]) || '（未命名条目）')
@@ -2352,8 +2344,7 @@ export function bootEditor() {
 
   /* ---------- 表单（v4.0.0：Schema 驱动；字段标签在输入框上方，禁止把字段名当占位）---------- */
   function relFieldHtml(base, cat, sub, f, itOrNull) {
-    const itId = itOrNull ? itOrNull.id : '';
-    if (!itId) return '<div class="sjda-formhint">保存这一条后再添加。</div>';
+    const itId = itOrNull ? itOrNull.id : '';      // 新建页 = ''：按钮照样有；点击时先落盘拿 id（panelRelAdd）
     const R = relIndex(base);
     const delAttr = (kind, a, b, ab, ba) => esc([kind, a, b, encodeURIComponent(ab || ''), encodeURIComponent(ba || '')].join('|'));
     const delBtn = (kind, a, b, ab, ba) => '<button class="sjda-mini sjda-mini-danger" data-sjda-reldelr="' + delAttr(kind, a, b, ab, ba) + '">删</button>';
@@ -2490,7 +2481,7 @@ export function bootEditor() {
          * 两端都空才写「未写称谓」。 */
         const myRole = isA ? (e.rel.ba || '') : (e.rel.ab || '');
         const backRole = isA ? (e.rel.ab || '') : (e.rel.ba || '');
-        const role = myRole || (backRole ? ('本人是对方的' + backRole) : '未写称谓');
+        const role = myRole || backRole || '未写称谓';      // 单向称谓：两端都显示同一个词（B（同学））
         const edgeAttr = esc([kind, e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || '')].join('|'));
         return '<div class="sjda-relrow"><span>' + esc(other) + '（' + esc(role) + '）</span><span class="sjda-grow"></span>'
           + '<button class="sjda-mini" data-sjda-reledge="' + edgeAttr + '">改</button>'
@@ -2499,8 +2490,8 @@ export function bootEditor() {
       extraRel = `
         <div class="sjda-field" data-sjda-field="${asked}">
           <label class="sjda-flabel">${asked}<span class="sjda-formnote">对方是此人的什么（可不设）</span></label>
-          ${editing ? (rows || '<div class="sjda-formhint">还没有' + asked + '。</div>') : '<div class="sjda-formhint">保存这一条后再添加。</div>'}
-          ${editing ? '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-reladdk="' + esc(kind + '|' + editing.id) + '">＋ 添加' + asked + '</button></div>' : ''}
+          ${rows || '<div class="sjda-formhint">还没有' + asked + '。</div>'}
+          <div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-reladdk="${esc(kind + '|' + (editing ? editing.id : ''))}">＋ 添加${asked}</button></div>
         </div>`;
     }
     const advOpen = editing && (editing.sticky != null || (Array.isArray(editing.trigger) && editing.trigger.length) || editing.follow === true);
@@ -3075,7 +3066,7 @@ export function bootEditor() {
     /* 空设定不注入：没有条目时 AI 也没有可改的东西，规则只会白占体量。 */
     if (!hasBody) return '';
     const allowAdd = goalActive();
-    const cap = allowAdd ? WE_MAX_NEW : 1;
+    const cap = allowAdd ? WE_MAX_NEW : WE_BASE_NEW;
     /* 动态块只负责「轮到这一步了 + 本轮变量 + 历史例外 / 关系短示例 / 地理归位」；
      * 键表、完整示例、关系规范表、历史口径都在常驻世界书「写入协议」里（不重复键表）。
      * 示例全部用中性名（沈砚 / 林知夏 / 青锋剑 / 青龙会 / 三年前的大火 / 北京），
@@ -3096,7 +3087,7 @@ export function bootEditor() {
       '关系不写进字段，用 = 行（甲称:X＝甲是乙的X）：= 沈砚｜林知夏｜甲称:同学；= 林知夏｜北京｜常住地址；= 青锋剑｜林知夏｜归属；= 林知夏｜青龙会｜甲称:学生；= 三年前的大火｜林知夏｜关联。',
       '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。',
       '· 本轮最多 ' + cap + ' 条新增（字段键照常驻「写入协议」，必填拿不准写「不详」、别省字段）；'
-        + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 3 条）；改、关系、删、提问不限')
+        + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 ' + WE_MAX_NEW + ' 条）；改、关系、删、提问不限')
         + '。',
       '</world_edit_rule>',
     ].join('\n');
@@ -3136,8 +3127,8 @@ export function bootEditor() {
     return '<div class="sjda-sheetnote" style="margin-top:0">'
       + '<b>最近一次设定维护</b><br>' + esc(diag)
       + '<br>新增额度：<b>' + (goalActive()
-        ? '3 条/轮（有设定方向在跟踪）'
-        : '1 条/轮 —— 想放宽到 3 条，去「设定方向」页加一条目标')
+        ? WE_MAX_NEW + ' 条/轮（有设定方向在跟踪）'
+        : WE_BASE_NEW + ' 条/轮 —— 想放宽到 ' + WE_MAX_NEW + ' 条，去「设定方向」页加一条目标')
       + '</b>'
       + '</div>';
   }
@@ -4225,7 +4216,7 @@ export function bootEditor() {
   }
 
   /* 保存条目（v2）：表单必填拦截 + 结构校验 + `<%` 提示；新建地理子条目默认触发词 = 标题。 */
-  function saveItemV2() {
+  function saveItemV2(opts) {
     const root = panelRoot();
     if (!root) return false;
     const base = readBase();
@@ -4298,10 +4289,13 @@ export function bootEditor() {
     if (hasEjsRisk(target)) {
       toast('warning', '这一条含「<%」：装 Prompt Template 插件时可能被当成模板执行。原文没有改，请自行确认。');
     }
-    UI.itemId = null; UI.prefill = null; UI.parentDraft = ''; UI.subDraft = '';
-    writeBase(base); inject(); rerender({ top: true });
+    const keep = !!(opts && opts.keepEdit);
+    const savedId = target && target.id ? String(target.id) : '';
+    UI.itemId = keep ? (savedId || null) : null;
+    UI.prefill = null; UI.parentDraft = ''; UI.subDraft = '';
+    writeBase(base); inject(); rerender({ top: !keep });
     toast('success', editing ? '已保存修改。' : '已添加设定。');
-    return true;
+    return savedId || true;
   }
 
   /* 删除条目（v2）：地理子树级联进回收站（同组可整体恢复），连带清理关系。 */
@@ -4333,6 +4327,13 @@ export function bootEditor() {
       const v = w.prompt(msg, dv || '');
       return v == null ? null : String(v).trim();
     };
+    /* v4.0.1（方案 A）：新建页直接点「＋ 添加xx」→ 先按「添加」同一套校验落盘（拿 id），再选关系。
+     * 校验不过就停在表单（saveItemV2 已 toast 缺什么），不会存半成品。 */
+    if (!itemId) {
+      const nid0 = saveItemV2({ keepEdit: true });
+      if (!nid0 || typeof nid0 !== 'string') return;
+      itemId = nid0;
+    }
     const base = readBase();
     const loc = findItemById(base, itemId);
     if (!loc) { toast('warning', '找不到这一条设定（可能已被删除）。'); return; }
@@ -4760,7 +4761,7 @@ export function bootEditor() {
   }
 
   /* 本轮是否有设定方向在跟踪 —— 主 API 新增额度的闸门。
-   * 有目标 = 作者明确要建新条目，额度放宽到 3 条；没有 = 1 条（不是 0，见 v1.6.1）。 */
+   * 有目标 = 作者明确要建新条目，额度放宽到 WE_MAX_NEW（5 条）；没有 = WE_BASE_NEW（3 条，不是 0，见 v1.6.1）。 */
   function goalActive() {
     return readGoals().list.some(goalAlive);
   }
@@ -5963,7 +5964,7 @@ export function bootEditor() {
    * ------------------------------------------------------------
    * 授权变更：从「AI 绝不改设定」改为「AI 只能在 <world_edit> 里改」。
    * 边界由世界书写，代码只做机械校验：
-   *   · 每轮最多 WE_MAX_OPS 行、最多 WE_MAX_NEW 条新增；
+   *   · 每轮最多 WE_MAX_OPS 行、最多 WE_MAX_NEW（有方向）/ WE_BASE_NEW（无方向）条新增；
    *   · 带 lock 的条目不可改 / 不可删；
    *   · 删除一律进回收站，可原位恢复；
    *   · 分类必须已存在（否则跳过并说明）—— 自动建分类迟早造出一堆同义分类。
@@ -5976,8 +5977,9 @@ export function bootEditor() {
    *   回滚的唯一真实场景是「重新生成 / 编辑上一条」——再往前的消息已经定型，
    *   把历史快照都塞进 chatMetadata 只会让聊天文件无限膨胀。
    * ============================================================ */
-  const WE_MAX_OPS = 8;
-  const WE_MAX_NEW = 3;
+  const WE_MAX_OPS = 12;              // 每块最多行数（v4.0.1：8 → 12，配 5 条新增 + 若干修改）
+  const WE_MAX_NEW = 5;               // 有「设定方向」跟踪时的每轮新增额度（v4.0.1：3 → 5）
+  const WE_BASE_NEW = 3;              // 无方向时的每轮新增额度（v4.0.1：1 → 3；1 条太少）
   const OPS_KEY = 'sjda_ops';
 
   /* v1.9.0：从「只留最后一条快照」改成「基线 + 每层补丁」。
@@ -6453,7 +6455,7 @@ export function bootEditor() {
     if (miss.length) return { ok: false, why: '缺必填字段：' + miss.join('、') + '（拿不准写「不详」）' };
     if (items.filter((x) => x && !x.rel).length >= MAX_ITEMS) return { ok: false, why: '「' + cat + '」条目已达上限 ' + MAX_ITEMS + ' 条' };
     if (ctx.canAdd === false) {
-      return { ok: false, quota: true, why: '超过本轮新增上限 ' + (ctx.maxNew || 1) + ' 条' + (ctx.allowAdd ? '' : '（加一条「设定方向」可放宽到 ' + WE_MAX_NEW + ' 条）') };
+      return { ok: false, quota: true, why: '超过本轮新增上限 ' + (ctx.maxNew || WE_BASE_NEW) + ' 条' + (ctx.allowAdd ? '' : '（加一条「设定方向」可放宽到 ' + WE_MAX_NEW + ' 条）') };
     }
     const seed = ['item', ctx.layerKey || 'x', String(ctx.opIdx == null ? 0 : ctx.opIdx), cat, sub || '', title].join('|');
     const it = { id: newId(seed), title: title };
@@ -6782,7 +6784,7 @@ export function bootEditor() {
     opts = opts || {};
     const allowAdd = !!opts.allowAdd;
     const manual = !!opts.manual;
-    const maxNew = manual ? WE_MAX_OPS : (allowAdd ? WE_MAX_NEW : 1);
+    const maxNew = manual ? WE_MAX_OPS : (allowAdd ? WE_MAX_NEW : WE_BASE_NEW);
     const dry = !!opts.dry;
     const noFx = !!opts.noFx;
     const silent = !!opts.silent;

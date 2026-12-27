@@ -244,7 +244,8 @@ console.log('\n=== 5. 固定关系 R1–R7：写入 / 校验 / 两端显示 / �
   let e = relItems().find((x) => x.rel.kind === 'role');
   check('R1 = 沈砚｜林知夏｜甲称:同学 → 建角色关系边', !!e && e.rel.a === ID.shen && e.rel.b === ID.lin && e.rel.ab === '同学', JSON.stringify(e));
   let v = injBase(h);
-  check('R1 单边挂 + 称谓说得通的一端：关系：沈砚（同学）', v.includes('  关系：沈砚（同学）') && (v.match(/关系：沈砚（同学）/g) || []).length === 1, v);
+  check('R1 两端都挂：林知夏端 关系：沈砚（同学）', v.includes('  关系：沈砚（同学）') && (v.match(/关系：沈砚（同学）/g) || []).length === 1, v);
+  check('R1 两端都挂：沈砚端 关系：林知夏（同学）（单向称谓两端共用同词）', v.includes('  关系：林知夏（同学）'), v);
 
   aiWrite(h, ['= 林知夏｜北京｜常住地址']);
   v = injBase(h);
@@ -269,7 +270,14 @@ console.log('\n=== 5. 固定关系 R1–R7：写入 / 校验 / 两端显示 / �
 
   aiWrite(h, ['= 青龙会｜赤焰教｜甲称:盟友']);
   v = injBase(h);
-  check('R5 势力关系：单边挂 关系：青龙会（盟友）', v.includes('  关系：青龙会（盟友）'), v);
+  check('R5 势力关系两端都挂：赤焰教端 关系：青龙会（盟友）', v.includes('  关系：青龙会（盟友）'), v);
+  check('R5 势力关系两端都挂：青龙会端 关系：赤焰教（盟友）', v.includes('  关系：赤焰教（盟友）'), v);
+
+  aiWrite(h, ['- = 青龙会｜赤焰教｜甲称:盟友']);        // 删掉刚才只有甲称的旧边，只留双称谓边
+  aiWrite(h, ['= 青龙会｜赤焰教｜甲称:盟友｜乙称:死敌']);
+  v = injBase(h);
+  check('R1/R5 双称谓各自用本端方向：赤焰教端 青龙会（盟友）+ 青龙会端 赤焰教（死敌）',
+    v.includes('  关系：青龙会（盟友）') && v.includes('  关系：赤焰教（死敌）'), v);
 
   aiWrite(h, ['= 旺财｜林知夏｜主人']);
   v = injBase(h);
@@ -404,6 +412,25 @@ console.log('\n=== 9. 重放幂等与外部写入守卫（写入 → 删楼回�
   const id2 = itemOf(h, '世界规则', '宵禁').id;
   check('相同消息重放：新建 id 稳定不变', id1 === id2, id1 + ' vs ' + id2);
   check('重复重放不增长回收站', !h.meta.sjda_trash, h.meta.sjda_trash);
+}
+
+console.log('\n=== 10. 新增额度：无方向 3 条/轮，有方向 5 条/轮（v4.0.1） ===');
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([{ name: '世界规则', items: [{ id: 'w0', title: '旧规', fields: { '适用范围': '全城', '规则内容': 'x' } }] }]);
+  run(h);
+  check('注入动态规则：无方向「本轮最多 3 条新增」+「放宽到 5 条」', /本轮最多 3 条新增/.test(injBase(h)) && /放宽到 5 条/.test(injBase(h)), injBase(h).slice(-320));
+  aiWrite(h, ['+ 世界规则｜规1｜适用范围:全城｜规则内容:x', '+ 世界规则｜规2｜适用范围:全城｜规则内容:x', '+ 世界规则｜规3｜适用范围:全城｜规则内容:x', '+ 世界规则｜规4｜适用范围:全城｜规则内容:x']);
+  check('无方向：一轮 4 条新增 → 3 条进、1 条被挡（新增上限 3 条）', (catOf(h, '世界规则').items || []).length === 4 && fbItems(h).some((x) => /新增上限 3 条/.test(String(x.problem || ''))), JSON.stringify((catOf(h, '世界规则').items || []).map((x) => x.title)));
+}
+{
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([{ name: '世界规则', items: [{ id: 'w0', title: '旧规', fields: { '适用范围': '全城', '规则内容': 'x' } }] }]);
+  goalOn(h);
+  run(h);
+  check('注入动态规则：有方向「本轮最多 5 条新增」', /本轮最多 5 条新增/.test(injBase(h)), injBase(h).slice(-320));
+  aiWrite(h, ['+ 世界规则｜规1｜适用范围:全城｜规则内容:x', '+ 世界规则｜规2｜适用范围:全城｜规则内容:x', '+ 世界规则｜规3｜适用范围:全城｜规则内容:x', '+ 世界规则｜规4｜适用范围:全城｜规则内容:x', '+ 世界规则｜规5｜适用范围:全城｜规则内容:x', '+ 世界规则｜规6｜适用范围:全城｜规则内容:x']);
+  check('有方向：一轮 6 条新增 → 5 条进、1 条被挡（新增上限 5 条）', (catOf(h, '世界规则').items || []).length === 6 && fbItems(h).some((x) => /新增上限 5 条/.test(String(x.problem || ''))), JSON.stringify((catOf(h, '世界规则').items || []).map((x) => x.title)));
 }
 
 console.log('\n----------------------------------------');
