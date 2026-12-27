@@ -1024,38 +1024,39 @@ console.log('\n=== 5n. 自动整理：设置抽屉（开关/间隔/模型/立即
     },
   };
   openCur();
-  click(P().querySelector('[data-sjda-settings]'));
+  click(P().querySelector('[data-sjda-tab="cfg"]'));
   {
-    const cb = P().querySelector('.sjda-sheet [data-sjda-orgon]');
-    const selEvery = P().querySelector('.sjda-sheet [data-sjda-orgevery]');
-    const selModel = P().querySelector('.sjda-sheet [data-sjda-orgmodel]');
-    check('设置抽屉有「自动整理」区：开关（默认闭）/ 间隔（默认 10 轮）/ 模型下拉 / 立即整理 / 撤销（默认禁用）',
-      !!cb && cb.checked === false && !!selEvery && selEvery.value === '10' && !!selModel && !!P().querySelector('.sjda-sheet [data-sjda-orgnow]')
-      && !!P().querySelector('.sjda-sheet [data-sjda-orgundo]') && P().querySelector('.sjda-sheet [data-sjda-orgundo]').disabled === true);
+    const cfgEl = P().querySelector('[data-sjda-cfgpage]');
+    const cb = P().querySelector('[data-sjda-orgon]');
+    const selEvery = P().querySelector('[data-sjda-orgevery]');
+    const selModel = P().querySelector('[data-sjda-orgmodel]');
+    check('配置页有「自动整理」区：开关（默认闭）/ 间隔（默认 10 轮）/ 模型下拉 / 立即整理 / 撤销（默认禁用）',
+      !!cfgEl && !!cb && cb.checked === false && !!selEvery && selEvery.value === '10' && !!selModel && !!P().querySelector('[data-sjda-orgnow]')
+      && !!P().querySelector('[data-sjda-orgundo]') && P().querySelector('[data-sjda-orgundo]').disabled === true);
     check('模型下拉：跟随主 API（默认）+ 连接配置里的 profile（小模型 flash-mini）',
       selModel.options.length === 2 && selModel.options[0].value === '' && /跟随主 API/.test(selModel.options[0].textContent) && /小模型/.test(selModel.options[1].textContent) && selModel.options[1].value === 'p1',
       Array.from(selModel.options).map((o) => o.value + ':' + o.textContent).join(' | '));
     check('说明写清边界：只改关系/触发词，不改标题/字段，玩家触发词不动、玩家关系可整理，禁整两种都不动',
-      /不改标题\/字段/.test(P().querySelector('.sjda-sheet').textContent) && /触发词不动/.test(P().querySelector('.sjda-sheet').textContent) && /禁止整理/.test(P().querySelector('.sjda-sheet').textContent));
+      /不改标题\/字段/.test(cfgEl.textContent) && /触发词不动/.test(cfgEl.textContent) && /禁止整理/.test(cfgEl.textContent));
     check('抽屉写明「自动整理（可选，默认关）」并提示标题栏「整理」手动入口',
-      /自动整理（可选，默认关）/.test(P().querySelector('.sjda-sheet').textContent) && /标题栏/.test(P().querySelector('.sjda-sheet').textContent));
+      /自动整理（可选，默认关）/.test(cfgEl.textContent) && /标题栏/.test(cfgEl.textContent));
     check('面板标题栏有手动「整理」按钮（任何页面可见）', !!P().querySelector('.sjda-title [data-sjda-orgnow]') && /整理/.test(P().querySelector('.sjda-title [data-sjda-orgnow]').textContent));
     click(cb);
   }
   {
     const cfg = JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}');
-    check('点开关 → 全局设置 sjda_orgcfg.on=true 落盘，浮层刷新为勾选', cfg.on === true && cfg.every === 10 && P().querySelector('.sjda-sheet [data-sjda-orgon]').checked === true, JSON.stringify(cfg));
-    const selEvery = P().querySelector('.sjda-sheet [data-sjda-orgevery]');
+    check('点开关 → 全局设置 sjda_orgcfg.on=true 落盘，配置页刷新为勾选', cfg.on === true && cfg.every === 10 && P().querySelector('[data-sjda-orgon]').checked === true, JSON.stringify(cfg));
+    const selEvery = P().querySelector('[data-sjda-orgevery]');
     selEvery.value = '15';
     selEvery.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
     check('改间隔 15 轮 → 落盘 every=15', JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}').every === 15);
-    const selModel = P().querySelector('.sjda-sheet [data-sjda-orgmodel]');
+    const selModel = P().querySelector('[data-sjda-orgmodel]');
     selModel.value = 'p1';
     selModel.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
     check('选连接配置 profile → 落盘 profile=p1', JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}').profile === 'p1');
   }
   /* 立即整理（profile=p1 → ConnectionManagerRequestService）：跑完弹「整理结果」浮层，可直接撤销 */
-  click(P().querySelector('.sjda-sheet [data-sjda-orgnow]'));
+  click(P().querySelector('[data-sjda-orgnow]'));
   await sleep(80);
   check('「立即整理」走指定连接配置（sendRequest(p1, …)，不带预设/指令模板）', !!cmCall && cmCall.pid === 'p1' && cmCall.custom && cmCall.custom.stream === false && cmCall.custom.includePreset === false && cmCall.custom.includeInstruct === false, JSON.stringify({ pid: cmCall && cmCall.pid, custom: cmCall && cmCall.custom }));
   check('整理结果落地：姚曦触发词追加「小姚」', JSON.stringify(itemOf('角色', '姚曦').trigger) === JSON.stringify(['姚曦', '小姚']), JSON.stringify(itemOf('角色', '姚曦').trigger));
@@ -1072,15 +1073,13 @@ console.log('\n=== 5n. 自动整理：设置抽屉（开关/间隔/模型/立即
     && !P().querySelector('.sjda-title [data-sjda-orgundo]'),
     JSON.stringify(itemOf('角色', '姚曦').trigger));
   /* 切回跟随主 API → 用标题栏「整理」手动跑 */
-  click(P().querySelector('[data-sjda-settings]'));
   {
-    const sh0 = P().querySelector('.sjda-sheet');
-    check('撤销后设置里「最近一次整理」为还没有整理记录、撤销按钮禁用',
+    const sh0 = P().querySelector('[data-sjda-cfgpage]');
+    check('撤销后配置页「最近一次整理」为还没有整理记录、撤销按钮禁用',
       !!sh0 && /还没有整理记录/.test(sh0.textContent) && !!sh0.querySelector('[data-sjda-orgundo]') && sh0.querySelector('[data-sjda-orgundo]').disabled === true, sh0 && sh0.textContent.slice(-120));
-    const selModel = sh0.querySelector('[data-sjda-orgmodel]');
+    const selModel = P().querySelector('[data-sjda-orgmodel]');
     selModel.value = '';
     selModel.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
-    click(sh0.querySelector('[data-sjda-sheetclose]'));
   }
   click(P().querySelector('.sjda-title [data-sjda-orgnow]'));
   await sleep(80);
@@ -1108,14 +1107,12 @@ console.log('\n=== 5n. 自动整理：设置抽屉（开关/间隔/模型/立即
         return { content: JSON.stringify({ triggers: [{ item: iYX, op: 'add', words: ['小姚'], why: '轻量模型测试' }], relations: [] }) };
       },
     };
-    click(P().querySelector('[data-sjda-settings]'));
     {
-      const inp = P().querySelector('.sjda-sheet [data-sjda-orgmodelname]');
-      check('设置抽屉有「模型名」输入框（可空）', !!inp && inp.value === '');
+      const inp = P().querySelector('[data-sjda-orgmodelname]');
+      check('配置页有「模型名」输入框（可空）', !!inp && inp.value === '');
       inp.value = 'gemini-2.5-flash';
       inp.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
       check('填模型名 → 落盘 sjda_orgcfg.model = gemini-2.5-flash（profile 仍为空=跟随主 API 同配置）', (() => { const c = JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}'); return c.model === 'gemini-2.5-flash' && c.profile === ''; })());
-      click(P().querySelector('.sjda-sheet [data-sjda-sheetclose]'));
     }
     click(P().querySelector('.sjda-title [data-sjda-orgnow]'));
     await sleep(80);
@@ -1167,8 +1164,8 @@ console.log('\n=== 5n. 自动整理：设置抽屉（开关/间隔/模型/立即
       const iYX = noOf(prompt, '姚曦');
       return JSON.stringify({ triggers: [{ item: iYX, op: 'add', words: ['姚姨'], why: '应被挡' }], relations: [] });
     };
-    click(P().querySelector('[data-sjda-settings]'));
-    click(P().querySelector('.sjda-sheet [data-sjda-orgnow]'));
+    click(P().querySelector('[data-sjda-tab="cfg"]'));
+    click(P().querySelector('[data-sjda-orgnow]'));
     await sleep(80);
     {
       const sh = P().querySelector('.sjda-sheet');
@@ -1220,15 +1217,15 @@ console.log('\n=== 5o. 整理：破限 / 预设片段（从聊天补全预设手
   };
   ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: 'flash-mini', preset: '', picks: [] }));
   openCur();
-  click(P().querySelector('[data-sjda-settings]'));
+  click(P().querySelector('[data-sjda-tab="cfg"]'));
   {
-    const sel = P().querySelector('.sjda-sheet [data-sjda-orgpreset]');
-    check('设置抽屉有「破限 / 预设片段」：下拉 = 不使用预设片段 + 聊天补全预设（当前预设标注）',
+    const sel = P().querySelector('[data-sjda-orgpreset]');
+    check('配置页有「破限 / 预设片段」：下拉 = 不使用预设片段 + 聊天补全预设（当前预设标注）',
       !!sel && sel.options.length === 2 && sel.options[0].value === '' && sel.options[1].value === '破限预设' && /当前预设/.test(sel.options[1].textContent),
       sel && Array.from(sel.options).map((o) => o.value + ':' + o.textContent).join(' | '));
     check('未选预设：提示未选片段、没有片段勾选框',
-      !!P().querySelector('.sjda-sheet [data-sjda-orgpickcount]') && /未选预设片段/.test(P().querySelector('.sjda-sheet [data-sjda-orgpickcount]').textContent)
-      && !P().querySelector('.sjda-sheet [data-sjda-orgpick]'));
+      !!P().querySelector('[data-sjda-orgpickcount]') && /未选预设片段/.test(P().querySelector('[data-sjda-orgpickcount]').textContent)
+      && !P().querySelector('[data-sjda-orgpick]'));
     sel.value = '破限预设';
     sel.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
   }
@@ -1236,25 +1233,25 @@ console.log('\n=== 5o. 整理：破限 / 预设片段（从聊天补全预设手
     const cfg = JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}');
     check('选预设后：落盘 preset + 默认勾选预设里启用的片段（main/style/jailbreak；format 未启用不勾）',
       cfg.preset === '破限预设' && JSON.stringify(cfg.picks) === JSON.stringify(['main', 'style', 'jailbreak']), JSON.stringify({ preset: cfg.preset, picks: cfg.picks }));
-    const boxes = Array.from(P().querySelectorAll('.sjda-sheet [data-sjda-orgpick]'));
+    const boxes = Array.from(P().querySelectorAll('[data-sjda-orgpick]'));
     check('片段列表逐条排开（4 条：主提示/文风/破限/格式；marker 与空条目不列），带角色徽标与内容预览',
       boxes.length === 4 && boxes.map((b) => b.getAttribute('data-sjda-orgpick')).join(',') === 'main,style,jailbreak,format'
       && boxes[0].checked && boxes[1].checked && boxes[2].checked && !boxes[3].checked
-      && /破限指令/.test(P().querySelector('.sjda-sheet [data-sjda-orgpickbox]').textContent)
-      && /文风华丽/.test(P().querySelector('.sjda-sheet [data-sjda-orgpickbox]').textContent)
-      && /user/.test(P().querySelector('.sjda-sheet [data-sjda-orgpick="format"]').parentNode.textContent),
+      && /破限指令/.test(P().querySelector('[data-sjda-orgpickbox]').textContent)
+      && /文风华丽/.test(P().querySelector('[data-sjda-orgpickbox]').textContent)
+      && /user/.test(P().querySelector('[data-sjda-orgpick="format"]').parentNode.textContent),
       boxes.map((b) => b.getAttribute('data-sjda-orgpick') + ':' + b.checked).join(' | '));
-    const un = (id) => { const el = P().querySelector('.sjda-sheet [data-sjda-orgpick="' + id + '"]'); el.checked = false; el.dispatchEvent(new parentWin.Event('change', { bubbles: true })); };
+    const un = (id) => { const el = P().querySelector('[data-sjda-orgpick="' + id + '"]'); el.checked = false; el.dispatchEvent(new parentWin.Event('change', { bubbles: true })); };
     un('style'); un('main');
   }
   {
     const cfg = JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}');
     check('取消勾选「文风」「主提示」→ 落盘 picks 只剩 jailbreak，计数更新为 1 / 4',
       JSON.stringify(cfg.picks) === JSON.stringify(['jailbreak'])
-      && /已勾选\s*1\s*\/\s*共 4 段/.test(P().querySelector('.sjda-sheet [data-sjda-orgpickcount]').textContent.replace(/<[^>]+>/g, '')),
-      JSON.stringify(cfg.picks) + ' | ' + P().querySelector('.sjda-sheet [data-sjda-orgpickcount]').textContent);
+      && /已勾选\s*1\s*\/\s*共 4 段/.test(P().querySelector('[data-sjda-orgpickcount]').textContent.replace(/<[^>]+>/g, '')),
+      JSON.stringify(cfg.picks) + ' | ' + P().querySelector('[data-sjda-orgpickcount]').textContent);
   }
-  click(P().querySelector('.sjda-sheet [data-sjda-orgnow]'));
+  click(P().querySelector('[data-sjda-orgnow]'));
   await sleep(80);
   {
     const call = ccCalls[ccCalls.length - 1];
@@ -1268,28 +1265,112 @@ console.log('\n=== 5o. 整理：破限 / 预设片段（从聊天补全预设手
   }
   click(P().querySelector('.sjda-sheet [data-sjda-sheetclose]'));
   /* 重开设置 → 按预设启用状态重选 → 回到 3 段；再切「不使用预设片段」 */
-  click(P().querySelector('[data-sjda-settings]'));
-  click(P().querySelector('.sjda-sheet [data-sjda-orgpickreset]'));
+  click(P().querySelector('[data-sjda-tab="cfg"]'));
+  click(P().querySelector('[data-sjda-orgpickreset]'));
   {
     const cfg = JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}');
-    const boxes = Array.from(P().querySelectorAll('.sjda-sheet [data-sjda-orgpick]'));
+    const boxes = Array.from(P().querySelectorAll('[data-sjda-orgpick]'));
     check('点「按预设启用状态重选」→ picks 回到 main/style/jailbreak、勾选框恢复 3 勾 1 不勾',
       JSON.stringify(cfg.picks) === JSON.stringify(['main', 'style', 'jailbreak'])
       && boxes.length === 4 && boxes[0].checked && boxes[1].checked && boxes[2].checked && !boxes[3].checked,
       JSON.stringify(cfg.picks));
-    const sel = P().querySelector('.sjda-sheet [data-sjda-orgpreset]');
+    const sel = P().querySelector('[data-sjda-orgpreset]');
     sel.value = '';
     sel.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
     const cfg2 = JSON.parse(ctx.accountStorage.getItem('sjda_orgcfg') || '{}');
     check('切回「不使用预设片段」→ preset/picks 清空、片段区回到未选提示',
       cfg2.preset === '' && Array.isArray(cfg2.picks) && cfg2.picks.length === 0
-      && /未选预设片段/.test(P().querySelector('.sjda-sheet [data-sjda-orgpickcount]').textContent),
+      && /未选预设片段/.test(P().querySelector('[data-sjda-orgpickcount]').textContent),
       JSON.stringify({ preset: cfg2.preset, picks: cfg2.picks }));
   }
   closeP();
   delete ctx.getPresetManager; delete ctx.mainApi; delete ctx.chatCompletionSettings;
   delete ctx.getChatCompletionModel; delete ctx.ChatCompletionService;
   ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '' }));
+}
+
+console.log('\n=== 5p. 配置页：维护模式（主 API / 副 API）+ 副 API 管理员手动入口 ===');
+{
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: 'flash-mini', preset: '', picks: [] }));
+  ctx.mainApi = 'openai';
+  ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+  ctx.getChatCompletionModel = () => 'heavy-model';
+  const ccCalls = [];
+  ctx.ChatCompletionService = {
+    async processRequest(payload) { ccCalls.push(JSON.parse(JSON.stringify(payload))); return { content: '<world_edit>\n~ 角色｜林洋｜年龄:18\n</world_edit>' }; },
+  };
+  ctx.chat.push({ is_user: false, mes: '林洋今年十八岁了。' });
+  openCur();
+  click(P().querySelector('[data-sjda-tab="cfg"]'));
+  {
+    const pg = P().querySelector('[data-sjda-cfgpage]');
+    const rMain = P().querySelector('[data-sjda-mgrmode][value="main"]');
+    const rSub = P().querySelector('[data-sjda-mgrmode][value="sub"]');
+    check('独立「配置」页存在（页签「配置」）：含维护模式单选（主 API 写入默认 / 副 API 接管）',
+      !!pg && !!rMain && !!rSub && rMain.checked === true && rSub.checked === false
+      && /设定维护模式/.test(pg.textContent) && /主 API 写入（现状）/.test(pg.textContent) && /副 API 接管（每轮自动）/.test(pg.textContent),
+      pg ? pg.textContent.slice(0, 160) : 'no cfg page');
+    check('配置页放在面板页签里，不混进设置抽屉：设置抽屉里没有整理模型 / 破限控件',
+      (() => { click(P().querySelector('[data-sjda-settings]')); const sh = P().querySelector('.sjda-sheet'); const ok = !!sh && !sh.querySelector('[data-sjda-orgmodel]') && !sh.querySelector('[data-sjda-orgpreset]') && /配置/.test(sh.textContent); click(sh.querySelector('[data-sjda-sheetclose]')); return ok; })());
+  }
+  /* 切到副 API 接管 */
+  {
+    const rSub = P().querySelector('[data-sjda-mgrmode][value="sub"]');
+    rSub.checked = true;
+    rSub.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+    const cfg = JSON.parse(ctx.accountStorage.getItem('sjda_mgrcfg') || '{}');
+    const pg = P().querySelector('[data-sjda-cfgpage]');
+    check('切到「副 API 接管」：落盘 mode=sub、同步 __sjdaMode=sub、配置页出现轮数（默认 6）/ 状态 / 管理按钮',
+      cfg.mode === 'sub' && parentWin.__sjdaMode === 'sub' && !!pg
+      && !!pg.querySelector('[data-sjda-mgrrounds]') && pg.querySelector('[data-sjda-mgrrounds]').value === '6'
+      && !!pg.querySelector('[data-sjda-mgrlast]') && !!pg.querySelector('[data-sjda-mgrnow]') && !!pg.querySelector('[data-sjda-mgrundo]'),
+      JSON.stringify({ cfg, winMode: parentWin.__sjdaMode }));
+    check('副 API 模式下配置页隐藏旧版自动整理控件（开关/间隔/整理按钮），仍保留模型/模型名/破限片段',
+      !pg.querySelector('[data-sjda-orgon]') && !pg.querySelector('[data-sjda-orgevery]') && !pg.querySelector('[data-sjda-orgnow]')
+      && !!pg.querySelector('[data-sjda-orgmodel]') && !!pg.querySelector('[data-sjda-orgmodelname]') && !!pg.querySelector('[data-sjda-orgpreset]'));
+    check('副 API 模式下标题栏出现「管理本层」+ 原「整理」按钮隐藏', !!P().querySelector('.sjda-title [data-sjda-mgrnow]') && !P().querySelector('.sjda-title [data-sjda-orgnow]'));
+  }
+  /* 改最近对话轮数 */
+  {
+    const inp = P().querySelector('[data-sjda-mgrrounds]');
+    inp.value = '8';
+    inp.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+    check('改最近对话轮数 8 → 落盘 sjda_mgrcfg.rounds=8', JSON.parse(ctx.accountStorage.getItem('sjda_mgrcfg') || '{}').rounds === 8);
+  }
+  /* 手动「立即管理本层」：走管理员（system=管理员规则、user=上下文）→ 落地 → 状态 → 撤销 */
+  {
+    click(P().querySelector('[data-sjda-cfgpage] [data-sjda-mgrnow]'));
+    await sleep(100);
+    const call = ccCalls[ccCalls.length - 1];
+    check('「立即管理本层」调管理员：system 含「最高原则 · 最小改动」、user 含整库+最近对话（林洋十八岁）',
+      !!call && call.messages.length === 2 && /最高原则 · 最小改动/.test(call.messages[0].content)
+      && /【设定库现状/.test(call.messages[1].content) && /林洋今年十八岁了/.test(call.messages[1].content),
+      JSON.stringify(call && call.messages.map((m) => [m.role, m.content.slice(0, 30)])));
+    check('管理落地：林洋 年龄 17→18', itemOf('角色', '林洋').fields['年龄'] === '18', String(itemOf('角色', '林洋').fields['年龄']));
+    const pg = P().querySelector('[data-sjda-cfgpage]');
+    check('配置页状态显示最近一次管理：楼层 + 生效 1 条；标题栏出现撤销按钮',
+      !!pg && /最近一次管理/.test(pg.querySelector('[data-sjda-mgrlast]').textContent) && /生效 1 条/.test(pg.querySelector('[data-sjda-mgrlast]').textContent)
+      && !!P().querySelector('.sjda-title [data-sjda-mgrundo]'), pg && pg.querySelector('[data-sjda-mgrlast]').textContent);
+    click(P().querySelector('[data-sjda-cfgpage] [data-sjda-mgrundo]'));
+    check('点「撤销本层管理」：林洋 年龄回 17、状态标已撤销本层', itemOf('角色', '林洋').fields['年龄'] === '17'
+      && /已撤销本层/.test(P().querySelector('[data-sjda-mgrlast]').textContent),
+      String(itemOf('角色', '林洋').fields['年龄']) + ' | ' + P().querySelector('[data-sjda-mgrlast]').textContent);
+  }
+  /* 切回主 API 写入 */
+  {
+    const rMain = P().querySelector('[data-sjda-mgrmode][value="main"]');
+    rMain.checked = true;
+    rMain.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+    const cfg = JSON.parse(ctx.accountStorage.getItem('sjda_mgrcfg') || '{}');
+    const pg = P().querySelector('[data-sjda-cfgpage]');
+    check('切回「主 API 写入」：落盘 mode=main、标题栏恢复「整理」、配置页恢复旧版自动整理控件、隐藏副 API 管理区',
+      cfg.mode === 'main' && parentWin.__sjdaMode === 'main' && !!P().querySelector('.sjda-title [data-sjda-orgnow]') && !P().querySelector('.sjda-title [data-sjda-mgrnow]')
+      && !!pg.querySelector('[data-sjda-orgon]') && !!pg.querySelector('[data-sjda-orgnow]') && !pg.querySelector('[data-sjda-mgrrounds]'),
+      JSON.stringify({ cfg, winMode: parentWin.__sjdaMode }));
+  }
+  closeP();
+  delete ctx.ChatCompletionService; delete ctx.chatCompletionSettings; delete ctx.getChatCompletionModel; delete ctx.mainApi;
 }
 
 console.log('\n----------------------------------------');

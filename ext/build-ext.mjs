@@ -55,11 +55,23 @@ function buildRulesModule() {
     totalChars += content.length;
   }
 
+  /* v5.2.0：副 API 模式（主 AI 只写正文）的规则替换文本 —— books/sub/<同名文件>.md。
+   * 只替换 content，位置/深度/顺序沿用主规则（同一 uid），切换模式时不会打乱世界书落位。 */
+  const subItems = {};
+  const subDir = path.join(ROOT, 'books', 'sub');
+  if (fs.existsSync(subDir)) {
+    for (const f of fs.readdirSync(subDir).filter((x) => x.endsWith('.md')).sort()) {
+      const c = fs.readFileSync(path.join(subDir, f), 'utf8').replace(/\r\n/g, '\n');
+      if (c.trim()) subItems[f] = c;
+    }
+  }
+
   return [
     '/* 由 ext/build-ext.mjs 从 books/frag/*.md + books/skeleton.json 自动生成，请勿手改。 */',
     'export const RULES_BOOK_NAME = ' + JSON.stringify(String(skeleton.name || '')) + ';',
     'export const RULES_TOTAL_CHARS = ' + totalChars + ';',
     'export const BUILTIN_RULES = ' + JSON.stringify(items, null, 2) + ';',
+    'export const SUB_RULES = ' + JSON.stringify(subItems, null, 2) + ';',
     '',
   ].join('\n');
 }

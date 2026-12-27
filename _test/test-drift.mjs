@@ -36,6 +36,10 @@ console.log('\n=== 2. 行尾一致性（严禁混用 CRLF 与 LF）===');
   const fragFiles = fs.readdirSync(path.join(ROOT, 'books', 'frag'))
     .filter((f) => f.endsWith('.md'))
     .map((f) => path.join('books', 'frag', f));
+  const subDir = path.join(ROOT, 'books', 'sub');
+  const subFiles = fs.existsSync(subDir)
+    ? fs.readdirSync(subDir).filter((f) => f.endsWith('.md')).map((f) => path.join('books', 'sub', f))
+    : [];
   const checkFiles = [
     'manifest.json',
     'index.js',
@@ -46,6 +50,7 @@ console.log('\n=== 2. 行尾一致性（严禁混用 CRLF 与 LF）===');
     'ext/editor.js',
     'ext/special.js',
     ...fragFiles,
+    ...subFiles,
   ];
   for (const rel of checkFiles) {
     const raw = fs.readFileSync(path.join(ROOT, rel));

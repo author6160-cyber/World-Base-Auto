@@ -14,7 +14,7 @@
  *      · 特殊系统面板（导演指令 + 上帝模式）
  *   4. 在 ST「扩展」面板提供四个独立开关与一键打开/导出入口
  * ============================================================ */
-import { BUILTIN_RULES, RULES_BOOK_NAME, RULES_TOTAL_CHARS } from './ext/rules.js';
+import { BUILTIN_RULES, SUB_RULES, RULES_BOOK_NAME, RULES_TOTAL_CHARS } from './ext/rules.js';
 import { bootEditor } from './ext/editor.js';
 import { bootSpecial } from './ext/special.js';
 
@@ -121,10 +121,37 @@ export function extractWorldEditLeakProbes(sourceMes, streaming = false) {
   return probes;
 }
 
+/* v5.2.0：设定维护模式（main = 主 API 写 <world_edit>；sub = 副 API 管理员接管，主 AI 只写正文）。
+ * 模式存在 accountStorage 键 sjda_mgrcfg（编辑器写入）；编辑器同时同步 globalThis.__sjdaMode，
+ * 这里优先读 globalThis，未加载时回退读 accountStorage。 */
+export function readMaintainMode() {
+  try {
+    if (globalThis.__sjdaMode === 'sub' || globalThis.__sjdaMode === 'main') return globalThis.__sjdaMode;
+  } catch (e) {}
+  try {
+    const as = ctx().accountStorage;
+    if (as && typeof as.getItem === 'function') {
+      const raw = as.getItem('sjda_mgrcfg');
+      if (raw) {
+        const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (o && o.mode === 'sub') return 'sub';
+      }
+    }
+  } catch (e) {}
+  return 'main';
+}
+/* 副 API 模式：01/02/03 三条规则换成 books/sub 下同名片段（主 AI 不再需要输出 <world_edit>）；
+ * 位置 / 深度 / 顺序完全沿用主规则（同一 uid），切模式不打乱世界书落位。04/05 特殊系统规则不变。 */
+export function ruleContentForMode(r, mode) {
+  if (mode === 'sub' && r && SUB_RULES && SUB_RULES[r.file]) return String(SUB_RULES[r.file]);
+  return r && r.content != null ? String(r.content) : '';
+}
+
 export function buildRulesWorldbookObject(settings) {
   const s = settings
     ? { ...DEFAULT_SETTINGS, ...settings }
     : { ...DEFAULT_SETTINGS, enableWorldBase: true, enableSpecial: true };
+  const mode = readMaintainMode();
   const entries = {};
   const sorted = BUILTIN_RULES.slice().sort((a, b) => Number(a.uid) - Number(b.uid));
   sorted.forEach((r, i) => {
@@ -134,7 +161,7 @@ export function buildRulesWorldbookObject(settings) {
       key: [],
       keysecondary: [],
       comment: String(r.comment || ''),
-      content: String(r.content || ''),
+      content: ruleContentForMode(r, mode),
       constant: true,
       selective: false,
       selectiveLogic: 0,
@@ -301,6 +328,8 @@ function saveSettings() {
 
 let rulesMode = 'idle'; // 'memory' | 'worldbook_fallback'
 let memRulesState = { activeCount: 0, skippedDuplicate: false, autoUncheckedLegacy: false };
+/* v5.2.0：本次注入到 data.globalLore 的规则条目对象引用（切模式时就地更新 content，不重推一遍） */
+let memInjectedEntries = [];
 let wbSyncState = { status: 'idle', selected: false, written: false, message: '' };
 let wbSyncChain = Promise.resolve();
 let wbSyncEpoch = 0;
@@ -488,6 +517,23 @@ export function handleWorldInfoEntriesLoaded(data) {
     (arr) => Array.isArray(arr) && arr.some((e) => e && e.world === RULES_BOOK_NAME),
   );
   if (hasSameBook) {
+    /* v5.2.0：如果是我们自己上次注入的那批条目还在（模式切换后 ST 重新触发事件），
+     * 就地更新 content/comment（主模式 ↔ 副 API 模式的规则文本），不算重复注入。 */
+    if (memInjectedEntries.length && Array.isArray(data.globalLore)
+      && memInjectedEntries.every((e) => data.globalLore.includes(e))) {
+      const byUid = {};
+      for (const e of entries) byUid[Number(e.uid)] = e;
+      for (const e of memInjectedEntries) {
+        const d = byUid[Number(e.uid)];
+        if (!d) continue;
+        if (e.content !== d.content) e.content = d.content;
+        if (e.comment !== d.comment) e.comment = d.comment;
+      }
+      const changed = memRulesState.activeCount !== entries.length || memRulesState.skippedDuplicate;
+      memRulesState = { ...memRulesState, activeCount: entries.length, skippedDuplicate: false };
+      if (changed) refreshSettingsDrawer();
+      return 0;
+    }
     const changed = memRulesState.activeCount !== 0 || !memRulesState.skippedDuplicate;
     memRulesState = { ...memRulesState, activeCount: 0, skippedDuplicate: true };
     if (changed) refreshSettingsDrawer();
@@ -498,10 +544,33 @@ export function handleWorldInfoEntriesLoaded(data) {
   for (const entry of entries) {
     data.globalLore.push(entry);
   }
+  memInjectedEntries = entries.slice();
   const changed = memRulesState.activeCount !== entries.length || memRulesState.skippedDuplicate;
   memRulesState = { ...memRulesState, activeCount: entries.length, skippedDuplicate: false };
   if (changed) refreshSettingsDrawer();
   return entries.length;
+}
+
+/* v5.2.0：维护模式切换时刷新规则文本（内存模式就地改 content；回退模式同步真实世界书）。 */
+export function applyMaintainModeRuntime() {
+  let updated = 0;
+  if (memInjectedEntries.length) {
+    const entries = buildMemoryWorldInfoEntries(readSettings());
+    const byUid = {};
+    for (const e of entries) byUid[Number(e.uid)] = e;
+    for (const e of memInjectedEntries) {
+      const d = byUid[Number(e.uid)];
+      if (!d) continue;
+      if (e.content !== d.content) { e.content = d.content; updated++; }
+      if (e.comment !== d.comment) e.comment = d.comment;
+    }
+  }
+  if (supportsMemoryWorldInfo(ctx())) {
+    refreshSettingsDrawer();
+  } else {
+    try { syncManagedWorldbook({ force: false }); } catch (e) {}
+  }
+  return updated;
 }
 
 function maybeUncheckUnmodifiedGlobalBook() {
@@ -1477,12 +1546,15 @@ export function activate() {
   bindDisplayHooks();
   syncModules();
   mountSettingsDrawer();
+  globalThis.__sjdaExtApplyMode = applyMaintainModeRuntime;
   globalThis.__worldBaseAutoExt = {
     version: editorHandle ? editorHandle.version : '3.2.0',
     specialVersion: specialHandle ? specialHandle.version : '2.3.0',
     rulesMode: () => rulesMode,
     openEditor: () => editorHandle && editorHandle.openPanel(),
     openSpecial: () => specialHandle && specialHandle.openPanel(),
+    applyMode: () => applyMaintainModeRuntime(),
+    maintainMode: () => readMaintainMode(),
     syncWorldbook: () => syncManagedWorldbook({ force: true }),
     worldbookState: () => ({
       mode: rulesMode,

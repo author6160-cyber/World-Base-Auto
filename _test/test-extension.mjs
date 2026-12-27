@@ -601,6 +601,43 @@ console.log('\n=== 7. onDisable() 彻底卸载清理 ===');
 /* 恢复全局，退出 */
 Object.assign(globalThis, origGlobals);
 
+console.log('\n=== 9. 副 API 模式规则切换（v5.2.0）：01/02/03 换成 books/sub 文本，04/05 不变 ===');
+{
+  const savedMode = globalThis.__sjdaMode;
+  try {
+    globalThis.__sjdaMode = 'main';
+    const mainEntries = extMod.buildMemoryWorldInfoEntries();
+    globalThis.__sjdaMode = 'sub';
+    const subEntries = extMod.buildMemoryWorldInfoEntries();
+    const byUid = (arr, u) => arr.find((e) => Number(e.uid) === u) || {};
+    const m0 = byUid(mainEntries, 0), m1 = byUid(mainEntries, 1), m2 = byUid(mainEntries, 2);
+    const s0 = byUid(subEntries, 0), s1 = byUid(subEntries, 1), s2 = byUid(subEntries, 2);
+    check('主模式：01/02/03 为写入协议版（含 <world_edit> / 设定写入协议）',
+      /<world_edit> 区块改动/.test(String(m0.content)) && /<world_edit> 区块/.test(String(m1.content)) && /设定写入协议/.test(String(m2.content)));
+    check('副 API 模式：01 改为「设定交由后台记录，正文只管演绎」（不再指示 AI 写 <world_edit> 区块改动）',
+      /设定交由后台记录/.test(String(s0.content)) && !/正文末尾的 <world_edit> 区块改动/.test(String(s0.content)));
+    check('副 API 模式：02 改为「设定由后台管理员自动记录；不要输出 <world_edit> 区块」',
+      /后台管理员根据正文自动记录/.test(String(s1.content)) && /不要输出 <world_edit> 区块/.test(String(s1.content)) && !/设定只能通过/.test(String(s1.content)));
+    check('副 API 模式：03 换成短提示「设定维护方式（副 API 模式）」（不含写入协议/字段表）',
+      /设定维护方式（副 API 模式）/.test(String(s2.content)) && /不要输出 <world_edit> 区块/.test(String(s2.content))
+      && !/设定写入协议/.test(String(s2.content)) && !/8 类字段键/.test(String(s2.content)),
+      String(s2.content).slice(0, 120));
+    check('副 API 模式：条目数不变（仍 5 条），04/05 特殊系统规则原样保留',
+      subEntries.length === 5 && String(s2.content) !== String(m2.content)
+      && JSON.stringify(byUid(subEntries, 3).content) === JSON.stringify(byUid(mainEntries, 3).content)
+      && JSON.stringify(byUid(subEntries, 4).content) === JSON.stringify(byUid(mainEntries, 4).content));
+    const wbSub = extMod.buildRulesWorldbookObject();
+    check('buildRulesWorldbookObject（回退/导出）在副 API 模式下同样使用 books/sub 文本',
+      /设定维护方式（副 API 模式）/.test(String(wbSub.entries['2'].content)));
+    globalThis.__sjdaMode = 'main';
+    const wbMain = extMod.buildRulesWorldbookObject();
+    check('切回主模式后恢复写入协议文本（buildRulesWorldbookObject）', /设定写入协议/.test(String(wbMain.entries['2'].content)));
+  } finally {
+    if (savedMode === undefined) { try { delete globalThis.__sjdaMode; } catch (e) { globalThis.__sjdaMode = undefined; } }
+    else globalThis.__sjdaMode = savedMode;
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log(`结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);

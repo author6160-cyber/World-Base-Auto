@@ -1456,6 +1456,213 @@ console.log('\n=== 20. 自动整理（副 API）：只改关系与触发词 / �
   }
 }
 
+console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自动管理 / 楼层补丁回退 / 主 AI 写入忽略 / 失败重试 ===');
+{
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const baseSeed = () => v2Seed([
+    { name: '角色', items: [
+      { ...roleSpec('姚曦', { 性别: '女', 年龄: '34', 性格: '从容', 种族: '人类', 外貌: '长发' }), id: 'c1', trigger: ['姚曦'] },
+      { ...roleSpec('林洋', { 性别: '男', 年龄: '17', 性格: '活泼', 种族: '人类', 外貌: '短发' }), id: 'c2', trigger: ['林洋'] },
+      { ...roleSpec('<user>', { 性别: '女', 年龄: '17', 性格: '', 种族: '人类', 外貌: '短发' }), id: 'player', player: true,
+        playerExt: {
+          money: {
+            base: 'c1',
+            currencies: [{ id: 'c1', name: '人民币', symbol: '元', units: [{ name: '元', step: 1 }, { name: '角', step: 10 }, { name: '分', step: 10 }], rate: 1 }],
+            accounts: [{ id: 'a1', name: '现金', cur: 'c1', balance: 10000 }],
+            debts: [],
+          },
+          items: [],
+        } },
+    ] },
+    { name: '历史', items: [{ id: 'h1', title: '火灾', trigger: ['旧宅'], fields: { 历史内容: '三年前的火灾' } }] },
+    { name: '地理环境', items: [geoSpec('北京', { 位置: '北方', 介绍: '首都' }, { id: 'g1', trigger: ['北京'] })] },
+  ]);
+  const mkMgr = (chatInit) => {
+    const h = makeHarness();
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+    h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+    h.ctx.mainApi = 'openai';
+    h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h.ctx.getChatCompletionModel = () => 'mgr-model';
+    run(h);
+    h.ctx.chat = chatInit || [{ is_user: true, mes: '开始吧，姚曦在客厅。' }, { is_user: false, mes: '姚曦今年三十五岁，看着林洋笑了笑。' }];
+    h.meta.sjda_base = baseSeed();
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    return h;
+  };
+  const mkCC = (script) => {
+    const calls = [];
+    const list = Array.isArray(script) ? script.slice() : null;
+    const svc = {
+      async processRequest(payload) {
+        calls.push({ msgs: JSON.parse(JSON.stringify(payload.messages || [])), options: {} });
+        const reply = list ? (list.shift() || '') : script(payload);
+        return { content: reply };
+      },
+    };
+    return { calls, svc };
+  };
+  const relsNow = (h) => (catOf(h, '人物关系').items || []).map((x) => ({ k: x.rel.kind, a: x.rel.a, b: x.rel.b, ab: x.rel.ab || '', ba: x.rel.ba || '' }));
+  const cashOf = (h) => {
+    const pl = itemOf(h, '角色', '<user>');
+    try { return pl.playerExt.money.accounts.find((a) => a.name === '现金').balance; } catch (e) { return -1; }
+  };
+  const replyA = '<world_edit>\n~ 角色｜姚曦｜年龄:35\n+ 角色｜小明｜性别:男｜年龄:16｜性格:开朗｜种族:人类｜外貌:短发｜类别:人物｜触发:小明\n= 姚曦｜林洋｜甲称:妈妈｜乙称:儿子\n$ 金钱｜现金｜-30元\n- 历史｜火灾\n</world_edit>';
+
+  /* A. 自动管理：MESSAGE_RECEIVED → 500ms 后调管理员 → 走 weApply 落地 + 楼层 patch */
+  {
+    const h = mkMgr();
+    const cc = mkCC([replyA]);
+    h.ctx.ChatCompletionService = cc.svc;
+    fire(h, 'message_received');
+    await sleep(750);
+    check('副 API 模式开：回复落定后自动调用管理员（1 次）', cc.calls.length === 1, String(cc.calls.length));
+    {
+      const c0 = cc.calls[0] || { msgs: [] };
+      const sys = String((c0.msgs[0] || {}).content || ''), usr = String((c0.msgs[1] || {}).content || '');
+      check('管理员消息 = 管理员规则(system) + 上下文(user) 两条；不带整份主预设',
+        c0.msgs.length === 2 && c0.msgs[0].role === 'system' && c0.msgs[1].role === 'user' && Object.keys(c0.options || {}).length === 0,
+        JSON.stringify({ n: c0.msgs.length, roles: c0.msgs.map((m) => m.role), opts: c0.options }));
+      check('管理员规则含「最小改动」+ 8 类字段模板 + 固定关系八种 + 玩家 $ 语法',
+        /最高原则 · 最小改动/.test(sys) && /角色（类别:人物）必填：性别、年龄、性格、种族、外貌/.test(sys)
+        && /角色关系：= 甲｜乙｜甲称:称谓｜乙称:称谓/.test(sys) && /\$ 金钱｜账户｜±金额/.test(sys) && /\$ 物品｜\+ 名称/.test(sys),
+        sys.slice(0, 120));
+      check('上下文含整库设定正文 + 条目目录 + 现有关系 + 最近对话 + 任务（最后一条正文待处理）',
+        /【设定库现状 · 全部设定正文/.test(usr) && /【条目目录】/.test(usr) && /【现有关系】/.test(usr) && /【最近对话/.test(usr)
+        && /开始吧，姚曦在客厅。/.test(usr) && /姚曦今年三十五岁/.test(usr) && /【任务】/.test(usr)
+        && /姚曦/.test(usr) && /现金 100\.00元/.test(usr), usr.slice(0, 160));
+    }
+    check('落地：姚曦 年龄 34→35、新建小明（触发:小明）、新增角色关系 妈妈/儿子、玩家现金 100→70 元、历史火灾删除',
+      itemOf(h, '角色', '姚曦').fields['年龄'] === '35'
+      && !!itemOf(h, '角色', '小明') && JSON.stringify(itemOf(h, '角色', '小明').trigger) === JSON.stringify(['小明'])
+      && relsNow(h).some((x) => x.k === 'role' && x.a === 'c1' && x.b === 'c2' && x.ab === '妈妈' && x.ba === '儿子')
+      && cashOf(h) === 7000 && !itemOf(h, '历史', '火灾'),
+      JSON.stringify({ age: itemOf(h, '角色', '姚曦') && itemOf(h, '角色', '姚曦').fields['年龄'], xm: !!itemOf(h, '角色', '小明'), cash: cashOf(h), hist: !!itemOf(h, '历史', '火灾'), rels: relsNow(h) }));
+    {
+      const o = JSON.parse(h.meta.sjda_ops || '{}');
+      const key = Object.keys(o.patches || {})[0];
+      check('本层结果存为楼层 patch（sjda_ops.patches，src=sub，5 行成功行）且 mgrLast 记录楼层/条数',
+        !!key && o.patches[key] && o.patches[key].src === 'sub' && Array.isArray(o.patches[key].lines) && o.patches[key].lines.length === 5
+        && o.mgrLast && o.mgrLast.floor === 2 && o.mgrLast.n === 5 && !o.mgrLast.err,
+        JSON.stringify({ keys: Object.keys(o.patches || {}), mgrLast: o.mgrLast, patch: key && o.patches[key] && o.patches[key].lines }));
+    }
+    check('副 API 模式注入：仍注入设定正文（姚曦 年龄 35 已反映），但不注入 <world_edit_rule> 与设定方向槽',
+      injBase(h).includes('年龄：35') && !injBase(h).includes('<world_edit_rule>') && !injBase(h).includes('设定写入协议')
+      && String((h.injections['sjda_before'] || {}).value || '') === '',
+      JSON.stringify({ base: injBase(h).slice(-160), before: (h.injections['sjda_before'] || {}).value }));
+    check('主 AI 侧：h.win.__sjdaMode === sub 已同步给 index.js 规则层', h.win.__sjdaMode === 'sub', String(h.win.__sjdaMode));
+
+    /* B. 副 API 模式下主 AI 就算写了 <world_edit> 也不解析（单一维护者） */
+    const ccB = mkCC(['<world_edit></world_edit>']);
+    h.ctx.ChatCompletionService = ccB.svc;
+    h.ctx.chat.push({ is_user: false, mes: '正文继续。\n<world_edit>\n~ 角色｜姚曦｜年龄:99\n</world_edit>' });
+    fire(h, 'message_received');
+    await sleep(750);
+    check('副 API 模式下主 AI 正文里的 <world_edit> 被忽略（年龄仍是 35，不是 99）', itemOf(h, '角色', '姚曦').fields['年龄'] === '35', String(itemOf(h, '角色', '姚曦').fields['年龄']));
+    check('管理员返回空块 → 不算改动、不写新 patch', ccB.calls.length === 1 && (() => { const o = JSON.parse(h.meta.sjda_ops || '{}'); const n = Object.keys(o.patches || {}).length; return n === 1; })(), JSON.stringify(Object.keys(JSON.parse(h.meta.sjda_ops || '{}').patches || {})));
+
+    /* C. 删楼回退：删第 3 层 → 设定仍含第 2 层管理结果；再删第 2 层 → 回到基线（全部复原） */
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    check('删第 3 层（空管理层）→ 第 2 层的管理结果保留（年龄 35、小明在、火灾已删）',
+      itemOf(h, '角色', '姚曦').fields['年龄'] === '35' && !!itemOf(h, '角色', '小明') && !itemOf(h, '历史', '火灾'),
+      JSON.stringify({ age: itemOf(h, '角色', '姚曦').fields['年龄'], xm: !!itemOf(h, '角色', '小明') }));
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    check('删第 2 层 → 重放只剩基线：年龄回 34、小明消失、火灾回来、现金回 100 元、新关系消失',
+      itemOf(h, '角色', '姚曦').fields['年龄'] === '34' && !itemOf(h, '角色', '小明') && !!itemOf(h, '历史', '火灾')
+      && cashOf(h) === 10000 && !relsNow(h).some((x) => x.k === 'role' && x.a === 'c1' && x.b === 'c2'),
+      JSON.stringify({ age: itemOf(h, '角色', '姚曦').fields['年龄'], xm: !!itemOf(h, '角色', '小明'), hist: !!itemOf(h, '历史', '火灾'), cash: cashOf(h), rels: relsNow(h) }));
+  }
+
+  /* D. 失败：返回没有 <world_edit> → 记错误、不改设定、不写 patch；手动管理本层重试成功；撤销本层回滚 */
+  {
+    const h = mkMgr();
+    const cc = mkCC(['抱歉，这个我不能记录。', '<world_edit>\n~ 角色｜姚曦｜年龄:35\n</world_edit>']);
+    h.ctx.ChatCompletionService = cc.svc;
+    fire(h, 'message_received');
+    await sleep(750);
+    {
+      const o = JSON.parse(h.meta.sjda_ops || '{}');
+      check('管理员输出没有 <world_edit> → 失败不落盘：年龄不变、无 patch、mgrLast.err 记原因',
+        cc.calls.length === 1 && itemOf(h, '角色', '姚曦').fields['年龄'] === '34'
+        && Object.keys(o.patches || {}).length === 0 && /没有 <world_edit>/.test(String((o.mgrLast || {}).err || '')),
+        JSON.stringify(o.mgrLast));
+    }
+    const r = await h.win.__sjdaMgrNow();
+    check('手动「管理本层」重试成功：年龄 35、patch 建立、mgrLast 错误清空', r && r.ok === true && itemOf(h, '角色', '姚曦').fields['年龄'] === '35'
+      && Object.keys(JSON.parse(h.meta.sjda_ops || '{}').patches || {}).length === 1 && !JSON.parse(h.meta.sjda_ops || '{}').mgrLast.err, JSON.stringify(r));
+    const u = h.win.__sjdaMgrUndo();
+    check('撤销本层管理：年龄回 34、patch 删除', u && u.ok === true && itemOf(h, '角色', '姚曦').fields['年龄'] === '34'
+      && Object.keys(JSON.parse(h.meta.sjda_ops || '{}').patches || {}).length === 0, JSON.stringify(u));
+  }
+
+  /* E. 手动重跑本层：先摘旧补丁回到本层之前再应用（不叠旧结果） */
+  {
+    const h = mkMgr();
+    const cc = mkCC(['<world_edit>\n~ 角色｜姚曦｜年龄:35\n</world_edit>', '<world_edit>\n~ 角色｜姚曦｜外貌:换了发型\n</world_edit>']);
+    h.ctx.ChatCompletionService = cc.svc;
+    fire(h, 'message_received');
+    await sleep(750);
+    check('首次管理：年龄 35（外貌仍长发）', itemOf(h, '角色', '姚曦').fields['年龄'] === '35' && itemOf(h, '角色', '姚曦').fields['外貌'] === '长发');
+    const r2 = await h.win.__sjdaMgrNow();
+    check('重跑本层：旧补丁被替换而非叠加（年龄回 34、外貌变「换了发型」）', r2 && r2.ok === true
+      && itemOf(h, '角色', '姚曦').fields['年龄'] === '34' && itemOf(h, '角色', '姚曦').fields['外貌'] === '换了发型'
+      && Object.keys(JSON.parse(h.meta.sjda_ops || '{}').patches || {}).length === 1,
+      JSON.stringify({ age: itemOf(h, '角色', '姚曦').fields['年龄'], face: itemOf(h, '角色', '姚曦').fields['外貌'], n: Object.keys(JSON.parse(h.meta.sjda_ops || '{}').patches || {}).length }));
+  }
+
+  /* F. 最近 N 轮对话窗口：rounds=1 只带最后 2 条消息（旧消息不出现） */
+  {
+    const h = mkMgr();
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 1 }));
+    h.ctx.chat = [
+      { is_user: true, mes: 'OLD_USER_MARKER 很早以前' }, { is_user: false, mes: 'OLD_AI_MARKER 很早的回复' },
+      { is_user: true, mes: 'NEW_USER_MARKER 现在' }, { is_user: false, mes: 'NEW_AI_MARKER 最新回复' },
+    ];
+    const cc = mkCC(['<world_edit></world_edit>']);
+    h.ctx.ChatCompletionService = cc.svc;
+    await h.win.__sjdaMgrNow();
+    const usr = String(((cc.calls[0] || {}).msgs[1] || {}).content || '');
+    check('最近对话轮数 = 1：只带最后 2 条消息（NEW_USER / NEW_AI），不带更早的 OLD_*',
+      /NEW_USER_MARKER/.test(usr) && /NEW_AI_MARKER/.test(usr) && !/OLD_USER_MARKER/.test(usr) && !/OLD_AI_MARKER/.test(usr),
+      usr.slice(-500));
+  }
+
+  /* F2. 副 API 管理员尊重「禁止整理」(orgLock)：标了禁整的条目改不动 */
+  {
+    const h = mkMgr();
+    {
+      const b = JSON.parse(h.meta.sjda_base);
+      b.cats.find((c) => c.name === '角色').items.find((x) => x.title === '姚曦').orgLock = true;
+      h.meta.sjda_base = JSON.stringify(b);
+    }
+    const cc = mkCC(['<world_edit>\n~ 角色｜姚曦｜年龄:50\n</world_edit>']);
+    h.ctx.ChatCompletionService = cc.svc;
+    const r = await h.win.__sjdaMgrNow();
+    check('副 API 管理员尊重「禁止整理」：orgLock 条目被拦下（姚曦 年龄仍 34，跳过原因写禁整）',
+      r && r.ok === true && r.skipped === 1 && itemOf(h, '角色', '姚曦').fields['年龄'] === '34'
+      && /禁止整理/.test(JSON.stringify(JSON.parse(h.meta.sjda_ops || '{}').mgrLast || {}) + '') === false
+      && JSON.parse(h.meta.sjda_ops || '{}').mgrLast && JSON.parse(h.meta.sjda_ops || '{}').mgrLast.skipN === 1,
+      JSON.stringify(r));
+  }
+
+  /* G. 主模式（默认）不走管理员：切回 main 后 MESSAGE_RECEIVED 不调用管理员，注入恢复 world_edit_rule */
+  {
+    const h = makeHarness();
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'main', rounds: 4 }));
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开始' }, { is_user: false, mes: '正文。' }];
+    h.meta.sjda_base = baseSeed();
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    let called = 0;
+    h.ctx.ChatCompletionService = { async processRequest() { called++; return { content: '<world_edit></world_edit>' }; } };
+    fire(h, 'message_received');
+    await sleep(700);
+    check('主模式：不自动调用管理员（called=0），注入里重新出现 <world_edit_rule>', called === 0 && injBase(h).includes('<world_edit_rule>'), JSON.stringify({ called, hasRule: injBase(h).includes('<world_edit_rule>') }));
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

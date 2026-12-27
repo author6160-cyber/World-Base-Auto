@@ -40,7 +40,7 @@ export function bootEditor() {
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '5.1.0';
+  const VERSION    = '5.2.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -2371,6 +2371,8 @@ export function bootEditor() {
     if (isLegacyChat()) return '';      // 旧结构只读 + 不注入
     const base = (v && v.base) || emptyBase();
     const body = injectBody(base);
+    /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
+    if (mgrIsSub()) return body;
     /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
      * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
      * 设定方向就永远建不出来。 */
@@ -2378,9 +2380,11 @@ export function bootEditor() {
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
-  /* BEFORE_PROMPT 单槽内容：只剩「设定方向」一段；空段剔除，全空返回 ''（= 不占位）。 */
+  /* BEFORE_PROMPT 单槽内容：只剩「设定方向」一段；空段剔除，全空返回 ''（= 不占位）。
+   * v5.2.0 副 API 模式：设定方向由管理员读取并完成，不再发给主 AI（主 AI 只写正文）。 */
   function beforeBlock() {
     if (isLegacyChat()) return '';      // 旧结构只读 + 不注入
+    if (mgrIsSub()) return '';
     return [goalBlock()].filter(Boolean).join('\n\n');
   }
   function injectFullText(v) {
@@ -2493,15 +2497,25 @@ export function bootEditor() {
   /* swipe：**先把状态按现存楼层重建，再消费新区块**。
    * 顺序反了会踩外部写入守卫 —— 重放结果与元数据不一致时，守卫会以为"外部改过"，
    * 于是把旧版本的改动当成新基线留下（实测：甲撤不掉）。 */
-  hookSave('MESSAGE_SWIPED', () => { rebuildFromChat(); consumeWorldEdit(); inject(); rerender(); });
+  hookSave('MESSAGE_SWIPED', () => {
+    rebuildFromChat(); consumeWorldEdit(); inject(); rerender();
+    if (mgrIsSub()) { try { mgrAfterMessage(); } catch (e) {} }
+  });
   /* 删楼 / 编辑消息（v1.9.0）：这两个事件以前**根本没监听**，所以删掉几轮之后
    * 设定停在删除前的状态，用户只能手动删条目。现在按现存楼层重放即可自动回退。 */
   hookSave('MESSAGE_DELETED', () => { rebuildFromChat(); inject(); rerender(); });
-  hookSave('MESSAGE_EDITED', () => { rebuildFromChat(); consumeWorldEdit(); inject(); rerender(); });
+  hookSave('MESSAGE_EDITED', () => {
+    rebuildFromChat(); consumeWorldEdit(); inject(); rerender();
+    if (mgrIsSub()) { try { const a = ctx().chat || []; const last = a[a.length - 1]; if (last && !last.is_user) mgrAfterMessage(); } catch (e) {} }
+  });
   /* 主 API 写入（2026-12-02）：AI 回复落地后读正文末尾的 <world_edit>。
    * ⚠️ 必须挂 MESSAGE_RECEIVED 而不是 MESSAGE_SENT —— 后者是**用户**消息入 chat 时，
    *    那时 AI 还没回，读到的永远是上一条。 */
-  hookSave('MESSAGE_RECEIVED', () => { consumeWorldEdit(); inject(); try { orgAfterMessage(); } catch (e) {} });
+  hookSave('MESSAGE_RECEIVED', () => {
+    consumeWorldEdit(); inject();
+    if (mgrIsSub()) { try { mgrAfterMessage(); } catch (e) {} }
+    else { try { orgAfterMessage(); } catch (e) {} }
+  });
 
   /* ---------- 5. 跨 document 工具（UI 必须挂宿主页面） ---------- */
   function hostDoc() {
@@ -2671,7 +2685,7 @@ export function bootEditor() {
   /* 页签白名单。顺序即 UI 顺序（v3.0.0 删剩四页）：
    *   设定 → 设定方向 → 反馈 → 注入
    * ⚠️ 注入放最后是用户明确要求。 */
-  const TAB_IDS = ['player', 'cur', 'dirs', 'fb', 'inj'];   // v5.0.0：玩家页在最前
+  const TAB_IDS = ['player', 'cur', 'dirs', 'fb', 'inj', 'cfg'];   // v5.0.0：玩家页在最前；v5.2.0：配置页（维护模式）
 
   const UI = {
     tab: 'player',             // 见 TAB_IDS（v5.0.0：默认打开玩家页）
@@ -3272,8 +3286,9 @@ export function bootEditor() {
 
   function bodyInnerHtml() {
     if (isLegacyChat()) {
-      if (UI.tab === 'cur' || UI.tab === 'dirs' || UI.tab === 'inj' || UI.tab === 'player') return legacyNoticeHtml();
+      if (UI.tab === 'cur' || UI.tab === 'dirs' || UI.tab === 'inj' || UI.tab === 'player' || UI.tab === 'cfg') return legacyNoticeHtml();
     }
+    if (UI.tab === 'cfg') return cfgPageHtml();
     const base = readBase();
     if (UI.tab === 'player') return playerPageHtml(base);
     if (UI.tab === 'fb') return fbPageHtml();
@@ -3723,9 +3738,14 @@ export function bootEditor() {
       (nChars > SIZE_WARN ? '。偏大：只在特定情境才相关的条目，建议加触发词' : '');
     const nFb = fbOpenItems().length;
     const on = (v) => (UI.tab === v ? ' sjda-tabon' : '');
-    /* v5.1.0：手动整理入口（标题栏，显眼可见）——跑完弹「整理结果」可立即撤销；有可撤销批次时才显示「撤销」 */
-    const orgHdrBtns = '<button class="sjda-gear" data-sjda-orgnow="1" title="手动整理一次（副 API）：只改关系与触发词、不改内容；结果可立即撤销">整理</button>'
-      + ((readOps().org || []).length ? '<button class="sjda-gear" data-sjda-orgundo="1" title="撤销最近一次整理（按整理前快照恢复触发词与关系）">撤销</button>' : '');
+    /* v5.1.0：手动整理入口（标题栏，显眼可见）——跑完弹「整理结果」可立即撤销；有可撤销批次时才显示「撤销」。
+     * v5.2.0：副 API 模式下改为「管理本层」（立即让管理员处理最后一条 AI 回复）+「撤销」（撤掉本层管理补丁）。 */
+    const mgrSubNow = mgrIsSub();
+    const orgHdrBtns = mgrSubNow
+      ? '<button class="sjda-gear" data-sjda-mgrnow="1" title="副 API 管理员立即重新管理最后一条 AI 回复">管理本层</button>'
+        + ((readOps().patches && Object.keys(readOps().patches).length) ? '<button class="sjda-gear" data-sjda-mgrundo="1" title="撤销最后一条 AI 回复的管理结果（回到本层之前的设定）">撤销</button>' : '')
+      : '<button class="sjda-gear" data-sjda-orgnow="1" title="手动整理一次（副 API）：只改关系与触发词、不改内容；结果可立即撤销">整理</button>'
+        + ((readOps().org || []).length ? '<button class="sjda-gear" data-sjda-orgundo="1" title="撤销最近一次整理（按整理前快照恢复触发词与关系）">撤销</button>' : '');
     return `
 <div class="sjda-mask">
   <div class="sjda-box" role="dialog" aria-label="世界基底（自动）">
@@ -3739,6 +3759,7 @@ export function bootEditor() {
       <button class="sjda-tab${on('dirs')}" data-sjda-tab="dirs" role="tab" aria-selected="${UI.tab === 'dirs'}">设定方向</button>
       <button class="sjda-tab${on('fb')}" data-sjda-tab="fb" role="tab" aria-selected="${UI.tab === 'fb'}">反馈${nFb ? '<span class="sjda-tabbadge">' + nFb + '</span>' : ''}</button>
       <button class="sjda-tab${on('inj')}" data-sjda-tab="inj" role="tab" aria-selected="${UI.tab === 'inj'}">注入</button>
+      <button class="sjda-tab${on('cfg')}" data-sjda-tab="cfg" role="tab" aria-selected="${UI.tab === 'cfg'}">配置</button>
     </div>
     ${UI.tab === 'cur' ? searchBarHtml() : ''}
     <div class="sjda-body-wrap" data-sjda-body="1">${bodyInnerHtml()}</div>
@@ -6195,6 +6216,7 @@ export function bootEditor() {
   /* 跑一次整理。mode='manual' 忽略开关/轮数；自动模式由 orgAfterMessage 调度。 */
   async function orgRun(mode) {
     const manual = (mode === 'manual');
+    if (mgrIsSub()) { if (manual) toast('info', '当前是「副 API 接管」模式：请用「管理本层」或配置页里的入口。'); return { ok: false, why: 'sub_mode' }; }
     if (orgBusy) { if (manual) toast('info', '正在整理，稍等…'); return { ok: false, why: 'busy' }; }
     if (isLegacyChat()) { if (manual) toast('warning', '旧结构（只读）不参与自动整理。'); return { ok: false, why: 'legacy' }; }
     orgBusy = true;
@@ -6272,6 +6294,7 @@ export function bootEditor() {
   /* 每条 AI 回复落定后检查：开着自动整理、且距上次整理已过 N 轮（2N 条消息）→ 延迟一点异步跑。 */
   function orgAfterMessage() {
     try {
+      if (mgrIsSub()) return;
       if (!orgCfg().on) return;
       if (isLegacyChat()) return;
       if (orgBusy || orgSchedTimer) return;
@@ -6356,6 +6379,12 @@ export function bootEditor() {
   function orgPresetCountLine(n, total) {
     return '已勾选 <b>' + n + '</b> / 共 ' + total + ' 段。通常只留破限（Jailbreak / 越狱），把文风、格式、角色、世界书等取消勾选；片段按下面顺序插在【整理规则】与【条目目录】之间。';
   }
+  function orgPickBoxEl() {
+    const sh = sheetEl();
+    if (sh && sh.querySelector) { const b = sh.querySelector('[data-sjda-orgpickbox]'); if (b) return b; }
+    const r = panelRoot();
+    return (r && r.querySelector) ? r.querySelector('[data-sjda-orgpickbox]') : null;
+  }
   function orgPresetPicksHtml(presetName, picks) {
     const name = String(presetName || '');
     if (!name) {
@@ -6393,26 +6422,40 @@ export function bootEditor() {
     const cfg = orgCfg();
     const o = readOps();
     const profs = orgProfiles();
+    const subMode = mgrIsSub();
     const everyOpts = ORG_EVERY_OPTS.map((n) => '<option value="' + n + '"' + (cfg.every === n ? ' selected' : '') + '>' + n + ' 轮</option>').join('');
     const profOpts = '<option value="">跟随主 API（当前连接）</option>'
       + profs.map((p) => '<option value="' + esc(p.id) + '"' + (cfg.profile === p.id ? ' selected' : '') + '>' + esc(p.name + (p.model ? '（' + p.model + '）' : '')) + '</option>').join('');
     const lb = orgLastBatchInfo(o);
     let lastHtml = '';
-    if (lb) {
-      const b = lb.b;
-      lastHtml = '<div class="sjda-formhint" style="margin-top:8px"><b>最近一次整理</b> · ' + esc(agoText(b.at)) + (b.model ? (' · ' + esc(String(b.model))) : '') + (lb.undoable ? '' : ' · 已封存不可撤销') + '</div>'
-        + (orgBatchRowsHtml(b, 8) || '<div class="sjda-formhint" style="margin-top:4px">（没有具体改动）</div>');
-    } else if (o.orgState && o.orgState.err) {
-      lastHtml = '<div class="sjda-formhint" style="margin-top:8px">上次整理：' + esc(String(o.orgState.err).slice(0, 120)) + '</div>';
-    } else {
-      lastHtml = '<div class="sjda-formhint" style="margin-top:8px">还没有整理记录。</div>';
+    if (!subMode) {
+      if (lb) {
+        const b = lb.b;
+        lastHtml = '<div class="sjda-formhint" style="margin-top:8px"><b>最近一次整理</b> · ' + esc(agoText(b.at)) + (b.model ? (' · ' + esc(String(b.model))) : '') + (lb.undoable ? '' : ' · 已封存不可撤销') + '</div>'
+          + (orgBatchRowsHtml(b, 8) || '<div class="sjda-formhint" style="margin-top:4px">（没有具体改动）</div>');
+      } else if (o.orgState && o.orgState.err) {
+        lastHtml = '<div class="sjda-formhint" style="margin-top:8px">上次整理：' + esc(String(o.orgState.err).slice(0, 120)) + '</div>';
+      } else {
+        lastHtml = '<div class="sjda-formhint" style="margin-top:8px">还没有整理记录。</div>';
+      }
     }
-    return '<label class="sjda-setrow" style="cursor:pointer;margin-top:6px"><span class="sjda-setmain">自动整理（可选，默认关）<span class="sjda-setsub"> · 开启后每 N 轮自动跑一次；推荐先点面板标题栏「整理」手动来一次</span></span>'
+    const orgTop = subMode ? '' :
+      '<label class="sjda-setrow" style="cursor:pointer;margin-top:6px"><span class="sjda-setmain">自动整理（可选，默认关）<span class="sjda-setsub"> · 开启后每 N 轮自动跑一次；推荐先点面板标题栏「整理」手动来一次</span></span>'
       + '<input type="checkbox" data-sjda-orgon="1"' + (cfg.on ? ' checked' : '') + ' style="flex:0 0 auto"></label>'
       + '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
       + '<span class="sjda-formhint">每隔</span><select class="sjda-input" data-sjda-orgevery="1" style="width:auto;flex:0 0 auto">' + everyOpts + '</select>'
       + '<span class="sjda-formhint">整理模型</span><select class="sjda-input" data-sjda-orgmodel="1" style="flex:1 1 140px;min-width:120px">' + profOpts + '</select>'
-      + '</div>'
+      + '</div>';
+    const orgModelRow = subMode
+      ? '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
+        + '<span class="sjda-formhint">管理员模型</span><select class="sjda-input" data-sjda-orgmodel="1" style="flex:1 1 140px;min-width:120px">' + profOpts + '</select>'
+        + '</div>'
+      : '';
+    const orgBtns = subMode ? '' :
+      '<div class="sjda-itemrelacts" style="margin-top:6px"><button class="sjda-btn" data-sjda-orgnow="1">立即整理</button>'
+      + '<button class="sjda-btn" data-sjda-orgundo="1"' + (lb && lb.undoable ? '' : ' disabled') + '>撤销最近一次</button></div>'
+      + '<div class="sjda-formhint" style="margin-top:4px">手动入口：面板标题栏的「整理」按钮——跑完直接显示「整理结果」，不满意可立即「撤销这次整理」。整理只会：增删改关系边 + 触发词（每条都带理由）。不改标题/字段/分类/上级/启停/锁定。玩家条目的触发词不动（它本身常驻），涉及玩家的<b>关系</b>可以整理。标了「禁止整理」的条目两种都不动。该设置是全局的，不随设定导出。</div>';
+    return orgTop + orgModelRow
       + '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
       + '<span class="sjda-formhint">模型名</span><input class="sjda-input" data-sjda-orgmodelname="1" style="flex:1 1 160px;min-width:140px" placeholder="可空；如 gemini-2.5-flash / gpt-4o-mini" value="' + esc(cfg.model || '') + '">'
       + '</div>'
@@ -6422,10 +6465,438 @@ export function bootEditor() {
       + '<select class="sjda-input" data-sjda-orgpreset="1">' + orgPresetOptionsHtml(cfg.preset) + '</select>'
       + '<div data-sjda-orgpickbox="1">' + orgPresetPicksHtml(cfg.preset, cfg.picks) + '</div>'
       + '</div>'
-      + '<div class="sjda-itemrelacts" style="margin-top:6px"><button class="sjda-btn" data-sjda-orgnow="1">立即整理</button>'
-      + '<button class="sjda-btn" data-sjda-orgundo="1"' + (lb && lb.undoable ? '' : ' disabled') + '>撤销最近一次</button></div>'
-      + '<div class="sjda-formhint" style="margin-top:4px">手动入口：面板标题栏的「整理」按钮——跑完直接显示「整理结果」，不满意可立即「撤销这次整理」。整理只会：增删改关系边 + 触发词（每条都带理由）。不改标题/字段/分类/上级/启停/锁定。玩家条目的触发词不动（它本身常驻），涉及玩家的<b>关系</b>可以整理。标了「禁止整理」的条目两种都不动。该设置是全局的，不随设定导出。</div>'
+      + orgBtns
       + lastHtml;
+  }
+
+  /* ============================================================
+   * v5.2.0 设定维护模式：主 API 写入（现状）/ 副 API 接管
+   * ------------------------------------------------------------
+   * 用户 2026-12-27 22:25 拍板：1A 每轮 AI 回复后自动；2A 全部权限（新建/修改/删除/关系/触发词/
+   * 玩家金钱物品/设定方向，删除进回收站）；3B 两模式直接切换 + 独立配置页；4A 整库正文+目录+最近 N 轮。
+   * 副 API 模式：主 AI 只写正文（世界书 01/02/03 换 books/sub 文本、不注入 world_edit_rule / goal），
+   * 每轮回复落定后管理员模型读整库+最近对话 → 输出 <world_edit> 行协议 → 走与主 AI 完全相同的
+   * weParseLine / weApply（占位保护、lock、玩家权限、回收站）→ 成功行作为该楼层 patch 存进
+   * sjda_ops.patches（src:'sub'）→ 删楼 / 编辑 / swipe 由 weRebuild 重放自动回退。
+   * ============================================================ */
+  const MGR_CFG_KEY = 'sjda_mgrcfg';
+  const MGR_DEFAULT_ROUNDS = 6;
+  const MGR_MAX_ROUNDS = 20;
+  const MGR_DELAY_MS = 500;
+  let mgrBusy = false;
+  let mgrPending = false;
+  let mgrTimer = null;
+  let mgrModeEpoch = 0;
+
+  function mgrCfg() {
+    const def = { mode: 'main', rounds: MGR_DEFAULT_ROUNDS };
+    try {
+      const gs = globalStore();
+      if (!gs) return def;
+      const raw = gs.get(MGR_CFG_KEY);
+      if (!raw) return def;
+      const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const r = Math.floor(Number(o && o.rounds));
+      return {
+        mode: (o && o.mode === 'sub') ? 'sub' : 'main',
+        rounds: (r >= 1 && r <= MGR_MAX_ROUNDS) ? r : MGR_DEFAULT_ROUNDS,
+      };
+    } catch (e) { return def; }
+  }
+  function mgrCfgSave(patch) {
+    const cur = mgrCfg();
+    const next = {
+      mode: (patch && Object.prototype.hasOwnProperty.call(patch, 'mode')) ? (patch.mode === 'sub' ? 'sub' : 'main') : cur.mode,
+      rounds: (patch && Object.prototype.hasOwnProperty.call(patch, 'rounds'))
+        ? (Math.min(MGR_MAX_ROUNDS, Math.max(1, Math.floor(Number(patch.rounds)) || MGR_DEFAULT_ROUNDS)))
+        : cur.rounds,
+    };
+    try { const gs = globalStore(); if (gs) gs.set(MGR_CFG_KEY, JSON.stringify(next)); } catch (e) {}
+    return next;
+  }
+  function mgrIsSub() { return mgrCfg().mode === 'sub'; }
+  /* 把当前模式同步到宿主/页面全局（index.js 读 globalThis.__sjdaMode 决定用主规则还是 books/sub 规则） */
+  function mgrSyncModeGlobal() {
+    const mode = mgrCfg().mode;
+    try { hostWin().__sjdaMode = mode; } catch (e) {}
+    try { window.__sjdaMode = mode; } catch (e) {}
+    try { globalThis.__sjdaMode = mode; } catch (e) {}
+    return mode;
+  }
+  function mgrSetMode(next) {
+    const mode = next === 'sub' ? 'sub' : 'main';
+    const prev = mgrCfg().mode;
+    if (prev === mode) return mode;
+    mgrModeEpoch++;
+    mgrCfgSave({ mode });
+    mgrSyncModeGlobal();
+    /* 切模式就「以当前设定为新基线」：旧模式留下的楼层补丁 / 整理批次不再参与重放，避免两套维护者混在一起 */
+    try {
+      const o = readOps();
+      orgSealOps(o);
+      o.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() };
+      o.patches = {};
+      writeOps(o);
+    } catch (e) {}
+    try { if (typeof hostWin().__sjdaExtApplyMode === 'function') hostWin().__sjdaExtApplyMode(); } catch (e) {}
+    try { inject(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    return mode;
+  }
+
+  /* 固定分类/字段（从 CAT_DEFS 生成，避免与 Schema 漂移） */
+  function mgrSchemaText() {
+    const out = [];
+    for (const d of CAT_DEFS) {
+      if (d.subFields) {
+        for (const sub of (d.subs || [])) {
+          const fs = d.subFields[sub] || [];
+          const req = fs.filter((f) => f.req).map((f) => f.k);
+          const opt = fs.filter((f) => !f.req && f.t !== 'rel').map((f) => f.k);
+          out.push('  ' + d.name + '（类别:' + sub + '）必填：' + (req.join('、') || '无') + (opt.length ? '；可写：' + opt.join('、') : ''));
+        }
+      } else {
+        const fs = d.fields || [];
+        const req = fs.filter((f) => f.req).map((f) => f.k);
+        const opt = fs.filter((f) => !f.req && f.t !== 'rel').map((f) => f.k);
+        const bits = [];
+        if (d.subs && d.subs.length) bits.push('类型:' + d.subs.join('/'));
+        if (req.length) bits.push('必填：' + req.join('、'));
+        if (opt.length) bits.push('可写：' + opt.join('、'));
+        out.push('  ' + d.name + (bits.length ? '（' + bits.join('；') + '）' : ''));
+      }
+    }
+    return out.join('\n');
+  }
+  function mgrSystemPrompt() {
+    return [
+      '你是「世界基底」设定库的后台管理员：作者（主 AI）写完正文后，你负责把本轮正文里新出现 / 新变化 / 新揭示的设定，按下面的协议记进设定库。你只维护设定，不写剧情。',
+      '',
+      '【最高原则 · 最小改动】',
+      '1. 只记录「本轮正文（最后一条 AI 回复）明确写到的事实 / 变化 / 新名字 / 新揭示」；已存在且正文没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写的一律不写。',
+      '2. 正文写明的照原文写；不许用「不详 / 未知 / 不明 / 未知晓」覆盖已有明确值；仅新建时正文完全没提的必填才写「不详」。',
+      '3. 改已有条目只用 ~，只写本轮有新信息的字段；+ 只用于新建；删除用 -；关系用 = 行；解除关系用 - = …；玩家金钱/物品/负债用 $ 行；设定方向达成用 ! 行；拿不准用 ? 行。',
+      '4. 标了「锁定」或「禁整」的条目不能改、不能删、关系也不能动；标了「停用」的当它不在场（不要改）。玩家条目不能删；玩家的名称、性别不能改。',
+      '5. 只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有值得记录的变化就输出 <world_edit></world_edit>。',
+      '',
+      '【写入格式】一行一条，全角｜分隔，字段写成 字段名:值（符号照抄，不认识的会被挡下）：',
+      '+ 分类｜标题｜字段:值…              （新建条目）',
+      '~ 分类｜标题｜字段:新值…            （修改已有条目，只写有变化的字段）',
+      '- 分类｜标题                        （删除条目；进回收站）',
+      '= 甲｜乙｜甲称:称谓｜乙称:称谓       （关系；按下方八种写）',
+      '- = 甲｜乙｜关系类型                 （解除关系）',
+      '$ 金钱｜账户｜±金额                 （例：$ 金钱｜现金｜-30元；只能动玩家页已存在的账户；余额不足会被挡下）',
+      '$ 负债｜债主｜±金额｜说明:…          （正数=借入/增加，负数=还款；只在正文明确发生借贷/还款时写）',
+      '$ 物品｜+ 名称｜随身｜数量:1｜说明:…  （+ 加 / - 减 / ~ 改；位置写 位置:地点 或 随身；可选 器物:器物名；改位置另有 原位置:…）',
+      '! 设定方向｜方向原文｜达成            （只有正文/设定确实达成该方向时才写）',
+      '? 对象｜问题                         （拿不准要不要记时提问，不改设定）',
+      '（除以上符号外不要写别的行，也不要写 # 行。）',
+      '',
+      '【分类与字段】（固定 8 类，不能增删改名；类别 / 类型 写在字段里）',
+      mgrSchemaText(),
+      '  地理环境额外可写 上级:地名（地理是树：子条目挂上级下；位置只挂最具体一处，有下级就别再挂上级）',
+      '',
+      '【固定关系八种（方向错了会被挡下）】',
+      '  角色关系：= 甲｜乙｜甲称:称谓｜乙称:称谓  （甲、乙都是 角色·人物；甲称=甲是乙的什么，乙称=乙是甲的什么；两个都要写）',
+      '  常住地址：= 人物｜地理环境｜常住地址',
+      '  归属：= 器物｜人物｜归属',
+      '  隶属：= 人物｜势力组织｜甲称:身份/职位  （甲称必填）',
+      '  位置：= 势力组织｜地理环境｜位置｜甲称:校区/方位  （甲称可空）',
+      '  势力关系：= 势力组织｜势力组织｜甲称:称谓｜乙称:称谓  （两个都要写）',
+      '  主人：= 角色·动物｜人物｜主人',
+      '  关联：= 历史｜人物/势力组织/地理环境｜关联  （多个目标用英文逗号隔开）',
+      '  解除：- = 甲｜乙｜关系类型',
+      '  器物不能与器物连；世界规则 / 律法制度 / 力量体系不参与关系。',
+      '',
+      '【例（只示范格式，不要照抄里面的名字）】',
+      '<world_edit>',
+      '+ 角色｜林知夏｜性别:女｜年龄:17｜性格:沉静｜种族:人类｜外貌:短发｜类别:人物｜触发:林知夏',
+      '~ 角色｜沈砚｜年龄:20｜外貌:换了风衣',
+      '= 沈砚｜林知夏｜甲称:同学｜乙称:同桌',
+      '= 林知夏｜北京｜常住地址',
+      '$ 金钱｜现金｜-30元',
+      '</world_edit>',
+    ].join('\n');
+  }
+
+  function mgrStripEdit(s) {
+    const raw = String(s == null ? '' : s);
+    if (!raw) return '';
+    try {
+      return raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
+    } catch (e) { return raw; }
+  }
+  function mgrRecentDialogue(rounds) {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const take = arr.slice(-Math.max(2, rounds * 2));
+    const out = [];
+    for (const m of take) {
+      if (!m) continue;
+      const txt = mgrStripEdit(m.mes).trim();
+      if (!txt) continue;
+      out.push((m.is_user ? '【用户】\n' : '【AI 正文】\n') + txt);
+    }
+    return out.join('\n\n');
+  }
+  function mgrUserPrompt() {
+    const cfg = mgrCfg();
+    const base = normBase(readBase());
+    const cat = orgCatalog(base);
+    const fullText = coreText(base, base);
+    const goals = (readGoals().list || []).filter(goalAlive);
+    const secs = [];
+    secs.push('【设定库现状 · 全部设定正文（含玩家块）】\n' + (fullText || '（设定库为空）'));
+    secs.push(cat.text);
+    if (goals.length) {
+      secs.push('【设定方向 · 跟踪中】\n' + goals.map((g) => '- ' + String(g.text || '') + (g.kind === 'build' ? ('（建设；目标条数 ' + (g.need || '不限') + '）') : (g.kind === 'modify' ? '（修改：' + String(g.target || '') + '）' : '（自动判断）'))).join('\n'));
+    }
+    secs.push('【最近对话（最近 ' + cfg.rounds + ' 轮；最后一条是待处理的本轮正文）】\n' + (mgrRecentDialogue(cfg.rounds) || '（没有对话）'));
+    secs.push('【任务】\n只处理最后一条 AI 正文：按「最高原则 · 最小改动」把本轮新出现 / 新变化 / 新揭示的设定记进设定库；没有新信息就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+    return secs.join('\n\n');
+  }
+  function mgrExtractBody(raw) {
+    const txt = String(raw == null ? '' : raw).replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+    if (!txt) return null;
+    const body = weExtract(txt);
+    if (body != null) return body;
+    /* 兜底：模型没写标签，但整段就是若干行协议 */
+    const lines = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length && lines.every((l) => /^[+\-~＝=＃#？?！!＋－～$＄]/.test(l))) return txt;
+    return null;
+  }
+  function mgrLastAiIdx() {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    for (let i = arr.length - 1; i >= 0; i--) if (arr[i] && !arr[i].is_user) return i;
+    return -1;
+  }
+  function mgrRecordSkips(r) {
+    for (const s of (r && r.skip ? r.skip : [])) {
+      try {
+        const fb = readFb();
+        const dup = fb.items.some((x) => x && x.state === 'open' && x.title === '未生效的记录' && String(x.raw || '') === String(s.raw || ''));
+        if (dup) continue;
+        fb.items.push(fbNewItem({
+          kind: '挡', cat: '', title: '未生效的记录', raw: String(s.raw || ''),
+          problem: String(s.why || '') + ' ｜ 原文：' + String(s.raw || '').slice(0, 120), at: chatLen(),
+        }));
+        writeFb({ v: 1, at: fb.at, runs: fb.runs, items: fb.items });
+      } catch (e) {}
+    }
+  }
+  /* 副 API 管理员同样要尊重「禁止整理」(orgLock)：勾了禁整的条目不能改 / 删 / 加同名，
+   * 关系端点含禁整的也不能加删（返回原因即拦下；找不到条目则放行给 weApply 自己报错）。 */
+  function mgrOrgLockBlock(base, op) {
+    if (!op) return '';
+    const sym = op.sym;
+    const p = op.parts || [];
+    try {
+      if (sym === '~' || sym === '-' || sym === '+') {
+        const np = weNormCatField(p);
+        let c = String(np[0] || '').trim();
+        const t = String(np[1] || '').trim();
+        if (!c || !t) return '';
+        if (!catDef(c) && CAT_ALIAS[c]) c = CAT_ALIAS[c][0];
+        const loc = weLocateItem(base, c, t);
+        if (loc && loc.ok && loc.item && loc.item.orgLock === true) {
+          return '「' + String(loc.item.title || t) + '」标了「禁止整理」（禁整），副 API 管理员不改它';
+        }
+      } else if (sym === '=') {
+        const aTok = String(p[0] || '').trim();
+        const bTok = String(p[1] || '').trim();
+        const bToks = /[,，、]/.test(bTok) ? bTok.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) : [bTok];
+        for (const tok of [aTok].concat(bToks)) {
+          if (!tok) continue;
+          const h = weRelResolve(base, tok);
+          if (h && h.ok && h.item && h.item.orgLock === true) {
+            return '「' + String(h.item.title || tok) + '」标了「禁止整理」（禁整），副 API 管理员不动与它相关的关系';
+          }
+        }
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  /* 对某条 AI 楼层跑一次副 API 管理。manual=true 忽略「已管理过」（强制重跑本层）。 */
+  async function mgrRunFloor(idx, opts) {
+    opts = opts || {};
+    const manual = !!opts.manual;
+    if (!mgrIsSub()) { if (manual) toast('warning', '当前是「主 API 写入」模式；切到副 API 接管后才用管理员。'); return { ok: false, why: 'not_sub' }; }
+    if (orgBusy) { if (manual) toast('info', '正在整理，稍等…'); return { ok: false, why: 'busy' }; }
+    if (mgrBusy) { mgrPending = true; if (manual) toast('info', '正在管理，稍等…'); return { ok: false, why: 'busy' }; }
+    if (isLegacyChat()) { if (manual) toast('warning', '旧结构（只读）不参与副 API 管理。'); return { ok: false, why: 'legacy' }; }
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    if (!Array.isArray(arr) || !arr.length) return { ok: false, why: 'empty_chat' };
+    const id = (idx == null) ? mgrLastAiIdx() : Number(idx);
+    if (!(id >= 0 && id < arr.length) || !arr[id] || arr[id].is_user) {
+      if (manual) toast('info', '还没有可管理的 AI 回复。');
+      return { ok: false, why: 'no_ai' };
+    }
+    const msg = arr[id];
+    const key = weKey(msg);
+    mgrBusy = true;
+    const chatKey0 = orgChatKey();
+    const modeEpoch0 = mgrModeEpoch;
+    try {
+      const o0 = readOps();
+      if (!o0.basis) { o0.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() }; o0.patches = {}; writeOps(o0); }
+      /* 强制重跑本层（手动「管理本层」）：先摘掉本层旧补丁并回到本层之前的设定，再重新管理；
+       * 否则旧结果还留在 base 里，会在其上再叠一遍。 */
+      if (o0.patches[key] && opts.force) {
+        delete o0.patches[key];
+        const stPre = weRebuild(id, o0) || { base: normBase(JSON.parse(JSON.stringify(readBase()))) };
+        WE_AI_WRITING = true;
+        try { writeBase(stPre.base); } finally { WE_AI_WRITING = false; }
+        writeOps(o0);
+      }
+      if (o0.patches[key] && !opts.force) return { ok: true, skipped: true, why: 'already' };
+      if (o0.basis) weAdoptExternal(o0, id);
+      const rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt());
+      if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) { log('[副API管理] 模式已切换，丢弃本次结果'); return { ok: false, why: 'mode_changed' }; }
+      if (chatKey0 && orgChatKey() !== chatKey0) { log('[副API管理] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
+      arr = []; try { arr = ctx().chat || []; } catch (e) { arr = []; }
+      if (!arr[id] || weKey(arr[id]) !== key) { log('[副API管理] 楼层内容已变，丢弃本次结果'); return { ok: false, why: 'floor_changed' }; }
+      const body = mgrExtractBody(rawTxt);
+      const o = readOps();
+      if (!o.basis) { o.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() }; o.patches = {}; }
+      if (body == null) {
+        const err = '返回里没有 <world_edit> 区块（' + String(rawTxt || '').slice(0, 80).replace(/\s+/g, ' ') + '）';
+        o.mgrLast = { floor: id + 1, at: Date.now(), n: 0, skipN: 0, raw: 0, model: orgModelLabel(), err };
+        writeOps(o);
+        log('[副API管理] 失败：' + err);
+        if (manual) toast('warning', '副 API 管理失败：' + err);
+        return { ok: false, why: err };
+      }
+      const st = weRebuild(id, o) || { base: normBase(JSON.parse(JSON.stringify(readBase()))) };
+      const ops = [];
+      for (const ln of String(body || '').split(/\r?\n/)) { const one = weParseLine(ln); if (one) ops.push(one); }
+      const work = normBase(JSON.parse(JSON.stringify(st.base)));
+      const preSkip = [];
+      const allowedOps = [];
+      for (const op of ops) {
+        const why = mgrOrgLockBlock(work, op);
+        if (why) { preSkip.push({ raw: op.raw, why }); continue; }
+        allowedOps.push(op);
+      }
+      const r = allowedOps.length
+        ? weApply(allowedOps, { allowAdd: true, manual: true, base: work, dry: true, layerKey: key })
+        : { done: [], skip: [], changed: false };
+      for (const s of preSkip) r.skip.push(s);
+      const nDone = r.done.length, nSkip = r.skip.length;
+      const lines = r.done.map((x) => x.raw).filter(Boolean);
+      const idxs = r.done.map((x) => x.idx);
+      if (r.changed) weCommit({ base: work });
+      if (ops.length && lines.length) o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', model: orgModelLabel() };
+      o.last = { mesId: id, fp: weFp(msg, id), snap: '', at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length, lines, src: 'sub' };
+      o.mgrLast = { floor: id + 1, at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, model: orgModelLabel(), err: '' };
+      writeOps(o);
+      mgrRecordSkips(r);
+      try {
+        if (ops.length || r.changed || nSkip) {
+          const briefs = [];
+          for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(b); }
+          diagPush({ k: 'r', f: id + 1, n: ops.length, ok: nDone, sk: nSkip, ch: r.changed ? 1 : 0, rb: (st && st.used) ? 1 : 0,
+            d: briefs.slice(0, 6).map((x) => String(x).slice(0, 80)),
+            s: r.skip.slice(0, 6).map((x) => ({ r: String(x.raw || '').slice(0, 90), w: String(x.why || '').slice(0, 140) })) });
+        }
+      } catch (e2) {}
+      if (r.changed) {
+        try { inject(); } catch (e) {}
+        try { rerender(); } catch (e) {}
+        log('[副API管理] 第 ' + (id + 1) + ' 楼：生效 ' + nDone + ' 条 · 跳过 ' + nSkip + ' 条');
+        if (manual) toast('success', '副 API 管理完成：生效 ' + nDone + ' 条' + (nSkip ? ('，跳过 ' + nSkip + ' 条（反馈页可查）') : ''));
+      } else {
+        log('[副API管理] 第 ' + (id + 1) + ' 楼：没有改动' + (nSkip ? ('（跳过 ' + nSkip + ' 条）') : ''));
+        if (manual) toast('info', '副 API 管理完成：没有需要改动的地方' + (nSkip ? ('（跳过 ' + nSkip + ' 条）') : '') + '。');
+      }
+      try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
+      return { ok: true, applied: !!r.changed, done: nDone, skipped: nSkip, lines };
+    } catch (e) {
+      const msgErr = String((e && e.message) || e).slice(0, 180);
+      try {
+        const oe = readOps();
+        oe.mgrLast = { floor: id + 1, at: Date.now(), n: 0, skipN: 0, raw: 0, model: orgModelLabel(), err: msgErr };
+        writeOps(oe);
+      } catch (e2) {}
+      warn('[副API管理] 失败：' + msgErr);
+      if (manual) toast('warning', '副 API 管理失败：' + msgErr);
+      return { ok: false, why: msgErr };
+    } finally {
+      mgrBusy = false;
+      if (mgrPending) {
+        mgrPending = false;
+        setTimeout(() => { try { mgrAfterMessage(); } catch (e) {} }, 200);
+      }
+    }
+  }
+  function mgrAfterMessage() {
+    if (!mgrIsSub()) return;
+    if (mgrTimer) { clearTimeout(mgrTimer); mgrTimer = null; }
+    const chatKey0 = orgChatKey();
+    mgrTimer = setTimeout(() => {
+      mgrTimer = null;
+      try {
+        if (!mgrIsSub()) return;
+        if (chatKey0 && orgChatKey() !== chatKey0) return;
+        mgrRunFloor(null, { manual: false });
+      } catch (e) {}
+    }, MGR_DELAY_MS);
+  }
+  function mgrUndoFloor(idx) {
+    const id = (idx == null) ? mgrLastAiIdx() : Number(idx);
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    if (!(id >= 0 && id < arr.length) || !arr[id]) return { ok: false, why: 'no_ai' };
+    const o = readOps();
+    const key = weKey(arr[id]);
+    if (!o.patches[key]) return { ok: false, why: 'no_patch' };
+    delete o.patches[key];
+    const st = weRebuild(chatLen(), o);
+    if (st) { WE_AI_WRITING = true; try { writeBase(st.base); } finally { WE_AI_WRITING = false; } }
+    if (o.mgrLast && Number(o.mgrLast.floor) === id + 1) o.mgrLast = Object.assign({}, o.mgrLast, { n: 0, skipN: 0, undo: true, at: Date.now() });
+    writeOps(o);
+    try { inject(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
+    return { ok: true };
+  }
+
+  /* 独立「配置」页（用户 22:25 拍板：不与设置抽屉混在一起）：
+   *   设定维护模式（主 API 写入 / 副 API 接管）+ 副 API 模型 / 破限 / 旧版自动整理 / 最近记录。 */
+  function cfgPageHtml() {
+    const cfg = mgrCfg();
+    const sub = cfg.mode === 'sub';
+    const o = readOps();
+    const ml = o.mgrLast || null;
+    let statusHtml = '';
+    if (sub) {
+      statusHtml = ml
+        ? '<div class="sjda-formhint" data-sjda-mgrlast="1" style="margin-top:6px">最近一次管理：' + (ml.floor ? ('第 ' + ml.floor + ' 楼 · ') : '') + esc(agoText(ml.at))
+          + (ml.err ? (' · <b style="color:var(--sjda-danger)">失败：' + esc(String(ml.err).slice(0, 100)) + '</b>') : (' · 生效 ' + (ml.n || 0) + ' 条' + (ml.skipN ? (' · 跳过 ' + ml.skipN + ' 条（反馈页可查）') : '') + (ml.undo ? ' · 已撤销本层' : '')))
+          + (ml.model ? (' · ' + esc(String(ml.model))) : '') + '</div>'
+        : '<div class="sjda-formhint" data-sjda-mgrlast="1" style="margin-top:6px">还没有管理记录。</div>';
+    }
+    return '<div class="sjda-cfgpage" data-sjda-cfgpage="1">'
+      + '<div class="sjda-sheetnote" style="margin-top:0">设定维护方式（全局设置，不随设定导出）。'
+      + '<b>主 API 写入</b> = 沿用现状：主 AI 在正文末尾输出 &lt;world_edit&gt;。'
+      + '<b>副 API 接管</b> = 主 AI 只写正文，每轮回复落定后由副 API 管理员读取整库 + 最近 N 轮对话，自动输出设定变更（新建 / 修改 / 删除 / 关系 / 触发词 / 玩家 / 设定方向，全部走同一套校验与回收站）。</div>'
+      + '<div class="sjda-field" data-sjda-mgrbox="1" style="margin-top:8px"><label class="sjda-flabel">设定维护模式</label>'
+      + '<label class="sjda-secrow" style="align-items:flex-start;margin-top:6px;cursor:pointer"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="main"' + (!sub ? ' checked' : '') + '> <span><b>主 API 写入（现状）</b>：主 AI 在正文末尾写 &lt;world_edit&gt;；规则 01/02/03 为写入协议版。</span></label>'
+      + '<label class="sjda-secrow" style="align-items:flex-start;margin-top:6px;cursor:pointer"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="sub"' + (sub ? ' checked' : '') + '> <span><b>副 API 接管（每轮自动）</b>：主 AI 只写正文（不注入 &lt;world_edit_rule&gt; / 设定方向）；每轮 AI 回复落定后管理员自动记录设定；删楼 / 编辑 / swipe 自动回退本层改动。</span></label>'
+      + (sub
+        ? '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">'
+          + '<span class="sjda-formhint">最近对话轮数</span><input class="sjda-input" type="number" min="1" max="' + MGR_MAX_ROUNDS + '" data-sjda-mgrrounds="1" value="' + cfg.rounds + '" style="width:84px;flex:0 0 auto">'
+          + '<span class="sjda-formhint">（发给管理员：整库设定正文 + 条目目录 + 最近 N 轮对话）</span></div>'
+          + statusHtml
+          + '<div class="sjda-itemrelacts" style="margin-top:6px"><button class="sjda-btn" data-sjda-mgrnow="1">立即管理本层</button><button class="sjda-btn" data-sjda-mgrundo="1">撤销本层管理</button></div>'
+          + '<div class="sjda-formhint" style="margin-top:4px">切换模式会把当前设定定为新基线（之前的楼层补丁 / 整理批次不再回退）。删楼回退仍按楼层生效；删除条目进「最近删除」回收站。管理员请求 = 管理员规则 + 破限片段（如有）+ 上下文；输出 &lt;world_edit&gt; 行协议。</div>'
+        : '')
+      + '</div>'
+      + '<div class="sjda-secthead" style="margin-top:12px"><span class="sjda-secttitle">副 API 模型 / 破限 / 旧版整理</span></div>'
+      + orgSheetHtml()
+      + '</div>';
   }
 
   /* ---------- 面板关系操作（v4.0.0：固定关系；prompt 选对象 + 自由称谓）---------- */
@@ -7656,7 +8127,7 @@ export function bootEditor() {
         + '<label class="sjda-setrow" style="cursor:pointer"><span class="sjda-setmain">注入玩家状态<span class="sjda-setsub"> · 把【玩家】块放在注入最前（常驻）</span></span>'
         + '<input type="checkbox" data-sjda-pswitch="1"' + (playerInjectOn() ? ' checked' : '') + ' style="flex:0 0 auto"></label>'
         + '<div class="sjda-sheetnote" style="margin-top:4px">关闭后不注入【玩家】块（玩家页照常可用）；该开关是全局设置，不随设定导出。</div>'
-        + orgSheetHtml(),
+        + '<div class="sjda-sheetnote" style="margin-top:6px">副 API（整理模型 / 破限片段）与「设定维护模式（主 API / 副 API）」已移到面板顶部「配置」页。</div>',
       foot: '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
     });
   }
@@ -8150,6 +8621,22 @@ export function bootEditor() {
         orgCfgSave({ model: String(t.value || '') });
         return;
       }
+      /* v5.2.0：设定维护模式（主 API / 副 API）+ 最近对话轮数 */
+      if (t.getAttribute('data-sjda-mgrmode') != null) {
+        if (!t.checked) return;
+        const v = (String(t.value || '') === 'sub') ? 'sub' : 'main';
+        if (mgrCfg().mode === v) return;
+        mgrSetMode(v);
+        toast('info', v === 'sub'
+          ? '已切换为「副 API 接管」：主 AI 只写正文，每轮回复落定后由副 API 管理员维护设定。'
+          : '已切换为「主 API 写入」（现状）：主 AI 在正文末尾写 <world_edit>。');
+        try { rerender(); } catch (e) {}
+        return;
+      }
+      if (t.getAttribute('data-sjda-mgrrounds') != null) {
+        mgrCfgSave({ rounds: Number(t.value) });
+        return;
+      }
       /* v5.1.0 增补：破限 / 预设片段 —— 换预设（默认勾选该预设启用的片段）或单个片段勾选 */
       if (t.getAttribute('data-sjda-orgpreset') != null) {
         const name = String(t.value || '');
@@ -8159,7 +8646,7 @@ export function bootEditor() {
           picks = ps ? orgChatPresetEntries(ps).filter((e) => e.enabled).map((e) => e.identifier) : [];
         }
         orgCfgSave({ preset: name, picks });
-        const box = sheetEl() && sheetEl().querySelector('[data-sjda-orgpickbox]');
+        const box = orgPickBoxEl();
         if (box) box.innerHTML = orgPresetPicksHtml(name, picks);
         return;
       }
@@ -8172,7 +8659,7 @@ export function bootEditor() {
         if (t.checked) set[id] = 1; else delete set[id];
         const picks = Object.keys(set);
         orgCfgSave({ picks });
-        const box = sheetEl() && sheetEl().querySelector('[data-sjda-orgpickbox]');
+        const box = orgPickBoxEl();
         const cnt = box && box.querySelector('[data-sjda-orgpickcount]');
         if (cnt) {
           const ps = orgChatPresetGet(c0.preset);
@@ -8312,10 +8799,22 @@ export function bootEditor() {
         'data-sjda-orgon':      () => {
           const next = !orgCfg().on;
           const cur = orgCfgSave({ on: next });
-          try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
+          try { if (sheetEl()) openSettingsSheet(); else rerender(); } catch (e) {}
           toast('info', next ? ('已开启自动整理：每 ' + cur.every + ' 轮一次（消息落定后异步跑）。') : '已关闭自动整理。');
         },
         'data-sjda-orgnow':     () => { toast('info', '开始整理…'); try { orgRun('manual'); } catch (e) {} },
+        'data-sjda-mgrnow':     () => {
+          if (!mgrIsSub()) return;
+          toast('info', '开始管理本层…');
+          try { mgrRunFloor(null, { manual: true, force: true }); } catch (e) {}
+        },
+        'data-sjda-mgrundo':    () => {
+          try {
+            const r = mgrUndoFloor();
+            toast(r && r.ok ? 'success' : 'warning', r && r.ok ? '已撤销本层管理。' : '本层没有可撤销的管理记录。');
+            try { rerender(); } catch (e) {}
+          } catch (e) {}
+        },
         'data-sjda-orgundo':    () => { try { orgUndoLast(); } catch (e) {} },
         'data-sjda-orgpickreset': () => {
           const cfg = orgCfg();
@@ -8323,7 +8822,7 @@ export function bootEditor() {
           const ps = orgChatPresetGet(cfg.preset);
           const picks = ps ? orgChatPresetEntries(ps).filter((e) => e.enabled).map((e) => e.identifier) : [];
           orgCfgSave({ picks });
-          try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
+          try { if (sheetEl()) openSettingsSheet(); else rerender(); } catch (e) {}
         },
         'data-sjda-pickfile':   (v) => pickImportFile(v),
         'data-sjda-tpl':        () => doTemplates(),
@@ -8604,6 +9103,8 @@ export function bootEditor() {
       org: (o && Array.isArray(o.org)) ? o.org : [],
       orgLog: (o && Array.isArray(o.orgLog)) ? o.orgLog : [],
       orgState: (o && o.orgState && typeof o.orgState === 'object') ? o.orgState : null,
+      /* v5.2.0：副 API 管理员最近一次状态（配置页显示；readOps 必须带出来，否则 writeOps 时会被丢） */
+      mgrLast: (o && o.mgrLast && typeof o.mgrLast === 'object') ? o.mgrLast : null,
     };
   }
   function writeOps(o) { opsSlot.write(o); }
@@ -9600,10 +10101,19 @@ export function bootEditor() {
     let newCount = 0;
     let opIdx = 0;
     for (const op of ops) {
-      if (op.sym === '=') { relOps.push({ op: op, opIdx: opIdx++ }); continue; }
+      /* 重放带原 opIdx（patch.idxs）：新条目/新关系的确定性 id 依赖 opIdx，若不还原，
+       * 重放会生成不同的 id（如关系 `=` 被后置处理后顺序变了）→ 被误判为外部改写。 */
+      if (op.sym === '=') {
+        const ri = (op.idx != null) ? op.idx : opIdx++;
+        if (op.idx != null && op.idx >= opIdx) opIdx = op.idx + 1;
+        relOps.push({ op: op, opIdx: ri });
+        continue;
+      }
       if (done.length + skip.length >= WE_MAX_OPS) { skip.push({ raw: op.raw, why: '超过每轮 ' + WE_MAX_OPS + ' 行上限' }); continue; }
       let r;
-      const ctx = { layerKey: layerKey, opIdx: opIdx++, dry: noFx, canAdd: newCount < maxNew, maxNew: maxNew, allowAdd: allowAdd };
+      const usedIdx = (op.idx != null) ? op.idx : opIdx++;
+      if (op.idx != null && op.idx >= opIdx) opIdx = op.idx + 1;
+      const ctx = { layerKey: layerKey, opIdx: usedIdx, dry: noFx, canAdd: newCount < maxNew, maxNew: maxNew, allowAdd: allowAdd };
       try {
         if (op.sym === '+') {
           r = weAddV2(base, op.parts, ctx);
@@ -9634,7 +10144,7 @@ export function bootEditor() {
       if (r && r.ok && !noFx && !silent && (op.sym === '~' || (op.sym === '+' && r.updated))) {
         try { goalMarkModifyDone(r.cat || (op.parts && op.parts[0]), r.title || (op.parts && op.parts[1])); } catch (e) {}
       }
-      if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: false, updated: !!r.updated });
+      if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: false, updated: !!r.updated, idx: usedIdx });
       else skip.push({ raw: op.raw, why: (r && r.why) || '未执行' });
     }
     /* `=` 关系行后置：同一块里 `+` 新建的条目可能先被 `=` 引用（顺序写反也能成）。 */
@@ -9646,7 +10156,7 @@ export function bootEditor() {
         r = op.del ? weRelDelV2(base, op.parts, { dry: noFx, layerKey: layerKey, opIdx: it0.opIdx })
                    : weRelV2(base, op.parts, { dry: noFx, layerKey: layerKey, opIdx: it0.opIdx });
       } catch (e) { r = { ok: false, why: '应用出错：' + ((e && e.message) || e) }; }
-      if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: false, updated: false });
+      if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: false, updated: false, idx: it0.opIdx });
       else skip.push({ raw: op.raw, why: (r && r.why) || '未执行' });
     }
     /* 后置重挂（v2）：本轮 `+` 缺上级（`上级:北京` 尚未存在）→ ops 全部跑完后按唯一命中挂上。
@@ -9776,7 +10286,11 @@ export function bootEditor() {
       if (!p) continue;
       let layerUsed = false;
       if (Array.isArray(p.lines) && p.lines.length) {
-        const list = p.lines.map(weParseLine).filter(Boolean);
+        const list = p.lines.map((raw, i) => {
+          const op = weParseLine(raw);
+          if (op && Array.isArray(p.idxs) && p.idxs[i] != null) op.idx = p.idxs[i];
+          return op;
+        }).filter(Boolean);
         if (list.length) {
           /* 走与当初完全相同的解析与校验；manual 让它不受"本轮额度"影响（重放不是新生效），
            * dry 拦住落盘/回收站/反馈箱这些副作用。 */
@@ -9875,6 +10389,7 @@ export function bootEditor() {
     const m = arr[idx];
     if (!m || m.is_user) return;
     if (isLegacyChat()) return;             // 旧结构只读：不解析、不反馈、不改数据
+    if (mgrIsSub()) return;                 // v5.2.0 副 API 接管：主 AI 正文里的 <world_edit> 不解析（单一维护者）
 
     const body = weExtract(m.mes);
     const o = readOps();
@@ -9919,8 +10434,9 @@ export function bootEditor() {
      *   · 存全量快照则是一层十几 KB，删楼时还要逐层回滚 —— 那是 v1.8.0 的老路。
      * 成功行按原名重放是幂等的，体积也只有一个区块的量级。 */
     const lines = r.done.map((x) => x.raw).filter(Boolean);
+    const idxs = r.done.map((x) => x.idx);
     if (lines.length) {
-      o.patches[key] = { fp: weFp(m, idx), lines: lines, at: Date.now() };
+      o.patches[key] = { fp: weFp(m, idx), lines: lines, idxs: idxs, at: Date.now() };
     }
     if (r.changed) weCommit(st);
 
@@ -11466,6 +11982,8 @@ export function bootEditor() {
         if (win && win.__sjdaOpen) win.__sjdaOpen = null;
         if (win && win.__sjdaOrgNow) win.__sjdaOrgNow = null;
         if (win && win.__sjdaOrgUndo) win.__sjdaOrgUndo = null;
+        if (win && win.__sjdaMgrNow) win.__sjdaMgrNow = null;
+        if (win && win.__sjdaMgrUndo) win.__sjdaMgrUndo = null;
       } catch (e) {}
       try {
         if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
@@ -11516,6 +12034,10 @@ export function bootEditor() {
   /* v5.1.0 排查/测试入口：控制台执行 __sjdaOrgNow() 手动整理一次、__sjdaOrgUndo() 撤销最近一次。 */
   try { hostWin().__sjdaOrgNow = (mode) => orgRun(mode || 'manual'); } catch (e) {}
   try { hostWin().__sjdaOrgUndo = () => orgUndoLast(); } catch (e) {}
+  /* v5.2.0 排查/测试入口：__sjdaMgrNow() 立即管理最后一条 AI 回复；__sjdaMgrUndo() 撤销本层管理。 */
+  try { hostWin().__sjdaMgrNow = () => mgrRunFloor(null, { manual: true, force: true }); } catch (e) {}
+  try { hostWin().__sjdaMgrUndo = () => mgrUndoFloor(); } catch (e) {}
+  try { mgrSyncModeGlobal(); } catch (e) {}
 
   refreshButton();
 
