@@ -94,8 +94,9 @@ console.log('\n=== 反证 C：注入预览与实际注入是否同源 ===');
   console.log('  → 症状：离线页（桌面编辑器）与真实注入不一致（测试 17 抓到）');
   console.log('修复后：两者共用 injectBody()，保证所见即所得');
   const src = SRC;
-  const usesShared = /function injectBody\(\)/.test(src) && (src.match(/injectBody\(\)/g) || []).length >= 2;
-  console.log(usesShared ? '  ✓ injectBody() 已被 inject() 与预览共用' : '  ✗ 未共用');
+  /* v4.0.x：injectBody 改为接收 base（injectBody(base)）；校验「有定义 + 被 injectCore 调用」。 */
+  const usesShared = /function injectBody\(/.test(src) && (src.match(/injectBody\(/g) || []).length >= 2 && /function injectCore\(/.test(src);
+  console.log(usesShared ? '  ✓ injectBody() 已被 injectCore 使用（注入与预览同源）' : '  ✗ 未共用');
 }
 
 console.log('\n完成。');

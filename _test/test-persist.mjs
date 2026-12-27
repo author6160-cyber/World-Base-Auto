@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { v2Seed } from './_fixtures.mjs';
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'script', '编辑器.src.js'), 'utf8');
 
@@ -145,10 +146,10 @@ function makeFakeGroupST(initialMeta = {}) {
 
 console.log('\n=== 场景：加载 → ST 换引用 → 再读，看是否读得到 ===');
 {
-  const st = makeFakeST({ sjda_base: '{"v":1,"cats":[]}' });
+  const st = makeFakeST({ sjda_base: v2Seed([]) });
   runScript(st);
   st.replaceRef();                                  // 模拟 ST 换掉整个引用
-  st.setInitial({ sjda_base: '{"v":1,"cats":[{"id":"c","name":"应有","items":[{"id":"a","title":"标志","body":"读到我了"}]}]}' });
+  st.setInitial({ sjda_base: v2Seed([{ name: '器物', items: [{ id: 'a', title: '标志', fields: { '介绍': '读到我了' } }] }]) });
   st.injections['sjda_base'] = undefined;
   st.listeners['chat_id_changed'].forEach(f => f());   // 切聊天 → 重新读+注入
   const v = st.injections['sjda_base'] && st.injections['sjda_base'].value;
@@ -157,9 +158,9 @@ console.log('\n=== 场景：加载 → ST 换引用 → 再读，看是否读得
 
 console.log('\n=== 反向证明：旧写法（缓存 ctx）会失败 ===');
 {
-  const st = makeFakeST({ sjda_base: '{"v":1,"cats":[]}' });
+  const st = makeFakeST({ sjda_base: v2Seed([]) });
   runScript(st, { patch: true });                   // 降级为旧写法
-  st.setInitial({ sjda_base: '{"v":1,"cats":[{"id":"c","name":"应有","items":[{"id":"a","title":"标志","body":"读到我了"}]}]}' });
+  st.setInitial({ sjda_base: v2Seed([{ name: '器物', items: [{ id: 'a', title: '标志', fields: { '介绍': '读到我了' } }] }]) });
   st.injections['sjda_base'] = undefined;
   st.listeners['chat_id_changed'].forEach(f => f());
   const v = st.injections['sjda_base'] && st.injections['sjda_base'].value;
@@ -211,7 +212,7 @@ console.log('\n=== 反向证明：旧写法在「chat 载入后换引用」时�
   const st = makeFakeST({});          // 初始空（模拟"聊天还没载入"）
   runScript(st, { patch: true });     // 旧写法：ctx 冻结在「空对象」上
   // ST 载入真实聊天（引用被换成含数据的新对象）
-  st.setInitial({ sjda_base: '{"v":1,"cats":[{"id":"c","name":"用户原有","items":[{"id":"a","title":"T","body":"重要数据"}]}]}' });
+  st.setInitial({ sjda_base: v2Seed([{ name: '器物', items: [{ id: 'a', title: 'T', fields: { '介绍': '重要数据' } }] }]) });
 
   st.injections['sjda_base'] = undefined;
   st.listeners['chat_id_changed'].forEach(f => f());
@@ -223,7 +224,7 @@ console.log('\n=== 对照：新写法在同一场景下正常 ===');
 {
   const st = makeFakeST({});
   runScript(st);                      // 新写法
-  st.setInitial({ sjda_base: '{"v":1,"cats":[{"id":"c","name":"用户原有","items":[{"id":"a","title":"T","body":"重要数据"}]}]}' });
+  st.setInitial({ sjda_base: v2Seed([{ name: '器物', items: [{ id: 'a', title: 'T', fields: { '介绍': '重要数据' } }] }]) });
   st.injections['sjda_base'] = undefined;
   st.listeners['chat_id_changed'].forEach(f => f());
   const v = st.injections['sjda_base'] && st.injections['sjda_base'].value;
@@ -235,11 +236,11 @@ console.log('\n=== injectBody 只读 live：不读孤儿 ===');
   const st = makeFakeST({});
   runScript(st);
   st.replaceRef();
-  st.live().sjda_base = JSON.stringify({ v: 1, cats: [{ id: 'c', name: '地理', items: [{ id: 'a', title: '雾港', body: '终年有雾' }] }] });
+  st.live().sjda_base = v2Seed([{ name: '地理环境', items: [{ id: 'a', title: '雾港', fields: { '位置': '海滨', '介绍': '终年有雾' } }] }]);
   st.injections['sjda_base'] = undefined;
   st.listeners['chat_id_changed'].forEach(f => f());
   const v = st.injections['sjda_base'] && st.injections['sjda_base'].value;
-  check('注入内容来自 live 对象', !!v && v.includes('雾港：终年有雾'), JSON.stringify(v));
+  check('注入内容来自 live 对象（- 雾港 / 介绍：终年有雾）', !!v && v.includes('- 雾港') && v.includes('介绍：终年有雾'), JSON.stringify(v));
 }
 
 console.log('\n=== 群聊：persist() 不依赖 saveChat，走 saveMetadata 一样落盘 ===');
@@ -262,7 +263,7 @@ console.log('\n=== 群聊：换引用后仍读到新对象 ===');
   const st = makeFakeGroupST({});
   runScript(st);
   st.replaceRef();
-  st.setInitial({ sjda_base: '{"v":1,"cats":[{"id":"c","name":"势力","items":[{"id":"a","title":"灰塔","body":"群聊也读到了"}]}]}' });
+  st.setInitial({ sjda_base: v2Seed([{ name: '势力组织', items: [{ id: 'a', title: '灰塔', fields: { '介绍': '群聊也读到了' } }] }]) });
   st.injections['sjda_base'] = undefined;
   st.listeners['chat_id_changed'].forEach(f => f());
   const v = st.injections['sjda_base'] && st.injections['sjda_base'].value;

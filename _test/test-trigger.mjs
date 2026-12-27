@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { v2Seed } from './_fixtures.mjs';
 
 const SRC = fs.readFileSync(
   path.join(__dirname, '..', 'script', '编辑器.src.js'),
@@ -69,7 +70,8 @@ const GEN = 'GENERATION_AFTER_COMMANDS';
 const fire = (h) => { for (const cb of (h.listeners[GEN] || [])) cb(); };
 const v = (h) => h.injections['sjda_base'].value;
 const msg = (mes, isUser) => ({ is_user: !!isUser, mes });
-const book = (items) => JSON.stringify({ v: 1, cats: [{ id: 'c1', name: '势力组织', items }] });
+/* v4.0.x 迁移：夹具从 v1（body）换成 v2（固定分类 + 字段）；body 自动灌进「介绍」。 */
+const book = (items) => v2Seed([{ name: '势力组织', items }]);
 const hitsOf = (h) => { try { return JSON.parse(h.meta.sjda_hits || '{}'); } catch (e) { return {}; } };
 
 const ALWAYS = { id: 'w', title: '世界底色', body: '这个世界没有手机' };
@@ -174,7 +176,7 @@ console.log('\n=== 6. 命中过多时截断（防把注入撑爆） ===');
   run(SRC, h); fire(h);
   const cnt = (v(h).match(/- 细节/g) || []).length;
   check('★ 触发条目被截断到上限 12 条', cnt === 12, '实际 ' + cnt);
-  check('常驻条目不受截断影响', v(h).includes('常驻：永远在'));
+  check('常驻条目不受截断影响', v(h).includes('- 常驻') && v(h).includes('介绍：永远在'));
 }
 
 console.log('\n=== 7. 删除条目后清理脏键（防 hits 无限堆积） ===');

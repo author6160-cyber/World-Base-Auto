@@ -353,7 +353,7 @@ console.log('\n=== 5. 流式隐藏 + AI 新回复消费写入与显示隐藏协�
   check('★ 流式期间未闭合 <world_edit> 实时隐藏',
     streamHtml.includes('风声骤起') && !streamHtml.includes('黑石桥') && !streamHtml.includes('world_edit'), streamHtml);
 
-  chat[2].mes = '风声骤起，桥头亮起灯笼。\n\n<world_edit>\n+ 地理环境｜黑石桥｜城西石桥，夜里挂红灯笼。｜触发:黑石桥\n</world_edit>';
+  chat[2].mes = '风声骤起，桥头亮起灯笼。\n\n<world_edit>\n+ 地理环境｜黑石桥｜位置:城西｜介绍:城西石桥，夜里挂红灯笼。｜触发:黑石桥\n</world_edit>';
   m2.querySelector('.mes_text').innerHTML = fakeST.getContext().messageFormatting(chat[2].mes);
   fire('message_received', 2);
   fire('character_message_rendered', 2);
@@ -364,7 +364,7 @@ console.log('\n=== 5. 流式隐藏 + AI 新回复消费写入与显示隐藏协�
   const geoCat = (baseObj.cats || []).find((c) => c.name === '地理环境');
   const bridge = geoCat && (geoCat.items || []).find((it) => it.title === '黑石桥');
   check('★★★ 同一轮 AI 写入的「黑石桥」已被编辑器成功消费并写入设定',
-    !!bridge && bridge.body.includes('城西石桥'), JSON.stringify(bridge));
+    !!bridge && !!bridge.fields && String(bridge.fields['介绍'] || '').includes('城西石桥'), JSON.stringify(bridge));
 }
 
 console.log('\n=== 6. 扩展设置抽屉打开双面板 + 旧世界书冲突提醒 + 热启停开关 ===');
