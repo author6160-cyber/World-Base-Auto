@@ -1762,15 +1762,19 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     const usr = String(((cc.calls[0] || {}).msgs[1] || {}).content || '');
     const pl = itemOf(h, '角色', '<user>');
     const itm = ((pl && pl.playerExt && pl.playerExt.items) || []).find((x) => x.name === '铜钥匙');
-    check('管理员规则含【玩家】专段：可改字段含衣装 / 换装必须更新衣装 / $ 金钱只能动已有账户且账户名单位照【玩家】块原样写 / 不写换衣过程',
+    check('管理员规则含【玩家】专段：可改字段含衣装 / 换装必须更新衣装 / $ 金钱账户可新建·改名·删除且余额必须转入 / 不写换衣过程',
       /【玩家（特殊条目/.test(sys) && /年龄、种族、外貌、衣装、爱好、补充/.test(sys)
       && /必须用 ~ 角色｜玩家名｜衣装:当前穿戴 更新/.test(sys) && /不要写「换了衣服」这种过程/.test(sys)
-      && /账户名与金额单位必须照【玩家】块「金钱：账户 余额」原样写/.test(sys) && /不能新建 \/ 改名 \/ 删除账户/.test(sys),
+      && /账户新建：正文明确开户/.test(sys) && /账户改名：正文明确把某账户改名/.test(sys)
+      && /账户删除：正文明确销户/.test(sys) && /余额不为 0 必须写 转入/.test(sys) && /不能虚空删/.test(sys)
+      && /\$ 金钱｜\+ 账户名｜币种｜余额:金额/.test(sys) && /\$ 金钱｜~ 旧账户名｜改名:新账户名/.test(sys) && /\$ 金钱｜- 账户名｜转入:目标账户/.test(sys),
       sys.slice(0, 200));
-    check('管理员上下文目录：玩家条目带「可改…衣装…$ 行」标注；【玩家】块含账户余额，任务行点名衣装 / $ 金钱',
+    check('管理员上下文目录：玩家条目带「可改…衣装…$ 行」标注；【玩家】块含账户余额 + 独立的【玩家 · 金钱账户与币种】节，任务行点名衣装与账户操作',
       /\[i\d+\] 角色·人物｜<user>/.test(usr) && /可改 年龄\/种族\/外貌\/衣装\/爱好\/补充/.test(usr)
-      && /金钱：现金 100\.00元/.test(usr) && /【任务】/.test(usr) && /玩家换装写 ~ 角色｜玩家名｜衣装:当前穿戴/.test(usr),
-      usr.slice(0, 200));
+      && /金钱：现金 100\.00元/.test(usr) && /【玩家 · 金钱账户与币种（\$ 金钱 行用）】/.test(usr)
+      && /币种：人民币（元\/角\/分）/.test(usr) && /账户：现金（人民币 100\.00元）/.test(usr)
+      && /【任务】/.test(usr) && /玩家换装写 ~ 角色｜玩家名｜衣装:当前穿戴/.test(usr) && /开户写 \$ 金钱｜\+ 账户名｜币种｜余额:金额/.test(usr),
+      usr.slice(0, 300));
     check('管理员同批落地玩家维护：年龄 17→18、衣装「黑色风衣」写入、现金 100→70 元、物品 +铜钥匙×2（随身）',
       r && r.ok === true && pl.fields['年龄'] === '18' && pl.fields['衣装'] === '黑色风衣'
       && cashOf(h) === 7000 && !!itm && itm.qty === 2 && itm.loc === '',
@@ -1785,6 +1789,60 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
       && pl2.fields['年龄'] === '17' && !pl2.fields['衣装'] && cashOf(h) === 10000
       && !((pl2.playerExt && pl2.playerExt.items) || []).some((x) => x.name === '铜钥匙'),
       JSON.stringify({ key1, lines: key1 && o1.patches[key1].lines.length, f: pl2.fields, cash: cashOf(h) }));
+  }
+
+  /* F8. 账户生命周期（v5.2.0 优化 3）：新建（币种/初始余额）/ 改名 / 删除（余额必须转入同币种账户，不能虚空删） */
+  {
+    const h = mkMgr();
+    const b0 = JSON.parse(h.meta.sjda_base);
+    const plInit = b0.cats.find((c) => c.name === '角色').items.find((x) => x.player === true);
+    plInit.playerExt.money.currencies.push({ id: 'c2', name: '美元', symbol: '美元', units: [{ name: '美元', step: 1 }, { name: '美分', step: 100 }], rate: 7.2 });
+    plInit.playerExt.money.accounts.push({ id: 'a2', name: '美元现金', cur: 'c2', balance: 5000 });
+    h.meta.sjda_base = JSON.stringify(b0);
+    const cc = mkCC([
+      '<world_edit>\n$ 金钱｜+ 银行卡｜人民币｜余额:100元\n$ 金钱｜现金｜-100元\n</world_edit>',
+      '<world_edit>\n$ 金钱｜~ 银行卡｜改名:工资卡\n</world_edit>',
+      '<world_edit>\n$ 金钱｜- 工资卡\n</world_edit>',
+      '<world_edit>\n$ 金钱｜- 工资卡｜转入:美元现金\n</world_edit>',
+      '<world_edit>\n$ 金钱｜- 工资卡｜转入:现金\n</world_edit>',
+      '<world_edit>\n$ 金钱｜+ 零钱罐｜人民币\n</world_edit>',
+      '<world_edit>\n$ 金钱｜- 零钱罐\n</world_edit>',
+    ]);
+    h.ctx.ChatCompletionService = cc.svc;
+    const accts = () => (itemOf(h, '角色', '<user>').playerExt.money.accounts || []).map((a) => ({ name: a.name, cur: a.cur, balance: a.balance }));
+    const step = async (lastMes) => { if (lastMes) h.ctx.chat.push({ is_user: false, mes: lastMes }); return await h.win.__sjdaMgrNow(); };
+    const r1 = await step();
+    check('账户新建：$ 金钱｜+ 银行卡｜人民币｜余额:100元 + 现金 -100元 → 新账户 100 元、现金 100→0（净额不变）',
+      r1 && r1.ok === true && accts().some((a) => a.name === '银行卡' && a.cur === 'c1' && a.balance === 10000)
+      && accts().some((a) => a.name === '现金' && a.balance === 0),
+      JSON.stringify({ r1, accts: accts() }));
+    const r2 = await step('工资卡到了。');
+    check('账户改名：$ 金钱｜~ 银行卡｜改名:工资卡 → 账户名变工资卡、余额 100 元不变、无重名',
+      r2 && r2.ok === true && accts().some((a) => a.name === '工资卡' && a.balance === 10000)
+      && !accts().some((a) => a.name === '银行卡'),
+      JSON.stringify({ r2, accts: accts() }));
+    const r3 = await step('工资卡丢了。');
+    check('删除有余额账户不写转入 → 挡下（不能虚空删）：账户仍在、余额 100 元仍在、跳过原因写明要 转入:',
+      r3 && r3.ok === true && r3.skipped === 1 && accts().some((a) => a.name === '工资卡' && a.balance === 10000)
+      && openBlocks(h).some((x) => /不能直接删除/.test(String(x.problem || '')) && /转入:/.test(String(x.problem || ''))),
+      JSON.stringify({ r3, accts: accts(), fb: openBlocks(h).slice(-1) }));
+    const r4 = await step('把工资卡的钱转到美元账户。');
+    check('删除账户转入跨币种账户 → 挡下：账户仍在、美元账户余额不变、原因写币种不同',
+      r4 && r4.ok === true && r4.skipped === 1 && accts().some((a) => a.name === '工资卡' && a.balance === 10000)
+      && accts().some((a) => a.name === '美元现金' && a.balance === 5000)
+      && openBlocks(h).some((x) => /币种不同/.test(String(x.problem || ''))),
+      JSON.stringify({ r4, accts: accts(), fb: openBlocks(h).slice(-1) }));
+    const r5 = await step('工资卡销户，钱转回现金。');
+    check('删除账户转入同币种账户 → 余额 100 元全额转入现金后删除（现金 0→100 元，工资卡消失）',
+      r5 && r5.ok === true && r5.done === 1 && !accts().some((a) => a.name === '工资卡')
+      && accts().some((a) => a.name === '现金' && a.balance === 10000),
+      JSON.stringify({ r5, accts: accts() }));
+    const r6 = await step('开了个零钱罐。');
+    const r7 = await step('零钱罐不用了。');
+    check('新建账户省略余额 = 0（$ 金钱｜+ 零钱罐｜人民币）；余额为 0 的账户可省略 转入 直接删除',
+      r6 && r6.ok === true && r7 && r7.ok === true && r7.done === 1 && !accts().some((a) => a.name === '零钱罐')
+      && accts().some((a) => a.name === '现金' && a.balance === 10000) && accts().some((a) => a.name === '美元现金' && a.balance === 5000),
+      JSON.stringify({ r6, r7, accts: accts() }));
   }
 
   /* G. 主模式（默认）不走管理员：切回 main 后 MESSAGE_RECEIVED 不调用管理员，注入恢复 world_edit_rule */

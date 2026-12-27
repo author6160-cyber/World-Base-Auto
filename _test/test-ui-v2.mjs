@@ -799,6 +799,16 @@ click(pickAttr('[data-sjda-pacctedit]', 'data-sjda-pacctedit', ''));
   click(sh.querySelector('[data-sjda-pacctok]'));
 }
 check('账户改余额：现金 → 250.00元（资产合计 970.00元）', itemOf('角色', '林夏').playerExt.money.accounts[0].balance === 25000 && /资产合计\s*970\.00元/.test(P().querySelector('[data-sjda-pfield="金钱"]').textContent), P().querySelector('[data-sjda-pfield="金钱"]').textContent.slice(0, 120));
+/* 账户删（v5.2.0 优化 3）：有余额且没有其他同币种接收账户 → 挡下，不能虚空删 */
+{
+  const dels = Array.from(P().querySelectorAll('[data-sjda-pacctdel]'));
+  click(dels[1]);
+  const m = itemOf('角色', '林夏').playerExt.money;
+  check('删除有余额且无同币种接收账户的账户 → 挡下（账户仍在、余额不变），toast 提示不能虚空删',
+    m.accounts.length === 2 && m.accounts.some((a) => a.name === '银行卡' && a.balance === 10000)
+    && toastLog.some((t) => t[0] === 'warning' && /没有其他同币种账户|不能虚空删/.test(t[1])),
+    JSON.stringify(toastLog.slice(-1)) + ' | ' + JSON.stringify(m.accounts));
+}
 /* 物品 */
 click(P().querySelector('[data-sjda-pitemnew]'));
 {

@@ -1570,6 +1570,22 @@ export function bootEditor() {
     if (!names.length && curs.length === 1) return curs[0];
     return null;
   }
+  /* 币种 token → 币种对象（v5.2.0 优化 3：新建账户用）：认币种名 / 符号 / 任一单位名（如 人民币 / 元 / 金加隆），
+   * 容忍「人民币（元/角/分）」这种带括号说明的写法。 */
+  function curByToken(money, token) {
+    const raw = String(token == null ? '' : token).trim().replace(/^(?:币种|货币)\s*[:：]\s*/, '');
+    if (!raw) return null;
+    const cands = [raw];
+    const t2 = raw.replace(/[（(].*$/, '').trim();
+    if (t2 && t2 !== raw) cands.push(t2);
+    const curs = (money && money.currencies) || [];
+    for (const t of cands) {
+      const hit = curs.find((c) => String(c.name || '').trim() === t || (String(c.symbol || '').trim() && String(c.symbol || '').trim() === t));
+      if (hit) return hit;
+      for (const c of curs) if ((c.units || []).some((u) => String(u.name || '').trim() === t)) return c;
+    }
+    return null;
+  }
   function toBaseMinor(cur, baseCur, minor) {
     if (!cur || !baseCur) return 0;
     if (cur.id === baseCur.id) return Math.floor(Number(minor) || 0);
@@ -1680,7 +1696,7 @@ export function bootEditor() {
     if (eq.length) lines.push('物品：' + eq.map(fmtIt).join('、'));
     if (oth.length) lines.push('其他物品：' + oth.map((x) => fmtIt(x) + '（' + x.loc + '）').join('、'));
     if (withHowto !== false) {
-      lines.push('【玩家维护】改年龄/种族/外貌/衣装/爱好/补充：~ 角色｜' + title + '｜字段:值；金钱：$ 金钱｜账户｜±金额；负债：$ 负债｜债主｜±金额（须正文写明借贷）；物品：$ 物品｜+名｜随身｜数量:1（- 减 / ~ 改）；名称/性别不可改。');
+      lines.push('【玩家维护】改年龄/种族/外貌/衣装/爱好/补充：~ 角色｜' + title + '｜字段:值；金钱：$ 金钱｜账户｜±金额；新建账户 $ 金钱｜+账户｜币种｜余额:金额（可省=0）；改名 $ 金钱｜~账户｜改名:新名；删除 $ 金钱｜-账户｜转入:另一同币种账户（余额不为 0 必须转入，不能虚空删）；负债：$ 负债｜债主｜±金额（须正文写明借贷）；物品：$ 物品｜+名｜随身｜数量:1（- 减 / ~ 改）；名称/性别不可改。');
     }
     return '【玩家】\n' + lines.join('\n');
   }
@@ -3498,12 +3514,47 @@ export function bootEditor() {
   }
   function playerAcctDel(id) {
     const w = hostWin();
-    if (w && typeof w.confirm === 'function' && !w.confirm('删除这个账户？（余额记录会一起删掉）')) return;
-    playerMutate((base, pl, ext) => {
-      if (!ext.money.accounts.some((a) => a.id === id)) return { ok: false, why: '找不到这个账户。' };
-      ext.money.accounts = ext.money.accounts.filter((a) => a.id !== id);
+    const base0 = readBase(); const pl0 = playerOf(base0);
+    if (!pl0) { toast('warning', '还没有玩家。'); return; }
+    const ext0 = normPlayerExt(pl0.playerExt);
+    const acct0 = ext0.money.accounts.find((a) => a.id === id);
+    if (!acct0) { toast('warning', '找不到这个账户。'); return; }
+    const cur0 = curOf(ext0, acct0.cur);
+    /* v5.2.0 优化 3：删除账户不能虚空删 —— 有余额时必须选一个同币种账户接收全部余额（与 AI `$ 金钱｜- 账户｜转入:…` 同规则）。 */
+    let targetName = '';
+    if (acct0.balance > 0) {
+      const cands = ext0.money.accounts.filter((a) => a.id !== acct0.id && a.cur === acct0.cur);
+      const balTxt = cur0 ? fmtMoney(cur0, acct0.balance) : String(acct0.balance);
+      if (!cands.length) {
+        toast('warning', '账户「' + acct0.name + '」还有 ' + balTxt + '，没有其他同币种账户可接收余额；先添加一个同币种账户，或把余额清零后再删（不能虚空删）。');
+        return;
+      }
+      if (!w || typeof w.prompt !== 'function') { toast('warning', '账户还有 ' + balTxt + '，不能直接删除；请先把余额转走或清零。'); return; }
+      const tip = '账户「' + acct0.name + '」还有 ' + balTxt + '。\n删除前把余额全额转入哪个同币种账户？\n可用：'
+        + cands.map((a) => a.name + '（' + (cur0 ? fmtMoney(cur0, a.balance) : String(a.balance)) + '）').join('、')
+        + '\n输入账户名（留空取消）';
+      const ans = w.prompt(tip, cands[0].name);
+      if (ans == null) return;
+      targetName = String(ans).trim();
+      if (!targetName) return;
+      if (targetName === acct0.name) { toast('warning', '不能转入被删除的账户本身。'); return; }
+      if (!cands.some((a) => a.name === targetName)) { toast('warning', '找不到可用于转入的同币种账户「' + targetName + '」。'); return; }
+    } else if (w && typeof w.confirm === 'function' && !w.confirm('删除这个账户？')) return;
+    let okMsg = '已删除账户。';
+    const ok = playerMutate((base, pl, ext) => {
+      const a = ext.money.accounts.find((x) => x.id === id);
+      if (!a) return { ok: false, why: '找不到这个账户。' };
+      if (a.balance > 0) {
+        const t = ext.money.accounts.find((x) => x.id !== id && x.name === targetName && x.cur === a.cur);
+        if (!t) return { ok: false, why: '找不到可用于转入的同币种账户「' + targetName + '」。' };
+        t.balance += a.balance;
+        const c = curOf(ext, a.cur);
+        okMsg = '已删除账户，余额 ' + (c ? fmtMoney(c, a.balance) : String(a.balance)) + ' 已转入「' + t.name + '」。';
+      }
+      ext.money.accounts = ext.money.accounts.filter((x) => x.id !== id);
       return { ok: true };
-    }, '已删除账户。');
+    }, null);
+    if (ok) toast('success', okMsg);
   }
   function openPlayerDebtSheet(id) {
     const base = readBase(); const pl = playerOf(base);
@@ -6637,7 +6688,10 @@ export function bootEditor() {
       '- 分类｜标题                        （删除条目；进回收站）',
       '= 甲｜乙｜甲称:称谓｜乙称:称谓       （关系；按下方八种写）',
       '- = 甲｜乙｜关系类型                 （解除关系）',
-      '$ 金钱｜账户｜±金额                 （例：$ 金钱｜现金｜-30元；只能动玩家页已存在的账户；余额不足会被挡下）',
+      '$ 金钱｜账户｜±金额                 （改已有账户余额，例：$ 金钱｜现金｜-30元；余额不足会被挡下）',
+      '$ 金钱｜+ 账户名｜币种｜余额:金额     （新建账户；币种照【玩家 · 金钱账户与币种】写；余额可省=0；若这笔钱来自已有账户，同批再写一行 $ 金钱｜原账户｜-金额 扣掉来源）',
+      '$ 金钱｜~ 旧账户名｜改名:新账户名     （账户改名；余额与币种不变）',
+      '$ 金钱｜- 账户名｜转入:目标账户       （删除账户；余额不为 0 时必须写 转入:同币种另一已有账户，引擎把余额全额转入后删除；不写会被挡下，不能虚空删）',
       '$ 负债｜债主｜±金额｜说明:…          （正数=借入/增加，负数=还款；只在正文明确发生借贷/还款时写）',
       '$ 物品｜+ 名称｜随身｜数量:1｜说明:…  （+ 加 / - 减 / ~ 改；位置写 位置:地点 或 随身；可选 器物:器物名；改位置另有 原位置:…）',
       '! 设定方向｜方向原文｜达成            （只有正文/设定确实达成该方向时才写）',
@@ -6674,7 +6728,11 @@ export function bootEditor() {
       '【玩家（特殊条目：角色·人物；标题是 <user> 或玩家名，面板「玩家」页的隐藏条目）】',
       '  - 可改字段（用 ~ 角色｜玩家名｜字段:新值；玩家名照【玩家】块标题或正文里的名字写）：年龄、种族、外貌、衣装、爱好、补充；玩家的名称、性别不可改；玩家条目的触发词不动。',
       '  - 衣装：正文明确写到玩家的衣着 / 换装变化（穿上、换上、披上、脱下、弄脏、破损、改扮、换回等）时，必须用 ~ 角色｜玩家名｜衣装:当前穿戴 更新（写当前这一身，不要写「换了衣服」这种过程）；没有衣着变化不写。',
-      '  - 金钱（账户）：正文明确发生花钱 / 收钱 / 转账 / 付款时，用 $ 金钱｜账户名｜±金额 更新已有账户的余额；账户名与金额单位必须照【玩家】块「金钱：账户 余额」原样写（例：$ 金钱｜现金｜-30元）；只能改已有账户，不能新建 / 改名 / 删除账户；余额不足会被挡下；正文没有钱款变化就不写。',
+      '  - 金钱（账户）：正文明确发生花钱 / 收钱 / 转账 / 付款时，用 $ 金钱｜账户名｜±金额 更新已有账户余额；账户名与金额单位必须照【玩家】块「金钱：账户 余额」或【玩家 · 金钱账户与币种】原样写（例：$ 金钱｜现金｜-30元）；余额不足会被挡下。',
+      '  - 账户新建：正文明确开户 / 办银行卡 / 开新钱包时，用 $ 金钱｜+ 账户名｜币种｜余额:金额 新建（如 $ 金钱｜+ 银行卡｜人民币｜余额:0元；余额可省=0；币种必须是已有币种；若开户存入的钱来自某个已有账户，同批再写一行 $ 金钱｜原账户｜-金额 扣掉来源，引擎不会自动扣）。',
+      '  - 账户改名：正文明确把某账户改名 / 换称呼时，用 $ 金钱｜~ 旧账户名｜改名:新账户名（余额与币种不变，不能与已有账户重名）。',
+      '  - 账户删除：正文明确销户 / 注销银行卡 / 弃用账户时，用 $ 金钱｜- 账户名｜转入:另一已有同币种账户；余额不为 0 必须写 转入（引擎把余额全额转入后删除，不能虚空删）；余额为 0 可省略 转入；跨币种不能直接转入。',
+      '  - 没有钱款变化 / 没有开户销户就不写；不能编造账户。',
       '  - 负债：只在正文明确出现借贷 / 还款时写 $ 负债｜债主｜±金额｜说明:…（正数=借入/增加，负数=还款）。',
       '  - 物品：正文明确获得 / 消耗 / 移动 / 改变物品时写 $ 物品｜+ 名称｜随身｜数量:1（+ 加 / - 减 / ~ 改；位置写 随身 或 位置:地点；改位置另有 原位置:…；可选 器物:器物名）。',
       '  - 玩家条目的关系照常用 = / - = 写（如常住地址 / 归属 / 隶属 / 角色关系）。',
@@ -6718,12 +6776,27 @@ export function bootEditor() {
     const goals = (readGoals().list || []).filter(goalAlive);
     const secs = [];
     secs.push('【设定库现状 · 全部设定正文（含玩家块）】\n' + (fullText || '（设定库为空）'));
+    /* v5.2.0 优化 3：把玩家币种与账户单独列清楚（新建 / 删除账户要照这里的币种名、账户名写） */
+    {
+      const plM = playerOf(base);
+      if (plM) {
+        const extM = normPlayerExt(plM.playerExt || {});
+        const mnyM = extM.money;
+        const curByIdM = {}; for (const c of mnyM.currencies) curByIdM[c.id] = c;
+        const curTxt = mnyM.currencies.map((c) => c.name + '（' + (c.units || []).map((u) => u.name).join('/') + '）').join('、') || '（无）';
+        const acctTxt = mnyM.accounts.map((a) => {
+          const c = curByIdM[a.cur];
+          return a.name + '（' + (c ? c.name + ' ' + fmtMoney(c, a.balance) : '币种缺失') + '）';
+        }).join('、') || '（无）';
+        secs.push('【玩家 · 金钱账户与币种（$ 金钱 行用）】\n币种：' + curTxt + '\n账户：' + acctTxt);
+      }
+    }
     secs.push(cat.text);
     if (goals.length) {
       secs.push('【设定方向 · 跟踪中】\n' + goals.map((g) => '- ' + String(g.text || '') + (g.kind === 'build' ? ('（建设；目标条数 ' + (g.need || '不限') + '）') : (g.kind === 'modify' ? '（修改：' + String(g.target || '') + '）' : '（自动判断）'))).join('\n'));
     }
     secs.push('【最近对话（最近 ' + cfg.rounds + ' 轮；最后一条是待处理的本轮正文）】\n' + (mgrRecentDialogue(cfg.rounds) || '（没有对话）'));
-    secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；玩家换装写 ~ 角色｜玩家名｜衣装:当前穿戴，玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额，物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+    secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；玩家换装写 ~ 角色｜玩家名｜衣装:当前穿戴，玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     return secs.join('\n\n');
   }
   function mgrExtractBody(raw) {
@@ -9877,14 +9950,109 @@ export function bootEditor() {
     const curById = {}; for (const c of mny.currencies) curById[c.id] = c;
     const save = () => { pl.playerExt = ext; };
     if (kind === '金钱') {
-      const acctName = String(parts[1] || '').trim();
+      const first = String(parts[1] || '').trim();
+      const mo = first.match(/^([+\-~＋－～])\s*(.+)$/);
+      const acctOp = mo ? mo[1].replace('＋', '+').replace('－', '-').replace('～', '~') : '';
+      const acctName = mo ? mo[2].trim() : first;
+      const other = parts.slice(2).map((x) => String(x == null ? '' : x).trim()).filter(Boolean);
+      const acctHint = '金钱行写法：$ 金钱｜账户名｜±金额（例：$ 金钱｜现金｜-30元）；新建 $ 金钱｜+ 账户名｜币种｜余额:金额（余额可省=0）；改名 $ 金钱｜~ 账户名｜改名:新名；删除 $ 金钱｜- 账户名｜转入:另一同币种账户';
+      if (!acctName) return { ok: false, why: acctHint };
+      /* ---- 新建账户（v5.2.0 优化 3）：如剧情里开户 / 办银行卡 / 新钱包 ---- */
+      if (acctOp === '+') {
+        if (!mny.currencies.length) return { ok: false, why: '还没有币种：先在面板「玩家」页 · 金钱 → ＋ 币种 添加币种，再新建账户' };
+        let curTok = '', balTok = '';
+        for (const seg of other) {
+          const kv = weKV(seg);
+          if (kv) {
+            if (/^(币种|货币)$/.test(kv.k)) { curTok = kv.v; continue; }
+            if (/^(余额|金额|初始|初始余额)$/.test(kv.k)) { balTok = kv.v; continue; }
+            return { ok: false, why: '新建账户不认识「' + seg + '」；写成 $ 金钱｜+ 账户名｜币种｜余额:金额（余额可省 = 0）' };
+          }
+          if (/\d/.test(seg)) { if (!balTok) balTok = seg; else return { ok: false, why: '新建账户金额重复：' + seg }; }
+          else { if (!curTok) curTok = seg; else return { ok: false, why: '新建账户币种重复：' + seg }; }
+        }
+        let cur = null;
+        if (curTok) {
+          cur = curByToken(mny, curTok);
+          if (!cur) return { ok: false, why: '没有币种「' + curTok + '」（现有：' + mny.currencies.map((c) => c.name + '：' + c.units.map((u) => u.name).join('/')).join('、') + '）' };
+        } else if (balTok) {
+          cur = currencyForExpr(mny, balTok);
+        }
+        if (!cur) {
+          if (mny.currencies.length === 1) cur = mny.currencies[0];
+          else return { ok: false, why: '新建账户要写币种（现有：' + mny.currencies.map((c) => c.name).join('、') + '；例：$ 金钱｜+ 银行卡｜人民币｜余额:0元）' };
+        }
+        let bal = 0;
+        if (balTok) {
+          const ps = parseSignedMoney(cur, balTok);
+          if (!ps) return { ok: false, why: '初始余额写不对：「' + balTok + '」（币种「' + cur.name + '」可用单位：' + cur.units.map((u) => u.name).join('/') + '；也可只写数字按主单位）' };
+          if (ps.sign < 0) return { ok: false, why: '初始余额不能为负（欠钱请记「负债」）' };
+          bal = ps.minor;
+        }
+        if (mny.accounts.some((a) => a.name === acctName)) return { ok: false, why: '已有同名账户「' + acctName + '」；要改名请用 $ 金钱｜~ ' + acctName + '｜改名:新名' };
+        mny.accounts.push({ id: nextListId(mny.accounts, 'a'), name: acctName, cur: cur.id, balance: bal });
+        save();
+        return { ok: true, title: '金钱 + 账户 ' + acctName + '（' + cur.name + ' ' + fmtMoney(cur, bal) + '）', player: true };
+      }
+      /* ---- 账户改名 ---- */
+      if (acctOp === '~') {
+        const acct = mny.accounts.find((a) => a.name === acctName);
+        if (!acct) return { ok: false, why: '没有账户「' + acctName + '」（现有：' + (mny.accounts.map((a) => a.name).join('、') || '无') + '）' };
+        let newName = '';
+        for (const seg of other) {
+          const kv = weKV(seg);
+          if (kv && /^(改名|改名为|新名|名称|标题)$/.test(kv.k)) { newName = kv.v.trim(); continue; }
+          return { ok: false, why: '账户只能改名：$ 金钱｜~ 旧账户名｜改名:新账户名（不认「' + seg + '」）' };
+        }
+        if (!newName) return { ok: false, why: '账户改名要写新名：$ 金钱｜~ ' + acctName + '｜改名:新账户名' };
+        if (newName === acct.name) return { ok: true, title: '金钱 ~ 账户 ' + acct.name + '（未改名）', player: true };
+        if (mny.accounts.some((a) => a !== acct && a.name === newName)) return { ok: false, why: '已有同名账户「' + newName + '」，不能改成这个名' };
+        const oldName = acct.name;
+        acct.name = newName;
+        save();
+        return { ok: true, title: '金钱 ~ 账户 ' + oldName + ' → ' + newName, player: true };
+      }
+      /* ---- 删除账户：余额必须有去处（转入同币种另一已有账户），不能虚空删 ---- */
+      if (acctOp === '-') {
+        const acct = mny.accounts.find((a) => a.name === acctName);
+        if (!acct) return { ok: false, why: '没有账户「' + acctName + '」（现有：' + (mny.accounts.map((a) => a.name).join('、') || '无') + '）' };
+        let toTok = '';
+        for (const seg of other) {
+          const kv = weKV(seg);
+          if (kv && /^(转入|转到|转入账户|收款账户|目标|去向)$/.test(kv.k)) { toTok = kv.v.trim(); continue; }
+          return { ok: false, why: '删除账户不认识「' + seg + '」；写成 $ 金钱｜- 账户名｜转入:另一已有同币种账户' };
+        }
+        const cur = curById[acct.cur];
+        if (!cur) return { ok: false, why: '账户「' + acctName + '」的币种不存在' };
+        if (toTok) {
+          if (toTok === acct.name) return { ok: false, why: '「转入」不能是同一个账户' };
+          const to = mny.accounts.find((a) => a.name === toTok);
+          if (!to) return { ok: false, why: '找不到转入账户「' + toTok + '」（现有：' + mny.accounts.map((a) => a.name).join('、') + '）' };
+          if (to.cur !== acct.cur) {
+            const tc = curById[to.cur];
+            return { ok: false, why: '「转入」账户币种不同（' + cur.name + ' → ' + (tc ? tc.name : '?') + '），不能直接转入；请转到同币种账户' };
+          }
+          const moved = acct.balance;
+          to.balance += moved;
+          mny.accounts = mny.accounts.filter((a) => a !== acct);
+          save();
+          return { ok: true, title: '金钱 - 账户 ' + acct.name + (moved > 0 ? ('（余额 ' + fmtMoney(cur, moved) + ' 转入「' + to.name + '」）') : ''), player: true };
+        }
+        if (acct.balance > 0) {
+          return { ok: false, why: '账户「' + acct.name + '」还有 ' + fmtMoney(cur, acct.balance) + '，不能直接删除（钱不能虚空消失）；写 转入:另一同币种账户 把余额转过去，或先把余额转走' };
+        }
+        mny.accounts = mny.accounts.filter((a) => a !== acct);
+        save();
+        return { ok: true, title: '金钱 - 账户 ' + acct.name + '（余额 0）', player: true };
+      }
+      /* ---- 普通 ±金额：改已有账户余额 ---- */
       const expr = String(parts[2] || '').trim();
-      if (!acctName || !expr) return { ok: false, why: '金钱行写成：$ 金钱｜账户名｜±金额（如 $ 金钱｜现金｜-30元）' };
       const acct = mny.accounts.find((a) => a.name === acctName);
       if (!acct) {
         const have = mny.accounts.map((a) => a.name).join('、') || '无';
-        return { ok: false, why: '没有账户「' + acctName + '」（现有：' + have + '）' + (mny.currencies.length ? '—— 先在面板「玩家」页 · 金钱 → ＋ 账户 里添加账户' : '—— 先在面板「玩家」页 · 金钱 → ＋ 币种 加币种，再 ＋ 账户 加账户') };
+        return { ok: false, why: '没有账户「' + acctName + '」（现有：' + have + '）；新建写 $ 金钱｜+ ' + acctName + '｜币种｜余额:金额' + (mny.currencies.length ? '' : '（先在面板「玩家」页 · 金钱 → ＋ 币种 加币种）') };
       }
+      if (!expr) return { ok: false, why: acctHint };
       const cur = curById[acct.cur];
       if (!cur) return { ok: false, why: '账户「' + acctName + '」的币种不存在' };
       const ps = parseSignedMoney(cur, expr);
