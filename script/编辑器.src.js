@@ -5408,6 +5408,8 @@
    * 新建分类 → 「当前设定」页的头部按钮；副 API → 标题栏胶囊；立即保存 → 自动保存已足够
    *（关面板时还会 flush 一次）。剩下两个按钮的"菜单"只是一层多余的点按。 */
 
+  /* 最近一次打开的「可导出浮层」的默认文件名（由 doExport / 模板备份 / 旧模板导出设置；sheetsave 按钮读取）。 */
+  let sheetSaveName = '';
   function openSheet(opts) {
     const doc = hostDoc();
     const root = panelRoot();
@@ -5610,6 +5612,7 @@
       cats = (base.cats || []).filter((c) => c.name !== REL_CAT_NAME).length;
     }
     const bytes = byteLen(text);
+    sheetSaveName = legacy ? ('世界基底-自动-旧结构-v1-' + stamp() + '.json') : ('世界基底-自动-设定-v2-' + stamp() + '.json');
     const copied = copyText(text);          // 仍先自动复制一次（老习惯，最省事）
     openSheet({
       title: legacy ? '导出旧结构（版本 1）' : '导出设定（版本 2）',
@@ -6184,10 +6187,11 @@
       }
       if (hitBtn('data-sjda-sheetsave')) {
         const ta = sheetEl() ? sheetEl().querySelector('[data-sjda-exporttext]') : null;
-        const ok = saveTextFile('世界基底-自动-' + stamp() + '.json', ta ? ta.value : exportText());
+        const fname = sheetSaveName || ('世界基底-自动-' + stamp() + '.json');
+        const ok = saveTextFile(fname, ta ? ta.value : exportText());
         toast(ok ? 'success' : 'warning', ok
-          ? '已触发下载。若没出现保存提示，说明当前环境不支持下载 —— 请改用「再复制一次」。'
-          : '当前环境不支持下载文件，请改用「再复制一次」再粘贴到别处保存。');
+          ? ('已触发下载：' + fname + '（若没出现保存提示，说明当前环境拦截了下载 —— 请改用「复制」）')
+          : '当前环境不支持下载文件，请改用「复制」再粘贴到别处保存。');
         return;
       }
 
@@ -8100,17 +8104,31 @@
     }
     return { v: 1, cats: cats };
   }
-  /* 导出单个旧模板（版本 1 便携格式） */
+  /* 导出单个旧模板（版本 1 便携格式）。
+   * v4.0.10（用户反馈「旧模板只能复制？超过字数怎么办？必须能直接导出」）：
+   *   点「导出」直接触发下载 .json 文件（长内容不受剪贴板 / 文本框限制）；
+   *   同时保留浮层：显示字节数 + 全文，提供「保存为文件」「复制全文」「关闭」——
+   *   个别 WebView 拦截下载时仍可重试保存或复制全文（textarea 全文不截断）。 */
   function tplOldExport(lib, name) {
     const t = tplFind(lib, name);
     if (!t) return;
     const text = exportTextLegacy(t.base);
-    copyText(text);
+    const safe = String(name == null ? '' : name).replace(/[\\/:*?"<>|\r\n\t]+/g, '_').trim().slice(0, 40) || '模板';
+    const fname = '世界基底-自动-旧模板-' + safe + '-v1-' + stamp() + '.json';
+    sheetSaveName = fname;
+    const ok = saveTextFile(fname, text);
+    toast(ok ? 'success' : 'warning', ok
+      ? ('已触发下载：' + fname)
+      : '浏览器没有触发下载 —— 请点「保存为文件」重试，或「复制全文」');
     openSheet({
       title: '导出旧模板（版本 1）',
-      body: '<div class="sjda-sheetnote">旧格式模板的原始数据（版本 1）。请用桌面编辑器迁移成版本 2 后再导入。</div>'
+      body: '<div class="sjda-sheetnote">旧格式模板的原始数据（版本 1，' + byteLen(text) + ' 字节，<b>' + esc(name) + '</b>）。'
+        + (ok ? '已直接触发下载：<b>' + esc(fname) + '</b>；若浏览器没有弹出保存框，点下面「保存为文件」再试一次。'
+              : '<span class="sjda-sheetbad">浏览器没有触发下载</span> —— 点下面「保存为文件」重试，或「复制全文」另存。')
+        + '请用<b>桌面编辑器</b>迁移成版本 2 后再导入。</div>'
         + '<textarea class="sjda-sheetarea" data-sjda-exporttext="1" readonly>' + esc(text) + '</textarea>',
-      foot: '<button class="sjda-btn" data-sjda-sheetcopy="1">再复制一次</button>'
+      foot: '<button class="sjda-btn" data-sjda-sheetcopy="1">复制全文</button>'
+        + '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetsave="1" title="部分设备不允许下载；失败就用复制全文">保存为文件</button>'
         + '<button class="sjda-btn" data-sjda-sheetclose="1">关闭</button>',
     });
   }
@@ -8354,6 +8372,7 @@
       return;
     }
     if (tplBkMode === 'out') {
+      sheetSaveName = '世界基底-自动-模板备份-' + stamp() + '.json';
       /* 勾选列表（v2.10.0）：想只导出单个/几套时，取消其它的勾就行。 */
       const all = [];
       ((t.lib && t.lib.list) || []).forEach((x, k) => all.push({ key: 't:' + k, label: '基础 · ' + x.name,
