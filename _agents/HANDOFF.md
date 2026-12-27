@@ -13,7 +13,7 @@
 - **名称宏**（`79c1d61`）：两端默认名存 `<user>` 宏（旧默认「玩家」迁移）；注入前 `macroResolve`（优先 `substituteParams`）换成角色名；`titleHitsItem` 认 真名 / `<user>` / `{{user}}` / 「玩家」
 - **`<user>` 路径冲突 + 金钱配置**（`782cb05`）：`<user>` 含 `>` 不再被当地理路径（插件 `weRelResolve` / `parseImportEx.findOne`、桌面 `parsePortable.findByName`、`check-world.findOne`）；币种区两端常显、无币种点「＋ 账户/负债」先弹添加币种并续接、添加币种带快捷预设、`$` 行错误指路
 - **本轮 改条目名回归**（回答「3.2 改名关系名称不变」）：确认 v4/v5 关系边只存 id → 改名后两端显示 / 注入 / 导出自动新名（`relIndex` 现算）；补齐文本残留：① 触发词与旧标题完全相等的词改名时跟着换（`followTriggerRename` / `followTriggerRenameD`，插件 `saveItemV2`·`weUpdV2` + 桌面 `saveForm`）；② `$ 负债` 新建/累加对唯一同名 角色/势力 条目自动挂 `ref`（`findCreditorRef`），匹配改用 `creditor || creditorName`（条目改名后新名/旧名都能对上），负债浮层债主预填现名、选关联条目时以条目现名覆盖 creditor（两端同构）
-- **本轮 归档分支废弃标注**：`archive/v4`（tag `v4.4.6`）、`archive/v5`（tag `v5.0.2`）分支根加 `DEPRECATED.md` + README 置顶废弃横幅并推送（`c356933` / `9ff4835`）；当前 `README.md` 顶部写 ⚠️ 已废弃声明 + 版本口径（并修复此前重复块/截断行），`经验库/README.md` 同步；`test-drift` 新增 §5（3 项）守卫声明不被删
+- **归档分支清理（2026-12-27）**：旧 `v4`/`v5` 分支 `archive/v4`、`archive/v5` 先加 `DEPRECATED.md` + README 置顶废弃横幅（`c356933` / `9ff4835`），经用户确认后**已删除远端与本地分支**；现仅保留 `main`、`dev`、`legacy/v3.2` 分支 + 历史标签 `v4.4.6` / `v5.0.2` 等。`README.md` 顶部（并修复此前重复块/截断行）、`经验库/README.md`、`废案.md`、需求文档同步「已废弃、分支已删、仅 tag 保留」；`test-drift` §5（3 项）守卫声明不被删；**`main` 任何改动必须先经用户确认**（暂不动 main）
 - 全量 **28 支断言测试 1082 项 0 失败**（test-v2 212 / test-ui-v2 145 / test-desktop 187 / test-snapshot 17 / test-drift **34** 等）；文档 README / 需求 / 方案 §12 / 经验库
 
 ## 下一步最小动作（Next Action）
@@ -25,5 +25,6 @@
 - 玩家不进第 9 类；单玩家；默认名 `<user>` 宏、可改固定名；名称/性别 AI 不可改；`$` 行只做增减，账户/币种须玩家页手动建
 - 金钱允许负债且与账户分离（多债主分别记）；余额不足直接挡下；负债须正文借贷动作；玩家页随设定模板保存
 - 关系按 id 存（不存名字副本）；称谓 / 位置 / 未关联条目的债主是文本不跟随；`<user>` 等宏名在所有按名解析处先排除地理路径分支
-- 归档分支 `archive/v4`（`v4.4.6`）、`archive/v5`（`v5.0.2`）**已废弃**（分支根 `DEPRECATED.md` + README 置顶声明）：与当前主线 `v4.0.x`/`v5.0.0` 不是同一套架构，禁止参照 / 复用；`test-drift` §5 守卫该声明不被删
+- 旧 v4/v5 分支**已废弃且已删除**（仅标签 `v4.4.6` / `v5.0.2` 保留）：与当前主线 `v4.0.x`/`v5.0.0` 不是同一套架构，禁止参照 / 复用；`test-drift` §5 守卫该声明不被删
+- **`main` 任何改动（提交 / 合并 / 推送 / 打 tag）都必须先经用户明确确认**；用户 2026-12-27 指示「main 暂时不动」，未经确认不得动 main
 - 本机 `core.autocrlf=true`：编辑后统一 LF 再跑 `_test/test-drift.mjs`；提交前 `node ext/build-ext.mjs` 重建 ext
