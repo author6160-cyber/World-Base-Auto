@@ -3748,16 +3748,16 @@
      * v5.2.0：副 API 模式下改为「管理本层」（立即让管理员处理最后一条 AI 回复）+「撤销」（撤掉本层管理补丁）。 */
     const mgrSubNow = mgrIsSub();
     const orgHdrBtns = mgrSubNow
-      ? '<button class="sjda-gear" data-sjda-mgrnow="1" title="副 API 管理员立即重新管理最后一条 AI 回复">管理本层</button>'
+      ? '<button class="sjda-gear sjda-gear-pri" data-sjda-mgrnow="1" title="副 API 管理员立即重新管理最后一条 AI 回复">管理本层</button>'
         + ((readOps().patches && Object.keys(readOps().patches).length) ? '<button class="sjda-gear" data-sjda-mgrundo="1" title="撤销最后一条 AI 回复的管理结果（回到本层之前的设定）">撤销</button>' : '')
-      : '<button class="sjda-gear" data-sjda-orgnow="1" title="手动整理一次（副 API）：只改关系与触发词、不改内容；结果可立即撤销">整理</button>'
+      : '<button class="sjda-gear sjda-gear-pri" data-sjda-orgnow="1" title="手动整理一次（副 API）：只改关系与触发词、不改内容；结果可立即撤销">整理</button>'
         + ((readOps().org || []).length ? '<button class="sjda-gear" data-sjda-orgundo="1" title="撤销最近一次整理（按整理前快照恢复触发词与关系）">撤销</button>' : '');
     return `
 <div class="sjda-mask">
   <div class="sjda-box" role="dialog" aria-label="世界基底（自动）">
     <div class="sjda-head">
-      <div class="sjda-title">世界基底（自动）<span class="sjda-ver">v${VERSION}</span><span class="sjda-count sjda-count-inj${nChars > SIZE_WARN ? ' sjda-count-warn' : ''}" title="${esc(injHint)}">注入 ${nInj} 条 · ${nChars} 字</span>${orgHdrBtns}<button class="sjda-gear" data-sjda-settings="1" title="设置（模板备份 / 最近删除）" aria-label="设置">⚙</button><button class="sjda-gear sjda-themebt" data-sjda-theme="1" title="${dark ? '切换为浅色主题' : '切换为深色主题'}" aria-label="切换主题">${dark ? '☀' : '☾'}</button></div>
-      <div class="sjda-actions"><button class="sjda-btn sjda-btn-close" data-sjda-close="1">关闭</button></div>
+      <div class="sjda-title">世界基底（自动）<span class="sjda-ver">v${VERSION}</span><span class="sjda-count sjda-count-inj${nChars > SIZE_WARN ? ' sjda-count-warn' : ''}" title="${esc(injHint)}">注入 ${nInj} 条 · ${nChars} 字</span></div>
+      <div class="sjda-actions">${orgHdrBtns}<button class="sjda-gear" data-sjda-settings="1" title="设置（模板备份 / 最近删除）" aria-label="设置">⚙</button><button class="sjda-gear sjda-themebt" data-sjda-theme="1" title="${dark ? '切换为浅色主题' : '切换为深色主题'}" aria-label="切换主题">${dark ? '☀' : '☾'}</button><button class="sjda-btn sjda-btn-close" data-sjda-close="1">关闭</button></div>
     </div>
     <div class="sjda-tabs" role="tablist">
       <button class="sjda-tab${on('player')}" data-sjda-tab="player" role="tab" aria-selected="${UI.tab === 'player'}">玩家</button>
@@ -4769,12 +4769,12 @@
 }
 #${PANEL_ID} .sjda-mask{position:absolute;inset:0;background:var(--sjda-mask);z-index:0;display:flex;align-items:center;justify-content:center;padding:24px;pointer-events:auto;backdrop-filter:blur(2px);}
 #${PANEL_ID} .sjda-box{background:var(--sjda-bg);color:var(--sjda-text);border:1px solid var(--sjda-border);border-radius:14px;box-shadow:var(--sjda-shadow);width:min(740px,100%);max-height:86vh;display:flex;flex-direction:column;font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden;min-width:0;}
-#${PANEL_ID} .sjda-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 18px;border-bottom:1px solid var(--sjda-border);background:var(--sjda-bg);flex-wrap:wrap;min-width:0;}
-#${PANEL_ID} .sjda-title{font-size:15.5px;font-weight:600;white-space:nowrap;flex:0 0 auto;letter-spacing:.01em;}
-#${PANEL_ID} .sjda-count{font-size:11.5px;font-weight:500;color:var(--sjda-muted);margin-left:8px;background:var(--sjda-subtle);border:1px solid var(--sjda-border-soft);border-radius:999px;padding:2px 9px;white-space:nowrap;}
-#${PANEL_ID} .sjda-ver{font-size:11px;font-weight:500;color:var(--sjda-accent);background:var(--sjda-accent-bg);border:1px solid var(--sjda-accent-bd);border-radius:999px;padding:1px 7px;margin-left:7px;vertical-align:1px;}
-#${PANEL_ID} .sjda-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0;}
-#${PANEL_ID} .sjda-themebt{margin-left:5px;padding:0 7px;font-size:12.5px;line-height:20px;}
+#${PANEL_ID} .sjda-head{position:relative;display:flex;align-items:flex-start;justify-content:space-between;gap:8px 10px;padding:12px 18px;border-bottom:1px solid var(--sjda-border);background:var(--sjda-bg);flex-wrap:wrap;min-width:0;}
+#${PANEL_ID} .sjda-title{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:15.5px;font-weight:600;flex:1 1 auto;min-width:0;letter-spacing:.01em;line-height:1.5;}
+#${PANEL_ID} .sjda-count{font-size:12px;font-weight:500;color:var(--sjda-muted);margin-left:0;background:var(--sjda-subtle);border:1px solid var(--sjda-border-soft);border-radius:999px;padding:2px 10px;white-space:nowrap;line-height:1.5;}
+#${PANEL_ID} .sjda-ver{font-size:11.5px;font-weight:500;color:var(--sjda-accent);background:var(--sjda-accent-bg);border:1px solid var(--sjda-accent-bd);border-radius:999px;padding:2px 8px;margin-left:0;line-height:1.4;}
+#${PANEL_ID} .sjda-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;min-width:0;flex:0 1 auto;margin-left:auto;}
+#${PANEL_ID} .sjda-head .sjda-btn-close{min-height:34px;padding:0 15px;line-height:32px;font-size:13.5px;font-weight:600;border-radius:9px;}
 #${PANEL_ID} .sjda-themebt:hover{color:var(--sjda-text);}
 /* ---------- 横向导航 ---------- */
 #${PANEL_ID} .sjda-tabs{flex:0 0 auto;display:flex;gap:2px;padding:0 12px;border-bottom:1px solid var(--sjda-border);background:var(--sjda-bg);
@@ -4789,8 +4789,11 @@
 #${PANEL_ID} .sjda-actrow{padding:6px 10px;font-size:12.5px;line-height:1.5;border-top:1px solid var(--sjda-border-soft);word-break:break-all;color:var(--sjda-text-2);}
 #${PANEL_ID} .sjda-actrow:first-child{border-top:none;}
 #${PANEL_ID} .sjda-tabbadge-gray{background:var(--sjda-faint);}
-#${PANEL_ID} .sjda-gear{margin-left:6px;border:1px solid var(--sjda-border-strong);background:var(--sjda-bg);color:var(--sjda-muted);border-radius:999px;padding:0 7px;font-size:12px;line-height:20px;font-family:inherit;cursor:pointer;vertical-align:1px;transition:background .14s ease,color .14s ease;}
+#${PANEL_ID} .sjda-gear{margin-left:0;border:1px solid var(--sjda-border-strong);background:var(--sjda-bg);color:var(--sjda-text-2);border-radius:999px;padding:0 12px;font-size:13px;font-weight:500;line-height:32px;min-height:34px;font-family:inherit;cursor:pointer;transition:background .14s ease,color .14s ease,border-color .14s ease;white-space:nowrap;}
 #${PANEL_ID} .sjda-gear:hover{background:var(--sjda-hover);color:var(--sjda-text);}
+#${PANEL_ID} .sjda-gear-pri{color:var(--sjda-accent);border-color:var(--sjda-accent-bd);background:var(--sjda-accent-soft);font-weight:600;}
+#${PANEL_ID} .sjda-gear-pri:hover{background:var(--sjda-accent-bg);color:var(--sjda-accent);}
+#${PANEL_ID} .sjda-gear.sjda-themebt{margin-left:0;padding:0 11px;font-size:15px;line-height:32px;min-width:38px;text-align:center;}
 /* ---------- 人物关系浮层 ---------- */
 #${PANEL_ID} .sjda-relrow{border:1px solid var(--sjda-border);border-radius:10px;padding:10px 12px;background:var(--sjda-bg);}
 #${PANEL_ID} .sjda-relrow+.sjda-relrow{margin-top:8px;}
@@ -4809,6 +4812,10 @@
 #${PANEL_ID} .sjda-secrow{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:8px;font-size:12.5px;color:var(--sjda-text-2);line-height:1.6;cursor:pointer;}
 #${PANEL_ID} .sjda-secrow input{flex:0 0 auto;margin:0;width:15px;height:15px;accent-color:var(--sjda-accent);}
 #${PANEL_ID} .sjda-secrow span{font-size:11.5px;color:var(--sjda-muted);}
+/* 维护模式单选（v5.2.0 优化）：选项做成整块可点卡片，单选圆点在左、说明文字在右（不再把文字挤到下一行） */
+#${PANEL_ID} .sjda-mgrpick{display:flex;align-items:flex-start;gap:9px;flex-wrap:nowrap;margin-top:9px;padding:9px 11px;border:1px solid var(--sjda-border);border-radius:10px;background:var(--sjda-subtle);cursor:pointer;}
+#${PANEL_ID} .sjda-mgrpick input{flex:0 0 auto;width:18px;height:18px;margin:2px 0 0;accent-color:var(--sjda-accent);}
+#${PANEL_ID} .sjda-mgrpick span{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.7;color:var(--sjda-text-2);}
 #${PANEL_ID} .sjda-plotta{resize:vertical;line-height:1.65;font-family:inherit;min-height:60px;}
 /* ---------- 设定方向列表与三段胶囊 ---------- */
 #${PANEL_ID} .sjda-dirstate{margin-top:4px;display:flex;flex-direction:column;gap:8px;}
@@ -4971,7 +4978,7 @@
 #${PANEL_ID} .sjda-input:focus,#${PANEL_ID} .sjda-textarea:focus{outline:none;border-color:var(--sjda-accent);background:var(--sjda-bg);}
 #${PANEL_ID} .sjda-formfoot{display:flex;gap:8px;flex-wrap:wrap;}
 /* ---------- 注入体量 / 命中状态 ---------- */
-#${PANEL_ID} .sjda-count-inj{background:var(--sjda-info-bg);border:1px solid var(--sjda-info-bd);color:var(--sjda-info);margin-left:6px;}
+#${PANEL_ID} .sjda-count-inj{background:var(--sjda-info-bg);border:1px solid var(--sjda-info-bd);color:var(--sjda-info);margin-left:0;}
 #${PANEL_ID} .sjda-count-warn{background:var(--sjda-warn-bg);border-color:var(--sjda-warn-bd);color:var(--sjda-warn);}
 #${PANEL_ID} .sjda-len{font-size:11px;color:var(--sjda-faint);flex:0 0 auto;margin-right:2px;}
 #${PANEL_ID} .sjda-hit{font-size:10.5px;line-height:18px;border-radius:999px;padding:0 7px;flex:0 0 auto;border:1px solid transparent;}
@@ -5198,10 +5205,13 @@
   #${PANEL_ID} .sjda-sheetfoot{justify-content:stretch;}
   #${PANEL_ID} .sjda-sheetfoot .sjda-btn{flex:1 1 auto;text-align:center;padding:8px 12px;}
   #${PANEL_ID} .sjda-head{padding:11px 14px;gap:8px;}
-  #${PANEL_ID} .sjda-title{font-size:15px;width:100%;white-space:normal;}
-  #${PANEL_ID} .sjda-count{margin-left:0;font-size:11px;display:inline-block;margin-top:4px;white-space:normal;}
-  #${PANEL_ID} .sjda-count-inj{margin-left:6px;}
-  #${PANEL_ID} .sjda-actions{gap:6px;width:100%;justify-content:flex-end;}
+  #${PANEL_ID} .sjda-title{font-size:15px;width:100%;line-height:1.5;}
+  #${PANEL_ID} .sjda-count{margin-left:0;font-size:11.5px;white-space:normal;}
+  #${PANEL_ID} .sjda-count-inj{margin-left:0;}
+  #${PANEL_ID} .sjda-actions{width:100%;gap:7px;justify-content:flex-start;}
+  #${PANEL_ID} .sjda-head .sjda-gear{line-height:34px;min-height:36px;padding:0 13px;font-size:13.5px;}
+  #${PANEL_ID} .sjda-head .sjda-themebt{min-width:42px;padding:0 12px;font-size:15px;}
+  #${PANEL_ID} .sjda-head .sjda-btn-close{margin-left:auto;min-height:36px;line-height:34px;padding:0 15px;font-size:13.5px;}
   #${PANEL_ID} .sjda-btn{padding:7px 12px;font-size:13px;}
   #${PANEL_ID} .sjda-tabs{padding:0 8px;}
   #${PANEL_ID} .sjda-sub{padding:8px 14px 0;font-size:12px;line-height:1.6;}
@@ -5729,13 +5739,19 @@
           if (v == null || String(v) === '') continue;
           fl.push(fd.k + ':' + orgClip(String(v), 48));
         }
+        /* v5.2.0 优化：玩家独有字段「衣装」不在 角色·人物 模板里（PLAYER_FIELDS 单独维护），
+         * 目录里补出来，管理员整理/记录时能直接看到当前衣装。 */
+        if (pl) {
+          const outfit = String((it.fields || {})['衣装'] == null ? '' : (it.fields || {})['衣装']).trim();
+          if (outfit) fl.push('衣装:' + orgClip(outfit, 48));
+        }
         let path = '';
         if (def && def.tree) {
           const anc = geoAncestors(base, it).map((x) => String(x.title || '').trim()).filter(Boolean);
           if (anc.length) path = '（上级：' + anc.join('/') + '）';
         }
         const tags = [];
-        if (pl) tags.push('玩家（常驻，触发词不动；关系可整理）');
+        if (pl) tags.push('玩家（常驻，可改 年龄/种族/外貌/衣装/爱好/补充；触发词不动；关系可整理；金钱/物品/负债用 $ 行）');
         if (orgLockOf(it)) tags.push('禁整（管理员不改/不删，也不动关系与触发词）');
         if (it.lock === true) tags.push('锁定');
         if (it.on === false) tags.push('停用');
@@ -6654,6 +6670,14 @@
       '  - 修正：称谓写反 / 明显笔误 → 先 - = 甲｜乙｜关系类型 删旧边，再用 = 重写（同批内可完成）；解除关系才用 - =；拿不准不删不改。',
       '  - 两端分类不符合 / 器物连器物 / 世界规则·律法制度·力量体系参与关系都会被挡下。',
       '',
+      '【玩家（特殊条目：角色·人物；标题是 <user> 或玩家名，面板「玩家」页的隐藏条目）】',
+      '  - 可改字段（用 ~ 角色｜玩家名｜字段:新值；玩家名照【玩家】块标题或正文里的名字写）：年龄、种族、外貌、衣装、爱好、补充；玩家的名称、性别不可改；玩家条目的触发词不动。',
+      '  - 衣装：正文明确写到玩家的衣着 / 换装变化（穿上、换上、披上、脱下、弄脏、破损、改扮、换回等）时，必须用 ~ 角色｜玩家名｜衣装:当前穿戴 更新（写当前这一身，不要写「换了衣服」这种过程）；没有衣着变化不写。',
+      '  - 金钱（账户）：正文明确发生花钱 / 收钱 / 转账 / 付款时，用 $ 金钱｜账户名｜±金额 更新已有账户的余额；账户名与金额单位必须照【玩家】块「金钱：账户 余额」原样写（例：$ 金钱｜现金｜-30元）；只能改已有账户，不能新建 / 改名 / 删除账户；余额不足会被挡下；正文没有钱款变化就不写。',
+      '  - 负债：只在正文明确出现借贷 / 还款时写 $ 负债｜债主｜±金额｜说明:…（正数=借入/增加，负数=还款）。',
+      '  - 物品：正文明确获得 / 消耗 / 移动 / 改变物品时写 $ 物品｜+ 名称｜随身｜数量:1（+ 加 / - 减 / ~ 改；位置写 随身 或 位置:地点；改位置另有 原位置:…；可选 器物:器物名）。',
+      '  - 玩家条目的关系照常用 = / - = 写（如常住地址 / 归属 / 隶属 / 角色关系）。',
+      '',
       '【例（只示范格式，不要照抄里面的名字）】',
       '<world_edit>',
       '+ 角色｜林知夏｜性别:女｜年龄:17｜性格:沉静｜种族:人类｜外貌:短发｜类别:人物｜触发:林知夏',
@@ -6698,7 +6722,7 @@
       secs.push('【设定方向 · 跟踪中】\n' + goals.map((g) => '- ' + String(g.text || '') + (g.kind === 'build' ? ('（建设；目标条数 ' + (g.need || '不限') + '）') : (g.kind === 'modify' ? '（修改：' + String(g.target || '') + '）' : '（自动判断）'))).join('\n'));
     }
     secs.push('【最近对话（最近 ' + cfg.rounds + ' 轮；最后一条是待处理的本轮正文）】\n' + (mgrRecentDialogue(cfg.rounds) || '（没有对话）'));
-    secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+    secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；玩家换装写 ~ 角色｜玩家名｜衣装:当前穿戴，玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额，物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     return secs.join('\n\n');
   }
   function mgrExtractBody(raw) {
@@ -6929,8 +6953,8 @@
       + '<b>主 API 写入</b> = 沿用现状：主 AI 在正文末尾输出 &lt;world_edit&gt;。'
       + '<b>副 API 接管</b> = 主 AI 只写正文，每轮回复落定后由副 API 管理员读取整库 + 最近 N 轮对话，自动输出设定变更（新建 / 修改 / 删除 / 关系 / 触发词 / 玩家 / 设定方向，全部走同一套校验与回收站），并在同一批顺手整理整库（触发词最短不重叠 + 补齐明确关系；单批最多 ' + MGR_MAX_OPS + ' 行）—— 原「主 API 记录」与「整理」合并为一次完成。</div>'
       + '<div class="sjda-field" data-sjda-mgrbox="1" style="margin-top:8px"><label class="sjda-flabel">设定维护模式</label>'
-      + '<label class="sjda-secrow" style="align-items:flex-start;margin-top:6px;cursor:pointer"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="main"' + (!sub ? ' checked' : '') + '> <span><b>主 API 写入（现状）</b>：主 AI 在正文末尾写 &lt;world_edit&gt;；规则 01/02/03 为写入协议版。</span></label>'
-      + '<label class="sjda-secrow" style="align-items:flex-start;margin-top:6px;cursor:pointer"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="sub"' + (sub ? ' checked' : '') + '> <span><b>副 API 接管（每轮自动）</b>：主 AI 只写正文（不注入 &lt;world_edit_rule&gt; / 设定方向 / 玩家维护提示）；每轮 AI 回复落定后管理员自动记录并整理设定；删楼 / 编辑 / swipe 自动回退本层改动。</span></label>'
+      + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="main"' + (!sub ? ' checked' : '') + '><span><b>主 API 写入（现状）</b>：主 AI 在正文末尾写 &lt;world_edit&gt;；规则 01/02/03 为写入协议版。</span></label>'
+      + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="sub"' + (sub ? ' checked' : '') + '><span><b>副 API 接管（每轮自动）</b>：主 AI 只写正文（不注入 &lt;world_edit_rule&gt; / 设定方向 / 玩家维护提示）；每轮 AI 回复落定后管理员自动记录并整理设定；删楼 / 编辑 / swipe 自动回退本层改动。</span></label>'
       + (sub
         ? '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">'
           + '<span class="sjda-formhint">最近对话轮数</span><input class="sjda-input" type="number" min="1" max="' + MGR_MAX_ROUNDS + '" data-sjda-mgrrounds="1" value="' + cfg.rounds + '" style="width:84px;flex:0 0 auto">'

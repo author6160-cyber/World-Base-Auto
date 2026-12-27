@@ -1141,7 +1141,7 @@ console.log('\n=== 20. 自动整理（副 API）：只改关系与触发词 / �
   {
     const o = JSON.parse(h.meta.sjda_ops || '{}');
     check('sjda_ops.org 记了 1 批（可撤销）且 orgState 推进到当前楼层数', Array.isArray(o.org) && o.org.length === 1 && o.orgState && o.orgState.n === h.ctx.chat.length, JSON.stringify({ org: (o.org || []).length, st: o.orgState }));
-    check('目录提示词：含条目编号 + 玩家标注 + 禁整标注 + 现有关联编号', /\[i\d+\] 角色·人物｜姚曦/.test(promptSeen) && /玩家（常驻，触发词不动；关系可整理）/.test(promptSeen) && /禁整/.test(promptSeen) && /^r\d+｜角色关系/m.test(promptSeen), promptSeen.slice(0, 300));
+    check('目录提示词：含条目编号 + 玩家标注 + 禁整标注 + 现有关联编号', /\[i\d+\] 角色·人物｜姚曦/.test(promptSeen) && /玩家（常驻，可改 年龄\/种族\/外貌\/衣装\/爱好\/补充；触发词不动；关系可整理；金钱\/物品\/负债用 \$ 行）/.test(promptSeen) && /禁整/.test(promptSeen) && /^r\d+｜角色关系/m.test(promptSeen), promptSeen.slice(0, 300));
   }
 
   /* B. 撤销最近一次：触发词与关系都回到整理前 */
@@ -1750,6 +1750,41 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
       JSON.stringify(itemOf(h, '角色', '林洋').trigger) === JSON.stringify(['林洋'])
       && !!itemOf(h, '角色', '小明') && JSON.stringify(itemOf(h, '角色', '小明').trigger) === JSON.stringify(['明明']),
       JSON.stringify({ ly: itemOf(h, '角色', '林洋') && itemOf(h, '角色', '林洋').trigger, xm: itemOf(h, '角色', '小明') && itemOf(h, '角色', '小明').trigger }));
+  }
+
+  /* F7. 管理员玩家维护：衣装 / 年龄 / $ 金钱账户 / $ 物品 同批生效 + 删楼回退（提示词有【玩家】专段） */
+  {
+    const h = mkMgr();
+    const cc = mkCC(['<world_edit>\n~ 角色｜<user>｜年龄:18｜衣装:黑色风衣\n$ 金钱｜现金｜-30元\n$ 物品｜+ 铜钥匙｜随身｜数量:2\n</world_edit>']);
+    h.ctx.ChatCompletionService = cc.svc;
+    const r = await h.win.__sjdaMgrNow();
+    const sys = String(((cc.calls[0] || {}).msgs[0] || {}).content || '');
+    const usr = String(((cc.calls[0] || {}).msgs[1] || {}).content || '');
+    const pl = itemOf(h, '角色', '<user>');
+    const itm = ((pl && pl.playerExt && pl.playerExt.items) || []).find((x) => x.name === '铜钥匙');
+    check('管理员规则含【玩家】专段：可改字段含衣装 / 换装必须更新衣装 / $ 金钱只能动已有账户且账户名单位照【玩家】块原样写 / 不写换衣过程',
+      /【玩家（特殊条目/.test(sys) && /年龄、种族、外貌、衣装、爱好、补充/.test(sys)
+      && /必须用 ~ 角色｜玩家名｜衣装:当前穿戴 更新/.test(sys) && /不要写「换了衣服」这种过程/.test(sys)
+      && /账户名与金额单位必须照【玩家】块「金钱：账户 余额」原样写/.test(sys) && /不能新建 \/ 改名 \/ 删除账户/.test(sys),
+      sys.slice(0, 200));
+    check('管理员上下文目录：玩家条目带「可改…衣装…$ 行」标注；【玩家】块含账户余额，任务行点名衣装 / $ 金钱',
+      /\[i\d+\] 角色·人物｜<user>/.test(usr) && /可改 年龄\/种族\/外貌\/衣装\/爱好\/补充/.test(usr)
+      && /金钱：现金 100\.00元/.test(usr) && /【任务】/.test(usr) && /玩家换装写 ~ 角色｜玩家名｜衣装:当前穿戴/.test(usr),
+      usr.slice(0, 200));
+    check('管理员同批落地玩家维护：年龄 17→18、衣装「黑色风衣」写入、现金 100→70 元、物品 +铜钥匙×2（随身）',
+      r && r.ok === true && pl.fields['年龄'] === '18' && pl.fields['衣装'] === '黑色风衣'
+      && cashOf(h) === 7000 && !!itm && itm.qty === 2 && itm.loc === '',
+      JSON.stringify({ r, f: pl && pl.fields, cash: cashOf(h), items: pl && pl.playerExt && pl.playerExt.items }));
+    const o1 = JSON.parse(h.meta.sjda_ops || '{}');
+    const key1 = Object.keys(o1.patches || {})[0];
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    const pl2 = itemOf(h, '角色', '<user>');
+    check('玩家 $ 行与 ~ 行同批入楼层 patch（3 行），删楼回退：衣装消失、年龄回 17、现金回 100 元、物品消失',
+      !!key1 && o1.patches[key1].lines.length === 3
+      && pl2.fields['年龄'] === '17' && !pl2.fields['衣装'] && cashOf(h) === 10000
+      && !((pl2.playerExt && pl2.playerExt.items) || []).some((x) => x.name === '铜钥匙'),
+      JSON.stringify({ key1, lines: key1 && o1.patches[key1].lines.length, f: pl2.fields, cash: cashOf(h) }));
   }
 
   /* G. 主模式（默认）不走管理员：切回 main 后 MESSAGE_RECEIVED 不调用管理员，注入恢复 world_edit_rule */
