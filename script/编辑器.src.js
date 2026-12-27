@@ -4220,17 +4220,37 @@
     const d = readGoals();
     const n = d.list.length;
     const alive = d.list.filter(goalAlive).length;
+    const subMode = mgrIsSub();
+    const o = readOps();
+    const dl = subMode ? (o.dirLast || null) : null;
     const rows = n
       ? '<div class="sjda-dirstate">' + d.list.map((x) => plotRowHtml('dirs', x, 0)).join('') + '</div>'
       : '<div class="sjda-relempty">还没有设定方向。点下面「＋ 新增设定方向」加一条。</div>';
+    /* v5.2.0 优化 4：副 API 模式下给活跃方向一个「立即执行」入口（否则要等下一轮 AI 回复后才由管理员执行 → 晚一轮）。 */
+    const canRun = subMode && alive > 0;
+    const runBtn = canRun
+      ? '<button class="sjda-btn sjda-btn-primary" data-sjda-dirrun="1" title="让副 API 管理员现在按跟踪中的方向建 / 改设定（不用等下一轮回复；只执行方向，不处理正文其它新信息、不整理）">立即执行</button>'
+      : '';
+    const newBtnCls = canRun ? 'sjda-btn' : 'sjda-btn sjda-btn-primary';
+    const subHint = subMode
+      ? '<div class="sjda-formhint" style="margin-bottom:8px">副 API 托管中：设定方向随每轮管理员执行；点上方「立即执行」可让管理员现在只按方向建 / 改设定（不用等下一轮回复）。结果挂在最近一条 AI 楼层上，随删楼 / 撤销本层回退。</div>'
+      : '';
+    const lastHtml = dl
+      ? '<div class="sjda-formhint" data-sjda-dirlast="1" style="margin-bottom:8px">上次立即执行：' + esc(agoText(dl.at))
+        + (dl.floor ? (' · 第 ' + dl.floor + ' 楼前') : '')
+        + (dl.err ? (' · <b style="color:var(--sjda-danger)">失败：' + esc(String(dl.err).slice(0, 100)) + '</b>')
+          : (' · 生效 ' + (dl.n || 0) + ' 条' + (dl.skipN ? (' · 跳过 ' + dl.skipN + ' 条（反馈页可查）') : '')))
+        + (dl.model ? (' · ' + esc(String(dl.model))) : '') + '</div>'
+      : '';
     return '<div class="sjda-secthead">'
       + '<span class="sjda-secttitle">' + esc(DIR_CAT.name)
       + (n ? (' · 跟踪 ' + alive + '/' + n + ' 条') : '') + '</span>'
       + '<span class="sjda-grow"></span>'
-      + '<button class="sjda-btn sjda-btn-primary" data-sjda-plotnew="dirs">＋ '
+      + runBtn
+      + '<button class="' + newBtnCls + '" data-sjda-plotnew="dirs">＋ '
       + esc(DIR_CAT.add) + '</button>'
       + '</div>'
-      + rows
+      + subHint + lastHtml + rows
       + '<details class="sjda-helpbox"' + (n ? '' : ' open') + '>'
       + '<summary>用法说明与示例</summary>'
       + '<div class="sjda-sheetnote" style="margin-top:6px">'
@@ -4239,6 +4259,7 @@
       + '<b>建设</b>写要建成什么样（每轮补 1~3 条，够数停）；<b>修改</b>指定已有条目 + 要改成什么样。'
       + '不要求正文使用；条数够 / 目标条目已改写 / AI 报达成会<b>自动标记「已达成」</b>（也可手动勾）。'
       + '</div>'
+      + '<div class="sjda-sheetnote">执行方式：<b>主 API 写入</b>模式 → 随你下一轮发送由主 AI 按 &lt;setting_goal&gt; 补设定；<b>副 API 接管</b>模式 → 默认随每轮管理员执行，也可点上方「<b>立即执行</b>」马上只执行跟踪中的方向（不用等下一轮回复）。</div>'
       + '<div class="sjda-sheetnote">例：自动判断「老陈其实是主角的叔叔」或「世界规则：所有人到午夜忘记名字」；'
       + '建设「城南医院需要 2 名外科医生，女性」；修改「把『老陈』改成：其实是码头帮的暗桩」。</div>'
       + '</details>';
@@ -4430,6 +4451,8 @@
       return false;
     }
     o.patches[k] = { fp: p.fp || '', lines: [], undone: true, at: Date.now() };
+    /* v5.2.0 优化 4：挂在这一楼的「设定方向立即执行」批次也一起撤销（它们可能依赖本楼补丁建出的内容，留着会回放出残结果） */
+    if (o.dirPatches && o.dirPatches[k]) delete o.dirPatches[k];
     if (o.last && o.last.fp && p.fp && o.last.fp === p.fp) o.last.undone = true;
     const st = weRebuild(arr.length, o);
     if (!st) {
@@ -6348,6 +6371,7 @@
       if (!o.basis || !st || weStable(st.base) !== weStable(curBase)) {
         o.basis = { base: JSON.parse(JSON.stringify(curBase)), at: Date.now(), n: chatLen() };
         o.patches = {};
+        o.dirPatches = {};
         log('[自动整理] 基线与当前设定不一致 → 以当前设定为新基线');
       }
       let orgNext = (Array.isArray(o.org) ? o.org : []).concat([batch]);
@@ -6357,6 +6381,7 @@
         orgNext = orgNext.slice(-ORG_MAX_BATCH);
         o.basis = { base: JSON.parse(JSON.stringify(curBase)), at: Date.now(), n: chatLen() };
         o.patches = {};
+        o.dirPatches = {};
       }
       o.org = orgNext;
       o.orgState = { n: chatLen(), at: Date.now(), err: '' };
@@ -6636,6 +6661,7 @@
       orgSealOps(o);
       o.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() };
       o.patches = {};
+      o.dirPatches = {};
       writeOps(o);
     } catch (e) {}
     try { if (typeof hostWin().__sjdaExtApplyMode === 'function') hostWin().__sjdaExtApplyMode(); } catch (e) {}
@@ -6668,17 +6694,26 @@
     }
     return out.join('\n');
   }
-  function mgrSystemPrompt() {
+  function mgrSystemPrompt(task) {
+    const dirOnly = task === 'dir';
     return [
-      '你是「世界基底」设定库的后台管理员，全权负责设定维护：主 AI 只写正文；每轮正文落定后，你把正文里新出现 / 新变化 / 新揭示的设定记进设定库，并在同一批里顺手整理整个设定库（触发词、关系）。你只维护设定，不写剧情。',
+      dirOnly
+        ? '你是「世界基底」设定库的后台管理员；本次只负责**立即执行【设定方向 · 跟踪中】列出的方向**：按作者预先写好的方向把设定真的建出来 / 改到位。你只维护设定，不写剧情。'
+        : '你是「世界基底」设定库的后台管理员，全权负责设定维护：主 AI 只写正文；每轮正文落定后，你把正文里新出现 / 新变化 / 新揭示的设定记进设定库，并在同一批里顺手整理整个设定库（触发词、关系）。你只维护设定，不写剧情。',
       '',
       '【最高原则 · 最小改动】',
-      '1. 记录只认「本轮正文（最后一条 AI 回复）明确写到的事实 / 变化 / 新名字 / 新揭示」；已存在且正文没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写的一律不写。',
+      dirOnly
+        ? '1. 只处理【设定方向 · 跟踪中】列出的方向：按每条方向的要求把设定真的建出来 / 改到位（缺的用 + 新建、不符的用 ~ 改写）；不要处理最近对话里的其它新信息、不要顺手整理整库、不要预测或编造方向之外的内容。'
+        : '1. 记录只认「本轮正文（最后一条 AI 回复）明确写到的事实 / 变化 / 新名字 / 新揭示」；已存在且正文没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写的一律不写。',
       '2. 正文写明的照原文写；不许用「不详 / 未知 / 不明 / 未知晓」覆盖已有明确值；仅新建时正文完全没提的必填才写「不详」。',
-      '3. 整理与记录合并成一批（原「整理」功能已并入）：先记录本轮正文的新事实；再顺手整理整库——① 触发词：补齐该有的叫法、把冗余收敛为彼此不重叠的最短叫法；② 关系：补齐设定里已经明确写出但还缺的关系边、修正写反或写错的称谓、去掉重复边。整理只依据【设定库现状】/【条目目录】里能明确找到的依据，拿不准就不动；不要借整理改写已有条目的内容字段（内容只按本轮正文的新事实改）。',
+      dirOnly
+        ? '3. 只做方向要求的事：建设类按条数与分类用 + 新建（已有能补全的可用 ~ 补全，原有条目不算进度）；修改类用 ~ 改写目标条目（只写要改的字段，其余保留）；自动判断类自己看现有条目决定 + 新建或 ~ 改写；需要的关系用 = / - = 补上；达成后写 ! 设定方向｜方向原文｜达成。不要记录最近对话里的其它新信息、不要顺手整理整库。'
+        : '3. 整理与记录合并成一批（原「整理」功能已并入）：先记录本轮正文的新事实；再顺手整理整库——① 触发词：补齐该有的叫法、把冗余收敛为彼此不重叠的最短叫法；② 关系：补齐设定里已经明确写出但还缺的关系边、修正写反或写错的称谓、去掉重复边。整理只依据【设定库现状】/【条目目录】里能明确找到的依据，拿不准就不动；不要借整理改写已有条目的内容字段（内容只按本轮正文的新事实改）。',
       '4. 改已有条目只用 ~，只写本轮有新信息的字段（或要整理的 触发 / 粘性 / 停用 / 标题 / 上级 等控制项）；+ 只用于新建；删除用 -；关系用 = 行；解除关系用 - = …；玩家金钱/物品/负债用 $ 行；设定方向达成用 ! 行；拿不准用 ? 行。',
       '5. 标了「锁定」或「禁整」的条目不能改、不能删、关系也不能动；标了「停用」的当它不在场（不要改）。玩家条目的触发词不动；玩家条目不能删；玩家的名称、性别不能改。',
-      '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：先保证本轮正文，再顺手整理。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有值得记录的变化且无需整理就输出 <world_edit></world_edit>。',
+      dirOnly
+        ? '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：优先把方向要求真的落地，拿不准的不要写。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有可执行的方向改动就输出 <world_edit></world_edit>。'
+        : '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：先保证本轮正文，再顺手整理。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有值得记录的变化且无需整理就输出 <world_edit></world_edit>。',
       '',
       '【写入格式】一行一条，全角｜分隔，字段写成 字段名:值（符号照抄，不认识的会被挡下）：',
       '+ 分类｜标题｜字段:值…              （新建条目；可加 类别/类型:…、触发:词1,词2、粘性:N、跟随:是）',
@@ -6767,7 +6802,8 @@
     }
     return out.join('\n\n');
   }
-  function mgrUserPrompt() {
+  function mgrUserPrompt(task) {
+    const dirOnly = task === 'dir';
     const cfg = mgrCfg();
     const base = normBase(readBase());
     const cat = orgCatalog(base);
@@ -6792,10 +6828,29 @@
     }
     secs.push(cat.text);
     if (goals.length) {
-      secs.push('【设定方向 · 跟踪中】\n' + goals.map((g) => '- ' + String(g.text || '') + (g.kind === 'build' ? ('（建设；目标条数 ' + (g.need || '不限') + '）') : (g.kind === 'modify' ? '（修改：' + String(g.target || '') + '）' : '（自动判断）'))).join('\n'));
+      const goalLine = (g) => {
+        const label = g.cat ? ('分类「' + g.cat + (g.sub ? '·' + g.sub : '') + '」') : '';
+        if (g.kind === 'build') {
+          const pr = g.cat ? goalProgress(g) : null;
+          const bits = ['建设'];
+          if (label) bits.push(label);
+          if (g.need) bits.push('要新增 ' + g.need + ' 条' + (pr ? ('（已新增 ' + pr.added + ' 条，还差 ' + Math.max(0, g.need - pr.added) + ' 条；原有条目不算进度）') : ''));
+          else bits.push('条数不限');
+          return '- ' + String(g.text || '') + '（' + bits.join('；') + '）';
+        }
+        if (g.kind === 'modify') {
+          return '- ' + String(g.text || '') + '（修改' + (g.target ? ('：目标条目「' + g.target + '」') : '') + (label ? ('；' + label) : '') + '；改到位后写 ! 或由成功 ~ 自动标记）';
+        }
+        return '- ' + String(g.text || '') + '（自动判断' + (g.target ? ('：目标条目「' + g.target + '」') : '') + (label ? ('；' + label) : '') + '；自己决定 + 新建或 ~ 改写，满足后写 ! 设定方向｜方向原文｜达成）';
+      };
+      secs.push('【设定方向 · 跟踪中】\n' + goals.map(goalLine).join('\n'));
     }
-    secs.push('【最近对话（最近 ' + cfg.rounds + ' 轮；最后一条是待处理的本轮正文）】\n' + (mgrRecentDialogue(cfg.rounds) || '（没有对话）'));
-    secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；玩家换装写 ~ 角色｜玩家名｜衣装:当前穿戴，玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+    secs.push('【最近对话（最近 ' + cfg.rounds + ' 轮' + (dirOnly ? '' : '；最后一条是待处理的本轮正文') + '）】\n' + (mgrRecentDialogue(cfg.rounds) || '（没有对话）'));
+    if (dirOnly) {
+      secs.push('【任务 · 立即执行设定方向】\n只处理【设定方向 · 跟踪中】列出的方向（不要处理最近对话里的其它新信息、不要顺手整理整库）：① 建设类用 + 新建 / ~ 补全，达到目标条数（原有条目不算进度）；② 修改类用 ~ 改写目标条目（只写要改的字段）；③ 自动判断类自己决定 + 新建或 ~ 改写；④ 达成后写 ! 设定方向｜方向原文｜达成。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；没有可做的就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+    } else {
+      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；玩家换装写 ~ 角色｜玩家名｜衣装:当前穿戴，玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+    }
     return secs.join('\n\n');
   }
   function mgrExtractBody(raw) {
@@ -6884,18 +6939,28 @@
     const modeEpoch0 = mgrModeEpoch;
     try {
       const o0 = readOps();
-      if (!o0.basis) { o0.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() }; o0.patches = {}; writeOps(o0); }
+      if (!o0.basis) { o0.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() }; o0.patches = {}; o0.dirPatches = {}; writeOps(o0); }
       /* 强制重跑本层（手动「管理本层」）：先摘掉本层旧补丁并回到本层之前的设定，再重新管理；
-       * 否则旧结果还留在 base 里，会在其上再叠一遍。 */
+       * 否则旧结果还留在 base 里，会在其上再叠一遍。
+       * v5.2.0 优化 4：若本楼挂有「设定方向立即执行」批次 dirPatches[key]，重跑时先把这些批次套回本层之前的状态
+       * （方向是用户在旧补丁之后执行的，重跑本层应保留方向结果）；新补丁记 dirsFirst:true，重放时先应用方向批次再应用本层补丁。 */
+      let forcedBase = null;
       if (o0.patches[key] && opts.force) {
         delete o0.patches[key];
         const stPre = weRebuild(id, o0) || { base: normBase(JSON.parse(JSON.stringify(readBase()))) };
+        let baseNext = stPre.base;
+        const dBatches0 = (o0.dirPatches && Array.isArray(o0.dirPatches[key])) ? o0.dirPatches[key] : [];
+        if (dBatches0.length) {
+          baseNext = normBase(JSON.parse(JSON.stringify(baseNext)));
+          weApplyDirBatches(baseNext, dBatches0);
+          forcedBase = baseNext;
+        }
         WE_AI_WRITING = true;
-        try { writeBase(stPre.base); } finally { WE_AI_WRITING = false; }
+        try { writeBase(baseNext); } finally { WE_AI_WRITING = false; }
         writeOps(o0);
       }
       if (o0.patches[key] && !opts.force) return { ok: true, skipped: true, why: 'already' };
-      if (o0.basis) weAdoptExternal(o0, id);
+      if (o0.basis && !forcedBase) weAdoptExternal(o0, id);
       const rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt());
       if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) { log('[副API管理] 模式已切换，丢弃本次结果'); return { ok: false, why: 'mode_changed' }; }
       if (chatKey0 && orgChatKey() !== chatKey0) { log('[副API管理] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
@@ -6903,7 +6968,7 @@
       if (!arr[id] || weKey(arr[id]) !== key) { log('[副API管理] 楼层内容已变，丢弃本次结果'); return { ok: false, why: 'floor_changed' }; }
       const body = mgrExtractBody(rawTxt);
       const o = readOps();
-      if (!o.basis) { o.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() }; o.patches = {}; }
+      if (!o.basis) { o.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() }; o.patches = {}; o.dirPatches = {}; }
       if (body == null) {
         const err = '返回里没有 <world_edit> 区块（' + String(rawTxt || '').slice(0, 80).replace(/\s+/g, ' ') + '）';
         o.mgrLast = { floor: id + 1, at: Date.now(), n: 0, skipN: 0, raw: 0, model: orgModelLabel(), err };
@@ -6912,10 +6977,10 @@
         if (manual) toast('warning', '副 API 管理失败：' + err);
         return { ok: false, why: err };
       }
-      const st = weRebuild(id, o) || { base: normBase(JSON.parse(JSON.stringify(readBase()))) };
+      const st = forcedBase ? { base: forcedBase } : (weRebuild(id, o) || { base: normBase(JSON.parse(JSON.stringify(readBase()))) });
       const ops = [];
       for (const ln of String(body || '').split(/\r?\n/)) { const one = weParseLine(ln); if (one) ops.push(one); }
-      const work = normBase(JSON.parse(JSON.stringify(st.base)));
+      const work = normBase(JSON.parse(JSON.stringify(forcedBase || st.base)));
       const preSkip = [];
       const allowedOps = [];
       for (const op of ops) {
@@ -6931,7 +6996,7 @@
       const lines = r.done.map((x) => x.raw).filter(Boolean);
       const idxs = r.done.map((x) => x.idx);
       if (r.changed) weCommit({ base: work });
-      if (ops.length && lines.length) o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel() };
+      if (ops.length && lines.length) o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}) };
       o.last = { mesId: id, fp: weFp(msg, id), snap: '', at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length, lines, src: 'sub' };
       o.mgrLast = { floor: id + 1, at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, model: orgModelLabel(), err: '' };
       writeOps(o);
@@ -6974,6 +7039,136 @@
       }
     }
   }
+  /* v5.2.0 优化 4：「设定方向 · 立即执行」—— 用户拍板（设定方向走副 API 会晚一轮）。
+   * 副模式下手动让管理员只执行跟踪中的方向（不记录最近对话 / 不顺手整理整库），立刻建/改设定。
+   * 结果挂到锚点（最近一条 AI 楼层）的 dirPatches[key] 批次里，重放时紧跟该楼层补丁之后；
+   * 推进基线 / 撤销 / 重跑本层时按同构规则一起处理（见 weRebuild / mgrRunFloor / weMarkBasis）。 */
+  async function mgrRunDirections() {
+    if (!mgrIsSub()) { toast('warning', '当前是「主 API 写入」模式：设定方向由主 AI 在下一轮按 <setting_goal> 执行；切到副 API 接管后可立即执行。'); return { ok: false, why: 'not_sub' }; }
+    if (orgBusy) { toast('info', '正在整理，稍等…'); return { ok: false, why: 'busy' }; }
+    if (mgrBusy) { toast('info', '管理员正在忙，稍等…'); return { ok: false, why: 'busy' }; }
+    if (isLegacyChat()) { toast('warning', '旧结构（只读）不参与副 API 管理。'); return { ok: false, why: 'legacy' }; }
+    const goals0 = readGoals().list.filter(goalAlive);
+    if (!goals0.length) { toast('info', '没有跟踪中的设定方向。'); return { ok: false, why: 'no_goals' }; }
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const anchorIdx = mgrLastAiIdx();
+    const anchorMsg = (anchorIdx >= 0 && arr[anchorIdx]) ? arr[anchorIdx] : null;
+    const anchorKey = anchorMsg ? weKey(anchorMsg) : '';
+    mgrBusy = true;
+    const chatKey0 = orgChatKey();
+    const modeEpoch0 = mgrModeEpoch;
+    try {
+      const o0 = readOps();
+      if (!o0.basis) { o0.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() }; o0.patches = {}; o0.dirPatches = {}; writeOps(o0); }
+      if (o0.basis) weAdoptExternal(o0, chatLen());   // 整库重放（含已有 dirPatches）对齐；不一致就以当前设定为新基线
+      const rawTxt = await orgCallModel(mgrSystemPrompt('dir'), mgrUserPrompt('dir'));
+      if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) { log('[副API管理·方向] 模式已切换，丢弃本次结果'); return { ok: false, why: 'mode_changed' }; }
+      if (chatKey0 && orgChatKey() !== chatKey0) { log('[副API管理·方向] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
+      arr = []; try { arr = ctx().chat || []; } catch (e) { arr = []; }
+      if (anchorKey) {
+        const curAnchor = (anchorIdx >= 0 && arr[anchorIdx]) ? arr[anchorIdx] : null;
+        if (!curAnchor || weKey(curAnchor) !== anchorKey) { log('[副API管理·方向] 锚点楼层内容已变，丢弃本次结果'); return { ok: false, why: 'floor_changed' }; }
+      }
+      const o = readOps();
+      /* 等待期间若设定被手动改动（基线与当前不一致）→ 丢弃结果，避免覆盖用户手改 */
+      if (o.basis) {
+        const stChk = weRebuild(chatLen(), o);
+        let curBase = null; try { curBase = normBase(readBase()); } catch (e) { curBase = null; }
+        if (!stChk || !curBase || weStable(stChk.base) !== weStable(curBase)) {
+          const err0 = '设定在等待期间被修改，已丢弃本次方向执行结果';
+          o.dirLast = { at: Date.now(), n: 0, skipN: 0, raw: 0, model: orgModelLabel(), err: err0 };
+          writeOps(o);
+          log('[副API管理·方向] ' + err0);
+          try { rerender(); } catch (e) {}
+          toast('warning', err0);
+          return { ok: false, why: 'changed' };
+        }
+      }
+      const body = mgrExtractBody(rawTxt);
+      if (body == null) {
+        const err = '返回里没有 <world_edit> 区块（' + String(rawTxt || '').slice(0, 80).replace(/\s+/g, ' ') + '）';
+        o.dirLast = { at: Date.now(), n: 0, skipN: 0, raw: 0, model: orgModelLabel(), err };
+        writeOps(o);
+        log('[副API管理·方向] 失败：' + err);
+        toast('warning', '设定方向执行失败：' + err);
+        try { rerender(); } catch (e) {}
+        return { ok: false, why: err };
+      }
+      const ops = [];
+      for (const ln of String(body || '').split(/\r?\n/)) { const one = weParseLine(ln); if (one) ops.push(one); }
+      const work = normBase(JSON.parse(JSON.stringify(readBase())));
+      const preSkip = [];
+      const allowedOps = [];
+      for (const op of ops) {
+        const why = mgrOrgLockBlock(work, op);
+        if (why) { preSkip.push({ raw: op.raw, why }); continue; }
+        allowedOps.push(op);
+      }
+      const seq = anchorKey ? (((o.dirPatches && Array.isArray(o.dirPatches[anchorKey])) ? o.dirPatches[anchorKey].length : 0) + 1) : 0;
+      const layerKey = anchorKey ? ('dir|' + anchorKey + '|' + seq) : 'dir';
+      const r = allowedOps.length
+        ? weApply(allowedOps, { allowAdd: true, manual: true, base: work, dry: true, layerKey: layerKey, maxOps: MGR_MAX_OPS, maxNew: MGR_MAX_OPS })
+        : { done: [], skip: [], changed: false };
+      for (const s of preSkip) r.skip.push(s);
+      const nDone = r.done.length, nSkip = r.skip.length;
+      const lines = r.done.map((x) => x.raw).filter(Boolean);
+      const idxs = r.done.map((x) => x.idx);
+      const modelLbl = orgModelLabel();
+      if (r.changed) {
+        weCommit({ base: work });
+        if (anchorKey && lines.length) {
+          const batch = { lines, idxs, layerKey, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: modelLbl };
+          o.dirPatches = o.dirPatches || {};
+          o.dirPatches[anchorKey] = (Array.isArray(o.dirPatches[anchorKey]) ? o.dirPatches[anchorKey] : []).concat([batch]);
+        } else if (!anchorKey) {
+          /* 没有任何 AI 楼层可挂载：直接把结果定为新基线（从下一楼起按它重放） */
+          o.basis = { base: normBase(JSON.parse(JSON.stringify(work))), at: Date.now(), n: chatLen() };
+          o.patches = {};
+          o.dirPatches = {};
+        }
+      }
+      o.dirLast = { at: Date.now(), floor: anchorIdx >= 0 ? anchorIdx + 1 : 0, n: nDone, skipN: nSkip, raw: ops.length, model: modelLbl, err: '' };
+      writeOps(o);
+      mgrRecordSkips(r);
+      try {
+        if (ops.length || r.changed || nSkip) {
+          const briefs = [];
+          for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(b); }
+          diagPush({ k: 'r', f: anchorIdx >= 0 ? anchorIdx + 1 : 0, n: ops.length, ok: nDone, sk: nSkip, ch: r.changed ? 1 : 0, rb: 0,
+            d: briefs.slice(0, 6).map((x) => String(x).slice(0, 80)),
+            s: r.skip.slice(0, 6).map((x) => ({ r: String(x.raw || '').slice(0, 90), w: String(x.why || '').slice(0, 140) })) });
+        }
+      } catch (e2) {}
+      try { inject(); } catch (e) {}
+      try { rerender(); } catch (e) {}
+      if (r.changed) {
+        log('[副API管理·方向] 立即执行：生效 ' + nDone + ' 条 · 跳过 ' + nSkip + ' 条');
+        toast('success', '设定方向执行完成：生效 ' + nDone + ' 条' + (nSkip ? ('，跳过 ' + nSkip + ' 条（反馈页可查）') : ''));
+      } else {
+        log('[副API管理·方向] 立即执行：没有可执行的改动' + (nSkip ? ('（跳过 ' + nSkip + ' 条）') : ''));
+        toast('info', '设定方向执行完成：没有可执行的改动' + (nSkip ? ('（跳过 ' + nSkip + ' 条）') : '') + '。');
+      }
+      return { ok: true, applied: !!r.changed, done: nDone, skipped: nSkip, lines };
+    } catch (e) {
+      const msgErr = String((e && e.message) || e).slice(0, 180);
+      try {
+        const oe = readOps();
+        oe.dirLast = { at: Date.now(), n: 0, skipN: 0, raw: 0, model: orgModelLabel(), err: msgErr };
+        writeOps(oe);
+        try { rerender(); } catch (e2) {}
+      } catch (e2) {}
+      warn('[副API管理·方向] 失败：' + msgErr);
+      toast('warning', '设定方向执行失败：' + msgErr);
+      return { ok: false, why: msgErr };
+    } finally {
+      mgrBusy = false;
+      if (mgrPending) {
+        mgrPending = false;
+        setTimeout(() => { try { mgrAfterMessage(); } catch (e) {} }, 200);
+      }
+    }
+  }
   function mgrAfterMessage() {
     if (!mgrIsSub()) return;
     if (mgrTimer) { clearTimeout(mgrTimer); mgrTimer = null; }
@@ -6996,6 +7191,7 @@
     const key = weKey(arr[id]);
     if (!o.patches[key]) return { ok: false, why: 'no_patch' };
     delete o.patches[key];
+    if (o.dirPatches && o.dirPatches[key]) delete o.dirPatches[key];
     const st = weRebuild(chatLen(), o);
     if (st) { WE_AI_WRITING = true; try { writeBase(st.base); } finally { WE_AI_WRITING = false; } }
     if (o.mgrLast && Number(o.mgrLast.floor) === id + 1) o.mgrLast = Object.assign({}, o.mgrLast, { n: 0, skipN: 0, undo: true, at: Date.now() });
@@ -8951,6 +9147,10 @@
           toast('info', '开始管理本层…');
           try { mgrRunFloor(null, { manual: true, force: true }); } catch (e) {}
         },
+        'data-sjda-dirrun':     () => {
+          toast('info', '开始执行设定方向…');
+          try { mgrRunDirections(); } catch (e) {}
+        },
         'data-sjda-mgrundo':    () => {
           try {
             const r = mgrUndoFloor();
@@ -9229,14 +9429,18 @@
    * 用下标作键会在删除后全部错位，重放出一份错的设定。
    */
   const opsSlot = kvSlot(OPS_KEY,
-    () => ({ v: 2, last: null, basis: null, patches: {} }),
+    () => ({ v: 2, last: null, basis: null, patches: {}, dirPatches: {} }),
     (o) => (o && typeof o === 'object') ? o : null,
-    (v) => !v || (!v.last && !v.basis && !Object.keys(v.patches || {}).length));
+    (v) => !v || (!v.last && !v.basis && !Object.keys(v.patches || {}).length && !Object.keys(v.dirPatches || {}).length));
   WE_BASIS_READY = true;
   function readOps() {
     const o = opsSlot.read();
     const patches = (o && o.patches && typeof o.patches === 'object' && !Array.isArray(o.patches))
       ? o.patches : {};
+    /* v5.2.0 优化 4：「设定方向 · 立即执行」结果 —— 按锚点 AI 楼层 key 存的批次数组，
+     * 重放时紧跟该楼层补丁之后应用；推进基线 / 清 patches 时必须一起清空（否则会重放二次套用）。 */
+    const dirPatches = (o && o.dirPatches && typeof o.dirPatches === 'object' && !Array.isArray(o.dirPatches))
+      ? o.dirPatches : {};
     return {
       v: 2,
       last: (o && o.last && typeof o.last === 'object') ? o.last : null,
@@ -9249,6 +9453,8 @@
       orgState: (o && o.orgState && typeof o.orgState === 'object') ? o.orgState : null,
       /* v5.2.0：副 API 管理员最近一次状态（配置页显示；readOps 必须带出来，否则 writeOps 时会被丢） */
       mgrLast: (o && o.mgrLast && typeof o.mgrLast === 'object') ? o.mgrLast : null,
+      dirPatches: dirPatches,
+      dirLast: (o && o.dirLast && typeof o.dirLast === 'object') ? o.dirLast : null,
     };
   }
   function writeOps(o) { opsSlot.write(o); }
@@ -10519,14 +10725,35 @@
       orgSealOps(o);     // v5.1.0：新基线已含整理结果 → 活跃整理批次封存进 orgLog（不再重放）
       o.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() };
       o.patches = {};
+      o.dirPatches = {};
       writeOps(o);
     } catch (e) { /* 基线登记失败不影响主流程：大不了这一轮不可回退 */ }
     finally { WE_BASIS_LOCK = false; }
   }
 
+  /* v5.2.0 优化 4：「设定方向 · 立即执行」批次重放。每个批次 = 某次立即执行成功的行原文 + 原始 opIdx +
+   * 自己的 layerKey（新条目 / 新关系的确定性 id 依赖 layerKey + opIdx，必须原样重放才能同构）。 */
+  function weApplyDirBatches(base, batches) {
+    for (const b of (Array.isArray(batches) ? batches : [])) {
+      if (!b || !Array.isArray(b.lines) || !b.lines.length) continue;
+      const list = b.lines.map((raw, i) => {
+        const op = weParseLine(raw);
+        if (op && Array.isArray(b.idxs) && b.idxs[i] != null) op.idx = b.idxs[i];
+        return op;
+      }).filter(Boolean);
+      if (!list.length) continue;
+      weApply(list, {
+        manual: true, base: base, dry: true, noFx: true, silent: true,
+        layerKey: String(b.layerKey || 'dir'), maxOps: MGR_MAX_OPS, maxNew: MGR_MAX_OPS,
+      });
+    }
+  }
+
   /* 重放：从基线出发，按**现存楼层顺序**应用各层 patch，得到"到 upto（不含）为止"的状态。
    * 关键：只遍历当前 chat 数组 —— 被删掉的楼层根本不存在，自然就不参与重放，
-   * 于是"删楼即回退"不需要任何撤销逻辑。 */
+   * 于是"删楼即回退"不需要任何撤销逻辑。
+   * v5.2.0 优化 4：楼层补丁旁可挂 dirPatches[key]（设定方向立即执行批次）；默认在本层补丁之后重放，
+   * 若本层补丁标了 dirsFirst（强制重跑本层时方向结果先被保留进 base），则先重放方向批次再重放本层补丁。 */
   function weRebuild(upto, o) {
     const ops = o || readOps();
     if (!ops.basis || !ops.basis.base) return null;
@@ -10540,26 +10767,34 @@
     for (let i = 0; i < end; i++) {
       const msg = arr[i];
       if (!msg || msg.is_user) continue;
-      const p = ops.patches[weKey(msg)];
-      if (!p) continue;
+      const mk = weKey(msg);
+      const p = ops.patches[mk];
+      const dBatches = (ops.dirPatches && Array.isArray(ops.dirPatches[mk])) ? ops.dirPatches[mk] : [];
+      if (!p && !dBatches.length) continue;
       let layerUsed = false;
-      if (Array.isArray(p.lines) && p.lines.length) {
-        const list = p.lines.map((raw, i) => {
+      const runLines = () => {
+        if (!p || !Array.isArray(p.lines) || !p.lines.length) return;
+        const list = p.lines.map((raw, j) => {
           const op = weParseLine(raw);
-          if (op && Array.isArray(p.idxs) && p.idxs[i] != null) op.idx = p.idxs[i];
+          if (op && Array.isArray(p.idxs) && p.idxs[j] != null) op.idx = p.idxs[j];
           return op;
         }).filter(Boolean);
-        if (list.length) {
-          /* 走与当初完全相同的解析与校验；manual 让它不受"本轮额度"影响（重放不是新生效），
-           * dry 拦住落盘/回收站/反馈箱这些副作用。
-           * v5.2.0：副 API 管理员楼层补丁必须按 MGR_MAX_OPS（30 行/30 条新增）重放 ——
-           * 否则超过 12 行的部分会在重放时被截掉 → 重放结果与当前设定不一致（删后楼层补丁/外部改写守卫全乱）。 */
-          const ro = { manual: true, base: base, dry: true, noFx: true, silent: true, layerKey: weKey(msg) };
-          if (p.src === 'sub') { ro.maxOps = MGR_MAX_OPS; ro.maxNew = MGR_MAX_OPS; }
-          weApply(list, ro);
-          layerUsed = true;
-        }
-      }
+        if (!list.length) return;
+        /* 走与当初完全相同的解析与校验；manual 让它不受"本轮额度"影响（重放不是新生效），
+         * dry 拦住落盘/回收站/反馈箱这些副作用。
+         * v5.2.0：副 API 管理员楼层补丁必须按 MGR_MAX_OPS（30 行/30 条新增）重放 ——
+         * 否则超过 12 行的部分会在重放时被截掉 → 重放结果与当前设定不一致（删后楼层补丁/外部改写守卫全乱）。 */
+        const ro = { manual: true, base: base, dry: true, noFx: true, silent: true, layerKey: mk };
+        if (p.src === 'sub') { ro.maxOps = MGR_MAX_OPS; ro.maxNew = MGR_MAX_OPS; }
+        weApply(list, ro);
+        layerUsed = true;
+      };
+      const runDirs = () => {
+        if (!dBatches.length) return;
+        weApplyDirBatches(base, dBatches);
+        layerUsed = true;
+      };
+      if (p && p.dirsFirst) { runDirs(); runLines(); } else { runLines(); runDirs(); }
       if (layerUsed) used++;
     }
     /* v5.1.0：重放顺序 = 基线 → 楼层补丁 → 自动整理批次（只改关系边与触发词）。
@@ -10601,6 +10836,7 @@
     orgSealOps(o);     // v5.1.0：当前内容成新基线（已含整理结果）→ 封存活跃整理批次，别再重放二次套用
     o.basis = { base: cur, at: Date.now(), n: chatLen() };
     o.patches = {};
+    o.dirPatches = {};
     /* v5.1.0：以前这里只改内存里的 o 就返回 —— 本轮 `body == null` 时 consumeWorldEdit 直接 return，
      * 新基线（与封存的 orgLog）没落盘，下次读到的还是旧基线。这里当场写回。 */
     try { writeOps(o); } catch (e) {}
@@ -10634,6 +10870,9 @@
       for (const k of Object.keys(o.patches)) {
         if (!alive[k]) { delete o.patches[k]; dropped++; }
       }
+      for (const k of Object.keys(o.dirPatches || {})) {
+        if (!alive[k]) { delete o.dirPatches[k]; dropped++; }
+      }
       const st = weRebuild(arr.length, o);
       if (!st) return false;
       if (st.used || dropped) { weCommit(st); writeOps(o); }
@@ -10663,6 +10902,7 @@
     if (!o.basis) {
       o.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() };
       o.patches = {};
+      o.dirPatches = {};
     } else {
       weAdoptExternal(o, idx);
     }
@@ -12246,6 +12486,7 @@
         if (win && win.__sjdaOrgUndo) win.__sjdaOrgUndo = null;
         if (win && win.__sjdaMgrNow) win.__sjdaMgrNow = null;
         if (win && win.__sjdaMgrUndo) win.__sjdaMgrUndo = null;
+        if (win && win.__sjdaDirRun) win.__sjdaDirRun = null;
       } catch (e) {}
       try {
         if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
@@ -12296,9 +12537,10 @@
   /* v5.1.0 排查/测试入口：控制台执行 __sjdaOrgNow() 手动整理一次、__sjdaOrgUndo() 撤销最近一次。 */
   try { hostWin().__sjdaOrgNow = (mode) => orgRun(mode || 'manual'); } catch (e) {}
   try { hostWin().__sjdaOrgUndo = () => orgUndoLast(); } catch (e) {}
-  /* v5.2.0 排查/测试入口：__sjdaMgrNow() 立即管理最后一条 AI 回复；__sjdaMgrUndo() 撤销本层管理。 */
+  /* v5.2.0 排查/测试入口：__sjdaMgrNow() 立即管理最后一条 AI 回复；__sjdaMgrUndo() 撤销本层管理；__sjdaDirRun() 立即执行设定方向。 */
   try { hostWin().__sjdaMgrNow = () => mgrRunFloor(null, { manual: true, force: true }); } catch (e) {}
   try { hostWin().__sjdaMgrUndo = () => mgrUndoFloor(); } catch (e) {}
+  try { hostWin().__sjdaDirRun = () => mgrRunDirections(); } catch (e) {}
   try { mgrSyncModeGlobal(); } catch (e) {}
 
   refreshButton();

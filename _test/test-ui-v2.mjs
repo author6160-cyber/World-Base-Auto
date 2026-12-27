@@ -1351,6 +1351,21 @@ console.log('\n=== 5p. 配置页：维护模式（主 API / 副 API）+ 副 API 
           && !!acts.querySelector('[data-sjda-settings]') && !!acts.querySelector('[data-sjda-theme]')
           && !!acts.querySelector('[data-sjda-close]') && !P().querySelector('.sjda-title button');
       })());
+    /* v5.2.0 优化 4：设定方向页「立即执行」按钮（副模式 + 有活跃方向时可见） */
+    meta.sjda_setgoals = JSON.stringify({ v: 4, list: [
+      { id: 'g1', kind: 'modify', text: '把林洋年龄改成 18', cat: '角色', sub: '人物', target: '林洋', on: true, done: false, from: 0, base: 0 },
+    ] });
+    click(P().querySelector('[data-sjda-tab="dirs"]'));
+    {
+      const body = P().querySelector('.sjda-body-wrap');
+      const dr = P().querySelector('[data-sjda-dirrun]');
+      check('副 API 模式下设定方向页：有跟踪方向时出现「立即执行」按钮 + 副模式说明 + 新增方向按钮；主按钮为强调色',
+        !!dr && dr.classList.contains('sjda-btn-primary') && /立即执行/.test(dr.textContent)
+        && !!P().querySelector('[data-sjda-plotnew="dirs"]')
+        && /副 API 托管中/.test(body.textContent) && /不用等下一轮回复/.test(body.textContent),
+        dr ? dr.outerHTML : 'no dirrun');
+    }
+    click(P().querySelector('[data-sjda-tab="cfg"]'));
   }
   /* 改最近对话轮数 */
   {
@@ -1406,6 +1421,10 @@ console.log('\n=== 5p. 配置页：维护模式（主 API / 副 API）+ 副 API 
       cfg.mode === 'main' && parentWin.__sjdaMode === 'main' && !!P().querySelector('.sjda-head [data-sjda-orgnow]') && !P().querySelector('.sjda-head [data-sjda-mgrnow]')
       && !!pg.querySelector('[data-sjda-orgon]') && !!pg.querySelector('[data-sjda-orgnow]') && !pg.querySelector('[data-sjda-mgrrounds]'),
       JSON.stringify({ cfg, winMode: parentWin.__sjdaMode }));
+    click(P().querySelector('[data-sjda-tab="dirs"]'));
+    check('切回主 API 写入后设定方向页不再显示「立即执行」（主 AI 下一轮按 <setting_goal> 执行）',
+      !P().querySelector('[data-sjda-dirrun]') && !!P().querySelector('[data-sjda-plotnew="dirs"]'));
+    click(P().querySelector('[data-sjda-tab="cfg"]'));
   }
   closeP();
   delete ctx.ChatCompletionService; delete ctx.chatCompletionSettings; delete ctx.getChatCompletionModel; delete ctx.mainApi;

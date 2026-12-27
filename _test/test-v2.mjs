@@ -1845,6 +1845,104 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
       JSON.stringify({ r6, r7, accts: accts() }));
   }
 
+  /* F9. 设定方向 · 立即执行（v5.2.0 优化 4）：副 API 管理员只执行跟踪中的方向（不记录正文 / 不整理），立刻生效并可按楼层重放 */
+  {
+    const h = mkMgr();
+    h.meta.sjda_setgoals = JSON.stringify({ v: 4, list: [
+      { id: 'g1', kind: 'modify', text: '把姚曦的外貌改成银发', cat: '角色', sub: '人物', target: '姚曦', on: true, done: false, from: 0, base: 0 },
+      { id: 'g2', kind: 'build', text: '建一个反派王五', cat: '角色', sub: '人物', need: 1, on: true, done: false, from: 0, base: 3 },
+    ] });
+    const cc = mkCC([
+      '<world_edit>\n~ 角色｜姚曦｜外貌:银发\n+ 角色｜王五｜性别:男｜年龄:40｜性格:阴狠｜种族:人类｜外貌:刀疤｜类别:人物｜触发:王五\n</world_edit>',
+      '<world_edit>\n~ 角色｜林洋｜年龄:18\n</world_edit>',
+      '<world_edit>\n不对？\n</world_edit>',
+    ]);
+    h.ctx.ChatCompletionService = cc.svc;
+    const r = await h.win.__sjdaDirRun();
+    const sys = String(((cc.calls[0] || {}).msgs[0] || {}).content || '');
+    const usr = String(((cc.calls[0] || {}).msgs[1] || {}).content || '');
+    check('立即执行调副 API 管理员（方向专用提示词）：规则只执行方向 / 不处理正文其它新信息；任务=【任务 · 立即执行设定方向】，上下文含方向详情（修改目标 / 建设条数进度）',
+      r && r.ok === true && r.done === 2 && /本次只负责\*\*立即执行【设定方向 · 跟踪中】列出的方向\*\*/.test(sys)
+      && /不要处理最近对话里的其它新信息、不要顺手整理整库/.test(sys)
+      && /【任务 · 立即执行设定方向】/.test(usr) && /目标条目「姚曦」/.test(usr) && /要新增 1 条（已新增 0 条，还差 1 条/.test(usr),
+      JSON.stringify({ r, sys: sys.slice(0, 120), usr: usr.slice(-240) }));
+    {
+      const o = JSON.parse(h.meta.sjda_ops || '{}');
+      const g = JSON.parse(h.meta.sjda_setgoals || '{}').list || [];
+      const g1 = g.find((x) => x.id === 'g1');
+      const dk = Object.keys(o.dirPatches || {})[0];
+      check('立即生效（不用等下一轮）：姚曦外貌→银发、新建王五；修改方向自动 done=true；dirLast 生效 2 条；dirPatches 挂到最近 AI 楼层',
+        itemOf(h, '角色', '姚曦').fields['外貌'] === '银发' && !!itemOf(h, '角色', '王五')
+        && !!g1 && g1.done === true
+        && o.dirLast && o.dirLast.n === 2 && o.dirLast.floor === 2 && !o.dirLast.err
+        && !!dk && Array.isArray(o.dirPatches[dk]) && o.dirPatches[dk].length === 1 && o.dirPatches[dk][0].lines.length === 2,
+        JSON.stringify({ g, dirLast: o.dirLast, dirKeys: Object.keys(o.dirPatches || {}) }));
+    }
+    const r0 = await h.win.__sjdaDirRun();
+    check('两条方向都已达成后：再点立即执行不发请求（no_goals），不打扰模型',
+      r0 && r0.ok === false && r0.why === 'no_goals' && cc.calls.length === 1,
+      JSON.stringify({ r0, calls: cc.calls.length }));
+    h.ctx.chat.push({ is_user: false, mes: '林洋今年十八岁了。' });
+    const r2 = await h.win.__sjdaMgrNow();
+    {
+      const o = JSON.parse(h.meta.sjda_ops || '{}');
+      check('下一轮管理员在方向结果之上正常管理（林洋 17→18），不触发外部改写重置（dirPatches 与楼层补丁共存）',
+        r2 && r2.ok === true && itemOf(h, '角色', '林洋').fields['年龄'] === '18'
+        && Object.keys(o.patches || {}).length === 1 && Object.keys(o.dirPatches || {}).length === 1,
+        JSON.stringify({ r2, patches: Object.keys(o.patches || {}).length, dirs: Object.keys(o.dirPatches || {}).length }));
+    }
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    check('删掉新楼层 → 重放：林洋回 17，但方向立即执行结果（姚曦银发 / 王五）保留（dirPatches 按锚点楼层重放）',
+      itemOf(h, '角色', '林洋').fields['年龄'] === '17'
+      && itemOf(h, '角色', '姚曦').fields['外貌'] === '银发' && !!itemOf(h, '角色', '王五'),
+      JSON.stringify({ ly: itemOf(h, '角色', '林洋').fields['年龄'], yx: itemOf(h, '角色', '姚曦').fields['外貌'], ww: !!itemOf(h, '角色', '王五') }));
+    h.meta.sjda_setgoals = JSON.stringify({ v: 4, list: [{ id: 'g3', kind: 'modify', text: '把林洋改成红发', cat: '角色', target: '林洋', on: true, done: false, from: 0, base: 0 }] });
+    const cc2 = mkCC(['抱歉，我不能改。']);
+    h.ctx.ChatCompletionService = cc2.svc;
+    const rf = await h.win.__sjdaDirRun();
+    {
+      const o = JSON.parse(h.meta.sjda_ops || '{}');
+      check('立即执行失败（无 <world_edit>）：dirLast.err 记原因、不改设定、不增加 dirPatches',
+        rf && rf.ok === false && /没有 <world_edit>/.test(String(rf.why || ''))
+        && itemOf(h, '角色', '林洋').fields['外貌'] === '短发'
+        && /没有 <world_edit>/.test(String((o.dirLast || {}).err || ''))
+        && Object.keys(o.dirPatches || {}).length === 1,
+        JSON.stringify({ rf, dirLast: o.dirLast, dirs: Object.keys(o.dirPatches || {}).length }));
+    }
+  }
+
+  /* F10. 方向立即执行 + 管理本层强制重跑同层（v5.2.0 优化 4 边界）：保留方向结果、补丁 dirsFirst 重放同构 */
+  {
+    const h = mkMgr();
+    const cc = mkCC([
+      '<world_edit>\n~ 角色｜姚曦｜年龄:35\n</world_edit>',
+      '<world_edit>\n~ 角色｜姚曦｜外貌:银发\n</world_edit>',
+      '<world_edit>\n~ 角色｜姚曦｜年龄:36\n</world_edit>',
+    ]);
+    h.ctx.ChatCompletionService = cc.svc;
+    const a = await h.win.__sjdaMgrNow();
+    h.meta.sjda_setgoals = JSON.stringify({ v: 4, list: [{ id: 'g1', kind: 'modify', text: '把姚曦改成银发', cat: '角色', target: '姚曦', on: true, done: false, from: 0, base: 0 }] });
+    // mgrRunDirections 会用 cc 第 2 条回复；但 __sjdaDirRun 已定义，直接调用
+    const d = await h.win.__sjdaDirRun();
+    const f = await h.win.__sjdaMgrNow();   // 强制重跑同一楼（有补丁 + dirPatches）
+    {
+      const o = JSON.parse(h.meta.sjda_ops || '{}');
+      const pk = Object.keys(o.patches || {})[0];
+      check('本层已管理 + 方向立即执行后，再点「管理本层」强制重跑：方向结果保留（外貌银发）、本层新补丁生效（年龄 36）、补丁标 dirsFirst',
+        a && a.ok === true && d && d.ok === true && f && f.ok === true
+        && itemOf(h, '角色', '姚曦').fields['年龄'] === '36' && itemOf(h, '角色', '姚曦').fields['外貌'] === '银发'
+        && !!pk && o.patches[pk].dirsFirst === true && Object.keys(o.dirPatches || {}).length === 1,
+        JSON.stringify({ a, d, f, fields: itemOf(h, '角色', '姚曦').fields, patch: pk && o.patches[pk] }));
+    }
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    check('删掉该楼 → 回到基线：年龄回 34、外貌回长发（本层补丁与挂在其上的方向批次一起回退）',
+      itemOf(h, '角色', '姚曦').fields['年龄'] === '34' && itemOf(h, '角色', '姚曦').fields['外貌'] === '长发'
+      && Object.keys(JSON.parse(h.meta.sjda_ops || '{}').dirPatches || {}).length === 0,
+      JSON.stringify({ fields: itemOf(h, '角色', '姚曦').fields, dirs: JSON.parse(h.meta.sjda_ops || '{}').dirPatches }));
+  }
+
   /* G. 主模式（默认）不走管理员：切回 main 后 MESSAGE_RECEIVED 不调用管理员，注入恢复 world_edit_rule */
   {
     const h = makeHarness();
