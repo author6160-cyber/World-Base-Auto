@@ -1064,12 +1064,17 @@
       const aOn = Object.prototype.hasOwnProperty.call(pos, e.a);
       const bOn = Object.prototype.hasOwnProperty.call(pos, e.b);
       if (!aOn && !bOn) continue;
-      /* v4.0.1：R1/R5 两端都挂（以前单边挂 → 另一端条目注入时不知道有这条关系）。
-       * 本端称谓优先：a 端用 ba（b 是 a 的X），b 端用 ab（a 是 b 的X）；
-       * 只填了一个称谓时两端都用它（= 甲｜乙｜甲称:同学 → 甲乙两边都写「对方（同学）」）。 */
+      /* v4.0.2：两端称谓都有 → 两端各挂本端方向的词（a 端用 ba、b 端用 ab），不再拿一个词冒充双向；
+       * 只写了一个方向（AI 常只写甲称）→ 只挂在「说得通」的那一端（b 端：a（ab）），不反着说。 */
       const ab = e.ab || '', ba = e.ba || '';
-      if (aOn) push(e.a, e.b, ba || ab);
-      if (bOn) push(e.b, e.a, ab || ba);
+      if (ab && ba) {
+        if (aOn) push(e.a, e.b, ba);
+        if (bOn) push(e.b, e.a, ab);
+      } else if (ab) {
+        if (bOn) push(e.b, e.a, ab);
+      } else if (ba) {
+        if (aOn) push(e.a, e.b, ba);
+      }
     }
     for (const hid of Object.keys(rows)) {
       out[hid] = rows[hid].map((x) => '关系：' + ((R && R.nameMap && R.nameMap[x.id]) || '（未命名条目）')
@@ -2476,11 +2481,9 @@
         const isA = e.rel.a === editing.id;
         const otherId = isA ? e.rel.b : e.rel.a;
         const other = titleOf(base, otherId) || '（已删除）';
-        /* v4.0.1：本端称谓（对方是本条的什么）空时，不显示裸名字 —— 用反向称谓补一句；
-         * 两端都空才写「未写称谓」。 */
+        /* v4.0.2：只显示本方向的称谓（关系不是同词，不拿另一方向的词冒充）；空了就明说「未写称谓」。 */
         const myRole = isA ? (e.rel.ba || '') : (e.rel.ab || '');
-        const backRole = isA ? (e.rel.ab || '') : (e.rel.ba || '');
-        const role = myRole || backRole || '未写称谓';      // 单向称谓：两端都显示同一个词（B（同学））
+        const role = myRole || '未写称谓';
         const edgeAttr = esc([kind, e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || '')].join('|'));
         return '<div class="sjda-relrow"><span>' + esc(other) + '（' + esc(role) + '）</span><span class="sjda-grow"></span>'
           + '<button class="sjda-mini" data-sjda-reledge="' + edgeAttr + '">改</button>'
@@ -3083,7 +3086,7 @@
     return '\n' + [
       '<world_edit_rule>',
       firstLine,
-      '关系不写进字段，用 = 行（甲称:X＝甲是乙的X）：= 沈砚｜林知夏｜甲称:同学；= 林知夏｜北京｜常住地址；= 青锋剑｜林知夏｜归属；= 林知夏｜青龙会｜甲称:学生；= 三年前的大火｜林知夏｜关联。',
+      '关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：= 沈砚｜林知夏｜甲称:同学｜乙称:同桌；= 林知夏｜北京｜常住地址；= 青锋剑｜林知夏｜归属；= 林知夏｜青龙会｜甲称:学生；= 三年前的大火｜林知夏｜关联。',
       '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。',
       '· 本轮最多 ' + cap + ' 条新增（字段键照常驻「写入协议」，必填拿不准写「不详」、别省字段）；'
         + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 ' + WE_MAX_NEW + ' 条）；改、关系、删、提问不限')
@@ -4319,98 +4322,201 @@
   }
 
   /* ---------- 面板关系操作（v4.0.0：固定关系；prompt 选对象 + 自由称谓）---------- */
+  /* ---------- v4.0.2 关系双向称谓对话框（角色关系 / 势力关系） ----------
+   * 两个方向各填一个称谓（都必填）；第二栏旁「同词」把第一栏一键抄过去。
+   * 上下文记在 rlDlg：{ kind, a, b, isA, edit, oab, oba }。 */
+  let rlDlg = null;
+  function openRelLabelSheet(ctx) {
+    if (!ctx) return;
+    relAddDlg = null;
+    rlDlg = ctx;
+    const isEdit = !!ctx.edit;
+    const body = ''
+      + '<div class="sjda-sheetnote" style="margin-top:0">' + esc(ctx.hint || '') + '</div>'
+      + '<div class="sjda-field">'
+      + '<label class="sjda-flabel">对方是此人的什么<span class="sjda-freq">*</span><span class="sjda-formnote">如 同学 / 盟友</span></label>'
+      + '<input class="sjda-input sjda-finput" data-sjda-rl-my placeholder="" value="' + esc(ctx.myLabel || '') + '">'
+      + '</div>'
+      + '<div class="sjda-field">'
+      + '<label class="sjda-flabel">此人是对方的什么<span class="sjda-freq">*</span><span class="sjda-formnote">如 同桌 / 盟友；相同就点「同词」</span></label>'
+      + '<div class="sjda-frow"><input class="sjda-input sjda-finput" data-sjda-rl-back placeholder="" value="' + esc(ctx.backLabel || '') + '">'
+      + '<button class="sjda-btn" data-sjda-rlsame="1">同词</button></div>'
+      + '</div>'
+      + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>';
+    openSheet({
+      title: (isEdit ? '改' : '添加') + (ctx.kind === 'role' ? '角色关系' : '势力关系'),
+      body: body,
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>'
+        + '<button class="sjda-btn sjda-btn-primary" data-sjda-rlok="1">' + (isEdit ? '保存' : '添加') + '</button>',
+    });
+  }
+  function relLabelSame() {
+    const sh = sheetEl();
+    if (!sh) return;
+    const a = sh.querySelector('[data-sjda-rl-my]'), b = sh.querySelector('[data-sjda-rl-back]');
+    if (!a || !b) return;
+    const v = String(a.value || '').trim();
+    if (!v) { toast('warning', '先填上面那栏（对方是此人的什么）。'); return; }
+    b.value = v;
+  }
+  function relLabelErr(msg) {
+    const sh = sheetEl();
+    const e = sh ? sh.querySelector('[data-sjda-rlerr]') : null;
+    if (!e) return;
+    e.textContent = msg || '';
+    e.style.display = msg ? 'block' : 'none';
+  }
+  function relLabelOk() {
+    const sh = sheetEl();
+    if (!sh || !rlDlg) return;
+    const ia = sh.querySelector('[data-sjda-rl-my]'), ib = sh.querySelector('[data-sjda-rl-back]');
+    const my = String((ia && ia.value) || '').trim();
+    const back = String((ib && ib.value) || '').trim();
+    if (!my) { relLabelErr('第一栏必填：对方是此人的什么（如 同学 / 盟友）'); return; }
+    if (!back) { relLabelErr('第二栏也要填：此人是对方的什么（相同就点「同词」）'); return; }
+    const d = rlDlg;
+    const base = readBase();
+    let r = null;
+    if (d.edit) {
+      const rc = relCatOf(base);
+      const e = rc && (rc.items || []).find((x) => x && x.rel && x.rel.kind === d.kind
+        && ((x.rel.a === d.a && x.rel.b === d.b) || (x.rel.a === d.b && x.rel.b === d.a))
+        && String(x.rel.ab || '') === d.oab && String(x.rel.ba || '') === d.oba);
+      if (!e) { relLabelErr('没找到这条关系（可能已被删除）。'); return; }
+      const nAb = d.isA ? back : my, nBa = d.isA ? my : back;
+      e.rel.ab = nAb; e.rel.ba = nBa;
+      e.title = relTitle(titleOf(base, e.rel.a), titleOf(base, e.rel.b), nAb, nBa);
+      r = { ok: true };
+    } else {
+      /* a=对方 b=此人：甲称(ab)=a 是 b 的 X=第一栏；乙称(ba)=b 是 a 的 Y=第二栏 */
+      r = relUpsert(base, d.kind, d.a, d.b, my, back);
+    }
+    if (!r || !r.ok) { relLabelErr((r && r.why) || '关系没保存成功'); return; }
+    rlDlg = null;
+    closeSheet();
+    writeBase(base); inject(); rerender();
+    toast('success', r.existed ? '这条关系已经有了。' : (d.edit ? '已更新关系称谓。' : '关系已保存。'));
+  }
+  /* ---------- v4.0.3 加关系「选条目」对话框（不再打名字；只能从对应分类里选） ----------
+   * 每个关系字段一枚规格：目标分类 / 二级 / 谁当 a（关系里的「甲」）/ 要填几栏称谓。
+   * first:'target' = a 端是选中的条目；first:'self' = a 端是当前条目。 */
+  const REL_PICK_SPEC = {
+    affil:     { kind: 'affil',  cat: '势力组织', sub: '',     first: 'self',   labels: 1, title: '添加所属势力', lab: '身份 / 职位', labHint: '必填，如 学生 / 成员' },
+    member:    { kind: 'affil',  cat: '角色',     sub: '人物', first: 'target', labels: 1, title: '添加主要成员', lab: '身份 / 职位', labHint: '必填，如 学生 / 成员' },
+    own:       { kind: 'own',    cat: '器物',     sub: '',     first: 'target', labels: 0, title: '添加器物' },
+    owner:     { kind: 'own',    cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '选择归属角色' },
+    master:    { kind: 'master', cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '选择主人' },
+    pet:       { kind: 'master', cat: '角色',     sub: '动物', first: 'target', labels: 0, title: '添加宠物' },
+    aboutRole: { kind: 'about',  cat: '角色',     sub: '人物', first: 'self',   labels: 0, title: '关联人物' },
+    aboutOrg:  { kind: 'about',  cat: '势力组织', sub: '',     first: 'self',   labels: 0, title: '关联势力' },
+    aboutGeo:  { kind: 'about',  cat: '地理环境', sub: '',     first: 'self',   labels: 0, title: '关联地理环境' },
+    role:      { kind: 'role',   cat: '角色',     sub: '人物', first: 'target', labels: 2, title: '添加角色关系' },
+    orgrel:    { kind: 'orgrel', cat: '势力组织', sub: '',     first: 'target', labels: 2, title: '添加势力关系' },
+  };
+  let relAddDlg = null;
+
+  function relGeoPath(base, it) {
+    return geoAncestors(base, it).map((x) => String(x.title || '').trim()).filter(Boolean)
+      .concat([String(it.title || '').trim()]).join(' > ');
+  }
+  function relPickCands(base, spec, selfId) {
+    const c = (base.cats || []).find((x) => x.name === spec.cat);
+    const def = catDef(spec.cat);
+    const dsub = (def && def.defaultSub) || '';
+    return ((c && c.items) || []).filter((x) => x && !x.rel && x.id !== selfId
+      && (!spec.sub || String(x.sub || dsub) === spec.sub));
+  }
+  function openRelAddSheet(key, base, selfItem, cands) {
+    const spec = REL_PICK_SPEC[key];
+    rlDlg = null;
+    relAddDlg = { key: key, spec: spec, selfId: selfItem.id };
+    const selfName = titleOf(base, selfItem.id) || '';
+    const opts = '<option value="">（从下面选一个）</option>' + cands.map((it) => {
+      const txt = spec.cat === '地理环境' ? relGeoPath(base, it) : String(it.title || '');
+      return '<option value="' + esc(it.id) + '">' + esc(txt) + '</option>';
+    }).join('');
+    let labHtml = '';
+    if (spec.labels === 1) {
+      labHtml = '<div class="sjda-field">'
+        + '<label class="sjda-flabel">' + esc(spec.lab) + '<span class="sjda-freq">*</span><span class="sjda-formnote">' + esc(spec.labHint || '') + '</span></label>'
+        + '<input class="sjda-input sjda-finput" data-sjda-rl-one placeholder="">'
+        + '</div>';
+    } else if (spec.labels === 2) {
+      labHtml = '<div class="sjda-field">'
+        + '<label class="sjda-flabel">对方是此人的什么<span class="sjda-freq">*</span><span class="sjda-formnote">如 同学 / 盟友</span></label>'
+        + '<input class="sjda-input sjda-finput" data-sjda-rl-my placeholder="">'
+        + '</div>'
+        + '<div class="sjda-field">'
+        + '<label class="sjda-flabel">此人是对方的什么<span class="sjda-freq">*</span><span class="sjda-formnote">如 同桌 / 盟友；相同就点「同词」</span></label>'
+        + '<div class="sjda-frow"><input class="sjda-input sjda-finput" data-sjda-rl-back placeholder="">'
+        + '<button class="sjda-btn" data-sjda-rlsame="1">同词</button></div>'
+        + '</div>';
+    }
+    const subTxt = spec.cat + (spec.sub ? ' · ' + spec.sub : '');
+    openSheet({
+      title: spec.title,
+      body: '<div class="sjda-sheetnote" style="margin-top:0">给「' + esc(selfName) + '」添加关系：只列出「' + esc(subTxt) + '」里已有的条目（要去别处先建）。</div>'
+        + '<div class="sjda-field">'
+        + '<label class="sjda-flabel">选择条目<span class="sjda-freq">*</span></label>'
+        + '<select class="sjda-input sjda-finput" data-sjda-rl-target>' + opts + '</select>'
+        + '</div>'
+        + labHtml
+        + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>'
+        + '<button class="sjda-btn sjda-btn-primary" data-sjda-rladdok="1">添加</button>',
+    });
+  }
+  function relAddOk() {
+    const sh = sheetEl();
+    if (!sh || !relAddDlg) return;
+    const d = relAddDlg, spec = d.spec;
+    const sel = sh.querySelector('[data-sjda-rl-target]');
+    const targetId = sel ? String(sel.value || '') : '';
+    if (!targetId) { relLabelErr('先从列表里选一个条目。'); return; }
+    const base = readBase();
+    const locT = findItemById(base, targetId);
+    if (!locT) { relLabelErr('选中的条目不存在了（可能刚被删）。'); return; }
+    const one = sh.querySelector('[data-sjda-rl-one]');
+    const myEl = sh.querySelector('[data-sjda-rl-my]');
+    const bkEl = sh.querySelector('[data-sjda-rl-back]');
+    const oneV = String((one && one.value) || '').trim();
+    const my = String((myEl && myEl.value) || '').trim();
+    const back = String((bkEl && bkEl.value) || '').trim();
+    if (spec.labels === 1 && !oneV) { relLabelErr('「' + spec.lab + '」必填，如 学生 / 成员'); return; }
+    if (spec.labels === 2) {
+      if (!my) { relLabelErr('第一栏必填：对方是此人的什么（如 同学 / 盟友）'); return; }
+      if (!back) { relLabelErr('第二栏也要填：此人是对方的什么（相同就点「同词」）'); return; }
+    }
+    const selfId = d.selfId;
+    const aId = spec.first === 'target' ? targetId : selfId;
+    const bId = spec.first === 'target' ? selfId : targetId;
+    const ab = spec.labels === 1 ? oneV : (spec.labels === 2 ? my : '');
+    const ba = spec.labels === 2 ? back : '';
+    const r = relUpsert(base, spec.kind, aId, bId, ab, ba);
+    if (!r || !r.ok) { relLabelErr((r && r.why) || '关系没保存成功'); return; }
+    relAddDlg = null;
+    closeSheet();
+    writeBase(base); inject(); rerender();
+    toast('success', r.existed ? '这条关系已经有了。' : '关系已保存。');
+  }
   function panelRelAdd(key, itemId) {
-    const w = hostWin();
-    const ask = (msg, dv) => {
-      if (!w || typeof w.prompt !== 'function') { toast('warning', '当前环境不支持输入框，请在桌面端操作。'); return null; }
-      const v = w.prompt(msg, dv || '');
-      return v == null ? null : String(v).trim();
-    };
-    /* v4.0.1（方案 A）：新建页直接点「＋ 添加xx」→ 先按「添加」同一套校验落盘（拿 id），再选关系。
-     * 校验不过就停在表单（saveItemV2 已 toast 缺什么），不会存半成品。 */
+    /* v4.0.1（方案 A）：新建页直接点「＋ 添加xx」→ 先按「添加」同一套校验落盘（拿 id），再选关系。 */
     if (!itemId) {
       const nid0 = saveItemV2({ keepEdit: true });
       if (!nid0 || typeof nid0 !== 'string') return;
       itemId = nid0;
     }
+    const spec = REL_PICK_SPEC[key];
+    if (!spec) { toast('warning', '不认的关系类型。'); return; }
     const base = readBase();
     const loc = findItemById(base, itemId);
     if (!loc) { toast('warning', '找不到这一条设定（可能已被删除）。'); return; }
-    const it = loc.item;
-    const finish = (r) => {
-      if (!r || !r.ok) { toast('warning', (r && r.why) || '关系没保存成功'); return; }
-      writeBase(base); inject(); rerender();
-      toast('success', r.existed ? '这条关系已经有了。' : '关系已保存。');
-    };
-    const askLabel = () => {
-      const label = ask('身份 / 职位（必填，如 学生 / 成员）');
-      if (label == null) return null;
-      if (!label) { toast('warning', '身份/职位必填，如 学生'); return null; }
-      return label;
-    };
-    if (key === 'affil') {
-      const nm = ask('势力名（已有势力的标题；可写 宗门帮派:青龙会 消歧）');
-      if (nm == null) return;
-      const f = weLocateItem(base, '势力组织', nm, '');
-      if (!f.ok) { toast('warning', f.why); return; }
-      const label = askLabel(); if (label == null) return;
-      finish(relUpsert(base, 'affil', it.id, f.item.id, label, ''));
-    } else if (key === 'member') {
-      const nm = ask('角色名（人物；可写 人物:标题）');
-      if (nm == null) return;
-      const f = weLocateItem(base, '角色', nm, '人物');
-      if (!f.ok) { toast('warning', f.why); return; }
-      const label = askLabel(); if (label == null) return;
-      finish(relUpsert(base, 'affil', f.item.id, it.id, label, ''));
-    } else if (key === 'own') {
-      const nm = ask('器物名');
-      if (nm == null) return;
-      const f = weLocateItem(base, '器物', nm, '');
-      if (!f.ok) { toast('warning', f.why); return; }
-      finish(relUpsert(base, 'own', f.item.id, it.id, '', ''));
-    } else if (key === 'owner') {
-      const nm = ask('角色名（人物）');
-      if (nm == null) return;
-      const f = weLocateItem(base, '角色', nm, '人物');
-      if (!f.ok) { toast('warning', f.why); return; }
-      finish(relUpsert(base, 'own', it.id, f.item.id, '', ''));
-    } else if (key === 'master') {
-      const nm = ask('主人（角色名）');
-      if (nm == null) return;
-      const f = weLocateItem(base, '角色', nm, '人物');
-      if (!f.ok) { toast('warning', f.why); return; }
-      finish(relUpsert(base, 'master', it.id, f.item.id, '', ''));
-    } else if (key === 'pet') {
-      const nm = ask('宠物名（动物；可写 动物:标题）');
-      if (nm == null) return;
-      const f = weLocateItem(base, '角色', nm, '动物');
-      if (!f.ok) { toast('warning', f.why); return; }
-      finish(relUpsert(base, 'master', f.item.id, it.id, '', ''));
-    } else if (key === 'aboutRole' || key === 'aboutOrg' || key === 'aboutGeo') {
-      const want = key === 'aboutRole' ? '角色' : (key === 'aboutOrg' ? '势力组织' : '地理环境');
-      const subh = key === 'aboutRole' ? '人物' : '';
-      const nm = ask(want + '名' + (want === '地理环境' ? '（可写 中国/北京 路径）' : ''));
-      if (nm == null) return;
-      const f = weLocateItem(base, want, nm, subh);
-      if (!f.ok) { toast('warning', f.why); return; }
-      finish(relUpsert(base, 'about', it.id, f.item.id, '', ''));
-    } else if (key === 'role' || key === 'orgrel') {
-      const wantCat = key === 'role' ? '角色' : '势力组织';
-      const nm = ask(key === 'role' ? '对方（人物名）' : '对方势力名');
-      if (nm == null) return;
-      const f = weLocateItem(base, wantCat, nm, key === 'role' ? '人物' : '');
-      if (!f.ok) { toast('warning', f.why); return; }
-      const label = ask('称谓（对方是此人的什么，如 同学 / 盟友）');
-      if (label == null) return;
-      if (!label) { toast('warning', '要写称谓，如 同学'); return; }
-      /* v4.0.1：补齐反向称谓（可留空）——只问单向的话，对方条目里只会看到名字、看不到关系。
-       * ab = 甲称 = 甲（a=对方）是乙（b=此人）的 X；ba = 乙称 = 此人是对方的 X。 */
-      const back = ask('反向称谓（此人是对方的什么，可留空；如 同桌 / 盟友）');
-      const backLabel = back == null ? '' : String(back).trim();
-      finish(relUpsert(base, key, f.item.id, it.id, label, backLabel));
-    } else {
-      toast('warning', '不认的关系类型。');
+    const cands = relPickCands(base, spec, loc.item.id);
+    if (!cands.length) {
+      toast('warning', '还没有可选的「' + spec.cat + (spec.sub ? ' · ' + spec.sub : '') + '」条目 —— 先去建一个，再回来加关系。');
+      return;
     }
+    openRelAddSheet(key, base, loc.item, cands);
   }
   function panelRelDel(attrVal) {
     const parts = String(attrVal || '').split('|');
@@ -4428,32 +4534,21 @@
     const parts = String(attrVal || '').split('|');
     const kind = parts[0] || '';
     if (kind === 'role' || kind === 'orgrel') {
-      /* v4.0.1：角色关系 / 势力关系改名（双向称谓）。attr = kind|a|b|enc(ab)|enc(ba)。 */
+      /* v4.0.2：改名走同一个双向称谓对话框（预填当前两栏）。attr = kind|a|b|enc(ab)|enc(ba)。 */
       const a = parts[1] || '', b = parts[2] || '';
       const oab = decodeURIComponent(parts[3] || '');
       const oba = decodeURIComponent(parts[4] || '');
-      const w = hostWin();
-      if (!w || typeof w.prompt !== 'function') { toast('warning', '当前环境不支持输入框。'); return; }
       const base = readBase();
-      const selfId = UI.itemId || a;
-      const isA = selfId === a;
-      const askv = (msg, dv) => { const v = w.prompt(msg, dv || ''); return v == null ? null : String(v).trim(); };
-      const my = askv('称谓（对方是此人的什么，必填；如 同学 / 盟友）', isA ? oba : oab);
-      if (my == null) return;
-      if (!my) { toast('warning', '要写称谓，如 同学'); return; }
-      const back = askv('反向称谓（此人是对方的什么，可留空；如 同桌 / 盟友）', isA ? oab : oba);
-      if (back == null) return;
-      const rc = relCatOf(base);
-      const e = rc && (rc.items || []).find((x) => x && x.rel && x.rel.kind === kind
-        && ((x.rel.a === a && x.rel.b === b) || (x.rel.a === b && x.rel.b === a))
-        && String(x.rel.ab || '') === oab && String(x.rel.ba || '') === oba);
-      if (!e) { toast('warning', '没找到这条关系（可能已被删除）。'); return; }
-      const nAb = isA ? back : my, nBa = isA ? my : back;
-      if (nAb) e.rel.ab = nAb; else delete e.rel.ab;
-      if (nBa) e.rel.ba = nBa; else delete e.rel.ba;
-      e.title = relTitle(titleOf(base, e.rel.a), titleOf(base, e.rel.b), nAb, nBa);
-      writeBase(base); inject(); rerender();
-      toast('success', '已更新关系称谓。');
+      const selfId0 = UI.itemId || a;
+      const isA0 = selfId0 === a;
+      const otherId0 = isA0 ? b : a;
+      const selfName0 = titleOf(base, selfId0) || '';
+      const otherName0 = titleOf(base, otherId0) || '';
+      openRelLabelSheet({
+        kind: kind, a: a, b: b, isA: isA0, edit: true, oab: oab, oba: oba,
+        myLabel: isA0 ? oba : oab, backLabel: isA0 ? oab : oba,
+        hint: '改「' + selfName0 + '」与「' + otherName0 + '」的关系：两个方向各填一个称谓（可以不同）。',
+      });
       return;
     }
     const selfId = parts[1] || '', otherId = parts[2] || '';
@@ -5755,6 +5850,9 @@
         'data-sjda-trash':      () => { closeSheet(); openTrashSheet(); },
         'data-sjda-sheetok':    () => doImportCommit(false),
         'data-sjda-sheetmerge': () => doImportCommit(true),
+        'data-sjda-rlsame':     () => relLabelSame(),
+        'data-sjda-rlok':       () => relLabelOk(),
+        'data-sjda-rladdok':    () => relAddOk(),
         'data-sjda-pickfile':   (v) => pickImportFile(v),
         'data-sjda-tpl':        () => doTemplates(),
         'data-sjda-tplsave':    () => tplStoreCurrent(),

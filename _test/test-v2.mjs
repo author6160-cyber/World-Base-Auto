@@ -244,8 +244,12 @@ console.log('\n=== 5. 固定关系 R1–R7：写入 / 校验 / 两端显示 / �
   let e = relItems().find((x) => x.rel.kind === 'role');
   check('R1 = 沈砚｜林知夏｜甲称:同学 → 建角色关系边', !!e && e.rel.a === ID.shen && e.rel.b === ID.lin && e.rel.ab === '同学', JSON.stringify(e));
   let v = injBase(h);
-  check('R1 两端都挂：林知夏端 关系：沈砚（同学）', v.includes('  关系：沈砚（同学）') && (v.match(/关系：沈砚（同学）/g) || []).length === 1, v);
-  check('R1 两端都挂：沈砚端 关系：林知夏（同学）（单向称谓两端共用同词）', v.includes('  关系：林知夏（同学）'), v);
+  check('R1 只有甲称：林知夏端 关系：沈砚（同学）', v.includes('  关系：沈砚（同学）') && (v.match(/关系：沈砚（同学）/g) || []).length === 1, v);
+  check('R1 只有甲称：沈砚端不反着写（无 关系：林知夏（同学））', !v.includes('关系：林知夏（同学）'), v);
+  aiWrite(h, ['- = 沈砚｜林知夏｜甲称:同学']);
+  aiWrite(h, ['= 沈砚｜林知夏｜甲称:同学｜乙称:同桌']);
+  v = injBase(h);
+  check('R1 双称谓：林知夏端 沈砚（同学）+ 沈砚端 林知夏（同桌）（各用本端方向）', v.includes('  关系：沈砚（同学）') && v.includes('  关系：林知夏（同桌）'), v);
 
   aiWrite(h, ['= 林知夏｜北京｜常住地址']);
   v = injBase(h);
@@ -270,8 +274,8 @@ console.log('\n=== 5. 固定关系 R1–R7：写入 / 校验 / 两端显示 / �
 
   aiWrite(h, ['= 青龙会｜赤焰教｜甲称:盟友']);
   v = injBase(h);
-  check('R5 势力关系两端都挂：赤焰教端 关系：青龙会（盟友）', v.includes('  关系：青龙会（盟友）'), v);
-  check('R5 势力关系两端都挂：青龙会端 关系：赤焰教（盟友）', v.includes('  关系：赤焰教（盟友）'), v);
+  check('R5 只有甲称：赤焰教端 关系：青龙会（盟友）', v.includes('  关系：青龙会（盟友）'), v);
+  check('R5 只有甲称：青龙会端不反着写（无 关系：赤焰教（盟友））', !v.includes('  关系：赤焰教（盟友）'), v);
 
   aiWrite(h, ['- = 青龙会｜赤焰教｜甲称:盟友']);        // 删掉刚才只有甲称的旧边，只留双称谓边
   aiWrite(h, ['= 青龙会｜赤焰教｜甲称:盟友｜乙称:死敌']);

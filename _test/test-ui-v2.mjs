@@ -192,8 +192,8 @@ check('整组恢复 → 北京 + 海淀区 回来且 parent 仍指向北京', !!
 click(P().querySelector('.sjda-sheet [data-sjda-sheetclose]'));
 closeP();
 
-/* ---------- 5. 关系块（prompt 添加 / 删除） ---------- */
-console.log('\n=== 5. 关系块：人物·所属势力组织选择器（prompt）+ 两端显示 + 删关系 ===');
+/* ---------- 5. 关系块（选条目对话框 + 删除） ---------- */
+console.log('\n=== 5. 关系块：人物·所属势力组织（选条目对话框）+ 两端显示 + 删关系 ===');
 meta.sjda_base = v2Seed([
   { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] },
   { name: '势力组织', items: [orgSpec('青龙会', '宗门帮派', {}, { id: 'o1' })] },
@@ -204,9 +204,19 @@ openCat('角色');
 click(P().querySelector('[data-sjda-edititem="r1"]'));
 const addBtn = pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'affil|');
 check('人物表单有「所属势力组织」关系块（＋ 添加势力）', !!addBtn);
-let seq = ['青龙会', '学生'];
+let seq = [];
 parentWin.prompt = (msg, def) => { promptLog.push(msg); return seq.shift(); };
 click(addBtn);
+const dlg5 = P().querySelector('.sjda-sheet');
+check('点「添加势力」弹选条目对话框（下拉只列势力组织 + 身份/职位栏）',
+  !!dlg5 && !!dlg5.querySelector('[data-sjda-rl-target]') && !!dlg5.querySelector('[data-sjda-rl-one]')
+  && Array.from(dlg5.querySelectorAll('[data-sjda-rl-target] option')).map((o) => o.value).join(',') === ',o1',
+  dlg5 && dlg5.textContent.slice(0, 140));
+dlg5.querySelector('[data-sjda-rl-target]').value = 'o1';
+click(dlg5.querySelector('[data-sjda-rladdok]'));
+check('没填身份/职位 → 不保存并提示', !(baseOf().cats || []).some((c) => c.name === '人物关系') && /必填/.test((dlg5.querySelector('[data-sjda-rlerr]') || {}).textContent || ''), (dlg5.querySelector('[data-sjda-rlerr]') || {}).textContent);
+setInput(dlg5.querySelector('[data-sjda-rl-one]'), '学生');
+click(dlg5.querySelector('[data-sjda-rladdok]'));
 const baseAfter = baseOf();
 const relCat = (baseAfter.cats || []).find((c) => c.name === '人物关系');
 check('添加势力 → 人物关系边落库（affil, 学生）', !!relCat && relCat.items.some((x) => x.rel.kind === 'affil' && x.rel.a === 'r1' && x.rel.b === 'o1' && x.rel.ab === '学生'), JSON.stringify(relCat));
@@ -218,8 +228,8 @@ click(delBtn);
 check('点「删」→ 关系删除', !((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.some((x) => x.rel.kind === 'affil'));
 closeP();
 
-/* ---------- 5b. 角色关系：双向称谓 + 反向回显 + 改称谓（v4.0.1） ---------- */
-console.log('\n=== 5b. 角色关系：双向称谓（对方条目里看不到关系 → 修复回归） ===');
+/* ---------- 5b. 角色关系：双向称谓对话框（两栏必填 + 同词按钮）+ 两端各显示各的称谓 + 改称谓（v4.0.2） ---------- */
+console.log('\n=== 5b. 角色关系：双栏称谓输入（同词按钮）+ 两端各显示各自称谓 ===');
 meta.sjda_base = v2Seed([
   { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' }), roleSpec('沈砚', {}, { id: 'r2' })] },
 ]);
@@ -229,18 +239,38 @@ openCat('角色');
 click(P().querySelector('[data-sjda-edititem="r1"]'));
 const addRoleBtn = pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'role|');
 check('人物表单有「关系」区（＋ 添加关系）', !!addRoleBtn);
-seq = ['沈砚', '同学', '同桌'];
-parentWin.prompt = (msg, def) => { promptLog.push(msg); return seq.shift(); };
 click(addRoleBtn);
+const dlg = P().querySelector('.sjda-sheet');
+check('弹出添加关系对话框：选条目下拉 + 两栏称谓 + 同词按钮', !!dlg && !!dlg.querySelector('[data-sjda-rl-target]') && !!dlg.querySelector('[data-sjda-rl-my]') && !!dlg.querySelector('[data-sjda-rl-back]') && !!dlg.querySelector('[data-sjda-rlsame]'));
+{
+  const vals = Array.from(dlg.querySelectorAll('[data-sjda-rl-target] option')).map((o) => o.value);
+  check('目标下拉只列「角色 · 人物」候选（沈砚在；自己不在）', vals.indexOf('r2') >= 0 && vals.indexOf('r1') < 0 && vals.length === 2, JSON.stringify(vals));
+}
+setInput(dlg.querySelector('[data-sjda-rl-my]'), '同学');
+click(dlg.querySelector('[data-sjda-rladdok]'));
+{
+  const er = dlg.querySelector('[data-sjda-rlerr]');
+  check('没选目标 → 不保存并提示', !(baseOf().cats || []).some((c) => c.name === '人物关系') && !!er && /选一个条目/.test(er.textContent || ''), er && er.textContent);
+}
+dlg.querySelector('[data-sjda-rl-target]').value = 'r2';
+click(dlg.querySelector('[data-sjda-rladdok]'));
+{
+  const er = dlg.querySelector('[data-sjda-rlerr]');
+  check('两栏都必填：第二栏空 → 不保存并提示', !(baseOf().cats || []).some((c) => c.name === '人物关系') && !!er && /也要填/.test(er.textContent || ''), er && er.textContent);
+}
+click(dlg.querySelector('[data-sjda-rlsame]'));
+check('「同词」按钮把第一栏抄进第二栏', dlg.querySelector('[data-sjda-rl-back]').value === '同学');
+setInput(dlg.querySelector('[data-sjda-rl-back]'), '同桌');
+click(dlg.querySelector('[data-sjda-rladdok]'));
 const relCatR = (baseOf().cats || []).find((c) => c.name === '人物关系');
 const edgeRole = relCatR && relCatR.items.find((x) => x.rel && x.rel.kind === 'role');
 check('添加角色关系 → 双向称谓都落库（ab=同学 / ba=同桌）', !!edgeRole && edgeRole.rel.ab === '同学' && edgeRole.rel.ba === '同桌' && edgeRole.rel.a === 'r2' && edgeRole.rel.b === 'r1', JSON.stringify(edgeRole));
 check('本端（林知夏）显示「沈砚（同学）」', /沈砚（同学）/.test(P().textContent), P().textContent.slice(0, 300));
 click(P().querySelector('[data-sjda-canceledit="1"]'));
 click(P().querySelector('[data-sjda-edititem="r2"]'));
-check('对方（沈砚）条目也显示称谓「林知夏（同桌）」', /林知夏（同桌）/.test(P().textContent), P().textContent.slice(0, 300));
+check('对方（沈砚）条目显示自己的方向「林知夏（同桌）」', /林知夏（同桌）/.test(P().textContent), P().textContent.slice(0, 300));
 
-/* 只有单向称谓（AI 只写 甲称）：另一端也用同一个称谓词（林知夏（同学）），不再只给裸名字 */
+/* 只有单向称谓（AI 只写 甲称）：另一端不拿同词冒充，显示「未写称谓」 */
 {
   const b1 = baseOf();
   const rc1 = (b1.cats || []).find((c) => c.name === '人物关系');
@@ -248,15 +278,18 @@ check('对方（沈砚）条目也显示称谓「林知夏（同桌）」', /林
   meta.sjda_base = JSON.stringify(b1);
 }
 openCur(); openCat('角色'); click(P().querySelector('[data-sjda-edititem="r2"]'));
-check('单向称谓时，沈砚端显示「林知夏（同学）」（与林知夏端同词）', /林知夏（同学）/.test(P().textContent), P().textContent.slice(0, 300));
+check('单向称谓时，沈砚端显示「林知夏（未写称谓）」（不反着说）', /林知夏（未写称谓）/.test(P().textContent), P().textContent.slice(0, 300));
 
-/* 「改」：双向改名（在沈砚端：my=好友，back 留空） */
-seq = ['好友', ''];
-parentWin.prompt = (msg, def) => { promptLog.push(msg); return seq.shift(); };
+/* 「改」：同一个对话框预填两栏（沈砚端：第一栏=ba 空、第二栏=ab 同学） */
 click(pickAttr('[data-sjda-reledge]', 'data-sjda-reledge', 'role|'));
+const dlg2 = P().querySelector('.sjda-sheet');
+check('「改」弹出同一对话框并预填（第一栏空、第二栏=同学）', !!dlg2 && dlg2.querySelector('[data-sjda-rl-my]').value === '' && dlg2.querySelector('[data-sjda-rl-back]').value === '同学');
+setInput(dlg2.querySelector('[data-sjda-rl-my]'), '好友');
+setInput(dlg2.querySelector('[data-sjda-rl-back]'), '挚友');
+click(dlg2.querySelector('[data-sjda-rlok]'));
 const rc2 = (baseOf().cats || []).find((c) => c.name === '人物关系');
 const edge2 = rc2 && rc2.items.find((x) => x.rel && x.rel.kind === 'role');
-check('改称谓：ba=好友、ab 清空', !!edge2 && edge2.rel.ba === '好友' && !edge2.rel.ab, JSON.stringify(edge2));
+check('改称谓：ab=挚友、ba=好友（沈砚端第一栏=ba / 第二栏=ab）', !!edge2 && edge2.rel.ab === '挚友' && edge2.rel.ba === '好友', JSON.stringify(edge2));
 check('改后本端显示「林知夏（好友）」', /林知夏（好友）/.test(P().textContent), P().textContent.slice(0, 300));
 closeP();
 
@@ -271,12 +304,10 @@ openCur();
 openCat('角色');
 { const roleRow5c = Array.from(P().querySelectorAll('.sjda-catrow')).find((c) => c.querySelector('.sjda-cardname').textContent === '角色'); click(roleRow5c.querySelector('[data-sjda-additem]')); }
 check('新建页：关系区有按钮（不再写「保存这一条后再添加」）', !/保存这一条后再添加/.test(P().textContent) && !!pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'affil|'), P().querySelector('.sjda-formpage').textContent.slice(0, 200));
-/* 先不填必填 → 点「＋ 添加势力」：校验不过不落盘 */
-seq = ['青龙会', '学生'];
-parentWin.prompt = (msg, def) => { promptLog.push(msg); return seq.shift(); };
+/* 先不填必填 → 点「＋ 添加势力」：校验不过不落盘、不弹选条目框 */
 const pl0 = promptLog.length;
 click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'affil|'));
-check('必填没填就点关系按钮 → 不保存（条目数不变，不弹关系输入）', (catOf('角色').items || []).length === 1 && promptLog.length === pl0, JSON.stringify((catOf('角色').items || []).map((x) => x.title)) + ' prompts+' + (promptLog.length - pl0));
+check('必填没填就点关系按钮 → 不保存、不弹选条目框', (catOf('角色').items || []).length === 1 && !P().querySelector('.sjda-sheet') && promptLog.length === pl0, JSON.stringify((catOf('角色').items || []).map((x) => x.title)));
 /* 填好必填（标题 + 5 必填）再点：先落盘，再进关系输入 */
 (() => {
   const q = (sel) => P().querySelector(sel);
@@ -287,13 +318,44 @@ check('必填没填就点关系按钮 → 不保存（条目数不变，不弹�
   setInput(q('[data-sjda-f="种族"]'), '人类');
   setInput(q('[data-sjda-f="外貌"]'), '高瘦');
 })();
-seq = ['青龙会', '学生'];
 click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'affil|'));
 const newItem = itemOf('角色', '沈砚');
-const relCatNew = (baseOf().cats || []).find((c) => c.name === '人物关系');
 check('新建页点「添加势力」→ 条目自动落盘（沈砚）', !!newItem, JSON.stringify((catOf('角色').items || []).map((x) => x.title)));
+const dlg5c = P().querySelector('.sjda-sheet');
+check('自动落盘后弹出选条目框（只列势力组织：青龙会）', !!dlg5c && !!dlg5c.querySelector('[data-sjda-rl-target]') && Array.from(dlg5c.querySelectorAll('[data-sjda-rl-target] option')).map((o) => o.value).join(',') === ',o1', dlg5c && dlg5c.textContent.slice(0, 140));
+dlg5c.querySelector('[data-sjda-rl-target]').value = 'o1';
+setInput(dlg5c.querySelector('[data-sjda-rl-one]'), '学生');
+click(dlg5c.querySelector('[data-sjda-rladdok]'));
+const relCatNew = (baseOf().cats || []).find((c) => c.name === '人物关系');
 check('关系同时落库（沈砚 → 青龙会, 学生）', !!newItem && !!relCatNew && relCatNew.items.some((x) => x.rel.kind === 'affil' && x.rel.a === newItem.id && x.rel.b === 'o1' && x.rel.ab === '学生'), JSON.stringify(relCatNew));
 check('关系加完仍停在沈砚的编辑页（不是跳回列表）', !!P().querySelector('.sjda-formpage') && /沈砚/.test(P().querySelector('.sjda-detailname').textContent), P().querySelector('.sjda-detailname') && P().querySelector('.sjda-detailname').textContent);
+closeP();
+
+/* ---------- 5d. 选条目对话框：候选按关系类型限定分类（器物→人物；历史→地理带路径） ---------- */
+console.log('\n=== 5d. 选条目对话框：候选按关系类型限定分类 ===');
+meta.sjda_base = v2Seed([
+  { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' }), animalSpec('旺财', {}, { id: 'a1' })] },
+  { name: '器物', items: [{ id: 'k1', title: '青锋剑', fields: { '介绍': '一柄剑' } }] },
+  { name: '地理环境', items: [geoSpec('中国', {}, { id: 'g1' }), geoSpec('北京', {}, { id: 'g2', parent: 'g1' })] },
+  { name: '历史', items: [{ id: 'h1', title: '三年前的大火', fields: { '历史内容': '烧了半座城' } }] },
+]);
+fire('G');
+openCur();
+openCat('器物');
+click(P().querySelector('[data-sjda-edititem="k1"]'));
+click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'owner|'));
+const dlgOwn = P().querySelector('.sjda-sheet');
+const ownOpts = dlgOwn ? Array.from(dlgOwn.querySelectorAll('[data-sjda-rl-target] option')).map((o) => o.value) : [];
+check('器物·属于 只列「角色 · 人物」（林知夏在；动物 / 自己不在）', ownOpts.indexOf('r1') >= 0 && ownOpts.indexOf('a1') < 0 && ownOpts.indexOf('k1') < 0, JSON.stringify(ownOpts));
+click(dlgOwn.querySelector('[data-sjda-sheetclose]'));
+click(P().querySelector('[data-sjda-canceledit="1"]'));
+openCat('历史');
+click(P().querySelector('[data-sjda-edititem="h1"]'));
+click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'aboutGeo|'));
+const dlgGeo = P().querySelector('.sjda-sheet');
+const geoTexts = dlgGeo ? Array.from(dlgGeo.querySelectorAll('[data-sjda-rl-target] option')).map((o) => o.textContent) : [];
+check('历史·关联地理环境 只列地理，且带路径标签（中国 > 北京）', geoTexts.indexOf('中国') >= 0 && geoTexts.indexOf('中国 > 北京') >= 0 && geoTexts.indexOf('林知夏') < 0, JSON.stringify(geoTexts));
+click(dlgGeo.querySelector('[data-sjda-sheetclose]'));
 closeP();
 
 /* ---------- 6. 搜索：显示分类路径 ---------- */
