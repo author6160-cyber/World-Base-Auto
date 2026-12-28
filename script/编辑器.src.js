@@ -39,7 +39,7 @@
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '5.3.3';
+  const VERSION    = '5.3.4';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -2039,9 +2039,42 @@
        * 「重试」建出来的会是半条设定 —— 比不让它重试更糟。 */
       raw: String(o.raw || '').trim().slice(0, 2000),
       floor: (o.floor == null || o.floor === '') ? '' : String(o.floor),
+      /* v5.3.4：产生这条反馈的 AI 楼层键（weKey(msg)）。楼层被删 / 编辑 / swipe 换掉 → 它留下的反馈一并清掉；
+       * 老数据没有 mkey（空串）→ 不动。 */
+      mkey: String(o.mkey || ''),
       state: 'open',
       at: Number(o.at) || 0,
     };
+  }
+  /* v5.3.4：反馈挂楼层 —— 删除 / 编辑 / swipe AI 楼层时，把该楼层当时留下的「未生效的记录 / 提问」一并清掉
+   * （否则删楼回退了设定改动，反馈页却还挂着「1 条待裁决」的旧失败记录）。 */
+  function fbFloorTag(m, idx) {
+    const fk = m ? String(weKey(m) || '') : '';
+    const fl = (idx != null && Number.isFinite(Number(idx)) && Number(idx) >= 0) ? (Number(idx) + 1) : '';
+    return { floor: fl, mkey: fk };
+  }
+  function fbDropFloorKeys(keys) {
+    const kill = {};
+    for (const k of (Array.isArray(keys) ? keys : [keys])) if (k) kill[String(k)] = 1;
+    if (!Object.keys(kill).length) return 0;
+    const o = readFb();
+    const before = o.items.length;
+    o.items = o.items.filter((x) => !(x && x.mkey && kill[String(x.mkey)]));
+    const n = before - o.items.length;
+    if (n) writeFb(o);
+    return n;
+  }
+  function fbPruneDeadFloors() {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const alive = {};
+    for (const m of arr) if (m && !m.is_user) alive[weKey(m)] = 1;
+    const o = readFb();
+    const before = o.items.length;
+    o.items = o.items.filter((x) => !(x && x.mkey && !alive[String(x.mkey)]));
+    const n = before - o.items.length;
+    if (n) writeFb(o);
+    return n;
   }
 
   function writeHits(h) { hitsSlot.write(h); }
@@ -4281,7 +4314,7 @@
       if (op) ops.push(op);
     }
     if (!ops.length) { toast('warning', '区块里没有可识别的行。'); return; }
-    const r = weApply(ops, { allowAdd: goalActive(), manual: true, layerKey: weKey(arr[idx]) });
+    const r = weApply(ops, { allowAdd: goalActive(), manual: true, layerKey: weKey(arr[idx]), floor: idx + 1, fbMkey: weKey(arr[idx]) });
     /* 重扫过了 → 旧的「挡」记录全部结案（它们描述的就是这一批）。
      * 仍然失败的项会在下面被重新写进来（skip 会走 consumeWorldEdit 那条路？不会 ——
      * 这里不经过 consumeWorldEdit，所以手动补一次）。 */
@@ -4294,6 +4327,7 @@
       o.items.push(fbNewItem({
         kind: '挡', title: '未生效的记录', raw: String(sk.raw || ''),
         problem: sk.why + ' ｜ 原文：' + String(sk.raw || '').slice(0, 120), at: chatLen(),
+        floor: idx + 1, mkey: weKey(arr[idx]),
       }));
     }
     writeFb(o);
@@ -4347,7 +4381,9 @@
     /* 有「挡」类记录时才出现：它的用途单一 —— 把上一条回复里被挡下的操作重跑一次。 */
     /* 旧数据的 kind 是「问」，所以不能只看 kind —— 一并按 title 认。 */
     const isBlocked = (x) => !!x && (x.kind === '挡' || String(x.title || '') === '未生效的记录');
-    const canRescan = open.some(isBlocked);
+    /* v5.3.4：副 API 模式下主 AI 正文没有 <world_edit>（也不解析），「重扫上一条」永远会失败 → 不显示；
+     * 管理员挡下的记录用卡片上的「重试 / 新建条目」处理。 */
+    const canRescan = !mgrIsSub() && open.some(isBlocked);
     const head = '<div class="sjda-fbhead">'
       + '<span class="sjda-fbsum">' + (open.length
         ? ('<b>' + open.length + '</b> 条待裁决')
@@ -7207,7 +7243,8 @@
     for (let i = arr.length - 1; i >= 0; i--) if (arr[i] && !arr[i].is_user) return i;
     return -1;
   }
-  function mgrRecordSkips(r) {
+  function mgrRecordSkips(r, msg, idx) {
+    const tag = msg ? fbFloorTag(msg, idx) : { floor: '', mkey: '' };
     for (const s of (r && r.skip ? r.skip : [])) {
       try {
         const fb = readFb();
@@ -7216,6 +7253,7 @@
         fb.items.push(fbNewItem({
           kind: '挡', cat: '', title: '未生效的记录', raw: String(s.raw || ''),
           problem: String(s.why || '') + ' ｜ 原文：' + String(s.raw || '').slice(0, 120), at: chatLen(),
+          floor: tag.floor, mkey: tag.mkey,
         }));
         writeFb({ v: 1, at: fb.at, runs: fb.runs, items: fb.items });
       } catch (e) {}
@@ -7316,6 +7354,9 @@
         return { ok: false, why: err };
       }
       const st = forcedBase ? { base: forcedBase } : (weRebuild(id, o) || { base: normBase(JSON.parse(JSON.stringify(readBase()))) });
+      /* v5.3.4：同一层重跑（手动管理本层 / 再次自动管理）→ 先清掉这层上次留下的反馈（跳过项 / 提问），
+       * 否则旧的失败记录会和新结果叠在一起，删掉楼层也说不清是哪一层的。 */
+      fbDropFloorKeys([key]);
       const ops = [];
       for (const ln of String(body || '').split(/\r?\n/)) { const one = weParseLine(ln); if (one) ops.push(one); }
       const work = normBase(JSON.parse(JSON.stringify(forcedBase || st.base)));
@@ -7327,7 +7368,7 @@
         allowedOps.push(op);
       }
       const r = allowedOps.length
-        ? weApply(allowedOps, { allowAdd: true, manual: true, base: work, dry: true, layerKey: key, maxOps: MGR_MAX_OPS, maxNew: MGR_MAX_OPS })
+        ? weApply(allowedOps, { allowAdd: true, manual: true, base: work, dry: true, layerKey: key, floor: id + 1, fbMkey: key, maxOps: MGR_MAX_OPS, maxNew: MGR_MAX_OPS })
         : { done: [], skip: [], changed: false };
       for (const s of preSkip) r.skip.push(s);
       const nDone = r.done.length, nSkip = r.skip.length;
@@ -7335,10 +7376,10 @@
       const idxs = r.done.map((x) => x.idx);
       if (r.changed) weCommit({ base: work });
       if (ops.length && lines.length) o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}) };
-      o.last = { mesId: id, fp: weFp(msg, id), snap: '', at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length, lines, src: 'sub' };
+      o.last = { mesId: id, key: key, fp: weFp(msg, id), snap: '', at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length, lines, src: 'sub' };
       o.mgrLast = { floor: id + 1, at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, model: orgModelLabel(), err: '' };
       writeOps(o);
-      mgrRecordSkips(r);
+      mgrRecordSkips(r, msg, id);
       try {
         if (ops.length || r.changed || nSkip) {
           const briefs = [];
@@ -7446,7 +7487,7 @@
       const seq = anchorKey ? (((o.dirPatches && Array.isArray(o.dirPatches[anchorKey])) ? o.dirPatches[anchorKey].length : 0) + 1) : 0;
       const layerKey = anchorKey ? ('dir|' + anchorKey + '|' + seq) : 'dir';
       const r = allowedOps.length
-        ? weApply(allowedOps, { allowAdd: true, manual: true, base: work, dry: true, layerKey: layerKey, maxOps: MGR_MAX_OPS, maxNew: MGR_MAX_OPS })
+        ? weApply(allowedOps, { allowAdd: true, manual: true, base: work, dry: true, layerKey: layerKey, floor: anchorIdx >= 0 ? anchorIdx + 1 : '', fbMkey: anchorKey, maxOps: MGR_MAX_OPS, maxNew: MGR_MAX_OPS })
         : { done: [], skip: [], changed: false };
       for (const s of preSkip) r.skip.push(s);
       const nDone = r.done.length, nSkip = r.skip.length;
@@ -7468,7 +7509,7 @@
       }
       o.dirLast = { at: Date.now(), floor: anchorIdx >= 0 ? anchorIdx + 1 : 0, n: nDone, skipN: nSkip, raw: ops.length, model: modelLbl, err: '' };
       writeOps(o);
-      mgrRecordSkips(r);
+      mgrRecordSkips(r, anchorMsg, anchorIdx);
       try {
         if (ops.length || r.changed || nSkip) {
           const briefs = [];
@@ -10953,7 +10994,8 @@
           if (noFx || silent) { r = { ok: true, title: '提问：' + (obj || '（未指明）') }; }
           else {
             const fb = readFb();
-            const fresh = fbNewItem({ kind: '问', cat: '', title: obj || '（未指明）', problem: q, at: chatLen() });
+            const fresh = fbNewItem({ kind: '问', cat: '', title: obj || '（未指明）', problem: q, at: chatLen(),
+              floor: opts.floor, mkey: (opts.fbMkey != null ? String(opts.fbMkey) : '') });
             const merged = fbMerge(fb.items, [fresh]);
             writeFb({ v: 1, at: fb.at, runs: fb.runs, items: merged });
             r = { ok: true, title: '提问：' + (obj || '（未指明）') };
@@ -11221,6 +11263,7 @@
   function rebuildFromChat() {
     try {
       if (isLegacyChat()) return false;      // 旧结构只读：不重放、不写
+      fbPruneDeadFloors();                   // v5.3.4：楼层被删 / 编辑 / swipe → 清掉该楼层留下的全部/提问反馈
       const o = readOps();
       if (!o.basis) return false;
       let arr = [];
@@ -11234,9 +11277,20 @@
       for (const k of Object.keys(o.dirPatches || {})) {
         if (!alive[k]) { delete o.dirPatches[k]; dropped++; }
       }
+      /* v5.3.4：最近一次变更记录指向的楼层已不在（被删 / 编辑 / swipe 换掉）→ 清掉，
+       * 否则「最近 AI 设定变更」在没有存活补丁时会退回显示这层已被回退的旧变化。 */
+      let lastDead = false;
+      if (o.last && Array.isArray(o.last.lines) && o.last.lines.length) {
+        if (o.last.key) { if (!alive[String(o.last.key)]) lastDead = true; }
+        else if (o.last.fp) {
+          const ok = arr.some((msg, i) => msg && !msg.is_user && weFp(msg, i) === String(o.last.fp));
+          if (!ok) lastDead = true;
+        }
+        if (lastDead) o.last = null;
+      }
       const st = weRebuild(arr.length, o);
       if (!st) return false;
-      if (st.used || dropped) { weCommit(st); writeOps(o); }
+      if (st.used || dropped || lastDead) { weCommit(st); writeOps(o); }
       return true;
     } catch (e) { warn('按楼层重建设定失败', e); return false; }
   }
@@ -11287,7 +11341,7 @@
       if (one) ops.push(one);
     }
     const r = ops.length
-      ? weApply(ops, { allowAdd: goalActive(), base: st.base, dry: true, layerKey: key })
+      ? weApply(ops, { allowAdd: goalActive(), base: st.base, dry: true, layerKey: key, floor: idx + 1, fbMkey: key })
       : { done: [], skip: [], changed: false };
     const nDone = r.done.length;
     const nSkip = r.skip.length;
@@ -11304,7 +11358,7 @@
     if (r.changed) weCommit(st);
 
     o.last = {
-      mesId: idx, fp: weFp(m, idx), snap: '', at: Date.now(),
+      mesId: idx, key: key, fp: weFp(m, idx), snap: '', at: Date.now(),
       n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length,
       lines: lines,
     };
@@ -11367,6 +11421,7 @@
            * 混在一起会让人以为"AI 在问我这条要不要建"（2026-12-04 用户截图里就是这样）。 */
           kind: '挡', cat: '', title: '未生效的记录', raw: String(s.raw || ''),
           problem: s.why + ' ｜ 原文：' + String(s.raw || '').slice(0, 120), at: chatLen(),
+          floor: idx + 1, mkey: key,
         }));
         writeFb({ v: 1, at: fb.at, runs: fb.runs, items: fb.items });
       } catch (e) {}

@@ -1668,6 +1668,54 @@ console.log('\n=== 5q. 强制注入：卡片按钮 / 徽标 / 取消 / 停用拦
   closeP();
 }
 
+/* ---------- 5r. v5.3.4 删楼回退：反馈随楼层清理 / 空态 / 最近变更不残留 ---------- */
+console.log('\n=== 5r. 删除 AI 楼层：反馈同步清理 / 空态 / 最近变更不残留 ===');
+{
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  delete meta.sjda_feedback;
+  delete meta.sjda_ops;
+  meta.sjda_base = v2Seed([
+    { name: '世界规则', items: [{ id: 'w1', title: '宵禁', fields: { '适用范围': '全城', '规则内容': '入夜禁行' } }] },
+  ]);
+  openCur();
+  ctx.chat.push({ is_user: false, mes: '正文。\n<world_edit>\n~ 世界规则｜宵禁｜规则内容:夜间禁足\n= 幽灵物｜林知夏｜归属\n</world_edit>' });
+  fire('message_received');
+  click(P().querySelector('[data-sjda-tab="fb"]'));
+  check('反馈页：主 AI 挡下的行 → 1 条待裁决 + 卡片带「第 2 楼」标签',
+    /1 条待裁决/.test(P().textContent) && !!P().querySelector('.sjda-fbitem') && /第 2 楼/.test(P().querySelector('.sjda-fbitem').textContent),
+    P().querySelector('.sjda-fbitem') ? P().querySelector('.sjda-fbitem').textContent.slice(0, 140) : 'no item');
+  check('反馈页底部「最近 AI 设定变更」列出第 2 楼（带撤销本楼按钮）',
+    (() => { const rc = P().querySelector('[data-sjda-werecent]'); return !!rc && /第 2 楼/.test(rc.textContent) && !!rc.querySelector('[data-sjda-weundo]'); })());
+  ctx.chat.pop();
+  fire('message_deleted');
+  check('删掉第 2 楼后：反馈页待裁决归零（空态），旧的未生效记录不再出现',
+    /没有待裁决的问题/.test(P().textContent) && !P().querySelector('.sjda-fbitem') && !/幽灵物/.test(P().textContent),
+    P().textContent.slice(0, 220));
+  check('设定已回退（宵禁 规则内容 = 入夜禁行）；「最近 AI 设定变更」不再显示已回退楼层',
+    itemOf('世界规则', '宵禁').fields['规则内容'] === '入夜禁行' && !P().querySelector('[data-sjda-werecent]'),
+    String(itemOf('世界规则', '宵禁').fields['规则内容']));
+  closeP();
+}
+{
+  /* 副 API 模式下反馈页不显示「重扫上一条」（主 AI 正文没有 <world_edit>，点了必失败） */
+  ctx.chat = [{ is_user: true, mes: '开始' }, { is_user: false, mes: '正文。' }];
+  meta.sjda_feedback = JSON.stringify({ v: 1, at: 0, runs: 0, items: [
+    { id: 'fb_sub1', kind: '挡', cat: '', title: '未生效的记录', itemId: '', problem: '找不到「某物」｜原文：= 某物｜莫莉｜归属', advice: '', raw: '= 某物｜莫莉｜归属', floor: '2', mkey: 'k|x|1', state: 'open', at: 2 },
+  ] });
+  openCur();
+  click(P().querySelector('[data-sjda-tab="cfg"]'));
+  const rSub = P().querySelector('[data-sjda-mgrmode][value="sub"]');
+  rSub.checked = true; rSub.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+  click(P().querySelector('[data-sjda-tab="fb"]'));
+  check('副 API 模式下反馈页仍显示「挡」卡片（可重试 / 新建条目），但隐藏会必然失败的「重扫上一条」',
+    !!P().querySelector('.sjda-fbitem') && /未生效的记录/.test(P().textContent) && !P().querySelector('[data-sjda-fbrescan]'));
+  click(P().querySelector('[data-sjda-tab="cfg"]'));
+  const rMain = P().querySelector('[data-sjda-mgrmode][value="main"]');
+  rMain.checked = true; rMain.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+  delete meta.sjda_feedback;
+  closeP();
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

@@ -284,3 +284,15 @@
   - UI：`itemCardHtml` / `geoTreeHtml` 加 `data-sjda-forceitem` 按钮与 `.sjda-forcebadge` 徽标；`catItemsHtml` 统一算 `forceSetNow(base)` 传入；`live` 把强注条目显示为激活；`PANEL_ACTIONS` 加动作 → `toggleForce(id)`（落槽 / 取消 / 停用提示 + `inject()` + `rerender()`）。
 - **测试**：`test-v2` §22（14 项）覆盖：进入 / 未点名不进 / 不写 hits / 回复后有效 / swipe 有效 / 下条用户消息失效并清槽 / 删楼不复活 / 20 触发 + 强注共 21 条 / 强注且命中不扣配额（21 条全进）/ 多条累积 + 停用与无效 id 跳过 / 过期 `at` 作废 / 历史连带 + 地理祖先 + 归属器物跟随；`test-ui-v2` 5q（12 项）。全量 **28 支 1366 项 0 失败**。
 - **经验**：① 一次性状态不要另发明计时器：沿用 `aiDepth()` + 末条是否 AI 的纯函数判定（与导演指令同规则）—— auto 回复后与 swipe 期间仍属同一轮、下一条用户消息到达即失效，天然自愈且能防“删楼回退让旧状态复活”（失效时顺手删键）；② 「不占配额」要在**主循环内**就豁免，不能只在补入阶段加——否则条目同时命中触发词时会先扣掉 1 个名额；③ 想让强制条目“只塞它自己、不牵连”就得在后置连带之前/之后权衡；按在场处理时直接写进 `keep` 即可复用全部连带逻辑；④ 条目标题 / 停用 / 删除的校验放在**读时**（`activeForceIds`）与**点击时**（toast）两处：点击给反馈、读时兜底，避免状态陈旧造成静默无效注入。
+
+### 反馈随楼层清理（v5.3.4，2026-12-28 用户真机截图反馈）
+
+- **问题**：删除最新 AI 楼层（回撤该楼 AI 改的设定、保留自己的输入，补好设定再重新生成）后，反馈页仍显示「1 条待裁决」的旧「未生效的记录」（如 `= 马尔福家来信｜莫莉·韦斯莱｜归属` 被挡）。根因：`sjda_feedback` 是独立聊天元数据，写入时**不记录来自哪层 AI 回复**；`rebuildFromChat()` 删楼 / 编辑 / swipe 时只按 `weKey(msg)` 清 `sjda_ops.patches` 并重放设定，不碰反馈。同类残留：重跑「管理本层」旧跳过项叠加；`weRecentHtml` 无存活补丁时退回显示已删楼层的 `o.last`。
+- **实现**：
+  - `fbNewItem` 增 `mkey`（`weKey(msg)` = 内容哈希 + `swipe_id` + 长度）；写入处带 `floor`（`idx + 1`，卡片显示「第 N 楼」）与 `mkey`：`mgrRecordSkips(r, msg, idx)`（`mgrRunFloor` 与 `mgrRunDirections` 都传锚点消息）、`consumeWorldEdit` skip 循环、`weApply` 的 `?` 提问（新增 opts `floor` / `fbMkey`）、`fbRescanLast`。
+  - `fbPruneDeadFloors()`：按现存 AI 聊天的 `weKey` 集合过滤；`mkey` 非空且不在 → 删（删空即删槽）；无 `mkey` 的旧记录保留不动。在 `rebuildFromChat()` 最前调用（早于 `!o.basis` 提前返回）。
+  - `fbDropFloorKeys([key])`：`mgrRunFloor` 解析出 body 后、正式 `weApply` 前清掉本层旧反馈（顺序很重要：必须在 `weApply` 之前，否则会把本次新写的 `?` 提问一起删掉）。
+  - `o.last` 增 `key`；`rebuildFromChat` 里若 `o.last.key`（或无 key 时 `fp`）已不对应现存 AI 消息 → `o.last = null` 并写回，避免 `weRecentHtml` 的 fallback 把已回退楼层当「最近变更」显示。
+  - `fbPageHtml`：`canRescan = !mgrIsSub() && open.some(isBlocked)`（副模式主 AI 正文无 `<world_edit>`，重扫必失败）。
+- **测试**：`test-v2` §21 H（7 项）+ §22 F（2 项，主 AI 模式）；`test-ui-v2` 5r（5 项：反馈页第 2 楼标签 / 删楼后空态 / 设定回退 / 最近变更卡消失 / 副模式隐藏重扫）。全量 **28 支 1380 项 0 失败**。
+- **经验**：① 任何“派生记录 / 提示”挂到消息楼层上时，都要像 patch 一样用 `weKey(msg)` 做归属，事件（删 / 编辑 / swipe）里统一 `prune` —— 只清理主数据（patch/base）不清理派生产物，就会出现“设定回退了、反馈还在”的半回退；② `weKey` 含 `swipe_id` 与内容哈希，天然覆盖 swipe / 编辑；③ 清理旧反馈必须放在**产生新反馈之前**（`weApply` 会写 `?` 项），顺序反了会误删新记录；④ 没有归属字段的历史数据要保守跳过（空 `mkey` 不删），否则老用户升级后会丢待办。

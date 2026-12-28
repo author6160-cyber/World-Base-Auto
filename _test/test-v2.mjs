@@ -2074,6 +2074,87 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     await sleep(700);
     check('主模式：不自动调用管理员（called=0），注入里重新出现 <world_edit_rule>', called === 0 && injBase(h).includes('<world_edit_rule>'), JSON.stringify({ called, hasRule: injBase(h).includes('<world_edit_rule>') }));
   }
+
+  /* H. 反馈随楼层清理（v5.3.4）：删楼 / swipe / 重跑同一层 → 该楼层留下的「未生效的记录」一并清理 */
+  {
+    /* H1. 管理员挡住关系行 → 反馈带楼层 + mkey；删掉该楼层 → 反馈清掉（不再「1 条待裁决」） */
+    const h = mkMgr();
+    const cc = mkCC(['<world_edit>\n= 马尔福家来信｜姚曦｜归属\n</world_edit>']);
+    h.ctx.ChatCompletionService = cc.svc;
+    const r = await h.win.__sjdaMgrNow();
+    const o1 = JSON.parse(h.meta.sjda_ops || '{}');
+    const fb1 = fbItems(h);
+    check('管理员挡住关系行 → 写「未生效的记录」反馈，带楼层号（第 2 楼）与楼层键 mkey（= 最近记录 key）',
+      r && r.ok === true && r.skipped === 1 && fb1.length === 1 && fb1[0].kind === '挡'
+      && String(fb1[0].floor) === '2' && !!fb1[0].mkey && !!o1.last && fb1[0].mkey === o1.last.key,
+      JSON.stringify({ r, fb: fb1.map((x) => ({ kind: x.kind, floor: x.floor, mkey: x.mkey })), lastKey: o1.last && o1.last.key }));
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    check('删掉该 AI 楼层 → 这层的反馈一并清掉（待裁决归零；sjda_feedback 槽删除）',
+      fbItems(h).length === 0 && h.meta.sjda_feedback === undefined,
+      JSON.stringify({ fb: fbItems(h), slot: h.meta.sjda_feedback }));
+  }
+  {
+    /* H2. 只删最新层：旧楼层反馈保留，被删楼层的反馈清掉 */
+    const h = mkMgr();
+    const cc = mkCC([
+      '<world_edit>\n= 旧物｜姚曦｜归属\n</world_edit>',
+      '<world_edit>\n= 新物｜姚曦｜归属\n</world_edit>',
+    ]);
+    h.ctx.ChatCompletionService = cc.svc;
+    await h.win.__sjdaMgrNow();               // 第 2 楼（chat[1]）
+    h.ctx.chat.push({ is_user: false, mes: '姚曦又看向窗外。' });
+    await h.win.__sjdaMgrNow();               // 第 3 楼（chat[2]）
+    const fb2 = fbItems(h);
+    check('两层各一条反馈（第 2 楼 / 第 3 楼）', fb2.length === 2 && fb2.map((x) => String(x.floor)).sort().join(',') === '2,3', JSON.stringify(fb2.map((x) => x.floor)));
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    const fb3 = fbItems(h);
+    check('删第 3 楼 → 只清第 3 楼的反馈，第 2 楼那条仍在', fb3.length === 1 && String(fb3[0].floor) === '2' && /旧物/.test(fb3[0].raw), JSON.stringify(fb3.map((x) => [x.floor, x.raw])));
+  }
+  {
+    /* H3. swipe 换掉楼层内容 → 旧反馈清掉，新版本管理结果带新 mkey 重新记入 */
+    const h = mkMgr();
+    const cc = mkCC([
+      '<world_edit>\n= 旧称呼｜姚曦｜归属\n</world_edit>',
+      '<world_edit>\n= 新称呼｜姚曦｜归属\n</world_edit>',
+    ]);
+    h.ctx.ChatCompletionService = cc.svc;
+    await h.win.__sjdaMgrNow();
+    const oldKey = (fbItems(h)[0] || {}).mkey;
+    h.ctx.chat[1] = { is_user: false, mes: '不同的正文（swipe 后的新版）。', swipe_id: 1 };
+    fire(h, 'message_swiped');
+    await sleep(750);
+    const fbx = fbItems(h);
+    check('swipe 换掉楼层 → 旧反馈被清掉；新版本的管理结果带新 mkey 记入（不再残留旧「旧称呼」）',
+      fbx.length === 1 && /新称呼/.test(fbx[0].raw) && !!fbx[0].mkey && fbx[0].mkey !== oldKey,
+      JSON.stringify({ oldKey, fb: fbx.map((x) => ({ raw: x.raw, mkey: x.mkey })) }));
+  }
+  {
+    /* H4. 手动重跑同一层：旧跳过项先清，避免与新结果叠在一起 */
+    const h = mkMgr();
+    const cc = mkCC([
+      '<world_edit>\n= 幽灵物｜姚曦｜归属\n</world_edit>',
+      '<world_edit>\n~ 角色｜姚曦｜年龄:35\n</world_edit>',
+    ]);
+    h.ctx.ChatCompletionService = cc.svc;
+    const r1 = await h.win.__sjdaMgrNow();
+    const n1 = fbItems(h).length;
+    const r2 = await h.win.__sjdaMgrNow();
+    check('重跑同一层（管理本层）：旧跳过反馈先清掉，不残留过期「未生效的记录」',
+      r1 && r1.ok === true && n1 === 1 && r2 && r2.ok === true && itemOf(h, '角色', '姚曦').fields['年龄'] === '35' && fbItems(h).length === 0,
+      JSON.stringify({ n1, r2, fb: fbItems(h).map((x) => x.raw) }));
+  }
+  {
+    /* H5. 旧数据（无 mkey）不受清理影响（保守兼容） */
+    const h = mkMgr();
+    h.meta.sjda_feedback = JSON.stringify({ v: 1, at: 0, runs: 0, items: [
+      { id: 'fb_old', kind: '挡', cat: '', title: '未生效的记录', itemId: '', problem: '旧记录', advice: '', raw: '= 老物｜姚曦｜归属', floor: '', state: 'open', at: 0 },
+    ] });
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    check('旧数据没有 mkey → 删楼不会误清它（仍留作待处理）', fbItems(h).length === 1 && fbItems(h)[0].id === 'fb_old', JSON.stringify(fbItems(h)));
+  }
 }
 
 console.log('\n=== 22. 强制注入（v5.3.3）：本轮点名必进 / 不占触发配额 / 生命周期（含 swipe）/ 连带 ===');
@@ -2202,6 +2283,31 @@ console.log('\n=== 22. 强制注入（v5.3.3）：本轮点名必进 / 不占触
   check('强注历史 → 关联人物连带进入（林知夏）', v.includes('- 林知夏'), v.slice(0, 400));
   check('强注地理 → 祖先补齐（北境）', v.includes('- 北境') && v.includes('- 寒鸦城'), v.slice(0, 500));
   check('强注角色 → 归属器物隐式跟随（青锋剑）', v.includes('- 青锋剑'), v.slice(0, 600));
+}
+{
+  /* F. 主 AI 模式：被挡的行带楼层 + mkey；删楼后设定回退、反馈清掉、o.last 清掉（v5.3.4） */
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '世界规则', items: [{ id: 'w1', title: '宵禁', fields: { '适用范围': '全城', '规则内容': '入夜禁行' } }] },
+  ]);
+  h.ctx.chat = [{ is_user: true, mes: '开始' }];
+  run(h);
+  h.ctx.chat.push({ is_user: false, mes: '正文。\n<world_edit>\n~ 世界规则｜宵禁｜规则内容:夜间禁足\n</world_edit>' });
+  fire(h, 'message_received');
+  h.ctx.chat.push({ is_user: false, mes: '又一轮。\n<world_edit>\n~ 世界规则｜宵禁｜规则内容:彻底禁行\n= 幽灵物｜林知夏｜归属\n</world_edit>' });
+  fire(h, 'message_received');
+  const fbA = fbItems(h);
+  const oA = JSON.parse(h.meta.sjda_ops || '{}');
+  check('主 AI 写入：被挡的行记反馈带楼层（第 3 楼）与 mkey；o.last 带 key；生效行落库',
+    fbA.length === 1 && fbA[0].kind === '挡' && String(fbA[0].floor) === '3' && !!fbA[0].mkey && !!oA.last && oA.last.key === fbA[0].mkey
+    && itemOf(h, '世界规则', '宵禁').fields['规则内容'] === '彻底禁行',
+    JSON.stringify({ fb: fbA.map((x) => [x.floor, x.kind, x.mkey]), last: oA.last && oA.last.key }));
+  h.ctx.chat.pop();
+  fire(h, 'message_deleted');
+  const oB = JSON.parse(h.meta.sjda_ops || '{}');
+  check('删掉第 3 楼 → 设定回退到上一层（夜间禁足）、该层反馈清掉、o.last 清掉（不显示已回退楼层的旧变更）',
+    itemOf(h, '世界规则', '宵禁').fields['规则内容'] === '夜间禁足' && fbItems(h).length === 0 && !oB.last,
+    JSON.stringify({ rule: itemOf(h, '世界规则', '宵禁').fields['规则内容'], fb: fbItems(h), last: oB.last }));
 }
 
 console.log('\n----------------------------------------');
