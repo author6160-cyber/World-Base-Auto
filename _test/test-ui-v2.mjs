@@ -1865,6 +1865,15 @@ console.log('\n=== 5u. 剧情页 · 当前场景 / 事件流水 / 大总结（�
     && !!P().querySelector('[data-sjda-ev="' + ev1.id + '"]') && /林知夏拿到半张地图/.test(P().querySelector('[data-sjda-evcard]').textContent)
     && /【剧情纪事】\n最近事件：\n1\) \[第三天 傍晚 · 城南钟楼\] 林知夏拿到半张地图/.test((injections['sjda_base'] || {}).value || ''),
     JSON.stringify({ ev1, inj: (injections['sjda_base'] || {}).value || '' }));
+  click(P().querySelector('[data-sjda-tab="inj"]'));
+  {
+    const sb = P().querySelector('[data-sjda-injstory]');
+    check('注入页「剧情注入」块：列出 当前场景 + 【剧情纪事】原文 + 不占配额 / 不计入条目数说明（v6.1.1）',
+      !!sb && /场景 \/ 纪事/.test(sb.textContent) && /【当前场景】/.test(sb.textContent)
+      && /【剧情纪事】\n最近事件：\n1\) \[第三天 傍晚 · 城南钟楼\] 林知夏拿到半张地图/.test(sb.textContent)
+      && /不占 20 触发 \/ 7 跟随配额/.test(sb.textContent), sb ? sb.textContent.slice(0, 260) : 'no block');
+  }
+  click(P().querySelector('[data-sjda-tab="story"]'));
   click(P().querySelector('[data-sjda-evedit="' + ev1.id + '"]'));
   sh = P().querySelector('.sjda-sheet');
   check('「改事件」浮层回显原内容', !!sh && sh.querySelector('[data-sjda-evtext]').value === '林知夏拿到半张地图' && sh.querySelector('[data-sjda-evt]').value === '第三天 傍晚');

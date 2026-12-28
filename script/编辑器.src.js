@@ -39,7 +39,7 @@
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '6.1.0';
+  const VERSION    = '6.1.1';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -5714,6 +5714,15 @@
       ? hitRows.join('')
       : '<div class="sjda-injtip">本轮没有靠触发词命中的条目（常驻条目不需要命中）。</div>';
 
+    /* v6.1.1：剧情块（当前场景 / 大总结 / 未总结事件）不在条目里、也不进体量分布，单独标出来让作者看得到 */
+    const storyInj = storyInjectText(readBase());
+    const storyBlock = storyInj
+      ? '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">场景 / 纪事 · ' + storyInj.length + ' 字</span></div>'
+        + '<div class="sjda-injbody"><div class="sjda-injtip">当前场景 / 大总结 / 未总结事件会拼进注入原文 <b>&lt;world_auto&gt;</b> 顶部的 <b>【当前场景】</b> / <b>【剧情纪事】</b>（在【玩家】之后、分类条目之前）；<b>不占 20 触发 / 7 跟随配额，也不计入上方「N 条」的条目数</b>，字数计入总字数。当前拼出来的内容：</div>'
+        + '<pre class="sjda-injtext sjda-injstorytext">' + esc(storyInj) + '</pre></div></div>'
+      : '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">无</span></div>'
+        + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';
+
     return weDiagCardHtml()
       + `
       <div class="sjda-injblock">
@@ -5730,6 +5739,8 @@
           <div class="sjda-injtip">关系：共 ${relTotal} 条（关系随两端条目带出，不单独占块；历史被注入时连带关联目标）。</div>
         </div>
       </div>
+
+      ${storyBlock}
 
       <div class="sjda-injblock">
         <div class="sjda-injhead">命中记录<span class="sjda-injmeta">${hitRows.length} 条</span></div>
@@ -6944,7 +6955,8 @@
   #${PANEL_ID} .sjda-itemhead{gap:6px;}
   #${PANEL_ID} .sjda-itemacts .sjda-mini{padding:5px 10px;font-size:12px;}
   #${PANEL_ID} .sjda-dirrow{flex-direction:column;gap:8px;}
-  #${PANEL_ID} .sjda-diracts{width:100%;justify-content:flex-end;}
+  #${PANEL_ID} .sjda-dirrow .sjda-diracts{width:100%;justify-content:flex-end;}
+  #${PANEL_ID} .sjda-storyev .sjda-diracts{width:auto;flex:0 0 auto;justify-content:flex-end;}
   #${PANEL_ID} .sjda-formbody{min-height:150px;}
   #${PANEL_ID} .sjda-search{padding:9px 14px;}
   #${PANEL_ID} .sjda-searchinput{font-size:16px;}
