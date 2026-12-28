@@ -142,8 +142,11 @@ const inpGender = fGender.querySelector('[data-sjda-f="性别"]');
 check('输入框 placeholder 不含字段名', (inpGender.getAttribute('placeholder') || '') === '');
 check('必填字段带 * 标记', !!fGender.querySelector('.sjda-freq'));
 const fieldNames = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
-check('人物字段全渲染：直填字段在上（性别…外貌、衣装、爱好、补充、当前动作、内心想法），关系字段在下（所属势力组织、器物、宠物、常住地址、关系）',
-  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|爱好|补充|当前动作|内心想法|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
+check('人物字段全渲染：直填字段在上（性别…外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法），关系字段在下（所属势力组织、器物、宠物、常住地址、关系）',
+  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|爱好|习惯|性癖|补充|当前动作|内心想法|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
+check('「习惯 / 性癖」可空（没带必填 *），紧跟「爱好」之后、补充之前（v6.1.0）',
+  ['习惯', '性癖'].every((k, i) => !!P().querySelector('.sjda-field[data-sjda-field="' + k + '"] [data-sjda-f="' + k + '"]') && !P().querySelector('.sjda-field[data-sjda-field="' + k + '"] .sjda-freq')
+    && fieldNames.indexOf(k) === fieldNames.indexOf('爱好') + 1 + i && fieldNames.indexOf(k) < fieldNames.indexOf('补充')));
 check('「补充」字段可空（没带必填 *）且排在关系字段上方',
   !!P().querySelector('.sjda-field[data-sjda-field="补充"] [data-sjda-f="补充"]') && !P().querySelector('.sjda-field[data-sjda-field="补充"] .sjda-freq')
   && fieldNames.indexOf('补充') < fieldNames.indexOf('所属势力组织'));
@@ -176,7 +179,7 @@ openCat('角色');
 click(P().querySelector('[data-sjda-edititem="a1"]'));
 {
   const fieldNamesA = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
-  check('动物表单分区：性别|年龄|性格|种族|外貌|衣装|补充|当前动作|内心想法 在 主人 上方', fieldNamesA.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|补充|当前动作|内心想法|主人', fieldNamesA.join('|'));
+  check('动物表单分区：性别|年龄|性格|种族|外貌|衣装|习惯|补充|当前动作|内心想法 在 主人 上方（动物有习惯、无性癖）', fieldNamesA.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|习惯|补充|当前动作|内心想法|主人' && fieldNamesA.indexOf('性癖') < 0, fieldNamesA.join('|'));
 }
 click(P().querySelector('[data-sjda-canceledit="1"]'));
 
@@ -735,7 +738,7 @@ if (!P().querySelector('[data-sjda-player]')) click(P().querySelector('[data-sjd
     return !!root && root.getAttribute('data-sjda-pmode') === 'view' && !P().querySelector('[data-sjda-player] [data-sjda-pf]')
       && !!P().querySelector('[data-sjda-pedit]') && !P().querySelector('[data-sjda-pstate]')
       && P().querySelector('[data-sjda-pfview="名称"]').textContent.trim() === '<user>'
-      && ['外貌', '衣装', '爱好', '补充'].every((k) => !!P().querySelector('[data-sjda-player] [data-sjda-pfview="' + k + '"]'))
+      && ['外貌', '衣装', '爱好', '习惯', '性癖', '补充'].every((k) => !!P().querySelector('[data-sjda-player] [data-sjda-pfview="' + k + '"]'))
       && !!P().querySelector('[data-sjda-player] [data-sjda-pfview="当前动作"]')
       && !P().querySelector('[data-sjda-player] [data-sjda-pfview="下一步计划"]')
       && /未填写/.test(P().querySelector('[data-sjda-player]').textContent);
@@ -751,7 +754,7 @@ click(P().querySelector('[data-sjda-pedit]'));
   const root = P().querySelector('[data-sjda-player]');
   check('点「编辑资料」→ 编辑模式（data-sjda-pmode="edit"）：出现输入框（名称/性别/年龄/种族/外貌/衣装/爱好/补充/当前动作）+ 保存资料 / 取消；关系/金钱/物品区不在编辑页', !!root && root.getAttribute('data-sjda-pmode') === 'edit'
     && P().querySelector('[data-sjda-pf="名称"]').value === '<user>'
-    && ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前动作'].every((k) => !!P().querySelector('[data-sjda-pf="' + k + '"]'))
+    && ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作'].every((k) => !!P().querySelector('[data-sjda-pf="' + k + '"]'))
     && !!P().querySelector('[data-sjda-psave]') && !!P().querySelector('[data-sjda-pcancel]')
     && !P().querySelector('[data-sjda-pfield="金钱"]'));
 }
@@ -763,17 +766,20 @@ setInput(P().querySelector('[data-sjda-pf="种族"]'), '人类');
 setInput(P().querySelector('[data-sjda-pf="外貌"]'), '短发');
 setInput(P().querySelector('[data-sjda-pf="衣装"]'), '校服');
 setInput(P().querySelector('[data-sjda-pf="爱好"]'), '看书');
+setInput(P().querySelector('[data-sjda-pf="习惯"]'), '睡前爱听歌');
+setInput(P().querySelector('[data-sjda-pf="性癖"]'), '喜欢拥抱');
 setInput(P().querySelector('[data-sjda-pf="补充"]'), '左眼角有痣');
 setInput(P().querySelector('[data-sjda-pf="当前动作"]'), '在教室等人');
 click(P().querySelector('[data-sjda-psave]'));
 {
   const pl = itemOf('角色', '林夏');
-  check('保存资料：名称 + 玩家独有字段 衣装 + 其余字段（含当前动作并入编辑表单）落库', !!pl && pl.player === true && pl.fields['衣装'] === '校服' && pl.fields['年龄'] === '17' && pl.fields['补充'] === '左眼角有痣' && pl.fields['当前动作'] === '在教室等人' && !('下一步计划' in pl.fields), JSON.stringify(pl && pl.fields));
-  check('保存后退出编辑、回到资料页：只读呈现 名字 / 标签（女·17·人类）/ 外在段落（短发 / 校服 / 左眼角有痣 / 看书）', P().querySelector('[data-sjda-player]').getAttribute('data-sjda-pmode') === 'view' && !P().querySelector('[data-sjda-pf="名称"]')
+  check('保存资料：名称 + 玩家独有字段 衣装 + 其余字段（含习惯 / 性癖 / 当前动作）落库', !!pl && pl.player === true && pl.fields['衣装'] === '校服' && pl.fields['年龄'] === '17' && pl.fields['习惯'] === '睡前爱听歌' && pl.fields['性癖'] === '喜欢拥抱' && pl.fields['补充'] === '左眼角有痣' && pl.fields['当前动作'] === '在教室等人' && !('下一步计划' in pl.fields), JSON.stringify(pl && pl.fields));
+  check('保存后退出编辑、回到资料页：只读呈现 名字 / 标签（女·17·人类）/ 外在段落（短发 / 校服 / 左眼角有痣 / 看书 / 习惯 / 性癖）', P().querySelector('[data-sjda-player]').getAttribute('data-sjda-pmode') === 'view' && !P().querySelector('[data-sjda-pf="名称"]')
     && P().querySelector('[data-sjda-pfview="名称"]').textContent.trim() === '林夏'
     && /女/.test(P().querySelector('.sjda-pftags').textContent) && /17/.test(P().querySelector('.sjda-pftags').textContent) && /人类/.test(P().querySelector('.sjda-pftags').textContent)
     && /短发/.test(P().querySelector('[data-sjda-pfview="外貌"]').textContent) && /校服/.test(P().querySelector('[data-sjda-pfview="衣装"]').textContent)
     && /左眼角有痣/.test(P().querySelector('[data-sjda-pfview="补充"]').textContent) && /看书/.test(P().querySelector('[data-sjda-pfview="爱好"]').textContent)
+    && /睡前爱听歌/.test(P().querySelector('[data-sjda-pfview="习惯"]').textContent) && /喜欢拥抱/.test(P().querySelector('[data-sjda-pfview="性癖"]').textContent)
     && /在教室等人/.test(P().querySelector('[data-sjda-pfview="当前动作"]').textContent));
 }
 /* v6.0.0：玩家状态浮层取消，当前动作并入编辑资料（上面已保存 在教室等人） */

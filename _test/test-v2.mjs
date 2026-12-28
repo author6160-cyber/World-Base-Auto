@@ -909,7 +909,7 @@ console.log('\n=== 17. 玩家页引擎：数据 / 注入 / AI 维护 / 回退（
   /* AI `~`：可改 年龄/种族/外貌/衣装/爱好/补充/当前动作；禁改 名称/性别/下一步计划；玩家无内心想法；+ / - 挡下 */
   aiWrite(h, ['~ 角色｜林知夏｜年龄:18｜衣装:风衣｜种族:精灵｜补充:左眼角有痣｜当前动作:刚换好风衣，准备出门']);
   check('~ 可改 年龄/衣装/种族/补充/当前动作（种族 v2 确认可改）', plOf().fields['年龄'] === '18' && plOf().fields['衣装'] === '风衣' && plOf().fields['种族'] === '精灵' && plOf().fields['补充'] === '左眼角有痣' && plOf().fields['当前动作'] === '刚换好风衣，准备出门', JSON.stringify(plOf().fields));
-  check('【玩家】块注入 当前动作（补充之后）+ 【玩家维护】行列出当前动作（不含下一步计划）', /补充：左眼角有痣\n当前动作：刚换好风衣，准备出门/.test(autoOnly(h)) && /改年龄\/种族\/外貌\/衣装\/爱好\/补充\/当前动作/.test(autoOnly(h)) && !/下一步计划/.test(autoOnly(h)), autoOnly(h).slice(0, 500));
+  check('【玩家】块注入 当前动作（补充之后）+ 【玩家维护】行列出当前动作（含习惯/性癖，不含下一步计划）', /补充：左眼角有痣\n当前动作：刚换好风衣，准备出门/.test(autoOnly(h)) && /改年龄\/种族\/外貌\/衣装\/爱好\/习惯\/性癖\/补充\/当前动作/.test(autoOnly(h)) && !/下一步计划/.test(autoOnly(h)), autoOnly(h).slice(0, 500));
   aiWrite(h, ['~ 角色｜林知夏｜内心想法:不该被写']);
   check('★ 玩家没有「内心想法」：AI 写挡下（字段不出现、进反馈）', !('内心想法' in plOf().fields) && openProbs().some((x) => /玩家没有「内心想法」字段/.test(x)), JSON.stringify(openProbs().slice(-1)));
   aiWrite(h, ['~ 角色｜林知夏｜下一步计划:明天去钟楼']);
@@ -1245,7 +1245,7 @@ console.log('\n=== 20. 自动整理（副 API）：只改关系与触发词 / �
   {
     const o = JSON.parse(h.meta.sjda_ops || '{}');
     check('sjda_ops.org 记了 1 批（可撤销）且 orgState 推进到当前楼层数', Array.isArray(o.org) && o.org.length === 1 && o.orgState && o.orgState.n === h.ctx.chat.length, JSON.stringify({ org: (o.org || []).length, st: o.orgState }));
-    check('目录提示词：含条目编号 + 玩家标注 + 禁整标注 + 现有关联编号', /\[i\d+\] 角色·人物｜姚曦/.test(promptSeen) && /玩家（常驻，可改 年龄\/种族\/外貌\/衣装\/爱好\/补充\/当前动作；没有内心想法；触发词不动；关系可整理；金钱\/物品\/负债用 \$ 行）/.test(promptSeen) && /禁整/.test(promptSeen) && /^r\d+｜角色关系/m.test(promptSeen), promptSeen.slice(0, 300));
+    check('目录提示词：含条目编号 + 玩家标注 + 禁整标注 + 现有关联编号', /\[i\d+\] 角色·人物｜姚曦/.test(promptSeen) && /玩家（常驻，可改 年龄\/种族\/外貌\/衣装\/爱好\/习惯\/性癖\/补充\/当前动作；没有内心想法；触发词不动；关系可整理；金钱\/物品\/负债用 \$ 行）/.test(promptSeen) && /禁整/.test(promptSeen) && /^r\d+｜角色关系/m.test(promptSeen), promptSeen.slice(0, 300));
   }
 
   /* B. 撤销最近一次：触发词与关系都回到整理前 */
@@ -1867,7 +1867,7 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     const pl = itemOf(h, '角色', '<user>');
     const itm = ((pl && pl.playerExt && pl.playerExt.items) || []).find((x) => x.name === '铜钥匙');
     check('管理员规则含【玩家】专段 +【衣装（所有角色 · 玩家）】段：换装必须用通用写法更新衣装（示例含 莫莉·韦斯莱 / 玩家）/ 不写换衣过程 / 不把衣服写进外貌 / $ 金钱账户规则',
-      /【玩家（特殊条目/.test(sys) && /年龄、种族、外貌、衣装、爱好、补充、当前动作；玩家没有「内心想法」/.test(sys)
+      /【玩家（特殊条目/.test(sys) && /年龄、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作；玩家没有「内心想法」/.test(sys)
       && /【衣装（所有角色 · 玩家）】/.test(sys) && /必须用 ~ 分类｜标题｜衣装:当前穿戴 更新/.test(sys)
       && /~ 角色｜莫莉·韦斯莱｜衣装:碎花家居长裙/.test(sys) && /不要把衣服写进 外貌/.test(sys)
       && /不要写「换了衣服」这种过程/.test(sys)
@@ -1883,8 +1883,13 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
       && /~ 角色｜沈砚｜当前动作:在巷口等接应｜内心想法:接应的人怎么还没来/.test(sys)
       && !/下一步计划/.test(sys) && !/当前状态:…/.test(sys),
       sys.slice(0, 200));
+    check('管理员规则含【习惯 / 性癖】段（定义 / 动物没有性癖 / 非必填 / 写到或新揭示才 ~ 覆盖 / 不编造）',
+      /【习惯 \/ 性癖（人物 · 玩家；动物只有习惯，没有性癖）】/.test(sys)
+      && /「习惯」= 长期稳定的日常小习惯 \/ 癖好/.test(sys) && /「性癖」= 亲密关系里的长期偏好（只写人物与玩家；动物没有该字段，写性癖会被挡下）/.test(sys)
+      && /用 ~ 角色｜标题｜习惯:… 或 ~ 角色｜标题｜性癖:… 覆盖/.test(sys) && /没有写到不编造、不复述/.test(sys),
+      sys.slice(0, 200));
     check('管理员上下文目录：玩家条目带「可改…衣装…下一步计划仅作者…$ 行」标注；【玩家】块含账户余额 + 独立的【玩家 · 金钱账户与币种】节，任务行点名换装 / 当前动作 / 内心想法与账户操作',
-      /\[i\d+\] 角色·人物｜<user>/.test(usr) && /可改 年龄\/种族\/外貌\/衣装\/爱好\/补充\/当前动作；没有内心想法/.test(usr)
+      /\[i\d+\] 角色·人物｜<user>/.test(usr) && /可改 年龄\/种族\/外貌\/衣装\/爱好\/习惯\/性癖\/补充\/当前动作；没有内心想法/.test(usr)
       && /金钱：现金 100\.00元/.test(usr) && /【玩家 · 金钱账户与币种（\$ 金钱 行用）】/.test(usr)
       && /币种：人民币（元\/角\/分）/.test(usr) && /账户：现金（人民币 100\.00元）/.test(usr)
       && /【任务】/.test(usr) && /有人换装写 ~ 分类｜标题｜衣装:当前穿戴/.test(usr) && /角色或玩家的「当前动作」\/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）/.test(usr) && /开户写 \$ 金钱｜\+ 账户名｜币种｜余额:金额/.test(usr),
@@ -2895,6 +2900,86 @@ console.log('\n=== 25. 整库维护（v6.0.0 P5）：整理 / 修复 / 简化 / 
       JSON.stringify({ can: pv0 && pv0.canApply, calls: cc.calls.length, sk: pv0 && pv0.skips }));
     const mtNone = h.win.__sjdaMaintApply({});
     check('无改动时应用被拒（不写基线、不存快照）', !mtNone && h.meta.sjda_maint_snap === undefined, JSON.stringify(mtNone));
+  }
+}
+
+console.log('\n=== 26. v6.1.0：习惯 / 性癖字段（人物 + 玩家；动物有习惯、无性癖；非必填；爱好之后） ===');
+{
+  const mkPlayer = (fields) => ({ title: '林知夏', id: 'player', player: true, sub: '人物', fields: fields || {}, playerExt: {} });
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '角色', items: [
+      roleSpec('沈砚', { '爱好': '看档案', '习惯': '思考时爱转笔', '性癖': '喜欢被摸头', '补充': '左眼角有颗泪痣' }, { id: 'r1', trigger: ['沈砚'] }),
+      animalSpec('旺财', { '习惯': '爱追蝴蝶' }, { id: 'a1', trigger: ['旺财'] }),
+      mkPlayer({ '性别': '女', '年龄': '17', '种族': '人类', '外貌': '短发', '衣装': '校服', '爱好': '看书' }),
+    ] },
+  ]);
+  h.ctx.chat = [{ is_user: false, mes: '沈砚坐在窗边转笔。' }];
+  run(h);
+  const v0 = injBase(h);
+  check('注入：人物 习惯 / 性癖 按模板顺序排在 爱好 之后、补充 之前（非必填，空则省略）',
+    /- 沈砚\n[\s\S]*?  爱好：看档案\n  习惯：思考时爱转笔\n  性癖：喜欢被摸头\n  补充：左眼角有颗泪痣/.test(v0), v0.slice(0, 500));
+  /* AI 写人物 习惯/性癖（~ 覆盖更新） */
+  aiWrite(h, ['~ 角色｜沈砚｜习惯:紧张时爱咬笔帽｜性癖:喜欢被夸']);
+  check('~ 可写人物 习惯 / 性癖（字段级覆盖，不动其它字段）',
+    itemOf(h, '角色', '沈砚').fields['习惯'] === '紧张时爱咬笔帽' && itemOf(h, '角色', '沈砚').fields['性癖'] === '喜欢被夸'
+    && itemOf(h, '角色', '沈砚').fields['爱好'] === '看档案' && itemOf(h, '角色', '沈砚').fields['补充'] === '左眼角有颗泪痣',
+    JSON.stringify(itemOf(h, '角色', '沈砚').fields));
+  /* 新建人物可带 / 不带 习惯、性癖（非必填） */
+  aiWrite(h, [
+    '+ 角色｜顾岚｜性别:女｜年龄:26｜性格:冷静｜种族:人类｜外貌:高马尾｜习惯:爱喝黑咖啡｜性癖:喜欢安静的环境｜类别:人物',
+    '+ 角色｜周野｜性别:男｜年龄:22｜性格:急躁｜种族:人类｜外貌:寸头｜类别:人物',
+  ]);
+  check('+ 新建人物可带 习惯 / 性癖；不带也能建（都非必填）',
+    !!itemOf(h, '角色', '顾岚') && itemOf(h, '角色', '顾岚').fields['习惯'] === '爱喝黑咖啡' && itemOf(h, '角色', '顾岚').fields['性癖'] === '喜欢安静的环境'
+    && !!itemOf(h, '角色', '周野') && !('习惯' in itemOf(h, '角色', '周野').fields) && !('性癖' in itemOf(h, '角色', '周野').fields),
+    JSON.stringify([itemOf(h, '角色', '顾岚') && itemOf(h, '角色', '顾岚').fields, itemOf(h, '角色', '周野') && itemOf(h, '角色', '周野').fields]));
+  /* 动物：有 习惯，明确没有 性癖（~ / + 都挡） */
+  aiWrite(h, ['~ 角色｜旺财｜习惯:喜欢晒太阳']);
+  check('动物可写 习惯（字段级覆盖）', itemOf(h, '角色', '旺财').fields['习惯'] === '喜欢晒太阳', JSON.stringify(itemOf(h, '角色', '旺财').fields));
+  aiWrite(h, ['~ 角色｜旺财｜性癖:不该存在', '+ 角色｜黑猫｜性别:雌｜种族:猫｜外貌:黑｜性癖:不该存在｜类别:动物']);
+  check('★ 动物没有「性癖」：~ 与 + 都被挡下（字段不出现、条目未建、进反馈）',
+    !('性癖' in itemOf(h, '角色', '旺财').fields) && !itemOf(h, '角色', '黑猫')
+    && openBlocks(h).filter((x) => /字段「性癖」不在「角色·动物」的模板里/.test(String(x.problem || ''))).length >= 2,
+    JSON.stringify(openBlocks(h).slice(-3).map((x) => x.problem)));
+  /* 玩家：AI 可写 习惯/性癖 → 注入按顺序 + 【玩家维护】行列出 */
+  aiWrite(h, ['~ 角色｜林知夏｜习惯:睡前爱听歌｜性癖:喜欢拥抱']);
+  const pl1 = itemOf(h, '角色', '林知夏');
+  const v1 = autoOnly(h);
+  check('玩家 AI 可写 习惯 / 性癖（与人物同口径）',
+    pl1.fields['习惯'] === '睡前爱听歌' && pl1.fields['性癖'] === '喜欢拥抱' && pl1.fields['爱好'] === '看书', JSON.stringify(pl1.fields));
+  check('【玩家】块注入 习惯 / 性癖 排在 爱好 之后、补充 / 当前动作 之前 + 【玩家维护】行列出',
+    /爱好：看书\n习惯：睡前爱听歌\n性癖：喜欢拥抱/.test(v1) && /改年龄\/种族\/外貌\/衣装\/爱好\/习惯\/性癖\/补充\/当前动作/.test(v1), v1.slice(0, 500));
+  /* 管理员字段表：人物可写含 习惯、性癖；动物可写含 习惯、不含 性癖 */
+  {
+    const h2 = makeHarness();
+    h2.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+    h2.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+    h2.ctx.mainApi = 'openai';
+    h2.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h2.ctx.getChatCompletionModel = () => 'mgr-model';
+    run(h2);
+    h2.ctx.chat = [{ is_user: true, mes: '开始。' }, { is_user: false, mes: '林知夏抱起旺财。' }];
+    h2.meta.sjda_base = v2Seed([
+      { name: '角色', items: [
+        roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] }),
+        animalSpec('旺财', {}, { id: 'a1' }),
+      ] },
+    ]);
+    fire(h2, 'GENERATION_AFTER_COMMANDS');
+    const calls2 = [];
+    h2.ctx.ChatCompletionService = {
+      async processRequest(payload) {
+        calls2.push({ msgs: JSON.parse(JSON.stringify(payload.messages || [])) });
+        return { content: '<world_edit>\n</world_edit>' };
+      },
+    };
+    await h2.win.__sjdaMgrNow();
+    const sys2 = String(((calls2[0] || {}).msgs[0] || {}).content || '');
+    check('管理员字段表：人物可写含 习惯、性癖；动物可写含 习惯、不含 性癖',
+      /角色（类别:人物）必填：.+；可写：.+爱好、习惯、性癖、补充、当前动作、内心想法/.test(sys2)
+      && /角色（类别:动物）必填：.+；可写：.+衣装、习惯、补充、当前动作、内心想法/.test(sys2)
+      && !/角色（类别:动物）[^\n]*性癖/.test(sys2), sys2.slice(0, 1600));
   }
 }
 
