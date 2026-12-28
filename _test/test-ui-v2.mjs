@@ -1592,6 +1592,82 @@ console.log('\n=== 5p. 配置页：维护模式（主 API / 副 API）+ 副 API 
   delete ctx.ChatCompletionService; delete ctx.chatCompletionSettings; delete ctx.getChatCompletionModel; delete ctx.mainApi;
 }
 
+/* ---------- 5q. v5.3.3 强制注入：卡片按钮 / 徽标 / 取消 / 停用拦下 / 地理树 ---------- */
+console.log('\n=== 5q. 强制注入：卡片按钮 / 徽标 / 取消 / 停用拦下 / 地理树 ===');
+{
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  delete meta.sjda_force;
+  meta.sjda_base = v2Seed([
+    { name: '历史', items: [
+      { id: 'h1', title: '红莲事变', fields: { '历史内容': '百年前的一场大火' }, trigger: ['红莲事变'] },
+      { id: 'h2', title: '停用旧事', fields: { '历史内容': '停用' }, trigger: ['停用旧事'], on: false },
+    ] },
+  ]);
+  openCur(); openCat('历史');
+  const btn = () => P().querySelector('[data-sjda-forceitem="h1"]');
+  const badge = () => P().querySelector('[data-sjda-itemcard="h1"] .sjda-forcebadge');
+  check('历史条目卡片操作行有「强制注入」按钮（初始未激活），title 写明本轮生效 / 不占 20 上限 / 下条消息后撤',
+    !!btn() && btn().textContent.trim() === '强制注入' && !btn().classList.contains('sjda-tgl-on')
+    && /不占 20 条上限/.test(btn().getAttribute('title') || '') && /发下一条消息后自动撤销/.test(btn().getAttribute('title') || ''));
+  check('初始：卡片没有「强注」徽标，强注槽为空', !badge() && meta.sjda_force === undefined);
+  click(btn());
+  const st1 = (() => { try { return JSON.parse(meta.sjda_force || '{}'); } catch (e) { return {}; } })();
+  check('点「强制注入」：按钮变「已强注」高亮 + 卡片出现「强注」徽标 + 槽位写入 { ids:[h1], at:0 }',
+    btn().textContent.trim() === '已强注' && btn().classList.contains('sjda-tgl-on')
+    && !!badge() && /本轮强制注入/.test(badge().getAttribute('title') || '')
+    && Array.isArray(st1.ids) && st1.ids.join('|') === 'h1' && st1.at === 0,
+    JSON.stringify(st1) + ' | ' + btn().textContent.trim());
+  check('点「强制注入」后立即注入：触发词没命中的「红莲事变」进入注入文本',
+    /红莲事变/.test((injections['sjda_base'] || {}).value || ''), ((injections['sjda_base'] || {}).value || '').slice(0, 120));
+  check('toast 提示「已强制注入：红莲事变（本轮生效…）」', toastLog.some((t) => t[0] === 'success' && /已强制注入：红莲事变/.test(t[1]) && /发下一条消息后自动撤销/.test(t[1])),
+    JSON.stringify(toastLog.slice(-1)));
+  check('顶栏注入计数包含强注条目（注入 1 条）', /注入 1 条/.test((P().querySelector('.sjda-count-inj') || {}).textContent || ''),
+    (P().querySelector('.sjda-count-inj') || {}).textContent || '');
+  /* 再点一次取消 */
+  click(btn());
+  check('再点「已强注」取消：按钮回「强制注入」、徽标消失、槽位清空、注入里不再有它',
+    btn().textContent.trim() === '强制注入' && !btn().classList.contains('sjda-tgl-on') && !badge()
+    && meta.sjda_force === undefined
+    && !/红莲事变/.test((injections['sjda_base'] || {}).value || ''),
+    String(meta.sjda_force));
+  check('toast 提示「已取消强制注入」', toastLog.some((t) => t[0] === 'info' && /已取消强制注入：红莲事变/.test(t[1])), JSON.stringify(toastLog.slice(-1)));
+  /* 停用条目拦下 */
+  click(P().querySelector('[data-sjda-forceitem="h2"]'));
+  check('停用条目点「强制注入」被拦下：warning 提示、不写入槽位',
+    toastLog.some((t) => t[0] === 'warning' && /已停用，先启用再强制注入/.test(t[1])) && meta.sjda_force === undefined,
+    JSON.stringify(toastLog.slice(-1)));
+  /* 同轮多次点击累积 / 再点取消（两条历史） */
+  click(btn());
+  click(P().querySelector('[data-sjda-forceitem="h2"]'));
+  const st2 = (() => { try { return JSON.parse(meta.sjda_force || '{}'); } catch (e) { return {}; } })();
+  check('停用条目不会加入累积槽；已强注的仍是 h1', Array.isArray(st2.ids) && st2.ids.join('|') === 'h1', JSON.stringify(st2));
+  delete meta.sjda_force;
+  closeP();
+}
+{
+  /* 地理树条目也有「强制注入」按钮；点了立即生效并带出祖先 */
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  delete meta.sjda_force;
+  meta.sjda_base = v2Seed([
+    { name: '地理环境', items: [
+      geoSpec('北境', { '位置': '北疆', '介绍': '雪原' }, { id: 'g1', trigger: ['北境'] }),
+      geoSpec('寒鸦城', { '位置': '北境中部', '介绍': '边城' }, { id: 'g2', parent: 'g1', trigger: ['寒鸦城'] }),
+    ] },
+  ]);
+  openCur(); openCat('地理环境');
+  const gb = P().querySelector('[data-sjda-forceitem="g2"]');
+  check('地理树条目行也有「强制注入」按钮', !!gb && gb.textContent.trim() === '强制注入', gb ? gb.textContent : 'none');
+  click(gb);
+  const gv = (injections['sjda_base'] || {}).value || '';
+  check('地理条目强制注入：按钮变「已强注」+ 徽标出现 + 本轮注入带出它和祖先（寒鸦城 / 北境）',
+    P().querySelector('[data-sjda-forceitem="g2"]').textContent.trim() === '已强注'
+    && !!P().querySelector('[data-sjda-itemcard="g2"] .sjda-forcebadge')
+    && gv.includes('寒鸦城') && gv.includes('北境'),
+    gv.slice(0, 200));
+  delete meta.sjda_force;
+  closeP();
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

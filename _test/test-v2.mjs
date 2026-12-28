@@ -27,6 +27,7 @@ function makeHarness() {
     event_types: {
       MESSAGE_RECEIVED: 'message_received', MESSAGE_DELETED: 'message_deleted', MESSAGE_EDITED: 'message_edited',
       MESSAGE_SWIPED: 'message_swiped', CHAT_CHANGED: 'chat_id_changed', CHAT_LOADED: 'chat_loaded',
+      MESSAGE_SENT: 'message_sent',
       GENERATION_AFTER_COMMANDS: 'GENERATION_AFTER_COMMANDS',
     },
     extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
@@ -2073,6 +2074,134 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     await sleep(700);
     check('主模式：不自动调用管理员（called=0），注入里重新出现 <world_edit_rule>', called === 0 && injBase(h).includes('<world_edit_rule>'), JSON.stringify({ called, hasRule: injBase(h).includes('<world_edit_rule>') }));
   }
+}
+
+console.log('\n=== 22. 强制注入（v5.3.3）：本轮点名必进 / 不占触发配额 / 生命周期（含 swipe）/ 连带 ===');
+{
+  /* A. 基本：触发词没命中的历史条目 → 强注进注入；没点名不进的仍不进；不写 hits */
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '历史', items: [
+      { id: 'h1', title: '红莲事变', fields: { '历史内容': '百年前的一场大火' }, trigger: ['红莲事变'] },
+      { id: 'h2', title: '寒潮之役', fields: { '历史内容': '北境旧战' }, trigger: ['寒潮之役'] },
+    ] },
+    { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] })] },
+  ]);
+  h.ctx.chat = [{ is_user: true, mes: '我推开门。' }];
+  h.meta.sjda_force = JSON.stringify({ ids: ['h1'], at: 0 });
+  run(h);
+  let v = injBase(h);
+  check('强注：触发词没命中的条目也进注入', v.includes('- 红莲事变'), v.slice(0, 300));
+  check('强注：没被点名且没触发的条目仍不进注入', !v.includes('- 寒潮之役') && !v.includes('- 林知夏'));
+  check('强注：不写命中记录（不产生粘性）', !h.meta.sjda_hits || !JSON.parse(h.meta.sjda_hits).h1, h.meta.sjda_hits || '');
+
+  /* 生命周期：AI 回复后仍有效（同一轮）→ swipe 仍有效 → 发出下一条用户消息后失效并删槽 */
+  h.ctx.chat.push({ is_user: false, mes: '她点点头。' });
+  fire(h, 'message_received');
+  v = injBase(h);
+  check('强注：AI 回复落地后（同一轮）仍进注入', v.includes('- 红莲事变'), v.slice(0, 300));
+  fire(h, 'message_swiped');
+  v = injBase(h);
+  check('强注：重新生成 / swipe 仍进注入', v.includes('- 红莲事变'), v.slice(0, 300));
+  h.ctx.chat.push({ is_user: true, mes: '我转身离开。' });
+  fire(h, 'message_sent');
+  v = injBase(h);
+  check('强注：发出下一条用户消息后自动失效（不再注入）并清掉槽位', !v.includes('- 红莲事变') && h.meta.sjda_force === undefined,
+    JSON.stringify({ has: v.includes('- 红莲事变'), slot: h.meta.sjda_force }));
+  /* 删掉刚才那条 AI 回复让 aiDepth 回退，也不应让旧强注复活（槽已删） */
+  h.ctx.chat.pop();
+  fire(h, 'message_deleted');
+  check('强注：槽位已清 → 删楼不会让旧强注复活', !injBase(h).includes('- 红莲事变'));
+}
+{
+  /* B. 不占 20 条触发配额：20 条触发命中 + 1 条强注 → 21 条全进 */
+  const rules = Array.from({ length: 20 }, (_, i) => {
+    const n = String(i + 1).padStart(2, '0');
+    return { id: 'w' + n, title: '规则' + n, fields: { '适用范围': '全城', '规则内容': '内容' + n }, trigger: ['kw' + n] };
+  });
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '世界规则', items: rules },
+    { name: '历史', items: [{ id: 'h1', title: '红莲事变', fields: { '历史内容': '百年前的大火' }, trigger: ['红莲事变'] }] },
+  ]);
+  h.ctx.chat = [{ is_user: true, mes: Array.from({ length: 20 }, (_, i) => 'kw' + String(i + 1).padStart(2, '0')).join(' ') }];
+  h.meta.sjda_force = JSON.stringify({ ids: ['h1'], at: 0 });
+  run(h);
+  const v = injBase(h);
+  const gotRules = (v.match(/- 规则\d\d/g) || []).length;
+  check('强注不占 20 条触发配额：20 条触发全进 + 强注历史也进（共 21 条）',
+    gotRules === 20 && v.includes('- 红莲事变') && rules.every((r) => v.includes('- ' + r.title)),
+    JSON.stringify({ gotRules, forced: v.includes('- 红莲事变') }));
+}
+{
+  /* C. 强注条目本身也命中触发词 → 不占它的配额：21 条触发 + 强注第 1 条 → 21 条全进（不是截到 20） */
+  const rules = Array.from({ length: 21 }, (_, i) => {
+    const n = String(i + 1).padStart(2, '0');
+    return { id: 'w' + n, title: '规则' + n, fields: { '适用范围': '全城', '规则内容': '内容' + n }, trigger: ['kw' + n] };
+  });
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([{ name: '世界规则', items: rules }]);
+  h.ctx.chat = [{ is_user: true, mes: Array.from({ length: 21 }, (_, i) => 'kw' + String(i + 1).padStart(2, '0')).join(' ') }];
+  h.meta.sjda_force = JSON.stringify({ ids: ['w01'], at: 0 });
+  run(h);
+  const v = injBase(h);
+  const gotRules = (v.match(/- 规则\d\d/g) || []).length;
+  check('强注且同时命中触发词：它不扣 20 触发配额（21 条触发全进）', gotRules === 21, String(gotRules));
+}
+{
+  /* D. 停止 / 不存在 / 过期 at 的强注都作废；多条强注可同轮累积 */
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '历史', items: [
+      { id: 'h1', title: '红莲事变', fields: { '历史内容': '百年前的大火' }, trigger: ['红莲事变'] },
+      { id: 'h2', title: '寒潮之役', fields: { '历史内容': '北境旧战' }, trigger: ['寒潮之役'] },
+      { id: 'h3', title: '停用旧事', fields: { '历史内容': '停用' }, trigger: ['停用旧事'], on: false },
+    ] },
+  ]);
+  h.ctx.chat = [{ is_user: true, mes: '我推开门。' }];
+  h.meta.sjda_force = JSON.stringify({ ids: ['h1', 'h2', 'h3', 'nope'], at: 0 });
+  run(h);
+  const v = injBase(h);
+  check('多条强注同轮累积（h1 + h2 都进）；停用条目 / 不存在 id 跳过', v.includes('- 红莲事变') && v.includes('- 寒潮之役') && !v.includes('- 停用旧事'), v.slice(0, 400));
+
+  const h2 = makeHarness();
+  h2.meta.sjda_base = v2Seed([{ name: '历史', items: [{ id: 'h1', title: '红莲事变', fields: { '历史内容': '大火' }, trigger: ['红莲事变'] }] }]);
+  h2.ctx.chat = [{ is_user: true, mes: '开始' }];
+  h2.meta.sjda_force = JSON.stringify({ ids: ['h1'], at: 7 });   // 过期 at
+  run(h2);
+  check('过期槽位（at 与当前轮次不符）自动作废并删除', !injBase(h2).includes('- 红莲事变') && h2.meta.sjda_force === undefined,
+    JSON.stringify({ inj: injBase(h2).slice(0, 80), slot: h2.meta.sjda_force }));
+}
+{
+  /* E. 强制条目按「在场」处理：历史→关联人物连带；地理→祖先补齐；角色→归属器物跟随 */
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '地理环境', items: [
+      geoSpec('北境', { '位置': '北方', '介绍': '雪原' }, { id: 'g1', trigger: ['北境'] }),
+      geoSpec('寒鸦城', { '位置': '北境中部', '介绍': '边城' }, { id: 'g2', parent: 'g1', trigger: ['寒鸦城'] }),
+    ] },
+    { name: '角色', items: [
+      roleSpec('沈砚', {}, { id: 'r2', trigger: ['沈砚'] }),
+    ] },
+    { name: '器物', items: [{ id: 'k1', title: '青锋剑', fields: { '介绍': '剑' }, trigger: ['青锋剑'] }] },
+    { name: '历史', items: [{ id: 'h1', title: '红莲事变', fields: { '历史内容': '大火' }, trigger: ['红莲事变'] }] },
+    { name: '人物关系', items: [
+      { rel: { kind: 'about', a: 'h1', b: 'r1' } },
+      { rel: { kind: 'own', a: 'k1', b: 'r2' } },
+    ] },
+  ]);
+  /* r1 补进角色分类（v2Seed 关系里引用的 id 需要存在） */
+  const b = JSON.parse(h.meta.sjda_base);
+  const roleCat = b.cats.find((c) => c.name === '角色');
+  roleCat.items.unshift(roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] }));
+  h.meta.sjda_base = JSON.stringify(b);
+  h.ctx.chat = [{ is_user: true, mes: '我推开门。' }];
+  h.meta.sjda_force = JSON.stringify({ ids: ['h1', 'g2', 'r2'], at: 0 });
+  run(h);
+  const v = injBase(h);
+  check('强注历史 → 关联人物连带进入（林知夏）', v.includes('- 林知夏'), v.slice(0, 400));
+  check('强注地理 → 祖先补齐（北境）', v.includes('- 北境') && v.includes('- 寒鸦城'), v.slice(0, 500));
+  check('强注角色 → 归属器物隐式跟随（青锋剑）', v.includes('- 青锋剑'), v.slice(0, 600));
 }
 
 console.log('\n----------------------------------------');

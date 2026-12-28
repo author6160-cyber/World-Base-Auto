@@ -40,7 +40,7 @@ export function bootEditor() {
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '5.3.2';
+  const VERSION    = '5.3.3';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -276,6 +276,7 @@ export function bootEditor() {
    * 集中放还便于一眼看全、整体停用。 */
   const REL_CAT_NAME    = '人物关系';
   const HITS_KEY       = 'sjda_hits';  // 命中记录（存本聊天：{条目id: 最后命中消息索引}）
+  const FORCE_KEY      = 'sjda_force'; // v5.3.3：本轮强制注入（存本聊天：{ ids:[条目id…], at: 点击时的 AI 回复数 }）
   /* v2.0：反馈清单。存**本聊天**（不是全局）—— 反馈针对的是「这份聊天的设定 + 这份聊天的正文」，
    * 换个聊天不该把上一本的待办带过去。 */
   const FB_KEY         = 'sjda_feedback';
@@ -1857,6 +1858,79 @@ export function bootEditor() {
     return false;
   }
 
+  /* ---------- v5.3.3 强制注入（本轮点名）----------
+   * 作者在条目卡点「强制注入」→ 本轮（含重新生成 / swipe）注入一定带上该条目，
+   * 不占触发 20 / 跟随 7 任何配额，也不写 sjda_hits（不产生粘性）。
+   * 状态存本聊天元数据：{ ids: [...], at: aiDepth() }（at = 点击时的 AI 回复数）。
+   * 生效判定沿用导演指令同一规则（activeDirectorText）：
+   *   aiDepth() === at               → 还没回复：本轮生成必带；
+   *   aiDepth() === at + 1 且末条是 AI → 已回复，仍属同一轮：swipe / 重新生成 / 删回复重发继续有效；
+   *   其余（发出下一条用户消息后）→ 失效。读取时顺手删键，避免删楼后 aiDepth 回退让旧强注复活。 */
+  const forceSlot = kvSlot(FORCE_KEY, () => ({ ids: [], at: -1 }),
+    (o) => (o && typeof o === 'object' && Array.isArray(o.ids))
+      ? { ids: Array.from(new Set(o.ids.filter((x) => typeof x === 'string' && x))).slice(0, 80),
+          at: Number.isFinite(Number(o.at)) ? Number(o.at) : -1 }
+      : null,
+    (v) => !v || !Array.isArray(v.ids) || !v.ids.length);
+  function forceStateAlive(st) {
+    if (!st || !Array.isArray(st.ids) || !st.ids.length) return false;
+    const at = Number.isFinite(Number(st.at)) ? Number(st.at) : -1;
+    if (at < 0) return false;
+    const now = aiDepth();
+    if (at === now) return true;
+    if (at === now - 1) {
+      const arr = ctx().chat;
+      const last = (Array.isArray(arr) && arr.length) ? arr[arr.length - 1] : null;
+      return !!(last && !last.is_user);
+    }
+    return false;
+  }
+  function readForceState() {
+    const st = forceSlot.read();
+    if (st.ids.length && !forceStateAlive(st)) { forceSlot.write({ ids: [], at: -1 }); return { ids: [], at: -1 }; }
+    return st;
+  }
+  /* 本轮生效的强制条目 id：剔除不存在 / 关系 / 玩家 / 已停用（停用 = 当它不在场）。 */
+  function activeForceIds(base) {
+    const st = readForceState();
+    if (!st.ids.length) return [];
+    const b = base || readBase();
+    const out = [];
+    for (const id of st.ids) {
+      const oi = findItemById(b, id);
+      if (!oi || !oi.item || oi.item.rel || oi.cat === REL_CAT_NAME || oi.cat === '人物关系') continue;
+      if (isPlayerItem(oi.item) || !isItemOn(oi.item)) continue;
+      out.push(id);
+    }
+    return out;
+  }
+  function forceSetNow(base) {
+    const set = {};
+    for (const id of activeForceIds(base)) set[id] = 1;
+    return set;
+  }
+  function toggleForce(id) {
+    const base = readBase();
+    const oi = findItemById(base, id);
+    if (!oi || !oi.item || oi.item.rel || oi.cat === REL_CAT_NAME || oi.cat === '人物关系') return;
+    if (isPlayerItem(oi.item)) return;
+    const title = String(oi.item.title || '（无标题）');
+    if (!isItemOn(oi.item)) { toast('warning', '「' + title + '」已停用，先启用再强制注入。'); return; }
+    let st = readForceState();
+    if (!st.ids.length) st = { ids: [], at: aiDepth() };
+    const k = st.ids.indexOf(id);
+    if (k >= 0) {
+      st.ids.splice(k, 1);
+      forceSlot.write(st.ids.length ? st : { ids: [], at: -1 });
+      toast('info', '已取消强制注入：' + title + '。');
+    } else {
+      st.ids.push(id);
+      forceSlot.write(st);
+      toast('success', '已强制注入：' + title + '（本轮生效，重新生成仍有效；发下一条消息后自动撤销）。');
+    }
+    inject(); rerender();
+  }
+
   // 最近 SCAN_DEPTH 条消息的正文（索引 0 = 最旧那条；已剥离 <world_edit> 区块）
   function scanTexts() {
     const arr = ctx().chat;
@@ -2259,20 +2333,37 @@ export function bootEditor() {
     const cats = (base.cats || []).map((c) => ({ id: c.id, name: c.name, items: [] }));
     const ciOf = (item) => (base.cats || []).findIndex((c) => (c.items || []).indexOf(item) >= 0);
 
+    /* v5.3.3 强制注入：本轮作者点名的条目（不占 20 条触发配额、不写 hits；停用 / 已删自动作废）。 */
+    const forcedIds = activeForceIds(base);
+    const forceSet = {};
+    for (const id of forcedIds) forceSet[id] = 1;
+
     (base.cats || []).forEach((c, ci) => {
       if (c.name === REL_CAT_NAME) return;
       for (const it of (c.items || [])) {
         if (!it || !isItemOn(it)) continue;
-        if (!isEntryActive(it, hits, len) && !isDirectorHit(it, dirText)) continue;
+        const isForced = !!forceSet[it.id];
+        if (!isForced && !isEntryActive(it, hits, len) && !isDirectorHit(it, dirText)) continue;
         const tr = Array.isArray(it.trigger) ? it.trigger : [];
-        if (tr.length) {
-          if (left <= 0) continue;      // 命中太多 → 截断（防把注入撑爆）
+        if (tr.length && !isForced) {
+          if (left <= 0) continue;      // 命中太多 → 截断（防把注入撑爆；强注不占这个配额）
           left--;
         }
         cats[ci].items.push(it);
         keep[it.id] = 1;
       }
     });
+
+    /* 强注补齐：触发词没命中 / 被 20 条截掉的强制条目，在这里直接进注入（不占任何配额）。 */
+    for (const id of forcedIds) {
+      if (keep[id]) continue;
+      const oi = findItemById(base, id);
+      if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
+      const ci = ciOf(oi.item);
+      if (ci < 0 || ci >= cats.length) continue;
+      cats[ci].items.push(oi.item);
+      keep[id] = 1;
+    }
 
     /* 跟随关系唤醒（v5.3.1）：
      *   · 手动「跟随关系」（follow===true，任意可关系分类）；
@@ -2954,11 +3045,12 @@ export function bootEditor() {
   }
 
   /* 条目卡（非地理分类）：标题 + 摘要（展开看全部字段）+ 操作。 */
-  function itemCardHtml(c, it, arr, hits, len, dirText) {
+  function itemCardHtml(c, it, arr, hits, len, dirText, forceSet) {
     const on = isItemOn(it);
     const open = !!UI.expanded[it.id];
     const hasTrig = Array.isArray(it.trigger) && it.trigger.length;
-    const live = on && (!hasTrig || isEntryActive(it, hits, len) || isDirectorHit(it, dirText));
+    const forcedNow = !!(forceSet && forceSet[it.id]);
+    const live = on && (forcedNow || !hasTrig || isEntryActive(it, hits, len) || isDirectorHit(it, dirText));
     const itChars = itemCharCount(c.name, it);
     const ii = arr.indexOf(it);
     const fl = open ? itemFieldLines(c.name, it).map((x) => `<div class="sjda-fv"><span class="sjda-fk">${esc(x.k)}：</span>${bodyHtml(x.v)}</div>`).join('') : '';
@@ -2970,6 +3062,7 @@ export function bootEditor() {
           ${it.orgLock === true ? '<span class="sjda-kind" title="禁止整理：副 API 管理员不改/不删这一条，也不动它的关系与触发词">禁整</span>' : ''}
           ${on ? '' : '<span class="sjda-offbadge">已停用</span>'}
           ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
+          ${(on && forcedNow) ? '<span class="sjda-kind sjda-forcebadge" title="本轮强制注入：这一轮一定注入（不占 20 条上限）；重新生成 / swipe 仍有效；发下一条消息后自动撤销">强注</span>' : ''}
           ${(on && it.follow === true && canRelCat(c.name)) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>'
             : (on && c.name === '器物' && implicitFollowOwnerId(readBase(), it)) ? '<span class="sjda-kind" title="器物归属自动跟随：归属的人物在场时自动注入（不用勾「跟随关系」）">跟随</span>' : ''}
           ${on ? hitBadge(it, hits, len, dirText) : ''}
@@ -2981,6 +3074,7 @@ export function bootEditor() {
           <button class="sjda-mini${on ? ' sjda-tgl-on' : ''}" data-sjda-itemtoggle="${esc(it.id)}" title="${on ? '这一条会注入给 AI。点一下停用（内容保留，随时开回来）' : '已停用：不注入给 AI。点一下启用'}">${on ? '开' : '关'}</button>
           <button class="sjda-mini" data-sjda-itemup="${esc(it.id)}"${ii === 0 ? ' disabled' : ''} title="上移">↑</button>
           <button class="sjda-mini" data-sjda-itemdown="${esc(it.id)}"${ii === arr.length - 1 ? ' disabled' : ''} title="下移">↓</button>
+          <button class="sjda-mini${forcedNow ? ' sjda-tgl-on' : ''}" data-sjda-forceitem="${esc(it.id)}" title="强制注入本轮：这一轮 AI 生成一定带上它，不占 20 条上限；重新生成 / swipe 仍有效；发下一条消息后自动撤销${forcedNow ? '（点一下取消）' : ''}">${forcedNow ? '已强注' : '强制注入'}</button>
           ${(c.name === '角色' && !isPlayerItem(it)) ? `<button class="sjda-mini" data-sjda-itemstate="${esc(it.id)}" title="当前状态：当前动作 / 内心想法 / 下一步计划">状态</button>` : ''}
           <button class="sjda-mini" data-sjda-edititem="${esc(it.id)}">改</button>
           <button class="sjda-mini sjda-mini-danger" data-sjda-delitem="${esc(it.id)}">删</button>
@@ -2989,7 +3083,7 @@ export function bootEditor() {
   }
 
   /* 地理树：全部节点以缩进树形展示（按需展开 = 字段点开才渲染）。 */
-  function geoTreeHtml(base, c, hits, len, dirText) {
+  function geoTreeHtml(base, c, hits, len, dirText, forceSet) {
     const items = (c.items || []).filter((x) => x && !x.rel);
     if (!items.length) return `<div class="sjda-empty">这个分类还没有条目。<br>点上面的「<b>＋</b>」建一条。</div>`;
     const byId = {};
@@ -3006,7 +3100,8 @@ export function bootEditor() {
       const on = isItemOn(it);
       const open = !!UI.expanded[it.id];
       const hasTrig = Array.isArray(it.trigger) && it.trigger.length;
-      const live = on && (!hasTrig || isEntryActive(it, hits, len) || isDirectorHit(it, dirText));
+      const forcedNow = !!(forceSet && forceSet[it.id]);
+      const live = on && (forcedNow || !hasTrig || isEntryActive(it, hits, len) || isDirectorHit(it, dirText));
       const ind = Math.min(depth, 5) * 14;
       const fl = open ? itemFieldLines('地理环境', it).map((x) => `<div class="sjda-fv"><span class="sjda-fk">${esc(x.k)}：</span>${bodyHtml(x.v)}</div>`).join('') : '';
       return `<div class="sjda-georow${on ? '' : ' sjda-item-off'}" data-sjda-itemcard="${esc(it.id)}" data-sjda-incat="${esc(c.id)}" style="padding-left:${ind}px">
@@ -3016,10 +3111,12 @@ export function bootEditor() {
           ${it.orgLock === true ? '<span class="sjda-kind" title="禁止整理：副 API 管理员不改/不删这一条，也不动它的关系与触发词">禁整</span>' : ''}
           ${on ? '' : '<span class="sjda-offbadge">已停用</span>'}
           ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
+          ${(on && forcedNow) ? '<span class="sjda-kind sjda-forcebadge" title="本轮强制注入：这一轮一定注入（不占 20 条上限）；重新生成 / swipe 仍有效；发下一条消息后自动撤销">强注</span>' : ''}
           ${on ? hitBadge(it, hits, len, dirText) : ''}
           <span class="sjda-grow"></span>
           <button class="sjda-mini" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起' : '看位置 / 介绍'}">${open ? '收起' : '⋯'}</button>
           <button class="sjda-mini" data-sjda-addchild="${esc(it.id)}" title="在「${esc(it.title || '')}」下面新建子条目">＋子</button>
+          <button class="sjda-mini${forcedNow ? ' sjda-tgl-on' : ''}" data-sjda-forceitem="${esc(it.id)}" title="强制注入本轮：这一轮 AI 生成一定带上它，不占 20 条上限；重新生成 / swipe 仍有效；发下一条消息后自动撤销${forcedNow ? '（点一下取消）' : ''}">${forcedNow ? '已强注' : '强制注入'}</button>
           <button class="sjda-mini" data-sjda-edititem="${esc(it.id)}">改</button>
           <button class="sjda-mini sjda-mini-danger" data-sjda-delitem="${esc(it.id)}">删</button>
         </div>
@@ -3039,18 +3136,19 @@ export function bootEditor() {
     const hits = readHits();
     const len = chatLen();
     const dirText = activeDirectorText();
-    if (def && def.tree) return geoTreeHtml(base, c, hits, len, dirText);
+    const forceSet = forceSetNow(base);
+    if (def && def.tree) return geoTreeHtml(base, c, hits, len, dirText, forceSet);
     if (def && def.subs) {
       let html = '';
       for (const sub of def.subs) {
         const list = arr.filter((it) => String(it.sub || def.defaultSub || '') === sub);
         if (!list.length) continue;
         html += `<div class="sjda-subhead">${esc(sub)}<span class="sjda-subn">${list.length}</span></div>`
-          + `<div class="sjda-items">${list.map((it) => itemCardHtml(c, it, arr, hits, len, dirText)).join('')}</div>`;
+          + `<div class="sjda-items">${list.map((it) => itemCardHtml(c, it, arr, hits, len, dirText, forceSet)).join('')}</div>`;
       }
       return html;
     }
-    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len, dirText)).join('')}</div>`;
+    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len, dirText, forceSet)).join('')}</div>`;
   }
 
   /* 分类总览：固定 8 行（CAT_DEFS 顺序）；不可增删改名。 */
@@ -9538,6 +9636,7 @@ export function bootEditor() {
         'data-sjda-plotsave':   () => plotSaveForm(),
         'data-sjda-plotdel':    (v) => { const k = plotKey(v); if (k) plotDelItem(k.cat, k.id); },
         'data-sjda-itemtoggle': (v) => toggleItem(v),
+        'data-sjda-forceitem':  (v) => toggleForce(v),   // v5.3.3：本轮强制注入（再点取消）
         'data-sjda-canceledit': () => { UI.itemId = null; UI.prefill = null; UI.parentDraft = ''; UI.subDraft = ''; rerender({ top: true }); },
         'data-sjda-searchclear': () => { searchQuery = ''; rerender({ top: true }); },
         'data-sjda-restoretrash': (v) => {
