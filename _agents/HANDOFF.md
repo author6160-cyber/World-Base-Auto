@@ -29,4 +29,4 @@
 - 旧 v4/v5 归档分支已删除（仅 tag `v4.4.6` / `v5.0.2`）；`test-drift` §5 守卫；v5.0.0 已存档 tag `v5.0.0`
 - 世界书常驻护栏 7000（`tokenBudget` 7200；现 3679 字）；动态规则 617 字（仅主模式注入）
 - 本机 `core.autocrlf=false`（文件保持 LF）：编辑后跑 `test-drift`；提交前 `node ext/build-ext.mjs`
-- 本机到 GitHub 的 git TLS 失败（schannel `CRYPT_E_NO_REVOCATION_CHECK`）：`relay.mjs checkpoint` 能本地提交但 push 可能失败，需在能联网的终端 `git push origin dev` 补推
+- 推送方案见 `_docs/GitHub推送方案.md`：`relay.mjs checkpoint` 自动 push 会报 schannel `CRYPT_E_NO_REVOCATION_CHECK`（本地提交已成功），补推用 `git -c http.version=HTTP/1.1 -c http.sslBackend=schannel -c http.schannelCheckRevoke=false push origin HEAD:dev`（两项 schannel 参数必须成对；代理/直连诊断见文档）
