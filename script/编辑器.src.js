@@ -39,7 +39,7 @@
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '5.3.0';
+  const VERSION    = '5.3.1';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -258,12 +258,12 @@
    *     而且每轮重复强化同一句话，会把行为**压平**（本项目已验证过四次）。
    * 于是给条目加「触发词」：填了就只在相关时才注入。留空 = 常驻（老数据行为不变）。 */
   const SCAN_DEPTH     = 4;            // 触发词扫描窗口：最近几条消息
-  const MAX_INJECT_HIT = 12;           // 单轮最多注入多少条"靠触发激活"的条目（防爆）
+  const MAX_INJECT_HIT = 20;           // 单轮最多注入多少条"靠触发激活"的条目（防爆；v5.3.1：12 → 20，跟随唤醒不占此配额）
   /* 注入体量的**建议**上限（只影响提示颜色，不截断、不挡操作）。
    * v2.9.0 从 1200 放宽到 3000：关系不再截断，实际体量本来就上去了；
    * 1200 会让面板长期亮着琥珀色，提示反而失去意义（一直红 = 没有红）。
    * ⚠️ 只改这一处：标题栏、注入页、反馈页的「繁」判据都读它。 */
-  const SIZE_WARN      = 3000;
+  const SIZE_WARN      = 5000;         // 注入体量「建议上限」（v5.3.1：3000 → 5000；只提示不截断）
   /* ---------- v2.22.0：命名空间前缀已取消 ----------
    * v2.20–v2.21 曾用 GNS 把两版的模板库 / 条目模板分开（扮演 '' / 上帝 'god_'）。
    * 上帝版封存后只剩一套，前缀恒为空 —— 直接写字面量 key，少一层间接：
@@ -2228,6 +2228,20 @@
     return n;
   }
 
+  /* 器物隐式跟随（v5.3.1）：器物有触发词 + 与「普通人物（非玩家）」有归属关系 → 返回该人物 id，否则 ''。
+   * 与 activeBase 的唤醒判定同一口径；条目卡片「跟随」徽标用它（让作者看得到器物为何被带进来）。 */
+  function implicitFollowOwnerId(base, it) {
+    if (!it || !Array.isArray(it.trigger) || !it.trigger.length) return '';
+    const loc = findItemById(base, it.id);
+    if (!loc || loc.cat !== '器物') return '';
+    const ow = (relIndex(base).ownerOf || {})[it.id];
+    if (!ow || !ow.id) return '';
+    const o = findItemById(base, ow.id);
+    if (!o || !o.item || isPlayerItem(o.item)) return '';
+    if (o.cat !== '角色' || String(o.item.sub || '') !== '人物') return '';
+    return String(ow.id);
+  }
+
   /* 本轮注入的 base（v2）：
    *   · 普通条目按 常驻 / 触发词 / 粘性 / 导演指令 筛选，触发条目受 MAX_INJECT_HIT 截断；
    *   · 「跟随关系」唤醒（沿用）；
@@ -2259,35 +2273,48 @@
       }
     });
 
-    /* 跟随关系唤醒：勾了「跟随关系」且有触发词的条目，若与本轮已激活的条目有关系，就跟着进来。
-     * 只一跳、最多 3 条、受同一 MAX_INJECT_HIT 预算约束（沿用 v2.31 的三条限制）。 */
-    const WOKE_MAX = 3;
+    /* 跟随关系唤醒（v5.3.1）：
+     *   · 手动「跟随关系」（follow===true，任意可关系分类）；
+     *   · 器物隐式跟随：器物有触发词 + 与「普通人物（非玩家）」有归属关系（own）→ 该人物本轮在场就跟着进来（不用勾）。
+     * 只一跳（被唤醒条目不会再唤醒它的关系对象，关系扫描只跑一遍）、每轮最多 WOKE_MAX=7 条（隐式与手动共享、按关系条目顺序先到先得）。
+     * 跟随唤醒**不占** MAX_INJECT_HIT 触发配额（独立计数，两套互不挤占）。
+     * 玩家不算“在场对端”：归属玩家的器物 / 挂在玩家关系边上的 follow 条目，不因玩家常驻被每轮唤醒
+     * （玩家要用自己的物品会在输入里写名字 → 触发词唤醒；要每轮在就设常驻=不填触发词）。 */
+    const WOKE_MAX = 7;
     let wokeLeft = WOKE_MAX;
     const woke = [];
+    const actOn = (id) => !!id && !!keep[id] && id !== PLAYER_ID;
     const relCat = (base.cats || []).find((c) => c.name === REL_CAT_NAME);
     for (const r of ((relCat && relCat.items) || [])) {
       if (!r || !r.rel || !isItemOn(r)) continue;
       const a = String(r.rel.a || ''), b = String(r.rel.b || '');
-      const aOn = !!keep[a], bOn = !!keep[b];
+      const aOn = actOn(a), bOn = actOn(b);
       if (!aOn && !bOn) continue;
+      const activeId = aOn ? a : b;
       const other = aOn ? b : a;
       if (!other || keep[other]) continue;
       const oi = findItemById(base, other);
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
-      if (oi.item.follow !== true) continue;    // 没勾「跟随关系」→ 不唤醒
+      let followOk = oi.item.follow === true;    // 手动勾「跟随关系」
+      if (!followOk && oi.cat === '器物' && r.rel.kind === 'own') {
+        /* 器物隐式跟随：归属端是普通人物（非玩家）才成立 */
+        const act = findItemById(base, activeId);
+        if (act && act.cat === '角色' && String(act.item.sub || '') === '人物' && !isPlayerItem(act.item)) followOk = true;
+      }
+      if (!followOk) continue;
       const tr = Array.isArray(oi.item.trigger) ? oi.item.trigger : [];
       if (!tr.length) continue;                 // 常驻的不需要唤醒
       if (woke.indexOf(other) < 0) woke.push(other);
     }
     for (const id of woke) {
-      if (wokeLeft <= 0 || left <= 0) break;
+      if (wokeLeft <= 0) break;
       if (keep[id]) continue;
       const oi = findItemById(base, id);
       if (!oi) continue;
       const ci = ciOf(oi.item);
       if (ci < 0) continue;
       cats[ci].items.push(oi.item);
-      keep[id] = 1; left--; wokeLeft--;
+      keep[id] = 1; wokeLeft--;
     }
 
     const addItem = (it) => {
@@ -2941,7 +2968,8 @@
           ${it.orgLock === true ? '<span class="sjda-kind" title="禁止整理：副 API 管理员不改/不删这一条，也不动它的关系与触发词">禁整</span>' : ''}
           ${on ? '' : '<span class="sjda-offbadge">已停用</span>'}
           ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
-          ${(on && it.follow === true && canRelCat(c.name)) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : ''}
+          ${(on && it.follow === true && canRelCat(c.name)) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>'
+            : (on && c.name === '器物' && implicitFollowOwnerId(readBase(), it)) ? '<span class="sjda-kind" title="器物归属自动跟随：归属的人物在场时自动注入（不用勾「跟随关系」）">跟随</span>' : ''}
           ${on ? hitBadge(it, hits, len, dirText) : ''}
           <button class="sjda-mini sjda-more" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起：只留标题与摘要' : '看全部字段与操作'}">${open ? '收起' : '⋯'}</button>
         </div>
@@ -3234,12 +3262,12 @@
     }
     const canFollow = canRelCat(c.name);
     const relFollowNote = (canFollow && c.name !== '地理环境')
-      ? '<div class="sjda-formhint sjda-relfollowhint">想让它跟着关系里的对方出现（主人在场 → 器物也来；成员在场 → 势力也来；相关人物在场 → 旧事也来）？展开下面「高级」勾<b>跟随关系</b>并填<b>触发词</b>。</div>'
+      ? '<div class="sjda-formhint sjda-relfollowhint">想让它跟着关系里的对方出现（成员在场 → 势力也来；相关人物在场 → 旧事也来）？展开下面「高级」勾<b>跟随关系</b>并填<b>触发词</b>。（<b>器物</b>有归属人物关系时会<b>自动跟随</b>，不用勾。）</div>'
       : '';
     const advOpen = editing && (editing.sticky != null || (Array.isArray(editing.trigger) && editing.trigger.length) || (canFollow && editing.follow === true) || editing.orgLock === true);
     const followRow = canFollow
       ? `<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-follow${editing && editing.follow === true ? ' checked' : ''}> 跟随关系
-            <span>勾上后：<b>与它有关系的条目在场时（主人 / 所属势力 / 关联人物 / 关联地点…），这条没被点名也会一起注入</b>（只拉一跳、每轮最多 3 条）。<b>必须先填触发词</b>，否则本来就常驻，勾了没用。</span></label>`
+            <span>勾上后：<b>与它有关系的条目在场时（主人 / 所属势力 / 关联人物 / 关联地点…），这条没被点名也会一起注入</b>（只拉一跳、每轮最多 7 条，与器物自动跟随共用）。<b>必须先填触发词</b>，否则本来就常驻，勾了没用。器物与普通人物有「归属」关系时会自动跟随，不用勾（归属玩家不自动跟随）。</span></label>`
       : '';
     const advHintGeo = c.name === '地理环境' ? '地理子条目新建时默认用标题作触发词。' : '';
     return `

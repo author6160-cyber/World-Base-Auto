@@ -459,20 +459,24 @@ console.log('\n=== 10. 新增额度：无方向 3 条/轮，有方向 5 条/轮�
   check('有方向：一轮 6 条新增 → 5 条进、1 条被挡（新增上限 5 条）', (catOf(h, '世界规则').items || []).length === 6 && fbItems(h).some((x) => /新增上限 5 条/.test(String(x.problem || ''))), JSON.stringify((catOf(h, '世界规则').items || []).map((x) => x.title)));
 }
 
-console.log('\n=== 11. 跟随关系唤醒（v4 回归：器物/势力/历史随关联条目进入；不勾不唤醒；一跳；最多 3 条） ===');
+console.log('\n=== 11. 跟随唤醒（v5.3.1：器物归属隐式跟随；手动跟随保留；玩家不算在场端点；一跳；最多 7 条、独立于触发上限 20） ===');
 {
+  /* A. 隐式跟随：器物有归属 + 有触发词（未勾跟随）→ 归属人物在场就跟着进；无关系边的不进；停用不进；手动勾的仍然进 */
   const h = makeHarness();
   h.meta.sjda_base = v2Seed([
-    { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] })] },
+    { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'], sticky: 0 })] },
     { name: '器物', items: [
-      { id: 'k1', title: '青锋剑', fields: { '介绍': '一柄剑' }, trigger: ['青锋剑'], follow: true },
-      { id: 'k2', title: '断水刀', fields: { '介绍': '一把刀' }, trigger: ['断水刀'] },
+      { id: 'k1', title: '青锋剑', fields: { '介绍': '一柄剑' }, trigger: ['青锋剑'] },          // 归属 r1（未勾 follow → 隐式跟随）
+      { id: 'k3', title: '铁尺', fields: { '介绍': '一把尺' }, trigger: ['铁尺'], follow: true },   // 手动勾跟随（也归属 r1）
+      { id: 'k2', title: '断水刀', fields: { '介绍': '一把刀' }, trigger: ['断水刀'] },            // 没有任何关系边 → 不跟
+      { id: 'k4', title: '镇纸', fields: { '介绍': '一块镇纸' }, trigger: ['镇纸'], on: false },     // 归属 r1 但已停用 → 不跟
     ] },
     { name: '势力组织', items: [orgSpec('青龙会', '宗门帮派', {}, { id: 'o1', trigger: ['青龙会'], follow: true })] },
     { name: '历史', items: [{ id: 'h1', title: '三年前的大火', fields: { '历史内容': '烧了半座城' }, trigger: ['大火'], follow: true }] },
     { name: '人物关系', items: [
       { rel: { kind: 'own', a: 'k1', b: 'r1' } },
-      { rel: { kind: 'own', a: 'k2', b: 'r1' } },
+      { rel: { kind: 'own', a: 'k3', b: 'r1' } },
+      { rel: { kind: 'own', a: 'k4', b: 'r1' } },
       { rel: { kind: 'affil', a: 'r1', b: 'o1', ab: '学生' } },
       { rel: { kind: 'about', a: 'h1', b: 'r1' } },
     ] },
@@ -480,14 +484,47 @@ console.log('\n=== 11. 跟随关系唤醒（v4 回归：器物/势力/历史随�
   h.ctx.chat = [{ is_user: false, mes: '林知夏走进来。' }];
   run(h);
   const v = injBase(h);
-  check('角色触发 → 器物（勾跟随+有关系边）被唤醒', v.includes('- 青锋剑'), v.slice(0, 400));
-  check('没勾跟随的器物不唤醒（断水刀）', !v.includes('- 断水刀'), v.slice(0, 400));
-  check('势力条目被唤醒（角色所属）', v.includes('- 青龙会'));
-  check('历史条目被唤醒（关联角色）', v.includes('- 三年前的大火'));
+  check('★ 器物归属隐式跟随：角色触发 → 青锋剑（有归属 + 有触发词、没勾跟随）自动进入注入', v.includes('- 青锋剑'), v.slice(0, 400));
+  check('手动勾跟随的器物仍被唤醒（铁尺）', v.includes('- 铁尺'), v.slice(0, 400));
+  check('没关系边的器物不唤醒（断水刀）', !v.includes('- 断水刀'), v.slice(0, 400));
+  check('停用的器物不跟随（镇纸）', !v.includes('- 镇纸'), v.slice(0, 400));
+  check('势力条目被唤醒（角色所属，手动跟随）', v.includes('- 青龙会'));
+  check('历史条目被唤醒（关联角色，手动跟随）', v.includes('- 三年前的大火'));
   check('被唤醒的器物仍带关系行（属于：林知夏）', v.includes('  属于：林知夏'));
+  /* 归属人物不在场 → 不注入（不是常驻）：上一条 AI 是旧楼层（粘性 0，已过期），本轮没有出现「林知夏」 */
+  h.ctx.chat = [{ is_user: false, mes: '林知夏走进来。' }, { is_user: true, mes: '街上一阵风吹过。' }];
+  run(h);
+  const vOut = injBase(h);
+  check('归属人物不在场 → 隐式跟随的器物不注入（不是常驻）', !vOut.includes('- 青锋剑') && !vOut.includes('- 铁尺'), vOut.slice(0, 300));
 }
 {
-  /* 谁都不在场 → 不注入；只跳一跳 */
+  /* B. 玩家：归属玩家不自动跟随；玩家不作为任何跟随唤醒的在场端点（隐式 / 手动统一） */
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '角色', items: [
+      { id: 'player', title: '<user>', sub: '人物', player: true, fields: { '性别': '女' }, playerExt: {} },
+      roleSpec('沈砚', {}, { id: 'r2', trigger: ['沈砚'], follow: true }),
+    ] },
+    { name: '器物', items: [
+      { id: 'kp', title: '手机', fields: { '介绍': '一部手机' }, trigger: ['手机'] },
+    ] },
+    { name: '人物关系', items: [
+      { rel: { kind: 'own', a: 'kp', b: 'player' } },
+      { rel: { kind: 'role', a: 'r2', b: 'player', ab: '同学' } },
+    ] },
+  ]);
+  h.ctx.chat = [{ is_user: true, mes: '我看看四周。' }];
+  run(h);
+  const v0 = injBase(h);
+  check('★ 玩家常驻在场：归属玩家的器物不自动跟随（手机）', !v0.includes('- 手机'), v0.slice(0, 400));
+  check('★ 玩家不作为跟随唤醒端点：与玩家有关系的 follow 角色不被每轮唤醒（沈砚）', !v0.includes('- 沈砚'), v0.slice(0, 400));
+  h.ctx.chat = [{ is_user: true, mes: '我掏出手机看了看。' }];
+  run(h);
+  const v1 = injBase(h);
+  check('归属玩家的器物靠触发词唤醒（输入写了「手机」→ 注入）', v1.includes('- 手机'), v1.slice(0, 400));
+}
+{
+  /* C. 谁都不在场 → 不注入；只跳一跳 */
   const h = makeHarness();
   h.meta.sjda_base = v2Seed([
     { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] }),
@@ -511,7 +548,7 @@ console.log('\n=== 11. 跟随关系唤醒（v4 回归：器物/势力/历史随�
   h.ctx.chat = [{ is_user: true, mes: '开始' }];
   run(h);
   const v0 = injBase(h);
-  check('谁都不在场 → 勾跟随的条目不注入（不是常驻）', !v0.includes('- 沈砚') && !v0.includes('- 物一'), v0.slice(0, 300));
+  check('谁都不在场 → 勾跟随 / 隐式跟随的条目不注入（不是常驻）', !v0.includes('- 沈砚') && !v0.includes('- 物一'), v0.slice(0, 300));
 
   h.ctx.chat = [{ is_user: false, mes: '林知夏走进来。' }];
   run(h);
@@ -519,28 +556,45 @@ console.log('\n=== 11. 跟随关系唤醒（v4 回归：器物/势力/历史随�
   check('只跳一跳：林知夏 → 沈砚被唤醒；沈砚的关系人老陈不跟着来', v1.includes('- 沈砚') && !v1.includes('- 老陈'), v1.slice(0, 500));
 }
 {
-  /* 最多 3 条 */
+  /* D. 最多 7 条（隐式 + 手动共享；按关系条目顺序先到先得；常驻器物不占名额） */
   const h = makeHarness();
+  const toolItems = [{ id: 'k0', title: '常驻物', fields: { '介绍': '每轮都在' } }];   // 无触发词 = 常驻，不参与唤醒
+  for (let i = 1; i <= 8; i++) toolItems.push({ id: 'k' + i, title: '物' + '一二三四五六七八'[i - 1], fields: { '介绍': 'x' }, trigger: ['物' + '一二三四五六七八'[i - 1]] });
+  const toolRels = [];
+  for (let i = 0; i <= 8; i++) toolRels.push({ rel: { kind: 'own', a: 'k' + i, b: 'r1' } });
   h.meta.sjda_base = v2Seed([
     { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] })] },
-    { name: '器物', items: [
-      { id: 'k1', title: '物一', fields: { '介绍': 'x' }, trigger: ['物一'], follow: true },
-      { id: 'k2', title: '物二', fields: { '介绍': 'x' }, trigger: ['物二'], follow: true },
-      { id: 'k3', title: '物三', fields: { '介绍': 'x' }, trigger: ['物三'], follow: true },
-      { id: 'k4', title: '物四', fields: { '介绍': 'x' }, trigger: ['物四'], follow: true },
-    ] },
-    { name: '人物关系', items: [
-      { rel: { kind: 'own', a: 'k1', b: 'r1' } },
-      { rel: { kind: 'own', a: 'k2', b: 'r1' } },
-      { rel: { kind: 'own', a: 'k3', b: 'r1' } },
-      { rel: { kind: 'own', a: 'k4', b: 'r1' } },
-    ] },
+    { name: '器物', items: toolItems },
+    { name: '人物关系', items: toolRels },
   ]);
   h.ctx.chat = [{ is_user: false, mes: '林知夏走进来。' }];
   run(h);
   const v = injBase(h);
-  const got = ['物一', '物二', '物三', '物四'].filter((t) => v.includes('- ' + t));
-  check('跟随唤醒每轮最多 3 条', got.length === 3, got.join(','));
+  const got = ['物一', '物二', '物三', '物四', '物五', '物六', '物七', '物八'].filter((t) => v.includes('- ' + t + '\n'));
+  check('★ 跟随唤醒每轮最多 7 条（8 件归属器物 → 前 7 件进、第 8 件不进，先到先得）', got.length === 7 && got.join('|') === '物一|物二|物三|物四|物五|物六|物七', got.join(','));
+  check('常驻器物本来就在注入里、不占跟随名额（常驻物）', v.includes('- 常驻物\n'));
+}
+{
+  /* E. 20 条触发 + 7 条跟随同轮共存（跟随独立配额、不占 20），第 21 条触发被截断 */
+  const h = makeHarness();
+  const items = [];
+  for (let i = 1; i <= 21; i++) { const n = '触发' + (i < 10 ? '0' + i : String(i)); items.push({ id: 't' + i, title: n, fields: { '介绍': 'x' }, trigger: ['码头'] }); }
+  const fol = [];
+  for (let i = 1; i <= 7; i++) { const n = '跟随0' + i; fol.push({ id: 'f' + i, title: n, fields: { '介绍': 'x' }, trigger: [n] }); }
+  const rels = [];
+  for (let i = 1; i <= 7; i++) rels.push({ rel: { kind: 'own', a: 'f' + i, b: 'r1' } });
+  h.meta.sjda_base = v2Seed([
+    { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] },          // 无触发词 = 常驻在场
+    { name: '器物', items: items.concat(fol) },
+    { name: '人物关系', items: rels },
+  ]);
+  h.ctx.chat = [{ is_user: false, mes: '码头上很热闹，林知夏看着。' }];
+  run(h);
+  const v = injBase(h);
+  const nTrig = (v.match(/- 触发\d\d/g) || []).length;
+  const nFol = (v.match(/- 跟随\d\d/g) || []).length;
+  check('★ 触发条目上限 20（12 → 20）：21 条命中只进 20 条（触发21 被截断）', nTrig === 20 && !v.includes('- 触发21') && v.includes('- 触发01') && v.includes('- 触发20'), '触发' + nTrig);
+  check('★ 跟随唤醒独立配额（不占 20）：同轮 20 条触发 + 7 条隐式跟随全部注入（共 27 条）', nFol === 7, '跟随' + nFol);
 }
 
 console.log('\n=== 12. 诊断日志（sjda_diaglog）：每轮写入结果 / 注入体量 / 警告 ===');

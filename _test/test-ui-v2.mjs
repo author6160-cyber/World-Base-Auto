@@ -160,11 +160,11 @@ check('字段标签在输入框上方（DOM 顺序：label 在 input 前）', ((
   const kids = Array.from(f.children);
   return kids.findIndex((k) => k.classList.contains('sjda-flabel')) < kids.findIndex((k) => k.classList.contains('sjda-finput'));
 })());
-check('高级区有「跟随关系」勾选 + 写清作用/限制（最多 3 条、必须先填触发词）', (() => {
+check('高级区有「跟随关系」勾选 + 写清作用/限制（最多 7 条、必须先填触发词、器物归属自动跟随）', (() => {
   const adv = P().querySelector('.sjda-adv');
-  return !!adv && !!adv.querySelector('[data-sjda-f-follow]') && /跟随关系/.test(adv.textContent) && /最多 3 条/.test(adv.textContent) && /必须先填触发词/.test(adv.textContent);
+  return !!adv && !!adv.querySelector('[data-sjda-f-follow]') && /跟随关系/.test(adv.textContent) && /最多 7 条/.test(adv.textContent) && /必须先填触发词/.test(adv.textContent) && /器物与普通人物有「归属」关系时会自动跟随/.test(adv.textContent);
 })());
-check('有关系区的分类表单有跟随提示（指向高级）', (() => { const h = P().querySelector('.sjda-relfollowhint'); return !!h && /跟随关系/.test(h.textContent); })());
+check('有关系区的分类表单有跟随提示（指向高级 + 器物归属自动跟随）', (() => { const h = P().querySelector('.sjda-relfollowhint'); return !!h && /跟随关系/.test(h.textContent) && /器物<\/b>有归属人物关系时会<b>自动跟随<\/b>/.test(h.innerHTML); })());
 /* 保存字段修改（含 v4.0.12 新增的 补充 字段） */
 setInput(P().querySelector('[data-sjda-f="性格"]'), '开朗');
 setInput(P().querySelector('[data-sjda-f="补充"]'), '左眼角有颗泪痣。');
@@ -686,6 +686,32 @@ openCur(); openCat('地理环境'); click(P().querySelector('[data-sjda-edititem
   check('地理环境（参与 R2/R7/R8）仍保留「跟随关系」', !!adv && !!adv.querySelector('[data-sjda-f-follow]') && /跟随关系/.test(adv.querySelector('summary').textContent));
 }
 closeP();
+
+/* ---------- 5j2. v5.3.1：器物归属隐式跟随徽标 + 建议上限 5000 ---------- */
+console.log('\n=== 5j2. 器物隐式跟随徽标 / 建议上限 5000 ===');
+{
+  meta.sjda_base = v2Seed([
+    { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] },
+    { name: '器物', items: [
+      { id: 'k1', title: '青锋剑', fields: { '介绍': '剑' }, trigger: ['青锋剑'] },
+      { id: 'k2', title: '断水刀', fields: { '介绍': '刀' }, trigger: ['断水刀'] },
+      { id: 'k3', title: '常驻物', fields: { '介绍': '常驻' } },
+      { id: 'k4', title: '铁尺', fields: { '介绍': '尺' }, trigger: ['铁尺'], follow: true },
+    ] },
+    { name: '人物关系', items: [{ rel: { kind: 'own', a: 'k1', b: 'r1' } }] },
+  ]);
+  openCur(); openCat('器物');
+  const badgeOf = (id) => { const card = P().querySelector('[data-sjda-itemcard="' + id + '"]'); return card ? (Array.from(card.querySelectorAll('.sjda-kind')).find((x) => x.textContent.trim() === '跟随') || null) : null; };
+  check('器物卡：有归属关系 + 有触发词的器物（未勾跟随）显示「跟随」徽标（title 注明器物归属自动跟随）', (() => { const b = badgeOf('k1'); return !!b && /器物归属自动跟随/.test(b.getAttribute('title') || ''); })());
+  check('器物卡：无归属关系的器物（断水刀）不显示「跟随」徽标', !badgeOf('k2'));
+  check('器物卡：常驻器物（无触发词）不显示「跟随」徽标（本来就每轮注入）', !badgeOf('k3'));
+  check('器物卡：手动勾「跟随关系」的器物显示「跟随」徽标（title 仍是跟随关系）', (() => { const b = badgeOf('k4'); return !!b && /跟随关系/.test(b.getAttribute('title') || ''); })());
+  click(P().querySelector('[data-sjda-tab="inj"]'));
+  const tip = P().querySelector('.sjda-injtip');
+  check('注入页体量分布：建议上限文案 = 5000（v5.3.1：3000 → 5000）', !!tip && /建议上限 5000/.test(tip.textContent), tip && tip.textContent);
+  click(P().querySelector('[data-sjda-tab="cur"]'));
+  closeP();
+}
 
 /* ---------- 5k. 玩家页（v5.0.0）：默认页签 / 自动创建 / 身份 / 关系 / 金钱 / 物品 / 注入 / 开关 ---------- */
 console.log('\n=== 5k. 玩家页（自动创建 / 身份 / 关系 / 金钱 / 物品 / 注入 / 开关） ===');

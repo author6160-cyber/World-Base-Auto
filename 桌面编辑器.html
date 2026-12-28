@@ -646,6 +646,21 @@
       return '<div class="sjda-fv"><span class="sjda-fk">' + esc(x.k) + '：</span>' + esc(x.v) + '</div>';
     }).join('');
   }
+  /* v5.3.1 器物隐式跟随：器物有触发词 + 与「普通人物（非玩家）」有归属关系 → 归属人物在场时自动跟随（不用勾） */
+  function implicitFollowOwnerD(it, catName) {
+    if (catName !== '器物' || !it || !Array.isArray(it.trigger) || !it.trigger.length) return false;
+    var rels = state.rels || [];
+    var roles = state.cats['角色'] || [];
+    for (var i = 0; i < rels.length; i++) {
+      var r = rels[i];
+      if (!r || r.kind !== 'own' || r.a !== it.id) continue;
+      for (var j = 0; j < roles.length; j++) {
+        var o = roles[j];
+        if (o && o.id === r.b && !o.player && String(o.sub || '') === '人物') return true;
+      }
+    }
+    return false;
+  }
   function badgesHtml(it, catName) {
     var on = it.off !== true;
     var hasTrig = Array.isArray(it.trigger) && it.trigger.length;
@@ -653,7 +668,8 @@
       + (it.orgLock === true ? '<span class="sjda-kind" title="禁止整理：副 API 管理员不改/不删这一条，也不动它的关系与触发词">禁整</span>' : '')
       + (on ? '' : '<span class="sjda-offbadge">已停用</span>')
       + (on && hasTrig ? '<span class="sjda-kind">触发</span>' : '')
-      + (on && it.follow === true && canRelCat(catName) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>' : '');
+      + (on && it.follow === true && canRelCat(catName) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>'
+        : (on && implicitFollowOwnerD(it, catName) ? '<span class="sjda-kind" title="器物归属自动跟随：归属的人物在场时自动注入（不用勾「跟随关系」）">跟随</span>' : ''));
   }
 
   function itemCardHtml(catName, it, arr) {
@@ -913,12 +929,12 @@
     }
     var canFollow = canRelCat(f.cat);
     var relFollowNote = (canFollow && f.cat !== '地理环境')
-      ? '<div class="sjda-formhint sjda-relfollowhint">想让它跟着关系里的对方出现（主人在场 → 器物也来；成员在场 → 势力也来；相关人物在场 → 旧事也来）？展开下面「高级」勾<b>跟随关系</b>并填<b>触发词</b>。</div>'
+      ? '<div class="sjda-formhint sjda-relfollowhint">想让它跟着关系里的对方出现（成员在场 → 势力也来；相关人物在场 → 旧事也来）？展开下面「高级」勾<b>跟随关系</b>并填<b>触发词</b>。（<b>器物</b>有归属人物关系时会<b>自动跟随</b>，不用勾。）</div>'
       : '';
     var advOpen = editing && (String(d.sticky || '') !== '' || String(d.trigger || '').trim() !== '' || (canFollow && d.follow === true) || d.orgLock === true);
     var followRowD = canFollow
       ? '<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-d-f-follow' + (d.follow === true ? ' checked' : '') + '> 跟随关系'
-        + '<span>勾上后：<b>与它有关系的条目在场时（主人 / 所属势力 / 关联人物 / 关联地点…），这条没被点名也会一起注入</b>（只拉一跳、每轮最多 3 条）。<b>必须先填触发词</b>，否则本来就常驻，勾了没用。</span></label>'
+        + '<span>勾上后：<b>与它有关系的条目在场时（主人 / 所属势力 / 关联人物 / 关联地点…），这条没被点名也会一起注入</b>（只拉一跳、每轮最多 7 条，与器物自动跟随共用）。<b>必须先填触发词</b>，否则本来就常驻，勾了没用。器物与普通人物有「归属」关系时会自动跟随，不用勾（归属玩家不自动跟随）。</span></label>'
       : '';
     var advHintGeoD = f.cat === '地理环境' ? '地理子条目新建时默认用标题作触发词。' : '';
     return '<div class="sjda-detailhead sjda-detailhead-edit">'

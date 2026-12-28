@@ -485,6 +485,18 @@ console.log('\n=== 7. 固定关系（R1–R7）：选条目 / 双栏称谓 / 改
   editItem('器物', '青锋剑');
   check('器物端显示「属于」：林知夏', /属于[\s\S]*林知夏/.test(formText()) && /林知夏/.test(doc.querySelector('.sjda-field[data-d-field="属于"]').textContent));
   check('单槽位已满：器物页不再显示「＋ 选择角色」', !doc.querySelector('[data-d-reladdk="owner"]'));
+  /* v5.3.1：跟随文案（最多 7 条 + 器物归属自动跟随）+ 器物卡隐式跟随徽标 */
+  {
+    const advC = doc.querySelector('.sjda-adv');
+    check('器物表单跟随文案：最多 7 条 + 器物与普通人物有「归属」关系时自动跟随（归属玩家不自动跟随）',
+      !!advC && /最多 7 条/.test(advC.textContent) && /器物与普通人物有「归属」关系时会自动跟随/.test(advC.textContent) && /归属玩家不自动跟随/.test(advC.textContent) && /器物<\/b>有归属人物关系时会<b>自动跟随<\/b>/.test((doc.querySelector('.sjda-relfollowhint') || {}).innerHTML || ''));
+    setVal(doc.querySelector('[data-d-f-trigger]'), '青锋剑');
+    save();
+    const cardK = doc.querySelector('.sjda-item[data-d-item="' + idOf('器物', '青锋剑') + '"]');
+    const fb = cardK ? Array.from(cardK.querySelectorAll('.sjda-kind')).find((x) => x.textContent.trim() === '跟随') : null;
+    check('器物卡：有归属关系 + 有触发词（未勾跟随）显示「跟随」徽标（title 注明器物归属自动跟随）', !!fb && /器物归属自动跟随/.test(fb.getAttribute('title') || ''), cardK ? cardK.textContent.slice(0, 120) : 'no card');
+    editItem('器物', '青锋剑');
+  }
   {
     const btn = Array.from(doc.querySelectorAll('[data-d-reledge]')).find((b) => b.getAttribute('data-d-reledge').startsWith('owner|'));
     click(btn);

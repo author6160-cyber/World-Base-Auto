@@ -175,7 +175,7 @@ console.log('\n=== 6. 命中过多时截断（防把注入撑爆） ===');
   h.ctx.chat = [msg('开始', true), msg('码头上很热闹。')];
   run(SRC, h); fire(h);
   const cnt = (v(h).match(/- 细节/g) || []).length;
-  check('★ 触发条目被截断到上限 12 条', cnt === 12, '实际 ' + cnt);
+  check('★ 触发条目被截断到上限 20 条（v5.3.1：12 → 20）', cnt === 20, '实际 ' + cnt);
   check('常驻条目不受截断影响', v(h).includes('- 常驻') && v(h).includes('介绍：永远在'));
 }
 
