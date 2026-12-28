@@ -1799,6 +1799,163 @@ console.log('\n=== 5t. 设定页 · 分类：默认提示词 / 停用 / 自定�
   closeP();
 }
 
+/* ---------- 5u. v6.0.0 P4 剧情页：当前场景 / 事件流水 / 大总结 ---------- */
+console.log('\n=== 5u. 剧情页 · 当前场景 / 事件流水 / 大总结（生成 / 编辑 / 旧版 / 自动开关 / stale / 已总结分组） ===');
+{
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_cats; delete meta.sjda_story;
+  meta.sjda_base = v2Seed([{ name: '角色', items: [
+    roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] }),
+    roleSpec('沈砚', {}, { id: 'r2', trigger: ['沈砚'] }),
+    animalSpec('旺财', {}, { id: 'a1', trigger: ['旺财'] }),
+    { id: 'player', title: '<user>', sub: '人物', player: true, fields: { '性别': '女' }, playerExt: {} },
+  ] }]);
+  openCur();
+  click(P().querySelector('[data-sjda-tab="story"]'));
+  check('剧情页渲染四块卡片：下一步剧情 → 当前场景 → 大总结 → 事件流水', (() => {
+    const cards = Array.from(P().querySelectorAll('[data-sjda-story] > .sjda-pfcard')).map((c) => c.getAttribute('data-sjda-nextcard') ? 'next' : (c.getAttribute('data-sjda-scenecard') ? 'scene' : (c.getAttribute('data-sjda-sumcard') ? 'sum' : (c.getAttribute('data-sjda-evcard') ? 'ev' : '?'))));
+    return cards.join('|') === 'next|scene|sum|ev';
+  })());
+  check('空态：场景四栏「未填写」+ 大总结「还没有大总结」+ 事件空提示 + 自动大总结默认未勾选（每 20 轮）',
+    Array.from(P().querySelectorAll('[data-sjda-scenecard] .sjda-pfempty')).length === 4
+    && !!P().querySelector('[data-sjda-sumempty]') && !!P().querySelector('[data-sjda-evempty]')
+    && P().querySelector('[data-sjda-sumauto]') && P().querySelector('[data-sjda-sumauto]').checked === false
+    && /每 20 轮/.test(P().querySelector('[data-sjda-sumcard]').textContent));
+  /* 场景浮层：只列 角色·人物（不含玩家 / 动物） */
+  click(P().querySelector('[data-sjda-sceneedit]'));
+  let sh = P().querySelector('.sjda-sheet');
+  const pIds = sh ? Array.from(sh.querySelectorAll('[data-sjda-scenep]')).map((e) => e.getAttribute('data-sjda-scenep')) : [];
+  check('场景浮层：在场角色多选只列 角色·人物（林知夏 / 沈砚；不含玩家、不含动物旺财）+ 时间 / 地点 / 备注输入',
+    pIds.join('|') === 'r1|r2' && !!sh.querySelector('[data-sjda-scenetime]') && !!sh.querySelector('[data-sjda-sceneplace]') && !!sh.querySelector('[data-sjda-scenenote]'),
+    pIds.join('|'));
+  setInput(sh.querySelector('[data-sjda-scenetime]'), '第三天 傍晚 18:20');
+  setInput(sh.querySelector('[data-sjda-sceneplace]'), '城南钟楼顶层');
+  sh.querySelector('[data-sjda-scenep="r1"]').checked = true;
+  sh.querySelector('[data-sjda-scenep="r2"]').checked = true;
+  setInput(sh.querySelector('[data-sjda-scenenote]'), '暴雨夜，只有一盏油灯');
+  click(sh.querySelector('[data-sjda-sceneok]'));
+  const stS = JSON.parse(meta.sjda_story || '{}');
+  check('保存场景：写入 sjda_story.scene（时间 / 地点 / 在场 r1,r2 / 备注）+ 注入出现【当前场景】+ 浮层关闭',
+    stS.scene && stS.scene.time === '第三天 傍晚 18:20' && stS.scene.place === '城南钟楼顶层' && stS.scene.present.join(',') === 'r1,r2' && stS.scene.note === '暴雨夜，只有一盏油灯'
+    && /【当前场景】时间：第三天 傍晚 18:20 ｜ 地点：城南钟楼顶层 ｜ 在场：林知夏、沈砚 ｜ 备注：暴雨夜，只有一盏油灯/.test((injections['sjda_base'] || {}).value || '')
+    && !P().querySelector('.sjda-sheet'), JSON.stringify(stS.scene));
+  check('场景卡片回显：时间 / 地点 / 在场 / 备注四行',
+    /第三天 傍晚 18:20/.test(P().querySelector('[data-sjda-scenecard]').textContent)
+    && /城南钟楼顶层/.test(P().querySelector('[data-sjda-scenecard]').textContent)
+    && /林知夏、沈砚/.test(P().querySelector('[data-sjda-scenecard]').textContent)
+    && /暴雨夜，只有一盏油灯/.test(P().querySelector('[data-sjda-scenecard]').textContent));
+  /* 事件：＋记一条 → 保存 → 改 */
+  click(P().querySelector('[data-sjda-evnew]'));
+  sh = P().querySelector('.sjda-sheet');
+  check('「＋ 记一条」浮层：时间 / 地点 / 事件输入框', !!sh && !!sh.querySelector('[data-sjda-evt]') && !!sh.querySelector('[data-sjda-evplace]') && !!sh.querySelector('[data-sjda-evtext]'));
+  setInput(sh.querySelector('[data-sjda-evt]'), '第三天 傍晚');
+  setInput(sh.querySelector('[data-sjda-evplace]'), '城南钟楼');
+  setInput(sh.querySelector('[data-sjda-evtext]'), '林知夏拿到半张地图');
+  click(sh.querySelector('[data-sjda-evok]'));
+  let stE = JSON.parse(meta.sjda_story || '{}');
+  const ev1 = (stE.events || [])[0];
+  check('手动记事件：写入 sjda_story.events（floor / mkey 空、时间 / 地点 / 文本）+ 列表显示 + 注入【剧情纪事】',
+    (stE.events || []).length === 1 && !!ev1 && ev1.text === '林知夏拿到半张地图' && ev1.floor === '' && ev1.mkey === ''
+    && !!P().querySelector('[data-sjda-ev="' + ev1.id + '"]') && /林知夏拿到半张地图/.test(P().querySelector('[data-sjda-evcard]').textContent)
+    && /【剧情纪事】\n最近事件：\n1\) \[第三天 傍晚 · 城南钟楼\] 林知夏拿到半张地图/.test((injections['sjda_base'] || {}).value || ''),
+    JSON.stringify({ ev1, inj: (injections['sjda_base'] || {}).value || '' }));
+  click(P().querySelector('[data-sjda-evedit="' + ev1.id + '"]'));
+  sh = P().querySelector('.sjda-sheet');
+  check('「改事件」浮层回显原内容', !!sh && sh.querySelector('[data-sjda-evtext]').value === '林知夏拿到半张地图' && sh.querySelector('[data-sjda-evt]').value === '第三天 傍晚');
+  setInput(sh.querySelector('[data-sjda-evtext]'), '林知夏在钟楼拿到半张地图');
+  click(sh.querySelector('[data-sjda-evok]'));
+  stE = JSON.parse(meta.sjda_story || '{}');
+  check('改事件：正文更新、id / 时间保留', stE.events[0].id === ev1.id && stE.events[0].text === '林知夏在钟楼拿到半张地图' && stE.events[0].time === '第三天 傍晚');
+  /* 再记一条 + 大总结生成 */
+  click(P().querySelector('[data-sjda-evnew]'));
+  sh = P().querySelector('.sjda-sheet');
+  setInput(sh.querySelector('[data-sjda-evt]'), '第三天 深夜');
+  setInput(sh.querySelector('[data-sjda-evplace]'), '城外官道');
+  setInput(sh.querySelector('[data-sjda-evtext]'), '沈砚决定连夜出城');
+  click(sh.querySelector('[data-sjda-evok]'));
+  const sumCalls = [];
+  ctx.getChatCompletionModel = () => 'sum-model';
+  ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+  ctx.ChatCompletionService = { async processRequest(payload) { sumCalls.push(JSON.parse(JSON.stringify(payload.messages || []))); return { content: '两人在钟楼拿到地图，决定连夜出城。' }; } };
+  check('大总结：未总结事件 2 条；有「生成大总结」按钮（无总结时无「重生成」/「看上一版」）',
+    /未总结事件：2 条/.test(P().querySelector('[data-sjda-sumunsum]').textContent)
+    && !!P().querySelector('[data-sjda-sumgen]') && !P().querySelector('[data-sjda-sumregen]') && !P().querySelector('[data-sjda-sumold]'));
+  setInput(P().querySelector('[data-sjda-sumadd]'), '重点保留钟楼线索');
+  click(P().querySelector('[data-sjda-sumgen]'));
+  await new Promise((r) => setTimeout(r, 30));
+  const stSum = JSON.parse(meta.sjda_story || '{}');
+  const sum1 = (stSum.summaries || [])[0];
+  check('点击「生成大总结」：调用副 API 模型（带追加要求）、存为新版本、卡片显示正文 + 覆盖 / 版本 / 模型信息 + 注入【剧情纪事】大总结',
+    sumCalls.length === 1 && !!sum1 && sum1.text === '两人在钟楼拿到地图，决定连夜出城。'
+    && /【作者追加要求】\n重点保留钟楼线索/.test(String((sumCalls[0][1] || {}).content || ''))
+    && /两人在钟楼拿到地图/.test(P().querySelector('[data-sjda-sumview]').textContent)
+    && /共 1 版/.test(P().querySelector('[data-sjda-summeta]').textContent)
+    && /【剧情纪事】\n大总结：两人在钟楼拿到地图，决定连夜出城。/.test((injections['sjda_base'] || {}).value || '')
+    && !/最近事件：/.test((injections['sjda_base'] || {}).value || ''),
+    JSON.stringify({ sum: sum1, meta: P().querySelector('[data-sjda-summeta]') && P().querySelector('[data-sjda-summeta]').textContent, inj: (injections['sjda_base'] || {}).value || '' }));
+  check('已总结事件分组：未总结空态 + 「已总结 2 条」折叠（默认收起，点展开可见）',
+    !!P().querySelector('[data-sjda-evempty]') && /已总结 2 条/.test(P().querySelector('[data-sjda-evcard]').textContent)
+    && !P().querySelector('[data-sjda-evdonelist]'));
+  click(P().querySelector('[data-sjda-sumdone]'));
+  check('展开已总结事件：列出 2 条、仍在列表里（不物理删除）', !!P().querySelector('[data-sjda-evdonelist]') && /林知夏在钟楼拿到半张地图/.test(P().querySelector('[data-sjda-evdonelist]').textContent));
+  /* 编辑大总结 */
+  click(P().querySelector('[data-sjda-sumedit]'));
+  sh = P().querySelector('.sjda-sheet');
+  check('「编辑大总结」浮层回显正文', !!sh && sh.querySelector('[data-sjda-sumedit]').value === '两人在钟楼拿到地图，决定连夜出城。');
+  setInput(sh.querySelector('[data-sjda-sumedit]'), '手改版总结：两人拿到地图，连夜出城。');
+  click(sh.querySelector('[data-sjda-sumeditok]'));
+  check('编辑保存：最新版正文更新（模型标注 作者手改）、注入跟着变', (() => {
+    const s = JSON.parse(meta.sjda_story || '{}');
+    const last = s.summaries[s.summaries.length - 1];
+    return last.text === '手改版总结：两人拿到地图，连夜出城。' && last.model === '作者手改'
+      && /大总结：手改版总结：两人拿到地图，连夜出城。/.test((injections['sjda_base'] || {}).value || '');
+  })());
+  /* 新事件（手记）→ 再生成一版 → 看上一版 */
+  click(P().querySelector('[data-sjda-evnew]'));
+  sh = P().querySelector('.sjda-sheet');
+  setInput(sh.querySelector('[data-sjda-evtext]'), '第四天清晨遇到追兵');
+  click(sh.querySelector('[data-sjda-evok]'));
+  ctx.ChatCompletionService = { async processRequest() { return { content: '第二版：两人拿到地图出城，途中遇到追兵。' }; } };
+  click(P().querySelector('[data-sjda-sumgen]'));
+  await new Promise((r) => setTimeout(r, 30));
+  check('再生成一版：保留最近 2 版（共 2 版），出现「看上一版」按钮',
+    (() => { const s = JSON.parse(meta.sjda_story || '{}'); return s.summaries.length === 2 && s.summaries[1].text.indexOf('第二版') === 0; })()
+    && /共 2 版/.test(P().querySelector('[data-sjda-summeta]').textContent) && !!P().querySelector('[data-sjda-sumold]'));
+  click(P().querySelector('[data-sjda-sumold]'));
+  check('看上一版：显示上一版正文（手改版总结）', !!P().querySelector('[data-sjda-sumoldbox]') && /手改版总结：两人拿到地图，连夜出城。/.test(P().querySelector('[data-sjda-sumoldbox]').textContent));
+  click(P().querySelector('[data-sjda-sumold]'));
+  check('收起旧版：旧版框消失', !P().querySelector('[data-sjda-sumoldbox]'));
+  /* 自动开关 */
+  const autoEl = P().querySelector('[data-sjda-sumauto]');
+  autoEl.checked = true; autoEl.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+  check('勾选「每 20 轮自动生成大总结」→ 写入 sjda_story.autoSum = true',
+    JSON.parse(meta.sjda_story || '{}').autoSum === true && toastLog.some((t) => /已开启：每 20 轮/.test(t[1])));
+  const autoEl2 = P().querySelector('[data-sjda-sumauto]');
+  autoEl2.checked = false; autoEl2.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+  check('取消勾选 → autoSum = false', JSON.parse(meta.sjda_story || '{}').autoSum === false);
+  /* stale 提示：总结引用了已不存在的事件（模拟删楼清事件） */
+  {
+    const s = JSON.parse(meta.sjda_story || '{}');
+    s.summaries[s.summaries.length - 1].eventIds.push('ev-gone');
+    meta.sjda_story = JSON.stringify(s);
+    click(P().querySelector('[data-sjda-tab="cur"]'));
+    click(P().querySelector('[data-sjda-tab="story"]'));
+    check('大总结引用了已删除事件 → 显示「可能包含已删除的楼层 / 事件，可重生成」',
+      !!P().querySelector('[data-sjda-sumstale]') && /已删除的楼层 \/ 事件/.test(P().querySelector('[data-sjda-sumstale]').textContent));
+  }
+  /* 清空大总结：事件保留并回到未总结 */
+  click(P().querySelector('[data-sjda-sumclear]'));
+  check('清空大总结：summaries 清空、事件保留（回到未总结 3 条）',
+    (() => { const s = JSON.parse(meta.sjda_story || '{}'); return !(s.summaries || []).length && (s.events || []).length === 3; })()
+    && !!P().querySelector('[data-sjda-sumempty]'));
+  /* 删除事件 */
+  const evsNow = JSON.parse(meta.sjda_story || '{}').events || [];
+  click(P().querySelector('[data-sjda-evdel="' + evsNow[evsNow.length - 1].id + '"]'));
+  check('删事件：从 sjda_story.events 移除并重绘', (JSON.parse(meta.sjda_story || '{}').events || []).length === 2);
+  closeP();
+  delete ctx.ChatCompletionService; delete ctx.getChatCompletionModel; delete ctx.chatCompletionSettings;
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

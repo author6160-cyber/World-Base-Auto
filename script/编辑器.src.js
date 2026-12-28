@@ -1787,11 +1787,14 @@
   }
   /* 注入正文（核心）：【玩家】块置顶 + 设定正文（预览 / 统计 / 真正注入共用）。
    * withHowto=false：不带【玩家维护】尾行（副模式主 AI 注入用；管理员上下文保持 true）。 */
-  function coreText(base, full, withHowto) {
+  function coreText(base, full, withHowto, withStory) {
     const fb = full || base;
     const ptext = playerBlockText(fb, withHowto);
+    /* v6.0.0 P4：注入布局 <world_auto> 内顺序 = 【玩家】 → 【当前场景】 → 【剧情纪事】 → 8 类条目。
+     * withStory=false（管理员上下文）：场景 / 事件另用独立小节给出，不混进「设定正文」。 */
+    const stext = (withStory === false) ? '' : storyInjectText(fb);
     const body = renderText(base, renderCtx(fb));
-    return [ptext, body].filter(Boolean).join('\n\n');
+    return [ptext, stext, body].filter(Boolean).join('\n\n');
   }
 
   /* 注入正文（v2）：按 CAT_DEFS 顺序；有二级的按「分类 · 二级」分组；每条必带标题名。 */
@@ -1989,19 +1992,57 @@
     const o = (nx && typeof nx === 'object' && !Array.isArray(nx)) ? nx : {};
     return { text: String(o.text == null ? '' : o.text).replace(/\r\n?/g, '\n').trim(), at: Number(o.at) || 0 };
   }
+  /* v6.0.0 P4：场景 / 事件流水 / 大总结（都在同一个聊天槽 sjda_story，不进 base、不进补丁）。
+   * 事件：{ id, floor, mkey, time, place, text, at }；mkey = weKey(msg) 绑楼层（删楼/编辑/swipe 自动清）。
+   * 大总结：{ id, text, fromFloor, toFloor, eventIds[], at, model }（保留最近 2 版）。 */
+  const STORY_SCENE_FIELDS = ['时间', '地点', '在场', '备注'];
+  const STORY_EVENT_MAX_INJECT = 8;
+  const STORY_EVENT_TEXT_CLIP = 40;     // 注入里每条事件最多 40 字（超出截断加 …）
+  const STORY_EVENT_TEXT_MAX = 100;     // 存的事件正文上限（给总结用，留足原文）
+  const STORY_SUMMARY_MAX = 400;        // 大总结 ≤400 字
+  const STORY_AUTO_SUM_ROUNDS = 20;     // 自动大总结：每 20 轮（固定）
+  function storyNewId(prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
+  function storyEventNorm(e) {
+    const o = (e && typeof e === 'object') ? e : {};
+    return {
+      id: String(o.id || ''),
+      floor: (o.floor == null || o.floor === '') ? '' : String(o.floor),
+      mkey: String(o.mkey || ''),
+      time: String(o.time == null ? '' : o.time).trim().slice(0, 40),
+      place: String(o.place == null ? '' : o.place).trim().slice(0, 40),
+      text: String(o.text == null ? '' : o.text).replace(/\r\n?/g, '\n').trim().slice(0, STORY_EVENT_TEXT_MAX),
+      at: Number(o.at) || 0,
+    };
+  }
+  function storySumNorm(s) {
+    const o = (s && typeof s === 'object') ? s : {};
+    const ids = Array.isArray(o.eventIds) ? Array.from(new Set(o.eventIds.map((x) => String(x || '')).filter(Boolean))) : [];
+    return {
+      id: String(o.id || ''),
+      text: String(o.text == null ? '' : o.text).trim().slice(0, STORY_SUMMARY_MAX),
+      fromFloor: (o.fromFloor == null || o.fromFloor === '') ? '' : String(o.fromFloor),
+      toFloor: (o.toFloor == null || o.toFloor === '') ? '' : String(o.toFloor),
+      eventIds: ids,
+      at: Number(o.at) || 0,
+      model: String(o.model || ''),
+    };
+  }
   const storySlot = kvSlot(STORY_KEY,
-    () => ({ scene: storySceneNorm(null), next: { text: '', at: 0 }, events: [], summaries: [] }),
+    () => ({ scene: storySceneNorm(null), next: { text: '', at: 0 }, events: [], summaries: [], autoSum: false, autoSumAt: 0 }),
     (o) => {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
       return {
         scene: storySceneNorm(o.scene),
         next: storyNextNorm(o.next),
-        events: Array.isArray(o.events) ? o.events.filter((x) => x && typeof x === 'object') : [],
-        summaries: Array.isArray(o.summaries) ? o.summaries.filter((x) => x && typeof x === 'object') : [],
+        events: Array.isArray(o.events) ? o.events.filter((x) => x && typeof x === 'object').map(storyEventNorm).filter((x) => x.id) : [],
+        summaries: Array.isArray(o.summaries) ? o.summaries.filter((x) => x && typeof x === 'object').map(storySumNorm).filter((x) => x.text).slice(-2) : [],
+        autoSum: o.autoSum === true,
+        autoSumAt: Number(o.autoSumAt) || 0,
       };
     },
     (v) => {
       if (!v) return true;
+      if (v.autoSum === true) return false;      // 自动大总结开关是配置，开着的聊天不能把槽删掉
       if (String((v.next && v.next.text) || '').trim()) return false;
       if ((v.events || []).length || (v.summaries || []).length) return false;
       const sc = v.scene || {};
@@ -2021,6 +2062,169 @@
     st.next = { text: '', at: 0 };
     writeStory(st);
     return 1;
+  }
+  /* ---- 场景 / 事件 / 大总结 派生与注入 ---- */
+  function storyLatestSummary(st) {
+    const arr = (st && st.summaries) || [];
+    return arr.length ? arr[arr.length - 1] : null;
+  }
+  function storyUnsummarizedEvents(st, baseSum) {
+    const all = ((st && st.events) || []).slice();
+    const ref = baseSum || storyLatestSummary(st);
+    const cov = {};
+    if (ref && Array.isArray(ref.eventIds)) for (const id of ref.eventIds) cov[id] = 1;
+    return all.filter((e) => e && e.id && !cov[e.id]);
+  }
+  function storySummaryStale(st) {
+    const last = storyLatestSummary(st);
+    if (!last || !Array.isArray(last.eventIds) || !last.eventIds.length) return false;
+    const have = {};
+    for (const e of (st.events || [])) if (e && e.id) have[e.id] = 1;
+    return last.eventIds.some((id) => !have[id]);
+  }
+  function storySceneNames(base, ids) {
+    return (ids || []).map((id) => {
+      const loc = findItemById(base, id);
+      return (loc && loc.item && !loc.item.rel) ? String(loc.item.title || '').trim() : '';
+    }).filter(Boolean);
+  }
+  function storySceneInject(st, full) {
+    const sc = (st && st.scene) || storySceneNorm(null);
+    const bits = [];
+    if (sc.time) bits.push('时间：' + sc.time);
+    if (sc.place) bits.push('地点：' + sc.place);
+    const names = storySceneNames(full, sc.present);
+    if (names.length) bits.push('在场：' + names.join('、'));
+    if (sc.note) bits.push('备注：' + sc.note);
+    if (!bits.length) return '';
+    return '【当前场景】' + bits.join(' ｜ ');
+  }
+  function storyEventLine(e, idx) {
+    const tm = [e.time, e.place].filter(Boolean).join(' · ');
+    let tx = String(e.text || '').replace(/\s+/g, ' ').trim();
+    if (tx.length > STORY_EVENT_TEXT_CLIP) tx = tx.slice(0, STORY_EVENT_TEXT_CLIP - 1) + '…';
+    return (idx + 1) + ') ' + (tm ? ('[' + tm + '] ') : '') + tx;
+  }
+  function storyChronicleInject(st) {
+    const last = storyLatestSummary(st);
+    const evs = storyUnsummarizedEvents(st, last).slice(-STORY_EVENT_MAX_INJECT);
+    const parts = [];
+    if (last && last.text) parts.push('大总结：' + last.text);
+    if (evs.length) parts.push('最近事件：\n' + evs.map((e, i) => storyEventLine(e, i)).join('\n'));
+    if (!parts.length) return '';
+    return '【剧情纪事】\n' + parts.join('\n');
+  }
+  function storyInjectText(full) {
+    if (isLegacyChat()) return '';
+    const st = readStory();
+    return [storySceneInject(st, full), storyChronicleInject(st)].filter(Boolean).join('\n\n');
+  }
+  /* 楼层清理：删楼 / 编辑 / swipe → 该层事件一并清（与反馈同口径，mkey 为空的老/手记事件不动）。 */
+  function storyPruneDeadEvents() {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const alive = {};
+    for (const m of arr) if (m && !m.is_user) alive[weKey(m)] = 1;
+    const st = readStory();
+    const before = st.events.length;
+    st.events = st.events.filter((e) => !(e && e.mkey && !alive[String(e.mkey)]));
+    if (st.events.length !== before) writeStory(st);
+    return before - st.events.length;
+  }
+  function storyDropFloorKeys(keys) {
+    const kill = {};
+    for (const k of (Array.isArray(keys) ? keys : [keys])) if (k) kill[String(k)] = 1;
+    if (!Object.keys(kill).length) return 0;
+    const st = readStory();
+    const before = st.events.length;
+    st.events = st.events.filter((e) => !(e && e.mkey && kill[String(e.mkey)]));
+    const n = before - st.events.length;
+    if (n) writeStory(st);
+    return n;
+  }
+  /* ---- `@ 场景` / `@ 事件` 语义行（副 API 管理员同一次调用输出；主 AI 协议 / weApply 不碰它们） ---- */
+  function isAtLine(raw) { return /^[@＠]\s*\S/.test(String(raw == null ? '' : raw).trim()); }
+  function storyAtParse(raw) {
+    const line = String(raw == null ? '' : raw).trim();
+    const m = line.match(/^[@＠]\s*(.*)$/);
+    if (!m) return null;
+    let parts = String(m[1] || '').split(/\s*[｜|丨∣¦│‖]\s*/).map((x) => String(x || '').trim());
+    parts = parts.filter((x, i) => i === 0 || x !== '');
+    const kind = parts.shift() || '';
+    if (kind === '场景') {
+      const alias = { '当前时间': '时间', '当前地点': '地点', '在场角色': '在场', '角色': '在场', '人物': '在场', '时间点': '时间', '地点位置': '地点' };
+      const out = {};
+      for (const p of parts) {
+        const q = weKV(p);
+        if (!q) continue;
+        const kk = alias[q.k] || q.k;
+        if (STORY_SCENE_FIELDS.indexOf(kk) >= 0) out[kk] = String(q.v == null ? '' : q.v).trim();
+      }
+      return { kind: 'scene', fields: out, raw: line };
+    }
+    if (kind === '事件') {
+      const time = parts[0] || '', place = parts[1] || '', text = parts.slice(2).join('｜').trim();
+      return { kind: 'event', time, place, text, raw: line };
+    }
+    return null;
+  }
+  function storyResolvePresent(base, raw) {
+    const names = String(raw == null ? '' : raw).split(/[,，、;；\/]/).map((x) => x.trim()).filter(Boolean);
+    const ids = [], unknown = [];
+    if (!names.length) return { ids, unknown };
+    const c = (base.cats || []).find((x) => x.name === '角色');
+    const people = ((c && c.items) || []).filter((it) => it && !it.rel && String(it.sub || '') === '人物' && !isPlayerItem(it));
+    for (const nm of names) {
+      const hit = people.find((it) => String(it.title || '').trim() === nm)
+        || people.find((it) => Array.isArray(it.trigger) && it.trigger.indexOf(nm) >= 0);
+      if (hit) { if (ids.indexOf(hit.id) < 0) ids.push(hit.id); }
+      else unknown.push(nm);
+    }
+    return { ids, unknown };
+  }
+  /* 应用一条 @ 行（返回 { applied, kind, warns, why }）。layer = { floor, mkey }（手动记事件为空）。 */
+  function storyApplyAt(base, raw, layer) {
+    const p = storyAtParse(raw);
+    if (!p) return { applied: false, why: '不认识的 @ 行（只认 @ 场景 / @ 事件）' };
+    const st = readStory();
+    if (p.kind === 'scene') {
+      const fs = p.fields || {};
+      const keys = Object.keys(fs);
+      if (!keys.length) return { applied: false, why: '@ 场景 行没带任何字段（时间 / 地点 / 在场 / 备注）' };
+      const sc = Object.assign({}, st.scene);
+      const warns = [];
+      for (const k of keys) {
+        if (k === '在场') {
+          const rawNames = String(fs[k] == null ? '' : fs[k]).trim();
+          if (!rawNames) { sc.present = []; continue; }       // 写空 = 明确清空
+          const r = storyResolvePresent(base, rawNames);
+          /* 全部名字都不认识（如模型误把玩家名写进在场）→ 不覆盖原名单，只提示 */
+          if (r.ids.length) sc.present = r.ids;
+          for (const nm of r.unknown) warns.push('在场角色「' + nm + '」不在「角色 · 人物」里（已忽略；玩家天然在场，不写进在场）');
+        } else if (k === '时间') sc.time = String(fs[k] || '').slice(0, 40);
+        else if (k === '地点') sc.place = String(fs[k] || '').slice(0, 40);
+        else if (k === '备注') sc.note = String(fs[k] || '').slice(0, 60);
+      }
+      sc.at = Date.now();
+      st.scene = storySceneNorm(sc);
+      writeStory(st);
+      return { applied: true, kind: 'scene', warns };
+    }
+    if (p.kind === 'event') {
+      const text = String(p.text || '').replace(/\r\n?/g, '\n').trim().slice(0, STORY_EVENT_TEXT_MAX);
+      if (!text) return { applied: false, why: '@ 事件 行缺少事件内容（写法：@ 事件｜时间｜地点｜事件内容）' };
+      const lay = layer || {};
+      /* 同层已有同样事件 → 忽略（防止模型复述） */
+      if (lay.mkey && (st.events || []).some((e) => e && e.mkey === lay.mkey && e.text === text)) return { applied: false, why: '本轮已记过同样的事件（忽略重复）' };
+      const last3 = (st.events || []).slice(-3);
+      if (last3.some((e) => e && e.text === text)) return { applied: false, why: '最近已记过同样的事件（忽略重复）' };
+      st.events = (st.events || []).concat([storyEventNorm({
+        id: storyNewId('ev'), floor: lay.floor || '', mkey: lay.mkey || '', time: p.time, place: p.place, text, at: Date.now(),
+      })]);
+      writeStory(st);
+      return { applied: true, kind: 'event' };
+    }
+    return { applied: false, why: '不认识的 @ 行（只认 @ 场景 / @ 事件）' };
   }
 
   // 最近 SCAN_DEPTH 条消息的正文（索引 0 = 最旧那条；已剥离 <world_edit> 区块）
@@ -2995,6 +3199,8 @@
     prefill: null,             // 从反馈「新建条目」进来时带的一次性预填 { title, advice }
     playerEdit: false,         // v5.3.2 玩家页：false = 资料页（查看态）｜true = 编辑模式（配合 playerDraft）
     nextDraft: null,           // v6.0.0 剧情页：下一步剧情输入草稿（临时视图态，不落盘）
+    sumOld: false,             // v6.0.0 P4 剧情页：大总结「看上一版」是否展开（临时视图态）
+    sumDone: false,            // v6.0.0 P4 剧情页：已总结事件分组是否展开（临时视图态）
   };
   /* 当前该渲染哪一屏。**唯一的分派依据**（render 与 typing-view 都读它）。 */
   function viewOf() {
@@ -4147,8 +4353,10 @@
   }
 
   /* ---------- v6.0.0「剧情」页 ----------
-   * 顶部 = 下一步剧情栏（场景卡 / 大总结 / 事件流水在 P4 接入）。 */
+   * 自上而下：① 下一步剧情栏（仅作者 · 一次性）→ ② 当前场景卡（副 API 自动 / 手动改）
+   *          → ③ 大总结卡（手动生成 + 可选每 20 轮自动）→ ④ 事件流水（绑楼层，最新在上）。 */
   function storyPageHtml() {
+    const base = readBase();
     const draft = (UI.nextDraft != null) ? String(UI.nextDraft) : storyNextText();
     return '<div class="sjda-form sjda-formpage sjda-storypage" data-sjda-story="1">'
       + '<div class="sjda-pfcard sjda-storynextcard" data-sjda-nextcard="1">'
@@ -4156,7 +4364,11 @@
       + '<div class="sjda-formhint">引导下一轮正文的剧情走向（和「设定方向」不同：设定方向是让管理员建 / 改设定）。填了之后下一轮 AI 生成一定带上它；<b>AI 回复落地后自动清空</b>（删掉该回复也不会复活）。建议 80 字以内。</div>'
       + '<textarea class="sjda-textarea" data-sjda-nextinput="1" rows="3" placeholder="例如：下一幕让沈砚在钟楼顶层与林知夏碰面，并透露半张地图的下落。">' + esc(draft) + '</textarea>'
       + '<div class="sjda-itemrelacts"><button class="sjda-btn sjda-btn-primary" data-sjda-nextsave="1">保存</button><button class="sjda-btn" data-sjda-nextclear="1">清空</button></div>'
-      + '</div></div>';
+      + '</div>'
+      + storySceneCardHtml(base)
+      + storySummaryCardHtml()
+      + storyEventsCardHtml()
+      + '</div>';
   }
   function storySaveNext() {
     const root = panelRoot(); if (!root) return;
@@ -4173,6 +4385,330 @@
     UI.nextDraft = null;
     inject(); rerender({ top: true });
     toast('info', '下一步剧情已清空。');
+  }
+
+  /* ---- 场景卡 ---- */
+  function storySceneCardHtml(base) {
+    const st = readStory();
+    const sc = st.scene || storySceneNorm(null);
+    const names = storySceneNames(base, sc.present);
+    const kv = (label, v) => '<div class="sjda-pfkv" data-sjda-sceneview="' + esc(label) + '"><span class="sjda-pfkv-k">' + esc(label) + '</span>'
+      + (v ? '<span class="sjda-pfkv-v">' + esc(v) + '</span>' : '<span class="sjda-pfempty">未填写</span>') + '</div>';
+    const sub = mgrIsSub() ? '副 API 自动维护 · 也可手改' : '主模式 · 仅作者手填';
+    return '<div class="sjda-pfcard" data-sjda-scenecard="1">'
+      + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">当前场景</span><span class="sjda-pftag">' + esc(sub) + '</span>'
+      + '<span class="sjda-grow"></span><button class="sjda-mini" data-sjda-sceneedit="1" title="手动修改当前场景：时间 / 地点 / 在场角色 / 备注">改</button></div>'
+      + kv('时间', sc.time) + kv('地点', sc.place) + kv('在场', names.join('、')) + kv('备注', sc.note)
+      + '</div>';
+  }
+  function openSceneSheet() {
+    const base = readBase();
+    const sc = readStory().scene || storySceneNorm(null);
+    const c = (base.cats || []).find((x) => x.name === '角色');
+    const people = ((c && c.items) || []).filter((it) => it && !it.rel && String(it.sub || '') === '人物' && !isPlayerItem(it));
+    const onIds = sc.present || [];
+    const plist = people.length
+      ? people.map((it) => '<label class="sjda-mgrpick" style="margin:2px 0"><input type="checkbox" data-sjda-scenep="' + esc(it.id) + '"' + (onIds.indexOf(it.id) >= 0 ? ' checked' : '') + '><span>' + esc(String(it.title || '').trim() || '（未命名）') + '</span></label>').join('')
+      : '<div class="sjda-formhint">还没有「角色 · 人物」条目。</div>';
+    const body = '<div class="sjda-sheetnote" style="margin-top:0">'
+      + (mgrIsSub()
+        ? '副 API 模式：管理员每轮按正文变化自动更新（<code>@ 场景</code>）；你也可以在这里手动改，保存直写。'
+        : '主模式（未配副 API）：场景只能手动填；<code>@ 场景</code> 自动维护需副 API 模式。')
+      + '</div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">当前时间<span class="sjda-formnote">如 第三天 傍晚 18:20（建议 ≤40 字）</span></label>'
+      + '<input class="sjda-input" data-sjda-scenetime="1" value="' + esc(sc.time) + '" placeholder="如 第三天 傍晚 18:20"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">当前地点<span class="sjda-formnote">建议 ≤40 字（可填地理环境条目名）</span></label>'
+      + '<input class="sjda-input" data-sjda-sceneplace="1" value="' + esc(sc.place) + '" placeholder="如 城南钟楼顶层"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">在场角色<span class="sjda-formnote">角色·人物（可多选；玩家天然在场，不列；动物不列）</span></label>'
+      + '<div class="sjda-scenelist">' + plist + '</div></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">场景备注<span class="sjda-formnote">氛围 / 天气 / 特殊状况，可选（建议 ≤60 字）</span></label>'
+      + '<input class="sjda-input" data-sjda-scenenote="1" value="' + esc(sc.note) + '" placeholder="如 暴雨夜，钟楼顶层只有一盏油灯"></div>'
+      + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>';
+    openSheet({
+      title: '当前场景',
+      body: body,
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-sceneok="1">保存</button>',
+    });
+  }
+  function sceneSheetOk() {
+    const sh = sheetEl(); if (!sh) return;
+    const val = (attr) => { const el = sh.querySelector('[' + attr + ']'); return el ? String(el.value || '').trim() : ''; };
+    const present = Array.from(sh.querySelectorAll('[data-sjda-scenep]')).filter((el) => el.checked)
+      .map((el) => String(el.getAttribute('data-sjda-scenep') || '')).filter(Boolean);
+    const st = readStory();
+    st.scene = storySceneNorm({ time: val('data-sjda-scenetime'), place: val('data-sjda-sceneplace'), present, note: val('data-sjda-scenenote'), at: Date.now() });
+    writeStory(st);
+    closeSheet();
+    inject(); rerender();
+    toast('success', '当前场景已保存。');
+  }
+
+  /* ---- 事件流水 ---- */
+  function openEventSheet(id) {
+    const st = readStory();
+    const ev = id ? (st.events || []).find((e) => e && e.id === String(id)) : null;
+    const body = '<div class="sjda-field"><label class="sjda-flabel">时间<span class="sjda-formnote">如 第三天 傍晚（可留空）</span></label>'
+      + '<input class="sjda-input" data-sjda-evt="1" value="' + esc(ev ? ev.time : '') + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">地点<span class="sjda-formnote">可留空</span></label>'
+      + '<input class="sjda-input" data-sjda-evplace="1" value="' + esc(ev ? ev.place : '') + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">事件<span class="sjda-freq">*</span><span class="sjda-formnote">一句写清发生了什么（建议 ≤40 字）</span></label>'
+      + '<textarea class="sjda-textarea" data-sjda-evtext="1" rows="3" placeholder="如 林知夏在钟楼顶层拿到半张地图">' + esc(ev ? ev.text : '') + '</textarea></div>'
+      + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>';
+    openSheet({
+      title: ev ? '改事件' : '记一条事件',
+      body: body,
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-evok="' + esc(id ? String(id) : '') + '">保存</button>',
+    });
+  }
+  function eventSheetOk(id) {
+    const sh = sheetEl(); if (!sh) return;
+    const get = (attr) => { const el = sh.querySelector('[' + attr + ']'); return el ? String(el.value == null ? '' : el.value) : ''; };
+    const text = get('data-sjda-evtext').replace(/\r\n?/g, '\n').trim();
+    if (!text) { relLabelErr('事件内容不能为空。'); return; }
+    const st = readStory();
+    const time = get('data-sjda-evt').trim().slice(0, 40);
+    const place = get('data-sjda-evplace').trim().slice(0, 40);
+    if (id) {
+      const ev = (st.events || []).find((e) => e && e.id === String(id));
+      if (!ev) { relLabelErr('找不到这条事件（可能已被删除）。'); return; }
+      const next = storyEventNorm(Object.assign({}, ev, { time, place, text, at: Date.now() }));
+      st.events = (st.events || []).map((e) => (e && e.id === next.id) ? next : e);
+    } else {
+      st.events = (st.events || []).concat([storyEventNorm({ id: storyNewId('ev'), floor: '', mkey: '', time, place, text, at: Date.now() })]);
+    }
+    writeStory(st);
+    closeSheet();
+    inject(); rerender();
+    toast('success', id ? '事件已更新。' : '已记一条事件。');
+  }
+  function eventDel(id) {
+    const st = readStory();
+    const before = (st.events || []).length;
+    st.events = (st.events || []).filter((e) => !(e && e.id === String(id)));
+    if (st.events.length === before) return;
+    writeStory(st);
+    inject(); rerender();
+    toast('info', '事件已删除。');
+  }
+  function storyEventsCardHtml() {
+    const st = readStory();
+    const evs = st.events || [];
+    const last = storyLatestSummary(st);
+    const cov = {};
+    if (last && Array.isArray(last.eventIds)) for (const id of last.eventIds) cov[id] = 1;
+    const isDone = (e) => !!cov[e && e.id];
+    const row = (e) => {
+      const tm = [e.time, e.place].filter(Boolean).join(' · ');
+      const fl = e.floor ? '<span class="sjda-pfempty">第 ' + esc(e.floor) + ' 楼</span>' : '';
+      return '<div class="sjda-storyev" data-sjda-ev="' + esc(e.id) + '">'
+        + '<div class="sjda-storyevmain"><span class="sjda-storyevtx">' + (tm ? '[' + esc(tm) + '] ' : '') + esc(e.text) + '</span> ' + fl + '</div>'
+        + '<div class="sjda-diracts"><button class="sjda-mini" data-sjda-evedit="' + esc(e.id) + '">改</button>'
+        + '<button class="sjda-mini sjda-mini-danger" data-sjda-evdel="' + esc(e.id) + '">删</button></div>'
+        + '</div>';
+    };
+    const openList = evs.filter((e) => !isDone(e));
+    const doneList = evs.filter(isDone);
+    const openHtml = openList.length
+      ? openList.slice().reverse().map(row).join('')
+      : '<div class="sjda-formhint" data-sjda-evempty="1">还没有未总结的事件。' + (mgrIsSub() ? '副 API 模式会自动记录；' : '主模式不自动记录，可手动记一条；') + '</div>';
+    const doneHtml = doneList.length
+      ? '<div class="sjda-subhead" style="margin-top:8px"><span class="sjda-formhint">已总结 ' + doneList.length + ' 条</span>'
+        + '<span class="sjda-grow"></span><button class="sjda-mini" data-sjda-sumdone="1">' + (UI.sumDone ? '收起' : '展开') + '</button></div>'
+        + (UI.sumDone ? '<div class="sjda-storyevlist sjda-storyevdone" data-sjda-evdonelist="1">' + doneList.slice().reverse().map(row).join('') + '</div>' : '')
+      : '';
+    return '<div class="sjda-pfcard" data-sjda-evcard="1">'
+      + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">事件流水</span><span class="sjda-pftag">最新在上 · 绑楼层</span><span class="sjda-grow"></span>'
+      + '<button class="sjda-mini" data-sjda-evnew="1">＋ 记一条</button></div>'
+      + '<div class="sjda-formhint">只记「正文已演、会影响后续」的事件（每轮 0–2 条）；事件 ≠「历史」条目（历史只记正文没演的旧背景 / 旧事）。删楼 / 编辑 / swipe 自动清该层事件。</div>'
+      + '<div class="sjda-storyevlist" data-sjda-evlist="1">' + openHtml + '</div>'
+      + doneHtml
+      + '</div>';
+  }
+
+  /* ---- 大总结 ---- */
+  function storySummaryCardHtml() {
+    const st = readStory();
+    const arr = st.summaries || [];
+    const last = storyLatestSummary(st);
+    const unsum = storyUnsummarizedEvents(st, last).length;
+    const stale = storySummaryStale(st);
+    const meta = [];
+    if (last) {
+      if (last.fromFloor || last.toFloor) {
+        meta.push('覆盖 ' + (last.fromFloor ? ('第 ' + last.fromFloor + ' 楼') : '?')
+          + (last.toFloor && String(last.toFloor) !== String(last.fromFloor) ? (' – 第 ' + last.toFloor + ' 楼') : ''));
+      }
+      meta.push('共 ' + arr.length + ' 版（保留最近 2 版）');
+      if (last.at) meta.push(agoText(last.at));
+      if (last.model) meta.push(last.model);
+    }
+    const older = arr.length > 1 ? arr.slice(0, -1) : [];
+    return '<div class="sjda-pfcard" data-sjda-sumcard="1">'
+      + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">大总结</span><span class="sjda-pftag">长程记忆 · 滚动压缩</span>'
+      + '<span class="sjda-grow"></span>'
+      + (last ? '<button class="sjda-mini" data-sjda-sumedit="1">编辑</button><button class="sjda-mini sjda-mini-danger" data-sjda-sumclear="1">清空</button>' : '')
+      + '</div>'
+      + (last
+        ? '<div class="sjda-pfkv"><span class="sjda-pfkv-v sjda-storysum" data-sjda-sumview="1">' + bodyHtml(last.text) + '</span></div>'
+          + '<div class="sjda-formhint" data-sjda-summeta="1">' + esc(meta.join(' · ')) + '</div>'
+          + (stale ? '<div class="sjda-pfainote" data-sjda-sumstale="1" style="margin-top:6px">大总结可能包含已删除的楼层 / 事件，可点「重生成」。</div>' : '')
+          + (older.length && UI.sumOld ? '<div class="sjda-formhint" data-sjda-sumoldbox="1">上一版：' + esc(older[older.length - 1].text) + '</div>' : '')
+        : '<div class="sjda-formhint" data-sjda-sumempty="1">还没有大总结。积累事件后点「生成大总结」：用上一版总结 + 其后的未总结事件压缩成一段（≤' + STORY_SUMMARY_MAX + ' 字）存为新版本；保留上一版可查看。</div>')
+      + '<div class="sjda-field" style="margin-top:6px"><label class="sjda-flabel">追加要求<span class="sjda-formnote">可选（只影响这一次生成）</span></label>'
+      + '<input class="sjda-input" data-sjda-sumadd="1" placeholder="如 重点保留与钟楼有关的线索；压缩到 200 字内"></div>'
+      + '<div class="sjda-itemrelacts">'
+      + '<button class="sjda-btn sjda-btn-primary" data-sjda-sumgen="1" title="用最后一版大总结 + 之后未总结的事件生成新版本（保留上一版）">生成大总结</button>'
+      + (last ? '<button class="sjda-btn" data-sjda-sumregen="1" title="以更早的版本为底，把最新一版连同新事件重新总结（旧版仍保留可查）">重生成</button>' : '')
+      + (older.length ? '<button class="sjda-btn" data-sjda-sumold="1">' + (UI.sumOld ? '收起旧版' : '看上一版') + '</button>' : '')
+      + '</div>'
+      + '<div class="sjda-formhint" data-sjda-sumunsum="1">未总结事件：' + unsum + ' 条。' + (mgrIsSub() ? '' : '主模式不自动记事件（可手动记）；') + '</div>'
+      + '<label class="sjda-mgrpick" style="margin-top:6px"><input type="checkbox" data-sjda-sumauto="1"' + (st.autoSum ? ' checked' : '') + '>'
+      + '<span>每 ' + STORY_AUTO_SUM_ROUNDS + ' 轮自动生成大总结（默认关；副 API 管理员完成后触发）</span></label>'
+      + '</div>';
+  }
+  function summaryEditSheet() {
+    const st = readStory();
+    const last = storyLatestSummary(st);
+    if (!last) { toast('info', '还没有大总结。'); return; }
+    openSheet({
+      title: '编辑大总结',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">直接修改最新版大总结正文（≤' + STORY_SUMMARY_MAX + ' 字）。要清空请用卡片上的「清空」。</div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">大总结正文</label>'
+        + '<textarea class="sjda-textarea" data-sjda-sumedit="1" rows="8">' + esc(last.text) + '</textarea></div>'
+        + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-sumeditok="1">保存</button>',
+    });
+  }
+  function summaryEditOk() {
+    const sh = sheetEl(); if (!sh) return;
+    const el = sh.querySelector('[data-sjda-sumedit]');
+    const txt = String(el ? el.value : '').replace(/\r\n?/g, '\n').trim().slice(0, STORY_SUMMARY_MAX);
+    if (!txt) { relLabelErr('大总结正文不能为空（要清空请用卡片上的「清空」）。'); return; }
+    const st = readStory();
+    const arr = (st.summaries || []).slice();
+    if (!arr.length) { relLabelErr('还没有大总结。'); return; }
+    arr[arr.length - 1] = storySumNorm(Object.assign({}, arr[arr.length - 1], { text: txt, at: Date.now(), model: '作者手改' }));
+    st.summaries = arr;
+    writeStory(st);
+    closeSheet();
+    inject(); rerender();
+    toast('success', '大总结已更新。');
+  }
+  function summaryClear() {
+    const st = readStory();
+    if (!(st.summaries || []).length) return;
+    st.summaries = [];
+    writeStory(st);
+    inject(); rerender();
+    toast('info', '大总结已清空（事件保留，可重新生成）。');
+  }
+  function mgrSummarySystemPrompt() {
+    return [
+      '你是「世界基底」的剧情纪要整理员。任务：把此前的「大总结」和之后新增的「事件流水」压缩成一段新的「大总结」。',
+      '要求：',
+      '1. 严格依据给定材料，不编造未出现的情节、人物或设定；只做归纳，不写评论或猜测。',
+      '2. 按时间顺序，保留对后续剧情有影响的关键事实：人物去向 / 处境变化、关系变化、承诺或约定、目标与计划、重要物品与线索、未解悬念；略去日常寒暄与重复描述。',
+      '3. 写成紧凑的段落（可少量分句），不要分点列表、不要标题、不要 XML / 标签 / 代码块。',
+      '4. 总字数控制在 ' + STORY_SUMMARY_MAX + ' 字以内（越紧凑越好）。',
+      '5. 只输出大总结正文本身，不要任何解释或前后缀。',
+    ].join('\n');
+  }
+  function mgrSummaryUserPrompt(prev, evs, addendum, st) {
+    const secs = [];
+    secs.push('【上一版大总结】\n' + ((prev && prev.text) ? prev.text : '（无）'));
+    const lines = evs.map((e, i) => {
+      const tm = [e.time, e.place].filter(Boolean).join(' · ');
+      const fl = e.floor ? ('第' + e.floor + '楼 ') : '';
+      return (i + 1) + '. ' + fl + (tm ? ('[' + tm + '] ') : '') + String(e.text || '');
+    });
+    secs.push('【之后新增的事件（按时间先后）】\n' + (lines.join('\n') || '（无）'));
+    const sc = (st && st.scene) || null;
+    if (sc && (sc.time || sc.place)) {
+      secs.push('【当前场景】\n' + [sc.time ? ('时间：' + sc.time) : '', sc.place ? ('地点：' + sc.place) : ''].filter(Boolean).join(' ｜ '));
+    }
+    if (addendum) secs.push('【作者追加要求】\n' + addendum);
+    secs.push('【任务】\n请输出新的「大总结」正文（≤' + STORY_SUMMARY_MAX + ' 字，只输出正文）。');
+    return secs.join('\n\n');
+  }
+  let sumBusy = false;
+  /* 生成 / 重生成大总结：输入 = 底版总结 + 其后的未总结事件（+ 可选追加要求）→ 副 API 模型 → 新版本（保留最近 2 版）。 */
+  async function storyGenSummary(opts) {
+    opts = opts || {};
+    const regen = !!opts.regen;
+    const auto = !!opts.auto;
+    if (sumBusy) { if (!auto) toast('info', '大总结正在生成，稍等…'); return { ok: false, why: 'busy' }; }
+    if (isLegacyChat()) { if (!auto) toast('warning', '旧结构（只读）不参与大总结。'); return { ok: false, why: 'legacy' }; }
+    const chkKey = orgChatKey();
+    const st0 = readStory();
+    const list = st0.summaries || [];
+    const prevLatest = list.length ? list[list.length - 1] : null;
+    const baseSum = regen ? (list.length >= 2 ? list[list.length - 2] : null) : prevLatest;
+    const evs = storyUnsummarizedEvents(st0, baseSum);
+    if (!evs.length) {
+      if (!auto) toast('info', regen ? '没有可用来重生成的事件。' : '没有新的未总结事件（可点「重生成」）。');
+      return { ok: false, why: 'no_events' };
+    }
+    let addendum = '';
+    if (!auto) {
+      try {
+        const root = panelRoot();
+        const el = root && root.querySelector('[data-sjda-sumadd]');
+        addendum = el ? String(el.value || '').trim().slice(0, 200) : '';
+      } catch (e) {}
+    }
+    let raw = '';
+    sumBusy = true;
+    try {
+      raw = await orgCallModel(mgrSummarySystemPrompt(), mgrSummaryUserPrompt(baseSum, evs, addendum, st0));
+    } catch (e) {
+      sumBusy = false;
+      const msg = String((e && e.message) || e).slice(0, 140);
+      if (auto) log('[大总结] 自动生成失败：' + msg); else toast('warning', '生成大总结失败：' + msg);
+      return { ok: false, why: msg };
+    }
+    sumBusy = false;
+    if (chkKey && orgChatKey() !== chkKey) return { ok: false, why: 'chat_changed' };
+    let txt = String(raw == null ? '' : raw).replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+    txt = txt.replace(/^```[a-zA-Z]*\s*/, '').replace(/```$/, '').trim();
+    if (!txt) { if (auto) log('[大总结] 自动生成返回为空'); else toast('warning', '生成大总结失败：返回为空'); return { ok: false, why: 'empty' }; }
+    if (txt.length > STORY_SUMMARY_MAX) txt = txt.slice(0, STORY_SUMMARY_MAX);
+    const st = readStory();
+    const curIds = (st.events || []).map((e) => e.id);
+    const incIds = evs.map((e) => e.id).filter((id) => curIds.indexOf(id) >= 0);
+    const baseIds = (baseSum && Array.isArray(baseSum.eventIds)) ? baseSum.eventIds : [];
+    const eventIds = Array.from(new Set(baseIds.concat(incIds)));
+    const floors = incIds.map((id) => {
+      const e = (st.events || []).find((x) => x && x.id === id);
+      const n = Number(e && e.floor);
+      return (e && e.floor !== '' && Number.isFinite(n) && n > 0) ? n : 0;
+    }).filter((n) => n > 0);
+    let fromFloor = (baseSum && baseSum.fromFloor) ? String(baseSum.fromFloor) : (floors.length ? String(Math.min.apply(null, floors)) : '');
+    let toFloor = '';
+    if (floors.length) toFloor = String(Math.max.apply(null, floors.concat((baseSum && baseSum.toFloor && Number.isFinite(Number(baseSum.toFloor))) ? [Number(baseSum.toFloor)] : [])));
+    else if (baseSum && baseSum.toFloor) toFloor = String(baseSum.toFloor);
+    const sum = storySumNorm({ id: storyNewId('sm'), text: txt, fromFloor, toFloor, eventIds, at: Date.now(), model: orgModelLabel() });
+    st.summaries = (st.summaries || []).concat([sum]).slice(-2);
+    writeStory(st);
+    UI.sumOld = false;
+    try { inject(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    if (auto) log('[大总结] 已自动生成（覆盖到第 ' + (toFloor || '?') + ' 楼）');
+    else toast('success', '大总结已生成（基于 ' + evs.length + ' 条事件）。');
+    return { ok: true, sum };
+  }
+  /* 自动大总结：默认关；开启后每 20 轮（AI 回复数）在管理员完成后触发一次（同一轮不重复触发）。 */
+  async function storyMaybeAutoSummary() {
+    const st = readStory();
+    if (!st.autoSum) return { ok: false, why: 'off' };
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const aiN = arr.filter((m) => m && !m.is_user).length;
+    if (aiN <= 0 || aiN % STORY_AUTO_SUM_ROUNDS !== 0) return { ok: false, why: 'not_now' };
+    if (Number(st.autoSumAt) === aiN) return { ok: false, why: 'done' };
+    if (!storyUnsummarizedEvents(st, storyLatestSummary(st)).length) return { ok: false, why: 'no_events' };
+    st.autoSumAt = aiN;
+    writeStory(st);
+    return await storyGenSummary({ auto: true });
   }
 
   /* ---------- v6.0.0 角色状态页浮层：当前动作 / 内心想法（两格）----------
@@ -5538,6 +6074,13 @@
 #${PANEL_ID} .sjda-pfstate{border-color:var(--sjda-accent-bd);background:var(--sjda-accent-soft);}
 #${PANEL_ID} .sjda-pftag{display:inline-block;margin-left:5px;font-size:11px;font-style:normal;line-height:1.5;padding:0 6px;border-radius:999px;background:var(--sjda-accent-bg);border:1px solid var(--sjda-accent-bd);color:var(--sjda-accent);vertical-align:1px;}
 #${PANEL_ID} .sjda-pfainote{border:1px solid var(--sjda-warn-bd);background:var(--sjda-warn-bg);color:var(--sjda-warn);border-radius:8px;padding:7px 10px;margin-bottom:10px;}
+#${PANEL_ID} .sjda-storyev{display:flex;align-items:flex-start;gap:8px;padding:7px 0;border-bottom:1px dashed var(--sjda-border);}
+#${PANEL_ID} .sjda-storyev:last-child{border-bottom:0;}
+#${PANEL_ID} .sjda-storyevmain{flex:1 1 auto;min-width:0;font-size:13.5px;line-height:1.65;color:var(--sjda-text);word-break:break-word;}
+#${PANEL_ID} .sjda-storyevtx{white-space:pre-wrap;}
+#${PANEL_ID} .sjda-storyevdone{opacity:.8;}
+#${PANEL_ID} .sjda-storysum{display:block;}
+#${PANEL_ID} .sjda-scenelist{max-height:200px;overflow:auto;border:1px solid var(--sjda-border);border-radius:8px;padding:6px 10px;margin-bottom:8px;}
 #${PANEL_ID} .sjda-profile>.sjda-field{border:1px solid var(--sjda-border);border-radius:12px;background:var(--sjda-bg);padding:12px 14px;margin-bottom:10px;}
 @media (max-width:520px){#${PANEL_ID} .sjda-pfacts{width:100%;justify-content:flex-end;}}
 #${PANEL_ID} .sjda-formnote{font-weight:400;font-size:11px;color:var(--sjda-faint);margin-left:6px;}
@@ -7276,6 +7819,8 @@
       '$ 物品｜+ 名称｜随身｜数量:1｜说明:…  （+ 加 / - 减 / ~ 改；位置写 位置:地点 或 随身；可选 器物:器物名；改位置另有 原位置:…）',
       '! 设定方向｜方向原文｜达成            （只有正文/设定确实达成该方向时才写）',
       '? 对象｜问题                         （拿不准要不要记时提问，不改设定）',
+      '@ 场景｜时间:…｜地点:…｜在场:…｜备注:…（更新当前场景：只写有变化的字段，未写的字段保留；在场写 角色·人物 标题，、分隔）',
+      '@ 事件｜时间｜地点｜事件内容          （记本轮正文已演、会影响后续的 1–2 条大事；没有就不写）',
       '（除以上符号外不要写别的行，也不要写 # 行。）',
       '',
       '【分类与字段】（固定 8 类，不能增删改名；类别 / 类型 写在字段里）',
@@ -7328,6 +7873,16 @@
       '  - 正文明确写到某人的动作 / 处境 / 念头发生变化（出发、受伤、被俘、约定、改变主意、任务变更等）时，用 ~ 分类｜标题｜当前动作:… 或 ~ 分类｜标题｜内心想法:… 覆盖更新（写新的值，不是追加）；同批多人有变化就都写；没有变化不要每轮复述。',
       '  - 新建角色时正文写了当前动作 / 内心想法就带上（没写可空，非必填）。玩家写 ~ 角色｜玩家名｜当前动作:…（玩家没有「内心想法」）。',
       '',
+      '【当前场景（@ 场景 行）】',
+      '  - 当前场景 = 此刻的时间 / 地点 / 在场角色（角色·人物，不含玩家：玩家天然在场）/ 备注（氛围、天气、特殊状况）。',
+      '  - 正文明确写到时间推进、换地点、有人加入 / 离场等变化时，用 @ 场景｜… 更新（只写变化的字段，未写的字段保留原值；要清空某字段写 字段:）。没有变化不要每轮复述。',
+      '  - 「在场」只写「角色 · 人物」条目的标题（多个用 、 隔开）；不要写玩家名字、不要写动物；名字不在条目里的会被忽略并记进反馈；不要为它新建条目。',
+      '',
+      '【事件流水（@ 事件 行）】',
+      '  - 只记「本轮正文已演出来、且会影响后续剧情」的大事（每轮 0–2 条）：重要相遇 / 约定 / 冲突、获得或失去关键物品 / 线索、离开或到达某地、目标或关系发生转折等；日常寒暄、琐事、复述不记，已记过的不重复记。',
+      '  - 写法：@ 事件｜时间｜地点｜事件内容（一句话写清发生了什么；时间 / 地点照当前场景，不清楚可留空）。',
+      '  - **事件 ≠「历史」条目**：「历史」只记正文没演出来的旧背景 / 旧事；事件记的是正文正在推进的剧情流水。',
+      '',
       '【例（只示范格式，不要照抄里面的名字）】',
       '<world_edit>',
       '+ 角色｜林知夏｜性别:女｜年龄:17｜性格:沉静｜种族:人类｜外貌:短发｜类别:人物｜触发:林知夏',
@@ -7365,10 +7920,27 @@
     const cfg = mgrCfg();
     const base = normBase(readBase());
     const cat = orgCatalog(base);
-    const fullText = coreText(base, base);
+    const fullText = coreText(base, base, undefined, false);
     const goals = (readGoals().list || []).filter(goalAlive);
     const secs = [];
     secs.push('【设定库现状 · 全部设定正文（含玩家块）】\n' + (fullText || '（设定库为空）'));
+    /* v6.0.0 P4：当前场景 + 最近事件（管理员写 @ 场景 / @ 事件 时要对照，避免漏改 / 重复记） */
+    {
+      const stM = readStory();
+      const scM = stM.scene || {};
+      const pNames = storySceneNames(base, scM.present);
+      const scBits = [];
+      if (scM.time) scBits.push('时间：' + scM.time);
+      if (scM.place) scBits.push('地点：' + scM.place);
+      if (pNames.length) scBits.push('在场：' + pNames.join('、'));
+      if (scM.note) scBits.push('备注：' + scM.note);
+      secs.push('【当前场景（@ 场景 行用；只有变化才写，未写的字段保留原值）】\n' + (scBits.length ? scBits.join(' ｜ ') : '（尚未记录）'));
+      const evsM = (stM.events || []).slice(-10);
+      const evTxt = evsM.length
+        ? evsM.map((e) => '- ' + (e.floor ? ('第' + e.floor + '楼 ') : '') + '[' + [e.time, e.place].filter(Boolean).join(' · ') + '] ' + String(e.text || '').replace(/\s+/g, ' ')).join('\n')
+        : '（尚未记录事件）';
+      secs.push('【最近事件（已记录，不要重复记；@ 事件 行用）】\n' + evTxt);
+    }
     /* v5.2.0 优化 3：把玩家币种与账户单独列清楚（新建 / 删除账户要照这里的币种名、账户名写） */
     {
       const plM = playerOf(base);
@@ -7407,7 +7979,7 @@
     if (dirOnly) {
       secs.push('【任务 · 立即执行设定方向】\n只处理【设定方向 · 跟踪中】列出的方向（不要处理最近对话里的其它新信息、不要顺手整理整库）：① 建设类用 + 新建 / ~ 补全，达到目标条数（原有条目不算进度）；② 修改类用 ~ 改写目标条目（只写要改的字段）；③ 自动判断类自己决定 + 新建或 ~ 改写；④ 达成后写 ! 设定方向｜方向原文｜达成。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；没有可做的就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     } else {
-      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…），玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…），玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，未写保留）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写；④ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     }
     return secs.join('\n\n');
   }
@@ -7418,7 +7990,7 @@
     if (body != null) return body;
     /* 兜底：模型没写标签，但整段就是若干行协议 */
     const lines = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    if (lines.length && lines.every((l) => /^[+\-~＝=＃#？?！!＋－～$＄]/.test(l))) return txt;
+    if (lines.length && lines.every((l) => /^[+\-~＝=＃#？?！!＋－～$＄@＠]/.test(l))) return txt;
     return null;
   }
   function mgrLastAiIdx() {
@@ -7541,8 +8113,15 @@
       /* v5.3.4：同一层重跑（手动管理本层 / 再次自动管理）→ 先清掉这层上次留下的反馈（跳过项 / 提问），
        * 否则旧的失败记录会和新结果叠在一起，删掉楼层也说不清是哪一层的。 */
       fbDropFloorKeys([key]);
+      /* v6.0.0 P4：同层重跑先把这层上次记的事件清掉，防叠加（场景是单例，按字段覆盖） */
+      try { storyDropFloorKeys([key]); } catch (e) {}
       const ops = [];
-      for (const ln of String(body || '').split(/\r?\n/)) { const one = weParseLine(ln); if (one) ops.push(one); }
+      const atLines = [];
+      for (const ln of String(body || '').split(/\r?\n/)) {
+        const one = weParseLine(ln);
+        if (one) ops.push(one);
+        else if (isAtLine(ln)) atLines.push(ln);
+      }
       const work = normBase(JSON.parse(JSON.stringify(forcedBase || st.base)));
       const preSkip = [];
       const allowedOps = [];
@@ -7554,8 +8133,37 @@
       const r = allowedOps.length
         ? weApply(allowedOps, { allowAdd: true, manual: true, base: work, dry: true, layerKey: key, floor: id + 1, fbMkey: key, maxOps: MGR_MAX_OPS, maxNew: MGR_MAX_OPS })
         : { done: [], skip: [], changed: false };
+      /* v6.0.0 P4：@ 场景 / @ 事件（存在 sjda_story，不进 base / 不进 patches） */
+      const storySkips = [];
+      let storyN = 0;
+      {
+        let evN = 0;
+        for (const ln of atLines) {
+          const pp = storyAtParse(ln);
+          if (!pp) { storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件）' }); continue; }
+          if (pp.kind === 'event' && evN >= 2) { storySkips.push({ raw: ln, why: '每轮最多记 2 条 @ 事件（超出已忽略）' }); continue; }
+          let res;
+          try { res = storyApplyAt(work, ln, { floor: String(id + 1), mkey: key }); } catch (e) { res = { applied: false, why: String((e && e.message) || e) }; }
+          if (!res.applied) { storySkips.push({ raw: ln, why: res.why || '未应用' }); continue; }
+          storyN++;
+          if (pp.kind === 'event') {
+            evN++;
+            /* 时间 / 地点留空 → 用当前场景补齐（展示用，之后仍可在页面改） */
+            try {
+              const stTmp = readStory();
+              const evLast = stTmp.events[stTmp.events.length - 1];
+              let ch = false;
+              if (evLast && !evLast.time && stTmp.scene.time) { evLast.time = stTmp.scene.time; ch = true; }
+              if (evLast && !evLast.place && stTmp.scene.place) { evLast.place = stTmp.scene.place; ch = true; }
+              if (ch) writeStory(stTmp);
+            } catch (e) {}
+          }
+          for (const w of (res.warns || [])) storySkips.push({ raw: ln, why: w });
+        }
+      }
       for (const s of preSkip) r.skip.push(s);
-      const nDone = r.done.length, nSkip = r.skip.length;
+      for (const s of storySkips) r.skip.push(s);
+      const nDone = r.done.length + storyN, nSkip = r.skip.length;
       const lines = r.done.map((x) => x.raw).filter(Boolean);
       const idxs = r.done.map((x) => x.idx);
       if (r.changed) weCommit({ base: work });
@@ -7565,15 +8173,16 @@
       writeOps(o);
       mgrRecordSkips(r, msg, id);
       try {
-        if (ops.length || r.changed || nSkip) {
+        if (ops.length || r.changed || storyN || nSkip) {
           const briefs = [];
           for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(b); }
-          diagPush({ k: 'r', f: id + 1, n: ops.length, ok: nDone, sk: nSkip, ch: r.changed ? 1 : 0, rb: (st && st.used) ? 1 : 0,
+          if (storyN) briefs.push('@ 场景 / 事件 ' + storyN + ' 条');
+          diagPush({ k: 'r', f: id + 1, n: ops.length, ok: nDone, sk: nSkip, ch: (r.changed || storyN) ? 1 : 0, rb: (st && st.used) ? 1 : 0,
             d: briefs.slice(0, 6).map((x) => String(x).slice(0, 80)),
             s: r.skip.slice(0, 6).map((x) => ({ r: String(x.raw || '').slice(0, 90), w: String(x.why || '').slice(0, 140) })) });
         }
       } catch (e2) {}
-      if (r.changed) {
+      if (r.changed || storyN) {
         try { inject(); } catch (e) {}
         try { rerender(); } catch (e) {}
         log('[副API管理] 第 ' + (id + 1) + ' 楼：生效 ' + nDone + ' 条 · 跳过 ' + nSkip + ' 条');
@@ -7582,8 +8191,9 @@
         log('[副API管理] 第 ' + (id + 1) + ' 楼：没有改动' + (nSkip ? ('（跳过 ' + nSkip + ' 条）') : ''));
         if (manual) toast('info', '副 API 管理完成：没有需要改动的地方' + (nSkip ? ('（跳过 ' + nSkip + ' 条）') : '') + '。');
       }
+      try { storyMaybeAutoSummary(); } catch (e) {}
       try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
-      return { ok: true, applied: !!r.changed, done: nDone, skipped: nSkip, lines };
+      return { ok: true, applied: !!(r.changed || storyN), done: nDone, skipped: nSkip, story: storyN, lines };
     } catch (e) {
       const msgErr = String((e && e.message) || e).slice(0, 180);
       try {
@@ -9423,6 +10033,7 @@
     UI.catId = null; UI.itemId = null; UI.mode = 'read'; UI.expanded = {}; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = '';
     UI.playerEdit = false; playerDraft = null;   // v5.3.2：每次打开面板回到玩家资料页（编辑态草稿不跨开合保留）
     UI.nextDraft = null;                         // v6.0.0：下一步剧情草稿不跨开合保留
+    UI.sumOld = false; UI.sumDone = false;       // v6.0.0 P4：剧情页展开态不跨开合保留
     /* v5.0.0：默认停在玩家页；本聊天还没有玩家 → 首次自动建（名称取 <user> 名；之后不再自动同步） */
     if (!isLegacyChat() && UI.tab === 'player') ensurePlayerForPanel();
 
@@ -9556,6 +10167,16 @@
       }
       if (t.getAttribute('data-sjda-mgrrounds') != null) {
         mgrCfgSave({ rounds: Number(t.value) });
+        return;
+      }
+      /* v6.0.0 P4：自动大总结开关（按聊天存 sjda_story.autoSum；默认关；开启后每 20 轮在管理员完成后触发） */
+      if (t.getAttribute('data-sjda-sumauto') != null) {
+        const stS = readStory();
+        stS.autoSum = !!t.checked;
+        writeStory(stS);
+        toast('info', stS.autoSum
+          ? ('已开启：每 ' + STORY_AUTO_SUM_ROUNDS + ' 轮自动生成大总结（副 API 管理员完成后触发）。')
+          : '已关闭自动大总结。');
         return;
       }
       /* v5.1.0 增补：破限 / 预设片段 —— 换预设（默认勾选该预设启用的片段）或单个片段勾选 */
@@ -9884,6 +10505,20 @@
         'data-sjda-itemstate':  (v) => openStateSheet('role', v),
         'data-sjda-nextsave':   () => storySaveNext(),
         'data-sjda-nextclear':  () => storyClearNext(),
+        /* ---- v6.0.0 P4 剧情页：场景 / 事件 / 大总结 ---- */
+        'data-sjda-sceneedit':  () => openSceneSheet(),
+        'data-sjda-sceneok':    () => sceneSheetOk(),
+        'data-sjda-evnew':      () => openEventSheet(''),
+        'data-sjda-evedit':     (v) => openEventSheet(v),
+        'data-sjda-evdel':      (v) => eventDel(v),
+        'data-sjda-evok':       (v) => eventSheetOk(v),
+        'data-sjda-sumgen':     () => storyGenSummary({}),
+        'data-sjda-sumregen':   () => storyGenSummary({ regen: true }),
+        'data-sjda-sumedit':    () => summaryEditSheet(),
+        'data-sjda-sumeditok':  () => summaryEditOk(),
+        'data-sjda-sumclear':   () => summaryClear(),
+        'data-sjda-sumold':     () => { UI.sumOld = !UI.sumOld; rerender(); },
+        'data-sjda-sumdone':    () => { UI.sumDone = !UI.sumDone; rerender(); },
         'data-sjda-catcfg':     () => openCatCfgSheet(),
         'data-sjda-catcfgok':   () => catCfgSave(),
         'data-sjda-catreset':   (v) => {
@@ -11471,6 +12106,7 @@
     try {
       if (isLegacyChat()) return false;      // 旧结构只读：不重放、不写
       fbPruneDeadFloors();                   // v5.3.4：楼层被删 / 编辑 / swipe → 清掉该楼层留下的全部/提问反馈
+      try { storyPruneDeadEvents(); } catch (e) {}   // v6.0.0 P4：同样按楼层 mkey 清掉该层记的事件流水
       const o = readOps();
       if (!o.basis) return false;
       let arr = [];
@@ -13125,6 +13761,7 @@
         if (win && win.__sjdaMgrNow) win.__sjdaMgrNow = null;
         if (win && win.__sjdaMgrUndo) win.__sjdaMgrUndo = null;
         if (win && win.__sjdaDirRun) win.__sjdaDirRun = null;
+        if (win && win.__sjdaStorySum) win.__sjdaStorySum = null;
       } catch (e) {}
       try {
         if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
@@ -13179,6 +13816,8 @@
   try { hostWin().__sjdaMgrNow = () => mgrRunFloor(null, { manual: true, force: true }); } catch (e) {}
   try { hostWin().__sjdaMgrUndo = () => mgrUndoFloor(); } catch (e) {}
   try { hostWin().__sjdaDirRun = () => mgrRunDirections(); } catch (e) {}
+  /* v6.0.0 P4 排查/测试入口：__sjdaStorySum() 手动生成大总结（{} = 追加新版；{ regen: true } = 重生成）。 */
+  try { hostWin().__sjdaStorySum = (opts) => storyGenSummary(opts || {}); } catch (e) {}
   try { mgrSyncModeGlobal(); } catch (e) {}
 
   refreshButton();

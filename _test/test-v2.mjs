@@ -2409,6 +2409,261 @@ console.log('\n=== 23. 动物可写外貌（v5.3.5）+ 下一步计划一次性�
     itemOf(h, '角色', '姚曦').fields['年龄'] === '18' && !/下一幕姚曦出门/.test(injBase(h)),
     JSON.stringify(itemOf(h, '角色', '姚曦').fields));
 }
+console.log('\n=== 24. 剧情页（v6.0.0 P4）：@ 场景 / @ 事件 / 注入 / 删楼清理 / 重跑 / 大总结 ===');
+{
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const mkP4 = (chatInit) => {
+    const h = makeHarness();
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+    h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+    h.ctx.mainApi = 'openai';
+    h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h.ctx.getChatCompletionModel = () => 'mgr-model';
+    run(h);
+    h.ctx.chat = chatInit || [{ is_user: true, mes: '开始。' }, { is_user: false, mes: '傍晚，林知夏和沈砚走进城南钟楼，发现半张地图。' }];
+    h.meta.sjda_base = v2Seed([{ name: '角色', items: [
+      roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] }),
+      roleSpec('沈砚', {}, { id: 'r2', trigger: ['沈砚'] }),
+      animalSpec('旺财', {}, { id: 'a1', trigger: ['旺财'] }),
+      { id: 'player', title: '<user>', sub: '人物', player: true, fields: { '性别': '女' }, playerExt: {} },
+    ] }]);
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    return h;
+  };
+  const mkCC = (script) => {
+    const calls = [];
+    const list = Array.isArray(script) ? script.slice() : null;
+    const svc = {
+      async processRequest(payload) {
+        calls.push({ msgs: JSON.parse(JSON.stringify(payload.messages || [])) });
+        return { content: list ? (list.shift() || '') : script(payload) };
+      },
+    };
+    return { calls, svc };
+  };
+  const storyOf = (h) => { try { return JSON.parse(h.meta.sjda_story || '{}'); } catch (e) { return {}; } };
+  const skipsOf = (h) => openBlocks(h).map((x) => String(x.raw || '') + ' || ' + String(x.problem || ''));
+
+  /* A. 管理员 @ 场景 / @ 事件 + 注入顺序 + 跨字段保留 + 截断 + 未知在场名 */
+  {
+    const h = mkP4();
+    const cc = mkCC([
+      '<world_edit>\n@ 场景｜时间:第三天 傍晚 18:20｜地点:城南钟楼顶层｜在场:林知夏、沈砚、玩家名、不存在的人｜备注:暴雨夜，只有一盏油灯\n@ 事件｜第三天 傍晚｜城南钟楼｜林知夏拿到半张地图\n@ 事件｜第三天 傍晚｜城南钟楼｜沈砚决定连夜出城\n@ 事件｜第三天 傍晚｜城南钟楼｜第三条超出上限\n~ 角色｜林知夏｜年龄:19\n</world_edit>',
+      '<world_edit>\n@ 场景｜地点:城外官道\n</world_edit>',
+    ]);
+    h.ctx.ChatCompletionService = cc.svc;
+    const r = await h.win.__sjdaMgrNow();
+    {
+      const m0 = cc.calls[0] || { msgs: [] };
+      const sysP = String((m0.msgs[0] || {}).content || ''), usrP = String((m0.msgs[1] || {}).content || '');
+      check('管理员提示词：写入格式含 @ 场景 / @ 事件 行 + 【当前场景（@ 场景 行）】/【事件流水（@ 事件 行）】段（事件 ≠ 历史）；上下文含当前场景与最近事件小节',
+        /@ 场景｜时间:…｜地点:…｜在场:…｜备注:…/.test(sysP) && /@ 事件｜时间｜地点｜事件内容/.test(sysP)
+        && /【当前场景（@ 场景 行）】/.test(sysP) && /【事件流水（@ 事件 行）】/.test(sysP) && /事件 ≠「历史」条目/.test(sysP)
+        && /【当前场景（@ 场景 行用/.test(usrP) && /【最近事件（已记录，不要重复记/.test(usrP) && /@ 场景｜…/.test(usrP),
+        usrP.slice(0, 260));
+    }
+    const st = storyOf(h);
+    const evs = st.events || [];
+    check('管理员 @ 场景：时间/地点/在场/备注写入 sjda_story.scene（在场只认角色·人物：林知夏 + 沈砚 id）',
+      r && r.ok === true && st.scene && st.scene.time === '第三天 傍晚 18:20' && st.scene.place === '城南钟楼顶层'
+      && Array.isArray(st.scene.present) && st.scene.present.join(',') === 'r1,r2' && st.scene.note === '暴雨夜，只有一盏油灯',
+      JSON.stringify(st.scene));
+    check('@ 场景 的未知 / 玩家在场名不建条目、进 skip 反馈（玩家天然在场不写进在场）',
+      skipsOf(h).some((x) => /玩家名/.test(x) && /不在「角色 · 人物」里/.test(x)) && skipsOf(h).some((x) => /不存在的人/.test(x))
+      && !itemOf(h, '角色', '不存在的人') && !itemOf(h, '角色', '玩家名'),
+      JSON.stringify(skipsOf(h).slice(0, 3)));
+    check('管理员 @ 事件：每轮最多 2 条，绑定楼层 floor=2 与 mkey；同批 ~ 年龄 19 照常生效',
+      evs.length === 2 && evs[0].floor === '2' && evs[1].floor === '2' && !!evs[0].mkey && evs[0].mkey === evs[1].mkey
+      && evs[0].text === '林知夏拿到半张地图' && evs[1].text === '沈砚决定连夜出城'
+      && itemOf(h, '角色', '林知夏').fields['年龄'] === '19'
+      && skipsOf(h).some((x) => /每轮最多记 2 条 @ 事件/.test(x)),
+      JSON.stringify({ evs, fb: skipsOf(h).slice(-2), age: itemOf(h, '角色', '林知夏').fields['年龄'] }));
+    {
+      const o = JSON.parse(h.meta.sjda_ops || '{}');
+      const key = Object.keys(o.patches || {})[0];
+      check('@ 场景 / @ 事件 不进楼层补丁（patch 只有 1 行 ~ 年龄）；mgrLast 生效数含场景/事件（4）',
+        !!key && o.patches[key].lines.length === 1 && /年龄/.test(o.patches[key].lines[0])
+        && o.mgrLast && o.mgrLast.n === 4 && r.story === 3,
+        JSON.stringify({ lines: key && o.patches[key].lines, mgrLast: o.mgrLast, r }));
+    }
+    {
+      const v = autoOnly(h);
+      const iSc = v.indexOf('【当前场景】'), iCh = v.indexOf('【剧情纪事】'), iPlayer = v.indexOf('【玩家】'), iRole = v.indexOf('【角色 · 人物】');
+      check('注入顺序：<world_auto> 内 【玩家】 → 【当前场景】 → 【剧情纪事】 → 分类条目',
+        iPlayer >= 0 && iSc > iPlayer && iCh > iSc && iRole > iCh, JSON.stringify({ iPlayer, iSc, iCh, iRole, v: v.slice(0, 500) }));
+      check('【当前场景】格式：时间 ｜ 地点 ｜ 在场（名字）｜ 备注',
+        v.includes('【当前场景】时间：第三天 傍晚 18:20 ｜ 地点：城南钟楼顶层 ｜ 在场：林知夏、沈砚 ｜ 备注：暴雨夜，只有一盏油灯'),
+        v.slice(iSc, iSc + 160));
+      check('【剧情纪事】只列未总结事件：1) [时间 · 地点] 事件',
+        v.includes('【剧情纪事】\n最近事件：\n1) [第三天 傍晚 · 城南钟楼] 林知夏拿到半张地图\n2) [第三天 傍晚 · 城南钟楼] 沈砚决定连夜出城'),
+        v.slice(iCh, iCh + 200));
+    }
+    /* B. 下一轮：@ 场景 只写 地点 → 其它字段保留 */
+    h.ctx.chat.push({ is_user: false, mes: '两人连夜出城，走上官道。' });
+    const r2 = await h.win.__sjdaMgrNow();
+    const st2 = storyOf(h);
+    check('@ 场景 只写变化字段：地点换成城外官道，时间 / 在场 / 备注保留原值',
+      r2 && r2.ok === true && st2.scene.place === '城外官道' && st2.scene.time === '第三天 傍晚 18:20'
+      && st2.scene.present.join(',') === 'r1,r2' && st2.scene.note === '暴雨夜，只有一盏油灯',
+      JSON.stringify(st2.scene));
+    /* C. 删楼：清该层事件；场景保留（单例最新态）；同层重跑先清旧事件 */
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    const st3 = storyOf(h);
+    check('删掉第 3 楼 → 该层事件清理（剩第 2 楼 2 条）；场景保留不随删楼回退（仍是最新态 城外官道）',
+      (st3.events || []).length === 2 && (st3.events || []).every((e) => e.floor === '2') && st3.scene && st3.scene.place === '城外官道',
+      JSON.stringify({ evs: st3.events, sc: st3.scene }));
+    /* D. 同层重跑：第 2 楼重跑先清该层事件再按新输出写入，不叠加 */
+    const cc2 = mkCC([
+      '<world_edit>\n@ 事件｜第三天 傍晚｜城南钟楼｜林知夏拿到半张地图\n</world_edit>',
+    ]);
+    h.ctx.ChatCompletionService = cc2.svc;
+    h.meta.sjda_story = JSON.stringify({ scene: st3.scene, next: { text: '', at: 0 }, events: st3.events, summaries: [] });
+    h.meta.sjda_base = v2Seed([{ name: '角色', items: [
+      roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] }),
+      roleSpec('沈砚', {}, { id: 'r2', trigger: ['沈砚'] }),
+      animalSpec('旺财', {}, { id: 'a1', trigger: ['旺财'] }),
+      { id: 'player', title: '<user>', sub: '人物', player: true, fields: { '性别': '女' }, playerExt: {} },
+    ] }]);
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    const r3 = await h.win.__sjdaMgrNow();
+    const st4 = storyOf(h);
+    check('同层重跑（管理本层）：先清该层旧事件再写入新输出，事件不叠加（1 条）',
+      r3 && r3.ok === true && (st4.events || []).length === 1 && st4.events[0].text === '林知夏拿到半张地图',
+      JSON.stringify(st4.events));
+    /* E. 重复事件忽略 */
+    const cc3 = mkCC(['<world_edit>\n@ 事件｜第三天 傍晚｜城南钟楼｜林知夏拿到半张地图\n</world_edit>']);
+    h.ctx.ChatCompletionService = cc3.svc;
+    h.ctx.chat.push({ is_user: false, mes: '她把地图收好。' });
+    const r4 = await h.win.__sjdaMgrNow();
+    const st5 = storyOf(h);
+    check('模型复述同样事件 → 忽略并进 skip（事件仍 1 条）',
+      r4 && r4.ok === true && (st5.events || []).length === 1 && skipsOf(h).some((x) => /最近已记过同样的事件/.test(x)),
+      JSON.stringify({ n: (st5.events || []).length, fb: skipsOf(h).slice(-1) }));
+  }
+
+  /* F. 大总结：生成（保留上一版）/ 注入 / 400 字截断 / 重生成 / 清空 / 未总结事件计数 */
+  {
+    const h = mkP4();
+    const longTxt = '甲'.repeat(500);
+    const cc = mkCC([
+      '<world_edit>\n@ 场景｜时间:第三天 傍晚｜地点:钟楼\n@ 事件｜第三天 傍晚｜钟楼｜林知夏拿到半张地图\n@ 事件｜第三天 傍晚｜钟楼｜沈砚决定连夜出城\n</world_edit>',
+      longTxt,
+      '第二版总结：两人连夜出城。',
+      '重生成版：两人拿到地图后连夜出城。',
+    ]);
+    h.ctx.ChatCompletionService = cc.svc;
+    const r1 = await h.win.__sjdaMgrNow();
+    const s0 = storyOf(h);
+    check('场景 + 2 条事件已记（总结前）', r1 && r1.ok === true && (s0.events || []).length === 2 && s0.scene.place === '钟楼' && (s0.summaries || []).length === 0, JSON.stringify({ s0 }));
+
+    const g1 = await h.win.__sjdaStorySum();
+    const s1 = storyOf(h);
+    const sum1 = (s1.summaries || [])[0];
+    check('生成大总结：调副 API 模型（规则+上下文），存为新版本（≤400 字截断）、记录覆盖楼层 / eventIds / 模型',
+      g1 && g1.ok === true && (s1.summaries || []).length === 1 && !!sum1 && sum1.text.length === 400 && sum1.eventIds.length === 2
+      && sum1.fromFloor === '2' && sum1.toFloor === '2' && !!sum1.model,
+      JSON.stringify({ g1: g1 && g1.ok, sum: sum1 && { len: sum1.text.length, ids: sum1.eventIds, from: sum1.fromFloor, to: sum1.toFloor, model: sum1.model } }));
+    {
+      const m0 = cc.calls[1] || { msgs: [] };
+      const sysS = String((m0.msgs[0] || {}).content || ''), usrS = String((m0.msgs[1] || {}).content || '');
+      check('大总结提示词：规则要求只归纳不编造 / ≤400 字 / 只输出正文；上下文含上一版（无）、新增事件、当前场景与任务',
+        /剧情纪要整理员/.test(sysS) && /不编造/.test(sysS) && /400 字以内/.test(sysS) && /只输出大总结正文/.test(sysS)
+        && /【上一版大总结】\n（无）/.test(usrS) && /【之后新增的事件/.test(usrS) && /林知夏拿到半张地图/.test(usrS)
+        && /【当前场景】/.test(usrS) && /【任务】/.test(usrS),
+        usrS.slice(0, 260));
+    }
+    {
+      const v = autoOnly(h);
+      check('注入：全部事件已总结 → 【剧情纪事】只有大总结、不再列最近事件',
+        v.includes('【剧情纪事】\n大总结：' + sum1.text) && v.indexOf('最近事件：') < 0,
+        v.slice(v.indexOf('【剧情纪事】'), v.indexOf('【剧情纪事】') + 80));
+    }
+    /* 新事件（第 3 楼）→ 注入变成 大总结 + 最近事件 1 条；未总结事件 = 1 */
+    const ccNext = mkCC(['<world_edit>\n@ 事件｜第四天 清晨｜城外官道｜两人遇到追兵\n</world_edit>', '第二版总结：两人连夜出城。', '重生成版：两人拿到地图后连夜出城。']);
+    h.ctx.ChatCompletionService = ccNext.svc;
+    h.ctx.chat.push({ is_user: false, mes: '第四天清晨，两人在官道上遇到追兵。' });
+    const r2 = await h.win.__sjdaMgrNow();
+    const s2 = storyOf(h);
+    check('新楼层记事件（第 3 楼）→ 只列总结之后的未总结事件（1 条）',
+      r2 && r2.ok === true && (s2.events || []).length === 3
+      && autoOnly(h).includes('大总结：' + sum1.text)
+      && autoOnly(h).includes('最近事件：\n1) [第四天 清晨 · 城外官道] 两人遇到追兵'),
+      autoOnly(h).slice(autoOnly(h).indexOf('【剧情纪事】'), autoOnly(h).indexOf('【剧情纪事】') + 260));
+    /* 再生成：追加新版，保留上一版（2 版）；eventIds 并集 3 条 */
+    const g2 = await h.win.__sjdaStorySum();
+    const s3 = storyOf(h);
+    check('再生成大总结：追加新版（保留最近 2 版），新总结 eventIds 含全部 3 条、覆盖到第 3 楼',
+      g2 && g2.ok === true && (s3.summaries || []).length === 2
+      && s3.summaries[0].text.length === 400 && s3.summaries[1].text === '第二版总结：两人连夜出城。'
+      && s3.summaries[1].eventIds.length === 3 && s3.summaries[1].toFloor === '3',
+      JSON.stringify(s3.summaries.map((x) => ({ t: x.text.slice(0, 20), ids: x.eventIds, f: x.fromFloor, to: x.toFloor }))));
+    check('新总结生效：注入大总结换成第二版、无最近事件', autoOnly(h).includes('【剧情纪事】\n大总结：第二版总结：两人连夜出城。') && !autoOnly(h).includes('最近事件：'), autoOnly(h).slice(autoOnly(h).indexOf('【剧情纪事】')));
+    /* 重生成：以更早版本为底，把最新一版连同新事件重新总结（旧版保留） */
+    const g3 = await h.win.__sjdaStorySum({ regen: true });
+    const s4 = storyOf(h);
+    check('重生成大总结：替换最新版（仍保留 2 版，前一版是上一次的总结），正文更新为模型新输出',
+      g3 && g3.ok === true && (s4.summaries || []).length === 2
+      && s4.summaries[1].text === '重生成版：两人拿到地图后连夜出城。' && s4.summaries[0].text === '第二版总结：两人连夜出城。',
+      JSON.stringify(s4.summaries.map((x) => x.text.slice(0, 20))));
+    const g4 = await h.win.__sjdaStorySum();
+    check('没有新的未总结事件时点生成 → 不调用模型、提示无新事件（summaries 不变）',
+      g4 && g4.ok === false && g4.why === 'no_events' && (storyOf(h).summaries || []).length === 2, JSON.stringify(g4));
+    /* 再生成两版以上：只保留最近 2 版 */
+    const ccMore = mkCC(['第三版：' + '乙'.repeat(20)]);
+    h.ctx.ChatCompletionService = ccMore.svc;
+    /* 制造一条新事件以允许再生成 */
+    {
+      const stX = storyOf(h);
+      stX.events.push({ id: 'evx', floor: '', mkey: '', time: '', place: '', text: '手记事件', at: 1 });
+      h.meta.sjda_story = JSON.stringify(stX);
+    }
+    const g5 = await h.win.__sjdaStorySum();
+    const s5 = storyOf(h);
+    check('总结超过 2 版 → 只保留最近 2 版', g5 && g5.ok === true && (s5.summaries || []).length === 2 && s5.summaries[1].text.indexOf('第三版') === 0, JSON.stringify(s5.summaries.map((x) => x.text.slice(0, 10))));
+    /* 删楼 + 大总结 stale：删第 3 楼 → 事件 2 条，但最新总结 eventIds 含第 3 楼事件 id → stale 由 UI 检测（见 UI 测试） */
+  }
+
+  /* G. 自动大总结（每 20 轮 · 默认关 · 管理员完成后触发） */
+  {
+    const mkAuto = (autoOn) => {
+      const msgs = [{ is_user: true, mes: '开始。' }];
+      for (let i = 0; i < 20; i++) msgs.push({ is_user: false, mes: '第' + (i + 1) + '轮正文。' });
+      const h = mkP4(msgs);
+      if (autoOn) h.meta.sjda_story = JSON.stringify({ scene: { time: '', place: '', present: [], note: '', at: 0 }, next: { text: '', at: 0 }, events: [], summaries: [], autoSum: true, autoSumAt: 0 });
+      return h;
+    };
+    const hOff = mkAuto(false);
+    const ccOff = mkCC(['<world_edit>\n@ 事件｜第20轮｜钟楼｜拿到地图\n</world_edit>']);
+    hOff.ctx.ChatCompletionService = ccOff.svc;
+    await hOff.win.__sjdaMgrNow();
+    await sleep(80);
+    check('自动大总结默认关：第 20 轮管理员记了事件，也不会自动生成总结（只调用 1 次模型）',
+      (storyOf(hOff).summaries || []).length === 0 && (storyOf(hOff).events || []).length === 1 && ccOff.calls.length === 1,
+      JSON.stringify({ sums: (storyOf(hOff).summaries || []).length, calls: ccOff.calls.length }));
+
+    const hOn = mkAuto(true);
+    const ccOn = mkCC(['<world_edit>\n@ 事件｜第20轮｜钟楼｜拿到地图\n</world_edit>', '自动总结：第 20 轮拿到地图。']);
+    hOn.ctx.ChatCompletionService = ccOn.svc;
+    await hOn.win.__sjdaMgrNow();
+    await sleep(120);
+    const stOn = storyOf(hOn);
+    check('开启自动大总结：第 20 轮管理员完成后自动调用模型生成总结（第 2 次调用），autoSumAt 记 20',
+      (stOn.summaries || []).length === 1 && stOn.summaries[0].text === '自动总结：第 20 轮拿到地图。'
+      && Number(stOn.autoSumAt) === 20 && ccOn.calls.length === 2,
+      JSON.stringify({ sums: (stOn.summaries || []).map((x) => x.text), calls: ccOn.calls.length, at: stOn.autoSumAt }));
+    check('自动总结注入：【剧情纪事】大总结生效', autoOnly(hOn).includes('【剧情纪事】\n大总结：自动总结：第 20 轮拿到地图。'), autoOnly(hOn).slice(autoOnly(hOn).indexOf('【剧情纪事】')));
+    /* 同一轮再跑管理员：autoSumAt 已记 20 → 不再重复触发自动总结 */
+    const ccAgain = mkCC(['<world_edit>\n~ 角色｜林知夏｜年龄:20\n</world_edit>']);
+    hOn.ctx.ChatCompletionService = ccAgain.svc;
+    await hOn.win.__sjdaMgrNow();
+    await sleep(120);
+    check('同一轮（aiN=20）再次管理 → 不重复触发自动总结（只调用 1 次模型）',
+      ccAgain.calls.length === 1 && (storyOf(hOn).summaries || []).length === 1,
+      JSON.stringify({ calls: ccAgain.calls.length, sums: (storyOf(hOn).summaries || []).length }));
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
