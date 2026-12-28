@@ -39,7 +39,7 @@
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '5.3.1';
+  const VERSION    = '5.3.2';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -2761,6 +2761,7 @@
     catOpen: {},               // 总览里展开了「全部标题 / 排序 / 删除」的分类 id
     fbMore: false,             // 反馈页：已处理 / 已忽略是否展开（临时视图态）
     prefill: null,             // 从反馈「新建条目」进来时带的一次性预填 { title, advice }
+    playerEdit: false,         // v5.3.2 玩家页：false = 资料页（查看态）｜true = 编辑模式（配合 playerDraft）
   };
   /* 当前该渲染哪一屏。**唯一的分派依据**（render 与 typing-view 都读它）。 */
   function viewOf() {
@@ -3392,30 +3393,35 @@
     if (okMsg) toast('success', okMsg);
     return true;
   }
+  /* v5.3.2 玩家资料：编辑模式「保存资料」——只写回你改过的字段（未改字段保留 base 最新值，AI 期间更新不会被覆盖）；
+   * 没改动就直接退出编辑、不写盘（不推基线）。状态两格（当前动作 / 下一步计划）始终保留 base 最新值。 */
   function playerSaveIdentity() {
-    const root = panelRoot(); if (!root) return;
+    const root = panelRoot(); if (!root || !playerDraft) return false;
     const base = readBase(); const pl = playerOf(base);
-    if (!pl) { toast('warning', '还没有玩家。'); return; }
+    if (!pl) { toast('warning', '还没有玩家。'); return false; }
     const val = (k) => { const el = root.querySelector('[data-sjda-pf="' + k + '"]'); return el ? String(el.value || '').trim() : ''; };
     const name = val('名称');
-    if (!name) { toast('warning', '玩家名称不能为空。'); return; }
+    if (!name) { toast('warning', '玩家名称不能为空。'); return false; }
     const c = playerCatOf(base);
     const dup = c && (c.items || []).find((x) => x && !x.rel && !isPlayerItem(x) && String(x.title || '').trim() === name);
-    if (dup) { toast('warning', '已有同名角色「' + name + '」—— 玩家名不能与角色重名（关系按名字认人）。'); return; }
-    pl.title = name;
-    const F = {};
-    /* v5.3.0 状态页：身份表单不再含 当前动作 / 下一步计划（玩家状态页专管）→ 保存资料时保留原值，不清空 */
-    for (const f of PLAYER_FIELDS) {
-      if (PLAYER_STATE_FIELDS.indexOf(f.k) >= 0) continue;
-      const v = val(f.k); if (v) F[f.k] = v;
+    if (dup) { toast('warning', '已有同名角色「' + name + '」—— 玩家名不能与角色重名（关系按名字认人）。'); return false; }
+    const snap = playerDraft.base;
+    const F = Object.assign({}, pl.fields || {});   // 以 base 最新值为底（保留 AI 更新的值 / 状态两格）
+    let changed = false;
+    if (name !== String(snap.title || '').trim()) { pl.title = name; changed = true; }
+    for (const k of PLAYER_EDIT_FIELDS) {
+      const nv = val(k);
+      const ov = String(snap.f[k] == null ? '' : snap.f[k]).trim();
+      if (nv === ov) continue;                       // 没改过 → 保留 base 最新值
+      if (nv) F[k] = nv; else delete F[k];
+      changed = true;
     }
-    for (const k of PLAYER_STATE_FIELDS) {
-      const ov = String((pl.fields || {})[k] == null ? '' : pl.fields[k]);
-      if (ov) F[k] = ov;
-    }
+    if (!changed) { playerEditExit(); rerender({ top: true }); return true; }
     pl.fields = F;
-    writeBase(base); inject(); rerender();
+    writeBase(base); inject();
+    playerEditExit(); rerender({ top: true });
     toast('success', '玩家资料已保存。');
+    return true;
   }
   function parseUnitsText(s) {
     const out = [];
@@ -3730,20 +3736,63 @@
   function playerRow(txt, acts) {
     return '<div class="sjda-relrow"><span>' + txt + '</span><span class="sjda-grow"></span>' + acts + '</div>';
   }
-  function playerPageHtml(base) {
+  /* ---------- v5.3.2 玩家资料页（默认查看态）/ 编辑模式（按钮进入）----------
+   * · 资料页 playerProfileHtml：只读、按内容排版（卡片高度随内容；不出现常驻输入框 / 固定 132px 多行框）；
+   * · 编辑模式 playerEditHtml：点「编辑资料」进入（UI.playerEdit + playerDraft 草稿，临时态不落盘）；
+   *   「保存资料」只写回你改过的字段（未改字段保留 base 最新值，AI 期间更新不被覆盖）；「取消」丢弃；没改动直接退出不写盘。
+   * · AI 修改玩家资料：直接写 base 并自动重绘（自动保存，不需要点保存资料）；
+   *   编辑期间 AI 更新 → 草稿保留你正在输入的内容 + 顶部提示「设定已被 AI 更新」，保存时只写回改过的字段。
+   * · 关系 / 金钱 / 物品 / 当前状态（状态页浮层）：在资料页上仍为行内「改 / 删 / ＋」按钮，弹层即改即存。 */
+  const PLAYER_EDIT_FIELDS = ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充'];   // 编辑资料表单字段（名称单独处理；状态两格由状态页浮层专管）
+  let playerDraft = null;   // { base: { title, f }, cur: { title, f } } 进入编辑时的基线快照 + 当前草稿
+  function playerEditSnapshot(pl) {
+    const F = (pl && pl.fields) || {};
+    const f = {};
+    for (const k of PLAYER_EDIT_FIELDS) f[k] = String(F[k] == null ? '' : F[k]);
+    return { title: String((pl && pl.title) || ''), f: f };
+  }
+  function playerEditStart() {
+    const base = readBase(); const pl = playerOf(base);
+    if (!pl) return;
+    const snap = playerEditSnapshot(pl);
+    playerDraft = { base: snap, cur: JSON.parse(JSON.stringify(snap)) };
+    UI.playerEdit = true;
+    rerender({ top: true });
+  }
+  function playerEditExit() { UI.playerEdit = false; playerDraft = null; }
+  function playerEditCancel() { playerEditExit(); rerender({ top: true }); }
+  function playerProfileHtml(base) {
     const pl = playerOf(base);
     if (!pl) return '<div class="sjda-empty">还没有玩家。<br>重新打开面板会自动创建。</div>';
     const F = pl.fields || {};
     const ext = normPlayerExt(pl.playerExt);
-    const fld = (k) => {
-      const fd = PLAYER_FIELDS.find((x) => x.k === k) || { k, t: 'line' };
-      const v = String(F[k] == null ? '' : F[k]);
-      const inp = fd.t === 'text'
-        ? '<textarea class="sjda-textarea sjda-pinput" data-sjda-pf="' + esc(k) + '">' + esc(v) + '</textarea>'
-        : '<input class="sjda-input sjda-pinput" data-sjda-pf="' + esc(k) + '" value="' + esc(v) + '">';
-      return '<div class="sjda-field" data-sjda-pfield="' + esc(k) + '"><label class="sjda-flabel">' + esc(k) + '</label>' + inp + '</div>';
+    const name = String(pl.title || '').trim() || PLAYER_DEFAULT_NAME;
+    const val = (k) => String(F[k] == null ? '' : F[k]).replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+    const tags = ['性别', '年龄', '种族'].map((k) => val(k)).filter(Boolean);
+    const kv = (k, label) => {
+      const v = val(k);
+      return '<div class="sjda-pfkv" data-sjda-pfview="' + esc(k) + '"><span class="sjda-pfkv-k">' + esc(label || k) + '</span>'
+        + (v ? '<span class="sjda-pfkv-v">' + bodyHtml(v) + '</span>' : '<span class="sjda-pfempty">未填写</span>') + '</div>';
     };
-    const nameField = '<div class="sjda-field" data-sjda-pfield="名称"><label class="sjda-flabel">名称<span class="sjda-freq">*</span><span class="sjda-formnote">&lt;user&gt; 注入时自动换成用户角色名；也可改成固定名字</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="名称" value="' + esc(pl.title || '') + '"></div>';
+    const para = (k, label) => {
+      const v = val(k);
+      return '<div class="sjda-pfpara-w" data-sjda-pfview="' + esc(k) + '"><div class="sjda-pfsec-t">' + esc(label || k) + '</div>'
+        + (v ? '<div class="sjda-pfpara">' + bodyHtml(v) + '</div>' : '<div class="sjda-pfempty">未填写</div>') + '</div>';
+    };
+    const head = '<div class="sjda-pfhead">'
+      + '<div class="sjda-pfavatar" aria-hidden="true">' + esc(Array.from(name)[0] || '?') + '</div>'
+      + '<div class="sjda-pfwho"><div class="sjda-pfname" data-sjda-pfview="名称">' + esc(name) + '</div>'
+      + '<div class="sjda-pftags">' + (tags.length ? tags.map((t) => '<span class="sjda-pftag2">' + esc(t) + '</span>').join('') : '<span class="sjda-pfempty">未填写基本资料</span>') + '</div></div>'
+      + '<div class="sjda-pfacts"><button class="sjda-btn" data-sjda-pstate="1" title="打开玩家状态页：当前动作 / 下一步计划">当前状态</button>'
+      + '<button class="sjda-btn sjda-btn-primary" data-sjda-pedit="1" title="进入编辑模式修改玩家资料">编辑资料</button></div></div>';
+    const act = val('当前动作'), plan = val('下一步计划');
+    const stateCard = '<div class="sjda-pfcard sjda-pfstate" data-sjda-pfview="状态">'
+      + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">当前状态</span><span class="sjda-grow"></span><button class="sjda-mini" data-sjda-pstate="1" title="编辑当前动作 / 下一步计划">改</button></div>'
+      + '<div class="sjda-pfkv" data-sjda-pfview="当前动作"><span class="sjda-pfkv-k">当前动作</span>' + (act ? '<span class="sjda-pfkv-v">' + bodyHtml(act) + '</span>' : '<span class="sjda-pfempty">未填写</span>') + '</div>'
+      + '<div class="sjda-pfkv" data-sjda-pfview="下一步计划"><span class="sjda-pfkv-k">下一步计划<em class="sjda-pftag">你填写</em></span>' + (plan ? '<span class="sjda-pfkv-v">' + bodyHtml(plan) + '</span>' : '<span class="sjda-pfempty">未填写</span>') + '</div></div>';
+    const lookCard = '<div class="sjda-pfcard"><div class="sjda-pfcard-h"><span class="sjda-pfcard-t">外在</span></div>'
+      + '<div class="sjda-pfgrid">' + para('外貌') + para('衣装') + '</div>'
+      + kv('爱好') + para('补充') + '</div>';
     /* 关系（复用设定页组件；角色关系单独一组用于标注玩家） */
     const relBlk = (label, f, note) => '<div class="sjda-field" data-sjda-pfield="' + esc(label) + '"><label class="sjda-flabel">' + esc(label) + (note ? '<span class="sjda-formnote">' + esc(note) + '</span>' : '') + '</label>' + relFieldHtml(base, '角色', '人物', f, pl) + '</div>';
     const roleEdges = itemRelEdges(base, pl.id, 'role');
@@ -3816,14 +3865,48 @@
       + (oth.length ? oth.map(itemRow).join('') : '<div class="sjda-formhint">没有放在别处的物品。</div>')
       + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-pitemnew="1">＋ 物品</button></div>'
       + '</div>';
-    return '<div class="sjda-form sjda-formpage sjda-playerpage" data-sjda-player="1">'
-      + '<div class="sjda-detailhead sjda-detailhead-edit"><span class="sjda-detailname">玩家</span><span class="sjda-grow"></span>'
-      + '<button class="sjda-btn" data-sjda-pstate="1" title="打开玩家状态页：当前动作 / 下一步计划">当前状态</button>'
-      + '<button class="sjda-btn sjda-btn-primary" data-sjda-psave="1">保存资料</button></div>'
-      + nameField + fld('性别') + fld('年龄') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('补充')
+    return '<div class="sjda-profile sjda-formpage sjda-playerpage" data-sjda-player="1" data-sjda-pmode="view">'
+      + head + stateCard + lookCard
       + relBlk('所属势力', { k: '所属势力组织', rel: 'affil' }, '身份 / 职位必填') + relBlk('宠物', { k: '宠物', rel: 'pet' }) + roleBlk + relBlk('常住地址', { k: '常住地址', rel: 'addr' })
       + moneySec + itemSec
       + '</div>';
+  }
+  function playerEditHtml(base) {
+    const pl = playerOf(base);
+    if (!pl) return '<div class="sjda-empty">还没有玩家。<br>重新打开面板会自动创建。</div>';
+    const cur = (playerDraft && playerDraft.cur) || playerEditSnapshot(pl);
+    const fld = (k) => {
+      const fd = PLAYER_FIELDS.find((x) => x.k === k) || { k, t: 'line' };
+      const v = String(cur.f[k] == null ? '' : cur.f[k]);
+      const inp = fd.t === 'text'
+        ? '<textarea class="sjda-textarea sjda-pinput" data-sjda-pf="' + esc(k) + '">' + esc(v) + '</textarea>'
+        : '<input class="sjda-input sjda-pinput" data-sjda-pf="' + esc(k) + '" value="' + esc(v) + '">';
+      return '<div class="sjda-field" data-sjda-pfield="' + esc(k) + '"><label class="sjda-flabel">' + esc(k) + '</label>' + inp + '</div>';
+    };
+    const nameField = '<div class="sjda-field" data-sjda-pfield="名称"><label class="sjda-flabel">名称<span class="sjda-freq">*</span><span class="sjda-formnote">&lt;user&gt; 注入时自动换成用户角色名；也可改成固定名字</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="名称" value="' + esc(cur.title) + '"></div>';
+    /* AI 在编辑期间更新了资料 → 顶部提示（草稿保留；保存只写回你改过的字段） */
+    let aiNote = '';
+    if (playerDraft) {
+      const now = playerEditSnapshot(pl);
+      const chg = [];
+      if (now.title !== playerDraft.base.title) chg.push('名称 ' + (playerDraft.base.title || '（空）') + ' → ' + (now.title || '（空）'));
+      for (const k of PLAYER_EDIT_FIELDS) {
+        if (String(now.f[k] || '') !== String(playerDraft.base.f[k] || '')) chg.push(k + '：' + (playerDraft.base.f[k] || '（空）') + ' → ' + (now.f[k] || '（空）'));
+      }
+      if (chg.length) aiNote = '<div class="sjda-formhint sjda-pfainote">设定已被 AI 更新（' + esc(chg.join('；')) + '）；保存时只写回你改过的字段，其余保留 AI 的最新值。</div>';
+    }
+    return '<div class="sjda-form sjda-formpage sjda-playerpage sjda-playeredit" data-sjda-player="1" data-sjda-pmode="edit">'
+      + '<div class="sjda-detailhead sjda-detailhead-edit"><span class="sjda-detailname">编辑玩家资料</span><span class="sjda-grow"></span>'
+      + '<button class="sjda-btn" data-sjda-pcancel="1">取消</button>'
+      + '<button class="sjda-btn sjda-btn-primary" data-sjda-psave="1">保存资料</button></div>'
+      + aiNote
+      + nameField + fld('性别') + fld('年龄') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('补充')
+      + '<div class="sjda-formhint">只写回你改过的字段；「当前动作 / 下一步计划」请用资料页的「当前状态」编辑（AI 修改的资料会自动保存，不需要点这里）。</div>'
+      + '</div>';
+  }
+  function playerPageHtml(base) {
+    if (UI.playerEdit && playerDraft && !isLegacyChat()) return playerEditHtml(base);
+    return playerProfileHtml(base);
   }
 
   /* ---------- v5.3.0 状态页浮层（玩家 / 角色）：当前动作 / 内心想法 / 下一步计划 ----------
@@ -5127,6 +5210,32 @@
 #${PANEL_ID} .sjda-newrow{display:flex;align-items:center;justify-content:center;width:100%;margin-top:10px;padding:11px;border:1px dashed var(--sjda-border-strong);border-radius:10px;background:var(--sjda-bg);color:var(--sjda-accent);font-size:13.5px;cursor:pointer;}
 /* 编辑页 */
 #${PANEL_ID} .sjda-formpage{border:1px solid var(--sjda-border);background:var(--sjda-bg);padding:14px;border-radius:11px;}
+/* ---------- v5.3.2 玩家资料页（默认查看态；卡片高度随内容） / 编辑模式 ---------- */
+#${PANEL_ID} .sjda-profile{border:none;background:transparent;padding:0;}
+#${PANEL_ID} .sjda-pfhead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--sjda-border);border-radius:12px;background:var(--sjda-subtle);margin-bottom:10px;}
+#${PANEL_ID} .sjda-pfavatar{width:44px;height:44px;flex:0 0 auto;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;color:var(--sjda-accent);background:var(--sjda-accent-bg);border:1px solid var(--sjda-accent-bd);}
+#${PANEL_ID} .sjda-pfwho{min-width:0;flex:1 1 140px;}
+#${PANEL_ID} .sjda-pfname{font-size:18px;font-weight:700;line-height:1.3;color:var(--sjda-text);word-break:break-word;}
+#${PANEL_ID} .sjda-pftags{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px;}
+#${PANEL_ID} .sjda-pftag2{font-size:12px;line-height:1.5;padding:1px 8px;border-radius:999px;border:1px solid var(--sjda-border);background:var(--sjda-bg);color:var(--sjda-text-2);}
+#${PANEL_ID} .sjda-pfacts{display:flex;gap:6px;flex:0 0 auto;}
+#${PANEL_ID} .sjda-pfcard{border:1px solid var(--sjda-border);border-radius:12px;background:var(--sjda-bg);padding:12px 14px;margin-bottom:10px;}
+#${PANEL_ID} .sjda-pfcard-h{display:flex;align-items:center;gap:6px;margin-bottom:6px;}
+#${PANEL_ID} .sjda-pfcard-t{font-size:12.5px;font-weight:700;letter-spacing:.02em;color:var(--sjda-muted);}
+#${PANEL_ID} .sjda-pfgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 14px;align-items:start;}
+#${PANEL_ID} .sjda-pfpara-w{margin:0 0 8px;}
+#${PANEL_ID} .sjda-pfgrid .sjda-pfpara-w{margin-bottom:0;}
+#${PANEL_ID} .sjda-pfsec-t{font-size:12px;font-weight:600;color:var(--sjda-text-2);margin-bottom:3px;}
+#${PANEL_ID} .sjda-pfpara{font-size:14px;line-height:1.7;color:var(--sjda-text);white-space:pre-wrap;word-break:break-word;}
+#${PANEL_ID} .sjda-pfkv{display:flex;gap:8px;align-items:baseline;margin:0 0 6px;font-size:13.5px;line-height:1.65;}
+#${PANEL_ID} .sjda-pfkv-k{flex:0 0 auto;min-width:64px;font-size:12.5px;font-weight:600;color:var(--sjda-muted);}
+#${PANEL_ID} .sjda-pfkv-v{min-width:0;color:var(--sjda-text);word-break:break-word;white-space:pre-wrap;}
+#${PANEL_ID} .sjda-pfempty{color:var(--sjda-faint);font-size:12.5px;font-style:normal;}
+#${PANEL_ID} .sjda-pfstate{border-color:var(--sjda-accent-bd);background:var(--sjda-accent-soft);}
+#${PANEL_ID} .sjda-pftag{display:inline-block;margin-left:5px;font-size:11px;font-style:normal;line-height:1.5;padding:0 6px;border-radius:999px;background:var(--sjda-accent-bg);border:1px solid var(--sjda-accent-bd);color:var(--sjda-accent);vertical-align:1px;}
+#${PANEL_ID} .sjda-pfainote{border:1px solid var(--sjda-warn-bd);background:var(--sjda-warn-bg);color:var(--sjda-warn);border-radius:8px;padding:7px 10px;margin-bottom:10px;}
+#${PANEL_ID} .sjda-profile>.sjda-field{border:1px solid var(--sjda-border);border-radius:12px;background:var(--sjda-bg);padding:12px 14px;margin-bottom:10px;}
+@media (max-width:520px){#${PANEL_ID} .sjda-pfacts{width:100%;justify-content:flex-end;}}
 #${PANEL_ID} .sjda-formnote{font-weight:400;font-size:11px;color:var(--sjda-faint);margin-left:6px;}
 #${PANEL_ID} .sjda-formbody{min-height:170px;}
 #${PANEL_ID} .sjda-adv{margin-top:10px;border-top:1px dashed var(--sjda-border);padding-top:9px;}
@@ -8989,6 +9098,7 @@
     /* 旧版自动建的 <mind_now> 隐藏正则：留在设置里是"幽灵配置"，顺手清掉。幂等。 */
     try { cleanupMindNowRegex(); } catch (e) { /* 清不掉也无妨 */ }
     UI.catId = null; UI.itemId = null; UI.mode = 'read'; UI.expanded = {}; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = '';
+    UI.playerEdit = false; playerDraft = null;   // v5.3.2：每次打开面板回到玩家资料页（编辑态草稿不跨开合保留）
     /* v5.0.0：默认停在玩家页；本聊天还没有玩家 → 首次自动建（名称取 <user> 名；之后不再自动同步） */
     if (!isLegacyChat() && UI.tab === 'player') ensurePlayerForPanel();
 
@@ -9061,6 +9171,13 @@
     root.addEventListener('input', (e) => {
       const t = e.target;
       if (!t || !t.getAttribute) return;
+      /* v5.3.2 玩家编辑草稿：输入即记进 playerDraft（AI 更新触发重绘时据此保留未保存的输入；草稿不落盘） */
+      const pfk = t.getAttribute('data-sjda-pf');
+      if (pfk != null && playerDraft && playerDraft.cur) {
+        if (pfk === '名称') playerDraft.cur.title = String(t.value || '');
+        else if (Object.prototype.hasOwnProperty.call(playerDraft.cur.f, pfk)) playerDraft.cur.f[pfk] = String(t.value || '');
+        return;
+      }
       /* 搜索框：随打随记（重绘不丢字；这里只影响筛选，不写盘） */
       if (t.getAttribute('data-sjda-search') == null) return;
       const v = String(t.value || '');
@@ -9429,6 +9546,8 @@
         },
         /* ---- v5.0.0 玩家页 ---- */
         'data-sjda-psave':      () => playerSaveIdentity(),
+        'data-sjda-pedit':      () => playerEditStart(),
+        'data-sjda-pcancel':    () => playerEditCancel(),
         'data-sjda-pstate':     () => openStateSheet('player'),
         'data-sjda-itemstate':  (v) => openStateSheet('role', v),
         'data-sjda-pcutnew':    () => openPlayerCurSheet(''),

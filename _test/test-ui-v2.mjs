@@ -731,10 +731,29 @@ if (!P().querySelector('[data-sjda-player]')) click(P().querySelector('[data-sjd
   const pl = itemOf('角色', '<user>');
   check('首次打开玩家页自动创建玩家（id=player、player:true、默认名存 <user> 宏）', !!pl && pl.player === true && pl.id === 'player' && pl.sub === '人物' && pl.title === '<user>', JSON.stringify(pl));
   check('注入时 <user> 宏换成当前用户角色名（【玩家】头行 = 林知夏｜玩家）', injTxt().includes('【玩家】\n林知夏｜玩家'), injTxt().slice(0, 120));
-  check('玩家页渲染：身份字段（名称* / 性别 / 年龄 / 种族 / 外貌 / 衣装 / 爱好 / 补充）+ 其余区块（无 当前状态/当前动作/下一步计划 身份输入框）', (() => {
-    const names = Array.from(P().querySelectorAll('[data-sjda-player] [data-sjda-pfield]')).map((el) => el.getAttribute('data-sjda-pfield'));
-    return ['名称', '性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '所属势力', '宠物', '角色关系', '常住地址', '金钱', '物品'].every((k) => names.indexOf(k) >= 0) && ['当前状态', '当前动作', '内心想法', '下一步计划'].every((k) => names.indexOf(k) < 0) && P().querySelector('[data-sjda-pf="名称"]').value === '<user>';
+  check('玩家页默认是资料页（查看态 data-sjda-pmode="view"）：无任何常驻输入框（data-sjda-pf）+「编辑资料」「当前状态」按钮', (() => {
+    const root = P().querySelector('[data-sjda-player]');
+    return !!root && root.getAttribute('data-sjda-pmode') === 'view' && !P().querySelector('[data-sjda-player] [data-sjda-pf]')
+      && !!P().querySelector('[data-sjda-pedit]') && !!P().querySelector('[data-sjda-pstate]')
+      && P().querySelector('[data-sjda-pfview="名称"]').textContent.trim() === '<user>'
+      && ['外貌', '衣装', '爱好', '补充'].every((k) => !!P().querySelector('[data-sjda-player] [data-sjda-pfview="' + k + '"]'))
+      && ['当前动作', '下一步计划'].every((k) => !!P().querySelector('[data-sjda-player] [data-sjda-pfview="' + k + '"]'))
+      && /未填写/.test(P().querySelector('[data-sjda-player]').textContent);
   })());
+  check('资料页其余区块仍在（所属势力 / 宠物 / 角色关系 / 常住地址 / 金钱 / 物品）', (() => {
+    const names = Array.from(P().querySelectorAll('[data-sjda-player] [data-sjda-pfield]')).map((el) => el.getAttribute('data-sjda-pfield'));
+    return ['所属势力', '宠物', '角色关系', '常住地址', '金钱', '物品'].every((k) => names.indexOf(k) >= 0);
+  })());
+}
+/* v5.3.2 资料页 →「编辑资料」进入编辑模式（有输入框 + 保存/取消）→ 保存回资料页 */
+click(P().querySelector('[data-sjda-pedit]'));
+{
+  const root = P().querySelector('[data-sjda-player]');
+  check('点「编辑资料」→ 编辑模式（data-sjda-pmode="edit"）：出现输入框（名称/性别/年龄/种族/外貌/衣装/爱好/补充）+ 保存资料 / 取消；关系/金钱/物品区不在编辑页', !!root && root.getAttribute('data-sjda-pmode') === 'edit'
+    && P().querySelector('[data-sjda-pf="名称"]').value === '<user>'
+    && ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充'].every((k) => !!P().querySelector('[data-sjda-pf="' + k + '"]'))
+    && !!P().querySelector('[data-sjda-psave]') && !!P().querySelector('[data-sjda-pcancel]')
+    && !P().querySelector('[data-sjda-pfield="金钱"]'));
 }
 /* 改名后切 persona 不再自动同步 */
 setInput(P().querySelector('[data-sjda-pf="名称"]'), '林夏');
@@ -749,6 +768,11 @@ click(P().querySelector('[data-sjda-psave]'));
 {
   const pl = itemOf('角色', '林夏');
   check('保存资料：名称 + 玩家独有字段 衣装 + 其余字段落库', !!pl && pl.player === true && pl.fields['衣装'] === '校服' && pl.fields['年龄'] === '17' && pl.fields['补充'] === '左眼角有痣', JSON.stringify(pl && pl.fields));
+  check('保存后退出编辑、回到资料页：只读呈现 名字 / 标签（女·17·人类）/ 外在段落（短发 / 校服 / 左眼角有痣 / 看书）', P().querySelector('[data-sjda-player]').getAttribute('data-sjda-pmode') === 'view' && !P().querySelector('[data-sjda-pf="名称"]')
+    && P().querySelector('[data-sjda-pfview="名称"]').textContent.trim() === '林夏'
+    && /女/.test(P().querySelector('.sjda-pftags').textContent) && /17/.test(P().querySelector('.sjda-pftags').textContent) && /人类/.test(P().querySelector('.sjda-pftags').textContent)
+    && /短发/.test(P().querySelector('[data-sjda-pfview="外貌"]').textContent) && /校服/.test(P().querySelector('[data-sjda-pfview="衣装"]').textContent)
+    && /左眼角有痣/.test(P().querySelector('[data-sjda-pfview="补充"]').textContent) && /看书/.test(P().querySelector('[data-sjda-pfview="爱好"]').textContent));
 }
 /* v5.3.0 状态页：玩家页「当前状态」按钮 → 玩家状态页浮层（两格：当前动作 / 下一步计划；无内心想法） */
 {
@@ -763,8 +787,10 @@ click(P().querySelector('[data-sjda-psave]'));
   click(sh.querySelector('[data-sjda-stateok]'));
   const pl = itemOf('角色', '林夏');
   check('玩家状态页保存：当前动作 / 下一步计划 落库且浮层关闭', !!pl && pl.fields['当前动作'] === '在教室等人' && pl.fields['下一步计划'] === '放学后去钟楼' && !P().querySelector('.sjda-sheet'), JSON.stringify(pl && pl.fields));
+  click(P().querySelector('[data-sjda-pedit]'));
+  setInput(P().querySelector('[data-sjda-pf="爱好"]'), '读书');
   click(P().querySelector('[data-sjda-psave]'));
-  check('再点「保存资料」：状态两格不被身份表单清空', itemOf('角色', '林夏').fields['当前动作'] === '在教室等人' && itemOf('角色', '林夏').fields['下一步计划'] === '放学后去钟楼', JSON.stringify(itemOf('角色', '林夏').fields));
+  check('再进编辑保存：状态两格不被身份表单清空（爱好 读书 落库）', itemOf('角色', '林夏').fields['当前动作'] === '在教室等人' && itemOf('角色', '林夏').fields['下一步计划'] === '放学后去钟楼' && itemOf('角色', '林夏').fields['爱好'] === '读书', JSON.stringify(itemOf('角色', '林夏').fields));
   click(P().querySelector('[data-sjda-pstate]'));
   const sh2 = P().querySelector('.sjda-sheet');
   check('重开玩家状态页回显已存值', sh2.querySelector('[data-sjda-st="当前动作"]').value === '在教室等人' && sh2.querySelector('[data-sjda-st="下一步计划"]').value === '放学后去钟楼');
@@ -784,11 +810,14 @@ click(P().querySelector('[data-sjda-psave]'));
   const pl = itemOf('角色', '林夏');
   check('切换 persona 后再开面板：玩家名不自动变（仍是 林夏）', !!pl && pl.title === '林夏' && !itemOf('角色', '别人'), JSON.stringify(catOf('角色').items.map((x) => x.title)));
 }
-/* 重名校验 */
+/* 重名校验（在编辑模式里点保存 → 拦下、留在编辑态；取消 → 回资料页、不落盘） */
+click(P().querySelector('[data-sjda-pedit]'));
+toastLog.length = 0;
 setInput(P().querySelector('[data-sjda-pf="名称"]'), '沈砚');
 click(P().querySelector('[data-sjda-psave]'));
-check('玩家名与已有角色重名 → 拦下', !!itemOf('角色', '林夏') && toastLog.some((t) => /同名角色/.test(t[1])), JSON.stringify(toastLog.slice(-1)));
-setInput(P().querySelector('[data-sjda-pf="名称"]'), '林夏');
+check('玩家名与已有角色重名 → 拦下（留在编辑模式、不写盘）', (() => { const pl = itemOf('角色', '林夏'); return !!pl && pl.player === true && pl.title === '林夏' && toastLog.some((t) => /同名角色/.test(t[1])) && P().querySelector('[data-sjda-player]').getAttribute('data-sjda-pmode') === 'edit'; })(), JSON.stringify(toastLog.slice(-1)));
+click(P().querySelector('[data-sjda-pcancel]'));
+check('取消编辑 → 回到资料页、改动丢弃（名称仍是 林夏）', P().querySelector('[data-sjda-player]').getAttribute('data-sjda-pmode') === 'view' && (() => { const pl = itemOf('角色', '林夏'); return !!pl && pl.player === true && pl.title === '林夏'; })());
 /* 关系：所属势力 / 角色关系 / 宠物 */
 click(P().querySelector('[data-sjda-reladdk="affil|player"]'));
 {
@@ -960,6 +989,63 @@ click(P().querySelector('[data-sjda-settings]'));
   click(P().querySelector('.sjda-sheet [data-sjda-sheetclose]'));
 }
 closeP();
+ctx.name1 = '';
+
+/* ---------- 5k2. v5.3.2 玩家资料页 / 编辑模式 / 草稿保护 / AI 自动保存 ---------- */
+console.log('\n=== 5k2. 玩家资料页 / 编辑模式 / 草稿保护 / AI 自动保存 ===');
+{
+  meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] }]);
+  meta.sjda_ops = JSON.stringify({ v: 2, last: null, basis: null, patches: {}, dirPatches: {} });
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  ctx.name1 = '林知夏';
+  btnHandlers['编辑世界基底（自动）']();
+  if (!P().querySelector('[data-sjda-player]')) click(P().querySelector('[data-sjda-tab="player"]'));
+  /* 首次打开：资料页（空态占位） */
+  check('默认资料页（view）：空资料显示 未填写 占位 + 「编辑资料」按钮；无输入框', P().querySelector('[data-sjda-player]').getAttribute('data-sjda-pmode') === 'view' && !P().querySelector('[data-sjda-player] [data-sjda-pf]') && /未填写/.test(P().querySelector('[data-sjda-player]').textContent) && !!P().querySelector('[data-sjda-pedit]'));
+  /* 编辑：保存落库 → 回资料页 */
+  click(P().querySelector('[data-sjda-pedit]'));
+  setInput(P().querySelector('[data-sjda-pf="名称"]'), '林夏');
+  setInput(P().querySelector('[data-sjda-pf="性别"]'), '女');
+  setInput(P().querySelector('[data-sjda-pf="年龄"]'), '17');
+  setInput(P().querySelector('[data-sjda-pf="种族"]'), '人类');
+  setInput(P().querySelector('[data-sjda-pf="外貌"]'), '短发');
+  setInput(P().querySelector('[data-sjda-pf="衣装"]'), '校服');
+  setInput(P().querySelector('[data-sjda-pf="爱好"]'), '看书');
+  setInput(P().querySelector('[data-sjda-pf="补充"]'), '左眼角有痣');
+  click(P().querySelector('[data-sjda-psave]'));
+  check('手动编辑：点保存资料落库并回资料页', (() => { const pl = itemOf('角色', '林夏'); return !!pl && pl.player === true && pl.fields['年龄'] === '17' && pl.fields['衣装'] === '校服' && P().querySelector('[data-sjda-player]').getAttribute('data-sjda-pmode') === 'view'; })());
+  /* AI 修改玩家资料 → 自动保存（不需要点保存资料）＋ 资料页立即反映 */
+  ctx.chat.push({ is_user: false, mes: '林夏抬起头。\n<world_edit>\n~ 角色｜林夏｜年龄:18｜当前动作:在图书馆查档案\n</world_edit>' });
+  fire('message_received');
+  {
+    const pl = itemOf('角色', '林夏');
+    const prof = P().querySelector('[data-sjda-player]');
+    check('AI 修改玩家字段 → 自动写库（不需点保存资料）：年龄 18 / 当前动作 写入', !!pl && pl.fields['年龄'] === '18' && pl.fields['当前动作'] === '在图书馆查档案', JSON.stringify(pl && pl.fields));
+    check('资料页自动反映 AI 更新：标签 18 + 状态卡「在图书馆查档案」（查看态无需保存）', !!prof && prof.getAttribute('data-sjda-pmode') === 'view' && /18/.test(prof.querySelector('.sjda-pftags').textContent) && /在图书馆查档案/.test(prof.querySelector('[data-sjda-pfview="状态"]').textContent), prof ? prof.querySelector('.sjda-pftags').textContent : '');
+  }
+  /* 草稿保护：编辑期间 AI 更新 → 草稿保留 + 顶部提示；保存只写回改过的字段（未改字段保留 AI 最新） */
+  click(P().querySelector('[data-sjda-pedit]'));
+  setInput(P().querySelector('[data-sjda-pf="爱好"]'), '画画');
+  ctx.chat.push({ is_user: false, mes: '又过了一年。\n<world_edit>\n~ 角色｜林夏｜年龄:19｜外貌:银色长发\n</world_edit>' });
+  fire('message_received');
+  {
+    const root = P().querySelector('[data-sjda-player]');
+    const note = P().querySelector('.sjda-pfainote');
+    check('编辑期间 AI 更新 → 仍留在编辑模式，你正在输入的草稿保留（爱好 画画）', !!root && root.getAttribute('data-sjda-pmode') === 'edit' && P().querySelector('[data-sjda-pf="爱好"]').value === '画画' && P().querySelector('[data-sjda-pf="补充"]').value === '左眼角有痣');
+    check('编辑页顶部提示：设定已被 AI 更新（年龄：18 → 19；外貌：短发 → 银色长发）；保存（时）只写回你改过的字段', !!note && /AI 更新/.test(note.textContent) && /年龄：18 → 19/.test(note.textContent) && /外貌：短发 → 银色长发/.test(note.textContent) && /只写回你改过的字段/.test(note.textContent), note ? note.textContent : 'no note');
+  }
+  click(P().querySelector('[data-sjda-psave]'));
+  {
+    const pl = itemOf('角色', '林夏');
+    check('保存只写回改过的字段：爱好=画画；未改的 年龄 / 外貌 保留 AI 最新值（19 / 银色长发）', !!pl && pl.fields['爱好'] === '画画' && pl.fields['年龄'] === '19' && pl.fields['外貌'] === '银色长发' && P().querySelector('[data-sjda-player]').getAttribute('data-sjda-pmode') === 'view', JSON.stringify(pl && pl.fields));
+  }
+  /* 没改动 → 保存直接退出编辑、不写盘（不推基线） */
+  const opsBefore = String(meta.sjda_ops || '');
+  click(P().querySelector('[data-sjda-pedit]'));
+  click(P().querySelector('[data-sjda-psave]'));
+  check('编辑了但没改动 → 点保存只退出编辑：不写盘 / 不推基线（sjda_ops 不变），回资料页', String(meta.sjda_ops || '') === opsBefore && P().querySelector('[data-sjda-player]').getAttribute('data-sjda-pmode') === 'view');
+  closeP();
+}
 ctx.name1 = '';
 
 /* ---------- 5l. 金钱从零配置（v5.0.0 修）：币种常显 / 无币种点＋账户先建币种并续接账户 / 预设一键填 ---------- */
