@@ -1956,6 +1956,166 @@ console.log('\n=== 5u. 剧情页 · 当前场景 / 事件流水 / 大总结（�
   delete ctx.ChatCompletionService; delete ctx.getChatCompletionModel; delete ctx.chatCompletionSettings;
 }
 
+/* ---------- 5v. v6.0.0 P5 整库维护：入口 / 表单校验 / 预览 diff / 应用 / 记录 / 撤销 / 待删勾选 ---------- */
+console.log('\n=== 5v. 整库维护：整理全流程（预览→应用→撤销）+ 重建待删勾选 + 表单校验 ===');
+{
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const baseSeedMt = v2Seed([
+    { name: '地理环境', items: [geoSpec('北京', {}, { id: 'g1', trigger: ['北京'] })] },
+    { name: '角色', items: [
+      roleSpec('林知夏', { '外貌': '短发' }, { id: 'r1', trigger: ['林知夏', '林知'] }),
+      roleSpec('陆沉', {}, { id: 'r3', trigger: ['陆沉'] }),
+    ] },
+    { name: '器物', items: [
+      { id: 'k1', title: '青锋剑', fields: { '介绍': '一柄剑' }, trigger: ['青锋剑', '剑'] },
+      { id: 'k2', title: '旧符', fields: { '介绍': '一张旧符' }, trigger: ['旧符'] },
+    ] },
+    { name: '历史', items: [{ id: 'h1', title: '旧事', fields: { '历史内容': '很久以前的事' }, trigger: ['旧事'] }] },
+  ]);
+  const setMode = (mode) => { P().querySelectorAll('[data-sjda-maintmode]').forEach((r) => { r.checked = (r.value === mode); }); };
+  const setCat = (name, on) => { const c = P().querySelector('[data-sjda-maintcat][value="' + name + '"]'); if (c) c.checked = !!on; };
+  const calls = [];
+  let replies = [];
+  ctx.mainApi = 'openai';
+  ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+  ctx.getChatCompletionModel = () => 'maint-model';
+  ctx.ChatCompletionService = { async processRequest(payload) { calls.push(payload); return { content: replies.shift() || '<world_edit>\n</world_edit>' }; } };
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_cats; delete meta.sjda_story; delete meta.sjda_maint_snap;
+  meta.sjda_base = baseSeedMt;
+  openCur();
+  check('设定页工具栏有「维护」按钮', !!P().querySelector('[data-sjda-maint]') && /维护/.test(P().querySelector('[data-sjda-maint]').textContent));
+  click(P().querySelector('[data-sjda-maint]'));
+  let sh = P().querySelector('.sjda-sheet');
+  check('维护浮层：4 个模式单选（整理/修复/简化/重建）+ 8 个分类复选 + 追加要求 + 风险说明（新起点 / 逐楼回退失效 / 只留 1 份快照）+ 开始预览',
+    !!sh && Array.from(sh.querySelectorAll('[data-sjda-maintmode]')).map((e) => e.value).join('|') === '整理|修复|简化|重建'
+    && sh.querySelectorAll('[data-sjda-maintcat]').length === 8 && !!sh.querySelector('[data-sjda-maintadd]')
+    && /新起点/.test(sh.textContent) && /逐楼回退/.test(sh.textContent) && /只保留 1 份/.test(sh.textContent)
+    && !!sh.querySelector('[data-sjda-maintprev]') && !sh.querySelector('[data-sjda-maintrec]'));
+  /* 校验：重建必须选分类；不能一次全选 8 类 */
+  setMode('重建');
+  click(sh.querySelector('[data-sjda-maintprev]'));
+  check('重建未选分类 → 拦下并提示（不调模型、不关浮层）', /至少一个分类/.test((sh.querySelector('[data-sjda-rlerr]') || {}).textContent || '') && calls.length === 0);
+  Array.from(sh.querySelectorAll('[data-sjda-maintcat]')).forEach((c) => { c.checked = true; });
+  click(sh.querySelector('[data-sjda-maintprev]'));
+  check('重建全选 8 类 → 拦下并提示按分类进行', /不要一次选全部 8 类/.test((sh.querySelector('[data-sjda-rlerr]') || {}).textContent || '') && calls.length === 0);
+  /* 整理全库（不选分类 = 全库）：4 个有内容分类分批调用 */
+  setMode('整理');
+  Array.from(sh.querySelectorAll('[data-sjda-maintcat]')).forEach((c) => { c.checked = false; });
+  replies = [
+    '<world_edit>\n</world_edit>',                                                                        // 地理环境
+    '<world_edit>\n~ 角色｜林知夏｜触发:林知夏\n~ 角色｜林知夏｜外貌:长发\n= 陆沉｜林知夏｜甲称:同学｜乙称:同桌\n</world_edit>', // 角色
+    '<world_edit>\n~ 器物｜青锋剑｜触发:青锋剑\n</world_edit>',                                              // 器物
+    '<world_edit>\n</world_edit>',                                                                        // 历史
+  ];
+  click(sh.querySelector('[data-sjda-maintprev]'));
+  check('点「开始预览」→ 浮层切到生成中提示', /正在按分类调用副 API 模型/.test((P().querySelector('.sjda-sheet') || {}).textContent || ''));
+  await wait(60);
+  sh = P().querySelector('.sjda-sheet');
+  check('全库整理：4 次模型调用（地理/角色/器物/历史）；预览浮层标题「整库维护 · 预览（整理）」', calls.length === 4 && /整库维护 · 预览（整理）/.test((sh && sh.textContent) || ''), String(calls.length));
+  check('预览分组：改（2）旧→新（触发 林知夏、林知 → 林知夏；青锋剑、剑 → 青锋剑）+ 关系变化（1 陆沉 ↔ 林知夏）+ 整理报告 + 跳过（1 内容字段被挡）',
+    !!sh.querySelector('[data-sjda-maintgrp="chg"]') && /林知夏、林知/.test(sh.textContent) && /青锋剑、剑/.test(sh.textContent)
+    && !!sh.querySelector('[data-sjda-maintgrp="rel"]') && /陆沉 ↔ 林知夏/.test(sh.textContent) && /甲称:同学/.test(sh.textContent)
+    && !!sh.querySelector('[data-sjda-maintgrp="report"]') && /无任何关系的条目/.test(sh.textContent)
+    && !!sh.querySelector('[data-sjda-maintgrp="skip"]') && /整理只改控制项/.test(sh.textContent)
+    && /改（2）/.test(sh.textContent) && /关系变化（1）/.test(sh.textContent),
+    (sh && sh.textContent || '').slice(0, 500));
+  check('预览页警告：确认应用后此前各楼层逐楼回退失效 + 只保留 1 份快照；确认应用按钮可用',
+    /此前各楼层的逐楼回退失效/.test(sh.textContent) && /只保留 1 份/.test(sh.textContent)
+    && !!sh.querySelector('[data-sjda-maintapply]') && !sh.querySelector('[data-sjda-maintapply]').disabled);
+  /* 应用 */
+  click(sh.querySelector('[data-sjda-maintapply]'));
+  sh = P().querySelector('.sjda-sheet');
+  const oA = JSON.parse(meta.sjda_ops || '{}');
+  check('确认应用：基础数据更新（触发词收敛、新关系）；ops.maint 记录 + 新基线清空补丁 + 快照保存',
+    JSON.stringify(itemOf('角色', '林知夏').trigger) === JSON.stringify(['林知夏'])
+    && JSON.stringify(itemOf('器物', '青锋剑').trigger) === JSON.stringify(['青锋剑'])
+    && (catOf('人物关系').items || []).some((x) => x.rel && x.rel.kind === 'role' && x.rel.ab === '同学' && x.rel.ba === '同桌')
+    && oA.maint && oA.maint.mode === '整理' && oA.maint.n === 3 && oA.maint.skipN === 1
+    && oA.basis && Object.keys(oA.patches || {}).length === 0
+    && !!meta.sjda_maint_snap && !!JSON.parse(meta.sjda_maint_snap || '{}').base,
+    JSON.stringify({ tr: itemOf('角色', '林知夏').trigger, maint: oA.maint }));
+  check('结果浮层：生效 3 条 · 跳过 1 条 · 条目 6 → 6 + 「撤销这次维护」按钮',
+    !!sh && /生效 3 条/.test(sh.textContent) && /跳过 1 条/.test(sh.textContent) && /条目 6 → 6/.test(sh.textContent)
+    && !!sh.querySelector('[data-sjda-maintundo]') && !!sh.querySelector('[data-sjda-maintresult]'),
+    sh ? sh.textContent.slice(0, 200) : 'no sheet');
+  /* 撤销 */
+  click(sh.querySelector('[data-sjda-maintundo]'));
+  check('撤销这次维护：恢复维护前设定（触发词回原值、新关系消失）+ 删快照与 maint 记录 + 重开维护浮层且无「上次维护」',
+    JSON.stringify(itemOf('角色', '林知夏').trigger) === JSON.stringify(['林知夏', '林知'])
+    && JSON.stringify(itemOf('器物', '青锋剑').trigger) === JSON.stringify(['青锋剑', '剑'])
+    && !(catOf('人物关系').items || []).some((x) => x.rel && x.rel.kind === 'role')
+    && meta.sjda_maint_snap === undefined && !JSON.parse(meta.sjda_ops || '{}').maint
+    && !!P().querySelector('.sjda-sheet') && !P().querySelector('[data-sjda-maintrec]'),
+    JSON.stringify({ tr: itemOf('角色', '林知夏').trigger, snap: meta.sjda_maint_snap }));
+  /* 返回按钮：预览后回到表单并保留所选模式 / 分类 */
+  setMode('修复'); setCat('角色', true);
+  replies = ['<world_edit>\n</world_edit>'];
+  click(P().querySelector('[data-sjda-maintprev]'));
+  await wait(40);
+  sh = P().querySelector('.sjda-sheet');
+  check('按分类预览（修复·角色）：只调 1 次模型；无改动时显示提示且「确认应用」禁用',
+    calls.length === 5 && /没有可应用的改动/.test(sh.textContent) && !!sh.querySelector('[data-sjda-maintapply]') && sh.querySelector('[data-sjda-maintapply]').disabled,
+    (sh && sh.textContent || '').slice(0, 200));
+  click(sh.querySelector('[data-sjda-maintback]'));
+  sh = P().querySelector('.sjda-sheet');
+  check('预览页「返回」：回到表单并保留上次选择（模式 修复 + 分类 角色 勾选）',
+    !!sh && sh.querySelector('[data-sjda-maintmode][value="修复"]').checked && sh.querySelector('[data-sjda-maintcat][value="角色"]').checked
+    && !sh.querySelector('[data-sjda-maintresult]'));
+  click(sh.querySelector('[data-sjda-sheetclose]'));
+
+  /* 重建 · 按分类 + 待删默认不删（勾选才删）+ 记录回显 */
+  click(P().querySelector('[data-sjda-maint]'));
+  setMode('重建'); setCat('角色', false); setCat('器物', true);
+  replies = ['<world_edit>\n~ 器物｜青锋剑｜介绍:一柄寒铁长剑\n+ 器物｜铁尺｜介绍:一柄铁尺｜触发:铁尺\n- 器物｜旧符\n</world_edit>'];
+  click(P().querySelector('[data-sjda-maintprev]'));
+  await wait(40);
+  sh = P().querySelector('.sjda-sheet');
+  check('重建预览：有 ＋新增（铁尺）与 待删（旧符）+ 删除复选默认未勾选；改（青锋剑 介绍 旧→新）',
+    !!sh.querySelector('[data-sjda-maintgrp="add"]') && /铁尺/.test(sh.textContent)
+    && !!sh.querySelector('[data-sjda-maintdel]') && sh.querySelector('[data-sjda-maintdel]').checked === false
+    && /待删（1）/.test(sh.textContent) && /－ 器物｜旧符/.test(sh.textContent)
+    && /一柄寒铁长剑/.test(sh.textContent));
+  click(sh.querySelector('[data-sjda-maintapply]'));
+  sh = P().querySelector('.sjda-sheet');
+  check('不勾选删除直接应用：青锋剑重写（id 不变）、铁尺新建、旧符仍在；结果含 跳过 1 条（未勾选待删）',
+    itemOf('器物', '青锋剑') && itemOf('器物', '青锋剑').id === 'k1' && itemOf('器物', '青锋剑').fields['介绍'] === '一柄寒铁长剑'
+    && !!itemOf('器物', '铁尺') && !!itemOf('器物', '旧符')
+    && /生效 2 条/.test(sh.textContent) && /跳过 1 条/.test(sh.textContent),
+    JSON.stringify({ k: itemOf('器物', '青锋剑') && itemOf('器物', '青锋剑').fields, old: !!itemOf('器物', '旧符'), sheet: sh.textContent.slice(0, 160) }));
+  closeSheetForTest();
+  function closeSheetForTest() { const c = P().querySelector('.sjda-sheet [data-sjda-sheetclose]'); if (c) click(c); }
+  /* 重开维护浮层：显示上次维护记录 + 撤销按钮 */
+  click(P().querySelector('[data-sjda-maint]'));
+  sh = P().querySelector('.sjda-sheet');
+  check('重开维护浮层显示上次维护记录（重建 · 范围 器物 · 生效 2 条 · 跳过 1 条 · 条目与字数 fromTo）+ 撤销按钮',
+    !!sh.querySelector('[data-sjda-maintrec]') && /上次维护：重建/.test(sh.querySelector('[data-sjda-maintrec]').textContent)
+    && /范围：器物/.test(sh.querySelector('[data-sjda-maintrec]').textContent)
+    && /生效 2 条/.test(sh.querySelector('[data-sjda-maintrec]').textContent)
+    && /条目 6 → 7/.test(sh.querySelector('[data-sjda-maintrec]').textContent)
+    && !!sh.querySelector('[data-sjda-maintundo]'),
+    sh.querySelector('[data-sjda-maintrec]') && sh.querySelector('[data-sjda-maintrec]').textContent);
+  click(sh.querySelector('[data-sjda-maintundo]'));
+  check('从维护浮层撤销：恢复设定并清掉记录与快照',
+    !!itemOf('器物', '旧符') && itemOf('器物', '青锋剑').fields['介绍'] === '一柄剑' && !itemOf('器物', '铁尺')
+    && meta.sjda_maint_snap === undefined && !JSON.parse(meta.sjda_ops || '{}').maint);
+  /* 勾选删除后再应用 */
+  setMode('重建'); setCat('角色', false); setCat('器物', true);
+  replies = ['<world_edit>\n- 器物｜旧符\n</world_edit>'];
+  click(P().querySelector('[data-sjda-maintprev]'));
+  await wait(40);
+  sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-maintdel]').checked = true;
+  click(sh.querySelector('[data-sjda-maintapply]'));
+  sh = P().querySelector('.sjda-sheet');
+  check('勾选「同时删除」后应用：旧符被删（待删不再计入跳过）',
+    !itemOf('器物', '旧符') && /生效 1 条/.test(sh.textContent) && !/跳过/.test(sh.textContent),
+    sh.textContent.slice(0, 160));
+  closeSheetForTest();
+  closeP();
+  delete ctx.ChatCompletionService; delete ctx.getChatCompletionModel; delete ctx.chatCompletionSettings; delete ctx.mainApi;
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

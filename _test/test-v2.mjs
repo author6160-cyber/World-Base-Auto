@@ -2664,6 +2664,240 @@ console.log('\n=== 24. 剧情页（v6.0.0 P4）：@ 场景 / @ 事件 / 注入 /
   }
 }
 
+console.log('\n=== 25. 整库维护（v6.0.0 P5）：整理 / 修复 / 简化 / 按分类重建 / 预览 diff / 应用新基线 / 撤销 ===');
+{
+  const mkMt = (catsSpec) => {
+    const h = makeHarness();
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+    h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+    h.ctx.mainApi = 'openai';
+    h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h.ctx.getChatCompletionModel = () => 'maint-model';
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开始。' }, { is_user: false, mes: '林知夏走进了钟楼。' }];
+    h.meta.sjda_base = v2Seed(catsSpec || [
+      { name: '地理环境', items: [geoSpec('北京', { 介绍: '北方都城' }, { id: 'g1', trigger: ['北京'] })] },
+      { name: '角色', items: [
+        roleSpec('林知夏', { '外貌': '短发', '种族': '人类' }, { id: 'r1', trigger: ['林知夏', '林知'] }),
+        roleSpec('沈砚', { '外貌': '不详', '种族': '人类' }, { id: 'r2', trigger: ['沈砚'], lock: true }),
+        roleSpec('陆沉', { '外貌': '高瘦', '种族': '人类' }, { id: 'r3', trigger: ['陆沉'] }),
+        { id: 'player', title: '<user>', sub: '人物', player: true, fields: { '性别': '女', '年龄': '17', '种族': '人类', '外貌': '黑发', '性格': '温和' }, playerExt: {} },
+      ] },
+      { name: '器物', items: [
+        { id: 'k1', title: '青锋剑', fields: { '介绍': '一柄很长的剑的介绍' }, trigger: ['青锋剑', '剑'] },
+        { id: 'k2', title: '旧符', fields: { '介绍': '一张旧符' }, trigger: ['旧符'] },
+      ] },
+      { name: '历史', items: [
+        { id: 'h1', title: '旧事', fields: { '历史内容': '很久以前的事' }, trigger: ['旧事'] },
+        { id: 'h2', title: '旧事', fields: { '历史内容': '另一段旧事' }, trigger: ['旧事'] },
+      ] },
+      { name: '人物关系', items: [
+        { rel: { kind: 'own', a: 'k1', b: 'r1' } },
+      ] },
+    ]);
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    return h;
+  };
+  const mkCC = (script) => {
+    const calls = [];
+    const list = Array.isArray(script) ? script.slice() : null;
+    const svc = {
+      async processRequest(payload) {
+        calls.push({ msgs: JSON.parse(JSON.stringify(payload.messages || [])) });
+        return { content: list ? (list.shift() || '<world_edit>\n</world_edit>') : script(payload) };
+      },
+    };
+    return { calls, svc };
+  };
+  const storyOf = (h) => { try { return JSON.parse(h.meta.sjda_story || '{}'); } catch (e) { return {}; } };
+  const trigOf = (h, title) => (itemOf(h, '器物', title) || itemOf(h, '角色', title) || {}).trigger || [];
+  const relsOf = (h) => (catOf(h, '人物关系').items || []).map((x) => ({ k: x.rel.kind, a: x.rel.a, b: x.rel.b, ab: x.rel.ab || '', ba: x.rel.ba || '' }));
+
+  /* A. 整理（全库）：按分类分批调模型 → 预览 diff（改/关系/跳过/报告）→ 应用（新基线 + 快照）→ 撤销 */
+  {
+    const h = mkMt();
+    const cc = mkCC([
+      '<world_edit>\n</world_edit>',                                                              // 地理环境
+      '<world_edit>\n~ 角色｜林知夏｜触发:林知夏\n~ 角色｜林知夏｜外貌:长发\n~ 角色｜沈砚｜触发:沈砚1\n= 陆沉｜林知夏｜甲称:同学｜乙称:同桌\n$ 金钱｜现金｜-10元\n</world_edit>', // 角色
+      '<world_edit>\n~ 器物｜青锋剑｜触发:青锋剑\n- 器物｜青锋剑\n+ 器物｜铁尺｜介绍:一柄铁尺\n</world_edit>', // 器物
+      '<world_edit>\n</world_edit>',                                                              // 历史
+    ]);
+    h.ctx.ChatCompletionService = cc.svc;
+    const pv = await h.win.__sjdaMaintPreview({ mode: '整理', cats: [], add: '' });
+    check('整理·全库：按有内容的分类分批调用模型（地理环境/角色/器物/历史 = 4 次），规则与上下文含模式/范围/字段模板',
+      cc.calls.length === 4 && pv && pv.mode === '整理' && pv.catsDone.join('|') === '地理环境|角色|器物|历史'
+      && /维护模式 · 整理/.test(String((cc.calls[1].msgs[0] || {}).content || ''))
+      && /本批分类：角色（第 2 \/ 4 批）/.test(String((cc.calls[1].msgs[1] || {}).content || ''))
+      && /【设定库目录（全部条目与现有关系/.test(String((cc.calls[1].msgs[1] || {}).content || ''))
+      && /【本批条目全文（分类：角色）】/.test(String((cc.calls[1].msgs[1] || {}).content || '')),
+      JSON.stringify({ n: cc.calls.length, cats: pv && pv.catsDone }));
+    check('预览 diff：林知夏 触发 收敛（林知夏、林知 → 林知夏）；青锋剑 触发（青锋剑、剑 → 青锋剑）；不改内容字段',
+      pv.diff.changed.length === 2
+      && pv.diff.changed.some((c) => c.title === '林知夏' && c.ctrls.some((x) => x.k === '触发' && x.old === '林知夏、林知' && x.new === '林知夏'))
+      && pv.diff.changed.some((c) => c.title === '青锋剑' && c.ctrls.some((x) => x.k === '触发' && x.old === '青锋剑、剑' && x.new === '青锋剑')),
+      JSON.stringify(pv.diff.changed));
+    check('预览关系变化：新增 角色关系 陆沉 ↔ 林知夏（甲称 同学 / 乙称 同桌）',
+      pv.diff.relsAdded.length === 1 && pv.diff.relsAdded[0].label === '角色关系' && pv.diff.relsAdded[0].a === '陆沉' && pv.diff.relsAdded[0].b === '林知夏'
+      && pv.diff.relsAdded[0].ab === '同学' && pv.diff.relsAdded[0].ba === '同桌', JSON.stringify(pv.diff.relsAdded));
+    check('整理闸门：~ 内容字段被挡（整理只改控制项）、+ 新建被挡、- 删除被挡、$ 行被挡；锁定条目改外貌被引擎挡下',
+      pv.skips.some((x) => /整理只改控制项/.test(x.why) && /外貌/.test(x.why))
+      && pv.skips.some((x) => /整理不改条目结构（不新建条目）/.test(x.why))
+      && pv.skips.some((x) => /整理不删除条目/.test(x.why))
+      && pv.skips.some((x) => /维护只接受 \+ ~ - = - = 行/.test(x.why))
+      && pv.skips.some((x) => /已锁定，AI 不可修改/.test(x.why))
+      && !pv.diff.changed.some((c) => c.title === '沈砚'),
+      JSON.stringify(pv.skips));
+    check('整理报告：重名（旧事 ×2）/ 触发词冗余（林知夏 ⊃ 林知）/ 无任何关系的条目（陆沉）',
+      pv.report.some((x) => /重名：「历史」里「旧事」出现 2 次/.test(x))
+      && pv.report.some((x) => /触发词.*「林知夏」.*「林知」/.test(x))
+      && pv.report.some((x) => /无任何关系的条目.*陆沉/.test(x)),
+      JSON.stringify(pv.report));
+    /* 先制造一个楼层补丁，验证「应用 = 新基线」清空补丁 */
+    h.meta.sjda_ops = JSON.stringify({ v: 1, basis: { base: JSON.parse(h.meta.sjda_base), at: 1, n: 2 }, patches: { 'k-old': { lines: ['~ 角色｜林知夏｜年龄:18'] } }, dirPatches: {} });
+    const mt = h.win.__sjdaMaintApply({ del: false });
+    check('确认应用：写入新设定（触发词收敛、新增角色关系 陆沉↔林知夏）',
+      trigOf(h, '林知夏').join(',') === '林知夏' && trigOf(h, '青锋剑').join(',') === '青锋剑'
+      && relsOf(h).some((x) => x.k === 'role' && x.a === 'r3' && x.b === 'r1' && x.ab === '同学' && x.ba === '同桌')
+      && itemOf(h, '角色', '林知夏').fields['外貌'] === '短发',
+      JSON.stringify({ tr: trigOf(h, '林知夏'), rels: relsOf(h) }));
+    {
+      const o = JSON.parse(h.meta.sjda_ops || '{}');
+      check('应用 = 新基线：ops.basis.base = 新设定、清空楼层补丁 / 方向补丁；记录 o.maint（模式/范围/生效/跳过/模型/条目与字数 fromTo）',
+        o.basis && o.basis.base && JSON.stringify(o.basis.base) !== '' && Object.keys(o.patches || {}).length === 0 && Object.keys(o.dirPatches || {}).length === 0
+        && o.maint && o.maint.mode === '整理' && Array.isArray(o.maint.cats) && o.maint.cats.length === 0
+        && o.maint.n === 3 && o.maint.skipN >= 5 && !!o.maint.model && o.maint.fromTo && Array.isArray(o.maint.fromTo.items) && o.maint.fromTo.items[0] === 8 && o.maint.fromTo.items[1] === 8
+        && Array.isArray(o.maint.fromTo.chars),
+        JSON.stringify({ basis: !!o.basis, patches: Object.keys(o.patches || {}).length, maint: o.maint }));
+    }
+    {
+      const snap = JSON.parse(h.meta.sjda_maint_snap || '{}');
+      check('维护前快照 sjda_maint_snap：保留维护前 base（林知夏 触发仍 林知夏、林知；无 陆沉↔林知夏 关系）',
+        !!snap.base && snap.base.cats.some((c) => c.name === '角色' && (c.items || []).some((it) => it.title === '林知夏'))
+        && JSON.stringify(snap.base.cats.find((c) => c.name === '角色').items.find((it) => it.title === '林知夏').trigger) === JSON.stringify(['林知夏', '林知'])
+        && !(snap.base.cats.find((c) => c.name === '人物关系') || { items: [] }).items.some((x) => x.rel && x.rel.kind === 'role'),
+        JSON.stringify(Object.keys(snap)));
+    }
+    /* 撤销这次维护 */
+    h.win.__sjdaMaintUndo();
+    const oU = JSON.parse(h.meta.sjda_ops || '{}');
+    check('撤销这次维护：恢复维护前设定（触发词回原值、新关系消失）、新基线重新登记、删快照与 maint 记录',
+      trigOf(h, '林知夏').join(',') === '林知夏,林知' && trigOf(h, '青锋剑').join(',') === '青锋剑,剑'
+      && !relsOf(h).some((x) => x.k === 'role' && x.a === 'r3')
+      && h.meta.sjda_maint_snap === undefined && !oU.maint
+      && oU.basis && JSON.stringify(oU.basis.base.cats.find((c) => c.name === '角色').items.find((it) => it.title === '林知夏').trigger) === JSON.stringify(['林知夏', '林知']),
+      JSON.stringify({ tr: trigOf(h, '林知夏'), snap: h.meta.sjda_maint_snap, maint: oU.maint }));
+  }
+
+  /* B. 修复：补必填 / 换占位值 / 错分类迁移（待删默认不删，勾选才删）/ 玩家保护 / 关系修正 */
+  {
+    const mkRep = () => mkMt([
+      { name: '角色', items: [
+        { id: 'r1', title: '林知夏', sub: '人物', fields: { '性别': '女', '年龄': '17', '性格': '温和', '种族': '人类', '外貌': '短发' }, trigger: ['林知夏'] },
+        { id: 'r2', title: '沈砚', sub: '人物', fields: { '性别': '男', '年龄': '20', '种族': '人类', '外貌': '不详' }, trigger: ['沈砚'] },  // 缺 性格，外貌 占位
+        { id: 'r3', title: '陆沉', sub: '人物', fields: { '性别': '男', '年龄': '30', '性格': '冷', '种族': '人类', '外貌': '高瘦' }, trigger: ['陆沉'] },
+        { id: 'player', title: '<user>', sub: '人物', player: true, fields: { '性别': '女', '年龄': '17', '种族': '人类', '外貌': '黑发' }, playerExt: {} },
+      ] },
+    ]);
+    const cc = mkCC([
+      '<world_edit>\n~ 角色｜沈砚｜性格:冷静｜外貌:银发\n- 角色｜陆沉\n+ 器物｜陆沉｜介绍:一柄旧刀｜触发:陆沉\n- 角色｜<user>\n= 沈砚｜林知夏｜甲称:同学｜乙称:同桌\n</world_edit>',
+    ]);
+    const h = mkRep();
+    h.ctx.ChatCompletionService = cc.svc;
+    const pv = await h.win.__sjdaMaintPreview({ mode: '修复', cats: ['角色'], add: '不要编造' });
+    check('修复·按分类：只调 1 次模型；追加要求进入上下文；~ 补缺失字段（性格 空→冷静）并替换占位值（外貌 不详→银发）',
+      cc.calls.length === 1 && /本批分类：角色（第 1 \/ 1 批）/.test(String((cc.calls[0].msgs[1] || {}).content || ''))
+      && /不要编造/.test(String((cc.calls[0].msgs[1] || {}).content || ''))
+      && pv.diff.changed.length === 1 && pv.diff.changed[0].title === '沈砚'
+      && pv.diff.changed[0].fields.some((f) => f.k === '性格' && f.old === '' && f.new === '冷静')
+      && pv.diff.changed[0].fields.some((f) => f.k === '外貌' && f.old === '不详' && f.new === '银发'),
+      JSON.stringify(pv.diff.changed));
+    check('修复：错分类迁移 `- 角色｜陆沉` 进待删（默认不删）、`+ 器物｜陆沉` 进新增；玩家条目 `- 角色｜<user>` 被引擎挡下',
+      pv.pendingDels.length === 1 && /- 角色｜陆沉/.test(pv.pendingDels[0].raw)
+      && pv.diff.added.length === 1 && pv.diff.added[0].cat === '器物' && pv.diff.added[0].title === '陆沉'
+      && pv.skips.some((x) => /玩家条目不能删除/.test(x.why)),
+      JSON.stringify({ dels: pv.pendingDels.map((x) => x.raw), added: pv.diff.added, fb: pv.skips }));
+    /* 应用但不勾选删除：旧 角色 陆沉 仍在，新 器物 陆沉 已建 */
+    const mt1 = h.win.__sjdaMaintApply({ del: false });
+    check('应用（不勾选删除）：沈砚 修好；器物 陆沉 新建；角色 陆沉 保留；maint.skipN 含未勾选待删',
+      itemOf(h, '角色', '沈砚').fields['性格'] === '冷静' && itemOf(h, '角色', '沈砚').fields['外貌'] === '银发'
+      && !!itemOf(h, '器物', '陆沉') && !!itemOf(h, '角色', '陆沉') && mt1 && mt1.skipN >= 1,
+      JSON.stringify({ mt: mt1, r2: itemOf(h, '角色', '沈砚') && itemOf(h, '角色', '沈砚').fields }));
+    /* 撤销后重新预览并勾选删除 */
+    h.win.__sjdaMaintUndo();
+    const cc2 = mkCC(['<world_edit>\n- 角色｜陆沉\n+ 器物｜陆沉｜介绍:一柄旧刀｜触发:陆沉\n</world_edit>']);
+    h.ctx.ChatCompletionService = cc2.svc;
+    const pv2 = await h.win.__sjdaMaintPreview({ mode: '修复', cats: ['角色'] });
+    const mt2 = h.win.__sjdaMaintApply({ del: true });
+    check('应用（勾选删除）：角色 陆沉 被删（其关系一并清）、器物 陆沉 新建；记录生效 2 条',
+      !itemOf(h, '角色', '陆沉') && !!itemOf(h, '器物', '陆沉') && mt2 && mt2.n === 2,
+      JSON.stringify({ mt: mt2, r3: !!itemOf(h, '角色', '陆沉'), k: !!itemOf(h, '器物', '陆沉') }));
+  }
+
+  /* C. 简化：只压缩内容字段；关系 / 新建 / 删除 / 控制项都被挡 */
+  {
+    const h = mkMt();
+    const cc = mkCC(['<world_edit>\n~ 角色｜林知夏｜外貌:短发，穿校服\n= 陆沉｜林知夏｜甲称:同学｜乙称:同桌\n+ 器物｜铁尺｜介绍:x\n- 角色｜陆沉\n~ 角色｜林知夏｜触发:新名\n</world_edit>']);
+    h.ctx.ChatCompletionService = cc.svc;
+    const pv = await h.win.__sjdaMaintPreview({ mode: '简化', cats: ['角色'] });
+    check('简化：只允许 ~ 压缩内容字段（外貌 旧→新）；关系 / 新建 / 删除 / 控制项全部进跳过',
+      pv.diff.changed.length === 1 && pv.diff.changed[0].title === '林知夏' && pv.diff.changed[0].fields.some((f) => f.k === '外貌' && f.new === '短发，穿校服')
+      && pv.diff.relsAdded.length === 0 && pv.diff.added.length === 0 && pv.pendingDels.length === 0
+      && pv.skips.some((x) => /简化不改关系/.test(x.why))
+      && pv.skips.some((x) => /简化不改条目结构（不新建条目）/.test(x.why))
+      && pv.skips.some((x) => /简化不删除条目/.test(x.why))
+      && pv.skips.some((x) => /简化只压缩内容字段，不改控制项「触发」/.test(x.why)),
+      JSON.stringify({ chg: pv.diff.changed, sk: pv.skips }));
+  }
+
+  /* D. 重建（按分类）：重写内容 / 新增 / 待删默认不删；同标题条目保留原 id */
+  {
+    const h = mkMt();
+    const cc = mkCC(['<world_edit>\n~ 器物｜青锋剑｜介绍:一柄寒铁长剑｜特殊功能:破甲\n+ 器物｜铁尺｜介绍:一柄铁尺｜触发:铁尺\n- 器物｜旧符\n</world_edit>']);
+    h.ctx.ChatCompletionService = cc.svc;
+    const pv = await h.win.__sjdaMaintPreview({ mode: '重建', cats: ['器物'] });
+    check('重建·按分类：只处理所选分类（1 次调用）；~ 重写内容字段 + 补字段；+ 新增单列为 ＋新增；- 进待删',
+      cc.calls.length === 1 && pv.catsDone.join('|') === '器物'
+      && pv.diff.changed.length === 1 && pv.diff.changed[0].title === '青锋剑'
+      && pv.diff.changed[0].fields.some((f) => f.k === '介绍' && f.new === '一柄寒铁长剑')
+      && pv.diff.changed[0].fields.some((f) => f.k === '特殊功能' && f.old === '' && f.new === '破甲')
+      && pv.diff.added.length === 1 && pv.diff.added[0].title === '铁尺'
+      && pv.pendingDels.length === 1 && /- 器物｜旧符/.test(pv.pendingDels[0].raw),
+      JSON.stringify({ chg: pv.diff.changed, add: pv.diff.added, del: pv.pendingDels }));
+    const mt = h.win.__sjdaMaintApply({ del: false });
+    check('重建应用（不勾选删除）：青锋剑 id 保持 k1、内容重写；铁尺新建并带触发词；旧符仍在',
+      itemOf(h, '器物', '青锋剑') && itemOf(h, '器物', '青锋剑').id === 'k1'
+      && itemOf(h, '器物', '青锋剑').fields['介绍'] === '一柄寒铁长剑' && itemOf(h, '器物', '青锋剑').fields['特殊功能'] === '破甲'
+      && !!itemOf(h, '器物', '铁尺') && JSON.stringify(itemOf(h, '器物', '铁尺').trigger) === JSON.stringify(['铁尺'])
+      && !!itemOf(h, '器物', '旧符') && mt && mt.mode === '重建' && mt.cats.join(',') === '器物',
+      JSON.stringify({ k1: itemOf(h, '器物', '青锋剑') && { id: itemOf(h, '器物', '青锋剑').id, f: itemOf(h, '器物', '青锋剑').fields }, mt }));
+    /* 重新预览并勾选删除 */
+    h.win.__sjdaMaintUndo();
+    const cc2 = mkCC(['<world_edit>\n- 器物｜旧符\n</world_edit>']);
+    h.ctx.ChatCompletionService = cc2.svc;
+    const pv2 = await h.win.__sjdaMaintPreview({ mode: '重建', cats: ['器物'] });
+    const mt2 = h.win.__sjdaMaintApply({ del: true });
+    check('重建应用（勾选删除）：旧符被删；待删未勾选时记录在 skipN',
+      !itemOf(h, '器物', '旧符') && mt2 && mt2.n === 1,
+      JSON.stringify({ mt: mt2, old: !!itemOf(h, '器物', '旧符') }));
+  }
+
+  /* E. 空范围 / 无改动 */
+  {
+    const h = mkMt();
+    const cc = mkCC(['<world_edit>\n</world_edit>']);
+    h.ctx.ChatCompletionService = cc.svc;
+    let errMsg = '';
+    try { await h.win.__sjdaMaintPreview({ mode: '修复', cats: ['世界规则'] }); } catch (e) { errMsg = String((e && e.message) || e); }
+    check('所选分类无条目 → 抛错「所选范围内没有可维护的条目」（不调用模型）', /没有可维护的条目/.test(errMsg) && cc.calls.length === 0, errMsg);
+    const pv0 = await h.win.__sjdaMaintPreview({ mode: '整理', cats: ['角色'] });
+    check('模型返回空区块 → 预览无改动、canApply=false、跳过为空',
+      pv0 && pv0.canApply === false && pv0.diff.changed.length === 0 && pv0.skips.length === 0 && cc.calls.length === 1,
+      JSON.stringify({ can: pv0 && pv0.canApply, calls: cc.calls.length, sk: pv0 && pv0.skips }));
+    const mtNone = h.win.__sjdaMaintApply({});
+    check('无改动时应用被拒（不写基线、不存快照）', !mtNone && h.meta.sjda_maint_snap === undefined, JSON.stringify(mtNone));
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
