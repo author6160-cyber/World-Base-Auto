@@ -632,9 +632,9 @@ console.log('\n=== 13. 角色「补充」字段（v4.0.12：标准模板以外�
   const shen = itemOf(h, '角色', '沈砚');
   check('+ 新建人物可带 补充 字段', !!shen && shen.fields['补充'] === '旧伤未愈', JSON.stringify(shen && shen.fields));
 
-  /* v5.3.0 状态页：当前动作 / 内心想法 / 下一步计划（角色）—— 全非必填、@ 补充之后、变了才覆盖；下一步计划仅作者（AI 写整行挡下） */
+  /* v6.0.0：状态页只留 当前动作 / 内心想法（下一步计划已取消 → 全局下一步剧情）；全非必填、@ 补充之后、变了才覆盖 */
   aiWrite(h, ['+ 角色｜周野｜性别:男｜年龄:22｜性格:急躁｜种族:人类｜外貌:寸头｜类别:人物']);
-  check('新建人物不写状态三格也能过（非必填）', !!itemOf(h, '角色', '周野') && !itemOf(h, '角色', '周野').fields['当前动作'] && !itemOf(h, '角色', '周野').fields['内心想法'] && !itemOf(h, '角色', '周野').fields['下一步计划']);
+  check('新建人物不写状态两格也能过（非必填）', !!itemOf(h, '角色', '周野') && !itemOf(h, '角色', '周野').fields['当前动作'] && !itemOf(h, '角色', '周野').fields['内心想法']);
   aiWrite(h, ['~ 角色｜林知夏｜当前动作:在图书馆查档案｜内心想法:这些档案里一定有线索', '+ 角色｜顾岚｜性别:女｜年龄:26｜性格:冷静｜种族:人类｜外貌:高马尾｜补充:惯用左手｜当前动作:在码头等船｜类别:人物']);
   const linNow = itemOf(h, '角色', '林知夏');
   check('~ 可写 当前动作 / 内心想法（字段级，不动其它字段）', linNow.fields['当前动作'] === '在图书馆查档案' && linNow.fields['内心想法'] === '这些档案里一定有线索' && linNow.fields['性别'] === '女' && linNow.fields['补充'] === '左眼角有颗泪痣，擅长短刀', JSON.stringify(linNow.fields));
@@ -647,13 +647,14 @@ console.log('\n=== 13. 角色「补充」字段（v4.0.12：标准模板以外�
   check('字段别名：~ 角色｜名｜状态:… 归一为「当前动作」', itemOf(h, '角色', '林知夏').fields['当前动作'] === '躲在钟楼顶层，等人来接应' && !('当前状态' in itemOf(h, '角色', '林知夏').fields), JSON.stringify(itemOf(h, '角色', '林知夏').fields));
   aiWrite(h, ['~ 角色｜林知夏｜当前状态:旧键也落当前动作']);
   check('字段别名：旧键 ~ 角色｜名｜当前状态:… 归一为「当前动作」（不产生旧字段）', itemOf(h, '角色', '林知夏').fields['当前动作'] === '旧键也落当前动作' && !('当前状态' in itemOf(h, '角色', '林知夏').fields), JSON.stringify(itemOf(h, '角色', '林知夏').fields));
-  aiWrite(h, ['~ 角色｜林知夏｜下一步计划:今晚潜入钟楼', '+ 角色｜陆沉｜性别:男｜年龄:30｜性格:冷｜种族:人类｜外貌:瘦｜下一步计划:去找林知夏｜类别:人物']);
-  check('★★ AI 写「下一步计划」整行挡下（~ 与 + 都挡）：字段不出现、条目未建、进反馈',
-    !('下一步计划' in itemOf(h, '角色', '林知夏').fields) && !itemOf(h, '角色', '陆沉') && openBlocks(h).filter((x) => /「下一步计划」只能由作者手填，AI 不能写/.test(String(x.problem || ''))).length >= 2,
+  aiWrite(h, ['~ 角色｜林知夏｜下一步计划:今晚潜入钟楼', '+ 角色｜陆沉｜下一步计划:去找林知夏']);
+  check('★★ 「下一步计划」已从模板取消：AI 写它按未知字段挡下（~ 与 + 都挡）：字段不出现、条目未建、进反馈',
+    !('下一步计划' in itemOf(h, '角色', '林知夏').fields) && !itemOf(h, '角色', '陆沉')
+    && openBlocks(h).filter((x) => /字段「下一步计划」不在「角色·人物」的模板里/.test(String(x.problem || ''))).length >= 2,
     JSON.stringify(openBlocks(h).slice(-3).map((x) => x.problem)));
-  check('主 AI 动态规则写明：当前动作 / 内心想法 变了才覆盖 + 「下一步计划」只能由作者手填、绝对不要写',
+  check('主 AI 动态规则写明：当前动作 / 内心想法 变了才覆盖；不再出现「下一步计划」',
     /角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖/.test(vNow)
-    && /「下一步计划」只能由作者手填，绝对不要写/.test(vNow), vNow.slice(-500));
+    && !/下一步计划/.test(vNow), vNow.slice(-500));
   /* 旧补丁重放（v5.2.0 旧楼层 patch 存的是旧键文本 `当前状态:` / `状态:`）→ 删楼重放仍落「当前动作」，不丢不报错 */
   {
     h.ctx.chat.pop(); h.ctx.chat.pop();
@@ -908,11 +909,11 @@ console.log('\n=== 17. 玩家页引擎：数据 / 注入 / AI 维护 / 回退（
   /* AI `~`：可改 年龄/种族/外貌/衣装/爱好/补充/当前动作；禁改 名称/性别/下一步计划；玩家无内心想法；+ / - 挡下 */
   aiWrite(h, ['~ 角色｜林知夏｜年龄:18｜衣装:风衣｜种族:精灵｜补充:左眼角有痣｜当前动作:刚换好风衣，准备出门']);
   check('~ 可改 年龄/衣装/种族/补充/当前动作（种族 v2 确认可改）', plOf().fields['年龄'] === '18' && plOf().fields['衣装'] === '风衣' && plOf().fields['种族'] === '精灵' && plOf().fields['补充'] === '左眼角有痣' && plOf().fields['当前动作'] === '刚换好风衣，准备出门', JSON.stringify(plOf().fields));
-  check('【玩家】块注入 当前动作（补充之后）+ 【玩家维护】行列出当前动作（下一步计划仅作者、不要写）', /补充：左眼角有痣\n当前动作：刚换好风衣，准备出门/.test(autoOnly(h)) && /改年龄\/种族\/外貌\/衣装\/爱好\/补充\/当前动作/.test(autoOnly(h)) && /下一步计划只能由作者手填、不要写/.test(autoOnly(h)), autoOnly(h).slice(0, 500));
+  check('【玩家】块注入 当前动作（补充之后）+ 【玩家维护】行列出当前动作（不含下一步计划）', /补充：左眼角有痣\n当前动作：刚换好风衣，准备出门/.test(autoOnly(h)) && /改年龄\/种族\/外貌\/衣装\/爱好\/补充\/当前动作/.test(autoOnly(h)) && !/下一步计划/.test(autoOnly(h)), autoOnly(h).slice(0, 500));
   aiWrite(h, ['~ 角色｜林知夏｜内心想法:不该被写']);
   check('★ 玩家没有「内心想法」：AI 写挡下（字段不出现、进反馈）', !('内心想法' in plOf().fields) && openProbs().some((x) => /玩家没有「内心想法」字段/.test(x)), JSON.stringify(openProbs().slice(-1)));
   aiWrite(h, ['~ 角色｜林知夏｜下一步计划:明天去钟楼']);
-  check('★ 玩家「下一步计划」：AI 写挡下（仅作者可填）', !('下一步计划' in plOf().fields) && openProbs().some((x) => /「下一步计划」只能由作者手填，AI 不能写/.test(x)), JSON.stringify(openProbs().slice(-1)));
+  check('★ 玩家写「下一步计划」同样被挡（已不是模板字段）', !('下一步计划' in plOf().fields) && openProbs().some((x) => /玩家可改：/.test(x)) && !('下一步计划' in plOf().fields), JSON.stringify(openProbs().slice(-1)));
   aiWrite(h, ['~ 角色｜林知夏｜性别:男']);
   check('~ 改「性别」被挡（进反馈，字段不变）', plOf().fields['性别'] === '女' && openProbs().some((x) => /玩家「性别」由玩家维护/.test(x)), JSON.stringify(openProbs().slice(-1)));
   aiWrite(h, ['~ 角色｜林知夏｜名称:别人']);
@@ -1244,7 +1245,7 @@ console.log('\n=== 20. 自动整理（副 API）：只改关系与触发词 / �
   {
     const o = JSON.parse(h.meta.sjda_ops || '{}');
     check('sjda_ops.org 记了 1 批（可撤销）且 orgState 推进到当前楼层数', Array.isArray(o.org) && o.org.length === 1 && o.orgState && o.orgState.n === h.ctx.chat.length, JSON.stringify({ org: (o.org || []).length, st: o.orgState }));
-    check('目录提示词：含条目编号 + 玩家标注 + 禁整标注 + 现有关联编号', /\[i\d+\] 角色·人物｜姚曦/.test(promptSeen) && /玩家（常驻，可改 年龄\/种族\/外貌\/衣装\/爱好\/补充\/当前动作；下一步计划仅作者、不可写；没有内心想法；触发词不动；关系可整理；金钱\/物品\/负债用 \$ 行）/.test(promptSeen) && /禁整/.test(promptSeen) && /^r\d+｜角色关系/m.test(promptSeen), promptSeen.slice(0, 300));
+    check('目录提示词：含条目编号 + 玩家标注 + 禁整标注 + 现有关联编号', /\[i\d+\] 角色·人物｜姚曦/.test(promptSeen) && /玩家（常驻，可改 年龄\/种族\/外貌\/衣装\/爱好\/补充\/当前动作；没有内心想法；触发词不动；关系可整理；金钱\/物品\/负债用 \$ 行）/.test(promptSeen) && /禁整/.test(promptSeen) && /^r\d+｜角色关系/m.test(promptSeen), promptSeen.slice(0, 300));
   }
 
   /* B. 撤销最近一次：触发词与关系都回到整理前 */
@@ -1866,7 +1867,7 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     const pl = itemOf(h, '角色', '<user>');
     const itm = ((pl && pl.playerExt && pl.playerExt.items) || []).find((x) => x.name === '铜钥匙');
     check('管理员规则含【玩家】专段 +【衣装（所有角色 · 玩家）】段：换装必须用通用写法更新衣装（示例含 莫莉·韦斯莱 / 玩家）/ 不写换衣过程 / 不把衣服写进外貌 / $ 金钱账户规则',
-      /【玩家（特殊条目/.test(sys) && /年龄、种族、外貌、衣装、爱好、补充、当前动作；「下一步计划」只能由作者手填、不要写；玩家没有「内心想法」/.test(sys)
+      /【玩家（特殊条目/.test(sys) && /年龄、种族、外貌、衣装、爱好、补充、当前动作；玩家没有「内心想法」/.test(sys)
       && /【衣装（所有角色 · 玩家）】/.test(sys) && /必须用 ~ 分类｜标题｜衣装:当前穿戴 更新/.test(sys)
       && /~ 角色｜莫莉·韦斯莱｜衣装:碎花家居长裙/.test(sys) && /不要把衣服写进 外貌/.test(sys)
       && /不要写「换了衣服」这种过程/.test(sys)
@@ -1874,26 +1875,26 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
       && /账户删除：正文明确销户/.test(sys) && /余额不为 0 必须写 转入/.test(sys) && /不能虚空删/.test(sys)
       && /\$ 金钱｜\+ 账户名｜币种｜余额:金额/.test(sys) && /\$ 金钱｜~ 旧账户名｜改名:新账户名/.test(sys) && /\$ 金钱｜- 账户名｜转入:目标账户/.test(sys),
       sys.slice(0, 200));
-    check('管理员规则含【当前状态】三字段段（定义 / 变化才覆盖 / 新建可空 / 玩家写法 / 下一步计划仅作者禁写 / 示例）',
-      /【当前状态（角色 · 玩家）：当前动作 \/ 内心想法 \/ 下一步计划】/.test(sys)
+    check('管理员规则含【当前状态】两字段段（定义 / 变化才覆盖 / 新建可空 / 玩家写法 / 示例），不再提下一步计划',
+      /【当前状态（角色 · 玩家）：当前动作 \/ 内心想法】/.test(sys)
       && /「当前动作」= 此刻正在做的事 \/ 处境（现场可见的客观事实/.test(sys) && /「内心想法」= 此刻心里的念头（未必说出口/.test(sys)
       && /用 ~ 分类｜标题｜当前动作:… 或 ~ 分类｜标题｜内心想法:… 覆盖更新/.test(sys) && /没有变化不要每轮复述/.test(sys)
-      && /「下一步计划」= 该角色 \/ 玩家接下来打算做什么（作者的剧情钩子）——\*\*只能由作者手填，你绝对不要写、不要改、不要清空\*\*/.test(sys)
-      && /新建角色时正文写了当前动作 \/ 内心想法就带上（没写可空，非必填）；不要带「下一步计划」。玩家写 ~ 角色｜玩家名｜当前动作:…（玩家没有「内心想法」）/.test(sys)
+      && /新建角色时正文写了当前动作 \/ 内心想法就带上（没写可空，非必填）。玩家写 ~ 角色｜玩家名｜当前动作:…（玩家没有「内心想法」）/.test(sys)
       && /~ 角色｜沈砚｜当前动作:在巷口等接应｜内心想法:接应的人怎么还没来/.test(sys)
-      && /下一步计划（仅作者，不可写）/.test(sys) && !/当前状态:…/.test(sys),
+      && !/下一步计划/.test(sys) && !/当前状态:…/.test(sys),
       sys.slice(0, 200));
     check('管理员上下文目录：玩家条目带「可改…衣装…下一步计划仅作者…$ 行」标注；【玩家】块含账户余额 + 独立的【玩家 · 金钱账户与币种】节，任务行点名换装 / 当前动作 / 内心想法与账户操作',
-      /\[i\d+\] 角色·人物｜<user>/.test(usr) && /可改 年龄\/种族\/外貌\/衣装\/爱好\/补充\/当前动作；下一步计划仅作者、不可写；没有内心想法/.test(usr)
+      /\[i\d+\] 角色·人物｜<user>/.test(usr) && /可改 年龄\/种族\/外貌\/衣装\/爱好\/补充\/当前动作；没有内心想法/.test(usr)
       && /金钱：现金 100\.00元/.test(usr) && /【玩家 · 金钱账户与币种（\$ 金钱 行用）】/.test(usr)
       && /币种：人民币（元\/角\/分）/.test(usr) && /账户：现金（人民币 100\.00元）/.test(usr)
-      && /【任务】/.test(usr) && /有人换装写 ~ 分类｜标题｜衣装:当前穿戴/.test(usr) && /角色或玩家的「当前动作」\/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）/.test(usr) && /「下一步计划」只能由作者手填、不要写/.test(usr) && /开户写 \$ 金钱｜\+ 账户名｜币种｜余额:金额/.test(usr),
+      && /【任务】/.test(usr) && /有人换装写 ~ 分类｜标题｜衣装:当前穿戴/.test(usr) && /角色或玩家的「当前动作」\/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）/.test(usr) && /开户写 \$ 金钱｜\+ 账户名｜币种｜余额:金额/.test(usr),
       usr.slice(0, 300));
     const yao1 = itemOf(h, '角色', '姚曦');
-    check('管理员同批落地玩家 / 角色维护：玩家年龄 17→18、衣装「黑色风衣」、当前动作写入；姚曦当前动作「在客厅招呼客人」+ 内心想法「希望客人早点走」+ 衣装「墨绿色长袍」写入；管理员写「下一步计划」被挡下（不落库）；现金 100→70 元、物品 +铜钥匙×2（随身）',
+    check('管理员同批落地玩家 / 角色维护：玩家年龄 17→18、衣装「黑色风衣」、当前动作写入；姚曦当前动作「在客厅招呼客人」+ 内心想法「希望客人早点走」+ 衣装「墨绿色长袍」写入；管理员写「下一步计划」按未知字段挡下（不落库）；现金 100→70 元、物品 +铜钥匙×2（随身）',
       r && r.ok === true && pl.fields['年龄'] === '18' && pl.fields['衣装'] === '黑色风衣' && pl.fields['当前动作'] === '在教室等人'
       && !!yao1 && yao1.fields['当前动作'] === '在客厅招呼客人' && yao1.fields['内心想法'] === '希望客人早点走' && yao1.fields['衣装'] === '墨绿色长袍' && !('下一步计划' in yao1.fields)
-      && cashOf(h) === 7000 && !!itm && itm.qty === 2 && itm.loc === '',
+      && cashOf(h) === 7000 && !!itm && itm.qty === 2 && itm.loc === ''
+      && (Number(r.skipped) || 0) >= 1,
       JSON.stringify({ r, f: pl && pl.fields, yao: yao1 && yao1.fields, cash: cashOf(h), items: pl && pl.playerExt && pl.playerExt.items }));
     const o1 = JSON.parse(h.meta.sjda_ops || '{}');
     const key1 = Object.keys(o1.patches || {})[0];
@@ -1901,9 +1902,9 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     fire(h, 'message_deleted');
     const pl2 = itemOf(h, '角色', '<user>');
     const yao2 = itemOf(h, '角色', '姚曦');
-    check('玩家 / 角色当前动作、内心想法、衣装与 $ 行同批入楼层 patch（4 行；下一步计划被挡不进 patch），删楼回退：衣装与两处当前动作 / 内心想法消失、年龄回 17、现金回 100 元、物品消失',
+    check('玩家 / 角色当前动作、内心想法、衣装与 $ 行同批入楼层 patch（4 行），删楼回退：衣装与两处当前动作 / 内心想法消失、年龄回 17、现金回 100 元、物品消失',
       !!key1 && o1.patches[key1].lines.length === 4
-      && pl2.fields['年龄'] === '17' && !pl2.fields['衣装'] && !pl2.fields['当前动作'] && !(yao2 && yao2.fields['当前动作']) && !(yao2 && yao2.fields['内心想法']) && !(yao2 && yao2.fields['下一步计划']) && !(yao2 && yao2.fields['衣装']) && cashOf(h) === 10000
+      && pl2.fields['年龄'] === '17' && !pl2.fields['衣装'] && !pl2.fields['当前动作'] && !(yao2 && yao2.fields['当前动作']) && !(yao2 && yao2.fields['内心想法']) && !(yao2 && yao2.fields['衣装']) && cashOf(h) === 10000
       && !((pl2.playerExt && pl2.playerExt.items) || []).some((x) => x.name === '铜钥匙'),
       JSON.stringify({ key1, lines: key1 && o1.patches[key1].lines.length, f: pl2.fields, yao: yao2 && yao2.fields, cash: cashOf(h) }));
   }
@@ -2336,51 +2337,48 @@ console.log('\n=== 23. 动物可写外貌（v5.3.5）+ 下一步计划一次性�
   check('动物 ~ 可改外貌（字段级）', itemOf(h, '角色', '埃罗尔').fields['外貌'] === '羽毛更乱了一些' && itemOf(h, '角色', '埃罗尔').fields['种族'] === '猫头鹰', JSON.stringify(itemOf(h, '角色', '埃罗尔').fields));
 }
 {
-  /* B. 主模式：下一步计划 = 一次性钩子 —— AI 回复落地后清空；清空不破坏 patch 与删楼回退 */
+  /* B. 主模式：下一步剧情（全局、仅作者）一次性 —— 注入 / AI 回复落地清空 / 删楼不复活 */
   const h = makeHarness();
-  h.meta.sjda_base = v2Seed([
-    { name: '角色', items: [
-      roleSpec('林知夏', { '年龄': '17', '下一步计划': '今晚潜入钟楼' }, { id: 'r1' }),
-      animalSpec('旺财', { '下一步计划': '跟去钟楼' }, { id: 'a1' }),
-    ] },
-  ]);
+  h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('林知夏', { '年龄': '17' }, { id: 'r1' })] }]);
+  h.meta.sjda_story = JSON.stringify({ next: { text: '下一幕让林知夏去钟楼顶层', at: 0 } });
   h.ctx.chat = [{ is_user: true, mes: '开始' }];
   run(h);
-  check('回复前：角色与动物的下一步计划都在 base 与注入里',
-    itemOf(h, '角色', '林知夏').fields['下一步计划'] === '今晚潜入钟楼' && itemOf(h, '角色', '旺财').fields['下一步计划'] === '跟去钟楼'
-    && injBase(h).includes('下一步计划：今晚潜入钟楼'), injBase(h).slice(0, 400));
+  const inj0 = injBase(h);
+  check('下一步剧情（作者填写）注入主 AI：独立块，位于 <world_auto> 之外（不写进既定事实区）',
+    inj0.includes('【下一步剧情 · 本轮引导】') && inj0.includes('下一幕让林知夏去钟楼顶层')
+    && inj0.indexOf('</world_auto>') >= 0 && inj0.indexOf('【下一步剧情 · 本轮引导】') > inj0.indexOf('</world_auto>'),
+    inj0.slice(-600));
+  check('旧「下一步计划」已从角色模板移除：base 残留该键也会被归一丢掉、不注入',
+    !('下一步计划' in itemOf(h, '角色', '林知夏').fields) && !/下一步计划/.test(inj0));
   h.ctx.chat.push({ is_user: false, mes: '正文。\n<world_edit>\n~ 角色｜林知夏｜年龄:18\n</world_edit>' });
   fire(h, 'message_received');
+  const st1 = JSON.parse(h.meta.sjda_story || '{"next":{"text":""}}');
+  check('AI 回复落地 → 下一步剧情自动清空（story.next 为空，注入不再带）',
+    !String((st1.next || {}).text || '').trim() && !/下一步剧情 · 本轮引导/.test(injBase(h)),
+    JSON.stringify(st1));
   const o1 = JSON.parse(h.meta.sjda_ops || '{}');
   const pk1 = Object.keys(o1.patches || {})[0];
-  const bch = o1.basis && o1.basis.base && o1.basis.base.cats.find((c) => c.name === '角色');
-  const br1 = bch && bch.items.find((x) => x.id === 'r1');
-  check('AI 回复落地 → 下一步计划自动清空（所有角色 / 动物；base 与注入都不再有）',
-    !('下一步计划' in itemOf(h, '角色', '林知夏').fields) && !('下一步计划' in itemOf(h, '角色', '旺财').fields)
-    && !injBase(h).includes('下一步计划：'),
-    JSON.stringify({ lin: itemOf(h, '角色', '林知夏').fields, dog: itemOf(h, '角色', '旺财').fields }));
-  check('本轮 AI 改动仍生效（年龄 18）、patch 保留、basis.base 同步清掉计划（重放一致）',
-    itemOf(h, '角色', '林知夏').fields['年龄'] === '18' && !!pk1 && o1.patches[pk1].lines.length === 1
-    && !!br1 && !('下一步计划' in br1.fields),
-    JSON.stringify({ age: itemOf(h, '角色', '林知夏').fields['年龄'], pk1, br: br1 && br1.fields }));
+  check('本轮 AI 设定改动仍生效（年龄 18）、patch 保留', itemOf(h, '角色', '林知夏').fields['年龄'] === '18' && !!pk1 && o1.patches[pk1].lines.length === 1, JSON.stringify({ pk1, fields: itemOf(h, '角色', '林知夏').fields }));
   h.ctx.chat.pop();
   fire(h, 'message_deleted');
-  check('清空计划后删楼回退仍正常：年龄回到 17、计划保持已清空（不复活）',
-    itemOf(h, '角色', '林知夏').fields['年龄'] === '17' && !('下一步计划' in itemOf(h, '角色', '林知夏').fields),
+  check('删掉该 AI 楼层：设定回退（年龄 17），下一步剧情保持已清空、不复活',
+    itemOf(h, '角色', '林知夏').fields['年龄'] === '17' && !/下一步剧情 · 本轮引导/.test(injBase(h)),
     JSON.stringify(itemOf(h, '角色', '林知夏').fields));
 }
 {
   /* C. swipe / 重新生成落地同样清空 */
   const h = makeHarness();
-  h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('沈砚', { '下一步计划': '去钟楼' }, { id: 'r2', trigger: ['沈砚'] })] }]);
+  h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('沈砚', {}, { id: 'r2', trigger: ['沈砚'] })] }]);
+  h.meta.sjda_story = JSON.stringify({ next: { text: '下一步去钟楼', at: 0 } });
   h.ctx.chat = [{ is_user: true, mes: '开始' }, { is_user: false, mes: '正文。' }];
   run(h);
-  check('swipe 前：下一步计划在 base', itemOf(h, '角色', '沈砚').fields['下一步计划'] === '去钟楼');
+  check('swipe 前：下一步剧情在注入里', /下一步去钟楼/.test(injBase(h)), injBase(h).slice(-300));
   fire(h, 'message_swiped');
-  check('swipe / 重新生成落地 → 下一步计划同样自动清空', !('下一步计划' in itemOf(h, '角色', '沈砚').fields), JSON.stringify(itemOf(h, '角色', '沈砚').fields));
+  const stC = JSON.parse(h.meta.sjda_story || '{"next":{"text":""}}');
+  check('swipe / 重新生成落地 → 下一步剧情同样自动清空', !String((stC.next || {}).text || '').trim() && !/下一步去钟楼/.test(injBase(h)), JSON.stringify(stC));
 }
 {
-  /* D. 副 API 模式：回复落地清空计划，管理员照常管理；删楼回退仍正常 */
+  /* D. 副 API 模式：回复落地清空下一步剧情，管理员照常管理；管理员写旧字段按未知字段挡下 */
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const h = makeHarness();
   h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
@@ -2390,21 +2388,27 @@ console.log('\n=== 23. 动物可写外貌（v5.3.5）+ 下一步计划一次性�
   h.ctx.getChatCompletionModel = () => 'mgr-model';
   run(h);
   h.ctx.chat = [{ is_user: true, mes: '开始' }, { is_user: false, mes: '姚曦看着窗外。' }];
-  h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('姚曦', { '下一步计划': '去钟楼找林洋' }, { id: 'c1', trigger: ['姚曦'] })] }]);
+  h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('姚曦', { '年龄': '18' }, { id: 'c1', trigger: ['姚曦'] })] }]);
+  h.meta.sjda_story = JSON.stringify({ next: { text: '下一幕姚曦出门', at: 0 } });
   fire(h, 'GENERATION_AFTER_COMMANDS');
-  h.ctx.ChatCompletionService = { async processRequest() { return { content: '<world_edit>\n~ 角色｜姚曦｜年龄:35\n</world_edit>' }; } };
+  check('副 API 模式：下一步剧情对主 AI 生效（副模式同样注入）', /下一幕姚曦出门/.test(injBase(h)), injBase(h).slice(-300));
+  const beforeFb = fbItems(h).length;
+  h.ctx.ChatCompletionService = { async processRequest() { return { content: '<world_edit>\n~ 角色｜姚曦｜年龄:35\n~ 角色｜姚曦｜下一步计划:去钟楼找林洋\n</world_edit>' }; } };
   fire(h, 'message_received');
+  await sleep(60);
+  const st0 = JSON.parse(h.meta.sjda_story || '{"next":{"text":""}}');
+  check('副 API 模式：AI 回复落地即清空下一步剧情', !String((st0.next || {}).text || '').trim(), JSON.stringify(st0));
   await sleep(750);
-  check('副 API 模式：回复落地即清空下一步计划（管理员仍正常管理：年龄 35）',
-    itemOf(h, '角色', '姚曦').fields['年龄'] === '35' && !('下一步计划' in itemOf(h, '角色', '姚曦').fields),
-    JSON.stringify(itemOf(h, '角色', '姚曦').fields));
+  check('管理员同批：年龄 35 生效；尝试写「下一步计划」被挡下（不入库、记入未生效记录）',
+    itemOf(h, '角色', '姚曦').fields['年龄'] === '35' && !('下一步计划' in itemOf(h, '角色', '姚曦').fields)
+    && fbItems(h).length > beforeFb && fbItems(h).slice(beforeFb).some((x) => /下一步计划/.test(String(x.raw || '') + String(x.title || '') + String(x.problem || ''))),
+    JSON.stringify({ f: itemOf(h, '角色', '姚曦').fields, fb: fbItems(h).slice(beforeFb).map((x) => [x.title, x.raw, String(x.problem || '').slice(0, 80)]) }));
   h.ctx.chat.pop();
   fire(h, 'message_deleted');
-  check('副模式清空计划后删楼回退仍正常：年龄回 18、计划不复活',
-    itemOf(h, '角色', '姚曦').fields['年龄'] === '18' && !('下一步计划' in itemOf(h, '角色', '姚曦').fields),
+  check('副模式删楼回退仍正常：年龄回 18，下一步剧情保持已清空',
+    itemOf(h, '角色', '姚曦').fields['年龄'] === '18' && !/下一幕姚曦出门/.test(injBase(h)),
     JSON.stringify(itemOf(h, '角色', '姚曦').fields));
 }
-
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
