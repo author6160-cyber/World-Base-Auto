@@ -2983,6 +2983,178 @@ console.log('\n=== 26. v6.1.0：习惯 / 性癖字段（人物 + 玩家；动物
   }
 }
 
+console.log('\n=== 27. v6.2.0 剧情驱动引擎（事件主角 / 推进权 / 悬念门槛 / 验证失败重查 / 台前-后台隔离 / 删楼回退） ===');
+{
+  const mkPlotEnv = (chatInit) => {
+    const h = makeHarness();
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+    h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+    h.ctx.mainApi = 'openai';
+    h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h.ctx.getChatCompletionModel = () => 'mgr-model';
+    run(h);
+    h.ctx.chat = chatInit || [{ is_user: true, mes: '开始。' }, { is_user: false, mes: '沈砚在城里走动。' }];
+    h.meta.sjda_base = v2Seed([{ name: '角色', items: [
+      roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] }),
+      roleSpec('林知夏', {}, { id: 'r2', trigger: ['林知夏'] }),
+    ] }]);
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    return h;
+  };
+  const mkReply = (h, text) => {
+    const calls = [];
+    h.ctx.ChatCompletionService = { async processRequest(p) { calls.push(JSON.parse(JSON.stringify(p.messages || []))); return { content: text }; } };
+    return calls;
+  };
+  const plotState = (h) => { try { return JSON.parse(h.meta.sjda_plot || '{}'); } catch (e) { return {}; } };
+  const evOf = (h, title) => (plotState(h).events || []).find((e) => e.title === title);
+  const fbProbs = (h) => fbItems(h).filter((x) => x.state === 'open').map((x) => String(x.problem || ''));
+  let floorNo = 2;
+  const nextFloor = (h, reply) => {
+    h.ctx.chat.push({ is_user: false, mes: '第 ' + (floorNo++) + ' 楼剧情推进。' });
+    mkReply(h, reply);
+    return h.win.__sjdaMgrNow();
+  };
+  const gateWhy = (h, title) => {
+    const e = evOf(h, title); const rv = e.reveal, pr = e.progress;
+    const key = (e.clues || []).filter((c) => c.key && (c.status === '已理解' || c.status === '已验证')).length;
+    const anyV = (e.clues || []).some((c) => c.status === '已验证') || pr.verify === 'passed';
+    const why = [];
+    if ((pr.rounds || 0) < rv.minRounds) why.push('轮数');
+    if (key < rv.needKeyClues) why.push('关键线索');
+    if (rv.needVerify && !anyV) why.push('尚未完成验证');
+    return why.join('；');
+  };
+
+  /* A. 事件主角 / 台前-后台隔离 / 简报 */
+  {
+    const h = mkPlotEnv();
+    const save = h.win.__sjdaPlotEventSave;
+    const ev0 = save({
+      title: '藏宝图疑云', kind: '悬念', leadKind: '人物', leadId: 'r1', leadName: '沈砚', agency: 'world', stage: '延展',
+      when: '每 2 轮', desc: '收到一块缺角的藏宝图，沈砚在查旧档案', next: '查旧档案室的老管理员',
+      onstage: ['沈砚翻查档案室的旧卷宗'], secret: '地图缺角藏在钟楼地下的铜匣里',
+      clues: [
+        { text: '旧图纸缺了一角', key: true, status: '未投放', source: '藏宝图' },
+        { text: '老管理员提过钟楼', key: true, status: '未投放', source: '传闻' },
+      ],
+    });
+    check('新建事件归一：默认门槛 3 轮 / 2 关键线索 / 需验证；事件主角 沈砚 / 推进权 world',
+      !!ev0 && ev0.id && ev0.reveal.minRounds === 3 && ev0.reveal.needKeyClues === 2 && ev0.reveal.needVerify === true
+      && ev0.leadName === '沈砚' && ev0.leadKind === '人物' && ev0.agency === 'world' && ev0.clues.length === 2, JSON.stringify(ev0));
+    const brief1 = h.win.__sjdaPlotBrief();
+    const inj1 = injBase(h);
+    check('简报：含事件标题 / 事件主角 / 台前切口；**不含后台真相**（secret 不进主 AI 上下文）',
+      /【剧情驱动 · 本轮简报】/.test(brief1) && /「藏宝图疑云」/.test(brief1) && /事件主角：沈砚/.test(brief1)
+      && /翻查档案室的旧卷宗/.test(brief1) && !/钟楼地下|铜匣/.test(brief1)
+      && inj1.includes('【剧情驱动 · 本轮简报】') && !/钟楼地下|铜匣/.test(inj1), brief1 + ' || ' + inj1.slice(-300));
+
+    const calls = mkReply(h, '<world_edit>\n@ 主角小步｜藏宝图疑云｜沈砚夜里托老管理员打听旧卷宗\n@ 台前切口｜藏宝图疑云｜老管理员神色闪躲\n@ 线索｜藏宝图疑云｜旧档案里夹着钟楼草图｜状态:已理解｜关键:是｜来源:老管理员\n</world_edit>');
+    h.ctx.chat.push({ is_user: false, mes: '第 ' + (floorNo++) + ' 楼剧情推进。' });
+    const r1 = await h.win.__sjdaMgrNow();
+    const ev1 = evOf(h, '藏宝图疑云');
+    check('副 API 轻同步：@ 主角小步 / @ 台前切口 / @ 线索 落库 + 有效回复轮数 +1',
+      r1 && r1.ok && r1.plot === 3 && ev1.progress.steps === 1 && /托老管理员打听/.test(ev1.progress.lastStep)
+      && ev1.onstage.includes('老管理员神色闪躲')
+      && ev1.clues.some((c) => c.text === '旧档案里夹着钟楼草图' && c.key === true && c.status === '已理解')
+      && ev1.progress.rounds === 1, JSON.stringify({ r1, ev1 }));
+    const sysA = String(((calls[0] || {})[0] || {}).content || '');
+    const usrA = String(((calls[0] || {})[1] || {}).content || '');
+    check('管理员提示词：含 @ 剧情进展/@ 线索/@ 主角小步/@ 台前切口/@ 验证/@ 剧情收束 格式与规则；上下文含活跃事件（含后台真相）与门槛状态',
+      /@ 剧情进展｜事件标题｜阶段:/.test(sysA) && /@ 主角小步｜事件标题｜/.test(sysA) && /@ 验证｜事件标题｜通过\/失败/.test(sysA)
+      && /【活跃剧情事件（含后台真相/.test(usrA) && /藏宝图疑云/.test(usrA) && /钟楼地下/.test(usrA) && /揭晓门槛: 最少轮数=3；关键线索=2；需验证=是/.test(usrA)
+      && /主 AI 永远看不到 secret/.test(usrA), sysA.slice(0, 160) + ' || ' + usrA.slice(0, 200));
+    const inj2 = injBase(h);
+    check('轻同步后：简报仍含新动向 / 新切口，secret 仍不出现（未到收束阶段）',
+      /【剧情驱动 · 本轮简报】/.test(inj2) && /托老管理员打听旧卷宗/.test(inj2) && /老管理员神色闪躲/.test(inj2) && !/钟楼地下/.test(inj2), inj2.slice(-400));
+
+    /* B. 推进权 player：主角不能自行推进 */
+    save({ title: '沈砚的私事', kind: '支线', leadKind: '人物', leadId: 'r1', leadName: '沈砚', agency: 'player', stage: '延展', desc: '沈砚在犹豫', next: '等玩家问他', onstage: ['沈砚欲言又止'] });
+    const r2 = await nextFloor(h, '<world_edit>\n@ 主角小步｜沈砚的私事｜沈砚自己跑去做了\n</world_edit>');
+    check('推进权 player：@ 主角小步 被引擎挡下（不落库、进未生效记录）',
+      evOf(h, '沈砚的私事').progress.steps === 0 && (Number(r2.skipped) || 0) >= 1
+      && fbProbs(h).some((x) => /推进权是 player/.test(x)), JSON.stringify({ r2, probs: fbProbs(h).slice(-2) }));
+
+    /* C. 锁线事件 AI 改不动；暂搁不注入简报 */
+    save({ id: evOf(h, '藏宝图疑云').id, pin: true });
+    const r3 = await nextFloor(h, '<world_edit>\n@ 剧情进展｜藏宝图疑云｜状态:被AI改了\n</world_edit>');
+    check('锁线事件：@ 剧情进展 被挡下（状态不变、进未生效记录）',
+      evOf(h, '藏宝图疑云').desc === '收到一块缺角的藏宝图，沈砚在查旧档案' && fbProbs(h).some((x) => /已锁线/.test(x)), JSON.stringify(fbProbs(h).slice(-2)));
+    save({ id: evOf(h, '藏宝图疑云').id, pin: false });
+    const r4 = await nextFloor(h, '<world_edit>\n@ 线索｜藏宝图疑云｜真图纸锁在钟楼底座｜状态:已理解｜关键:是｜来源:林知夏查到的\n</world_edit>');
+    const ev4 = evOf(h, '藏宝图疑云');
+    check('补第二条关键线索（已理解）+ 第 3 轮有效回复 → 轮数 3 / 关键线索 2 / 仍未验证',
+      ev4.progress.rounds === 3 && ev4.clues.filter((c) => c.key && c.status === '已理解').length === 2 && ev4.progress.verify === 'none', JSON.stringify(ev4));
+
+    /* D. 未达门槛 → 收束/揭晓被挡 */
+    await nextFloor(h, '<world_edit>\n@ 剧情进展｜藏宝图疑云｜阶段:收束\n</world_edit>');
+    check('未达门槛（未验证）→ @ 剧情进展 阶段:收束 被挡下，阶段保持延展，反馈写明未达门槛',
+      evOf(h, '藏宝图疑云').stage === '延展' && fbProbs(h).some((x) => /未达揭晓门槛/.test(x) && /尚未完成验证/.test(x)), JSON.stringify({ stage: evOf(h, '藏宝图疑云').stage, probs: fbProbs(h).slice(-2) }));
+
+    /* E. 验证失败 → 记录失败、可重新调查（不推进收束） */
+    await nextFloor(h, '<world_edit>\n@ 验证｜藏宝图疑云｜失败｜说明:图纸是赝品，线索有误\n</world_edit>');
+    const evF = evOf(h, '藏宝图疑云');
+    check('验证失败：verify=failed / verifyFailed+1 / 说明写入；未收束，仍可重新调查（门槛仍不通过）',
+      evF.progress.verify === 'failed' && evF.progress.verifyFailed === 1 && /赝品/.test(evF.progress.verifyNote)
+      && evF.stage === '延展' && /尚未完成验证/.test(gateWhy(h, '藏宝图疑云')), JSON.stringify(evF));
+
+    /* F. 重新验证通过 → 允许进入收束/揭晓（此时简报才给出真相） */
+    await nextFloor(h, '<world_edit>\n@ 验证｜藏宝图疑云｜通过｜说明:用新线索核对，真图纸在钟楼底座\n@ 剧情进展｜藏宝图疑云｜阶段:收束\n</world_edit>');
+    const evR = evOf(h, '藏宝图疑云');
+    const injR = injBase(h);
+    check('验证通过 + 门槛满足 → 阶段可进 收束；此时简报才包含「已达揭晓阶段」的真相（仅收束阶段注入）',
+      evR.progress.verify === 'passed' && evR.stage === '收束' && /已达揭晓阶段/.test(injR) && /钟楼地下|铜匣/.test(injR), JSON.stringify({ evR, inj: injR.slice(-500) }));
+
+    /* G. 收束后验证被推翻 → 退回成形、已验证线索降级、简报不再含真相（可重新调查） */
+    await nextFloor(h, '<world_edit>\n@ 验证｜藏宝图疑云｜失败｜说明:真图纸线索也被推翻\n</world_edit>');
+    const evRev = evOf(h, '藏宝图疑云');
+    const injRev = injBase(h);
+    check('验证被推翻：阶段退回 成形、verify=failed、已验证线索降级为已理解、简报再次不含真相',
+      evRev.stage === '成形' && evRev.progress.verify === 'failed' && !evRev.clues.some((c) => c.status === '已验证')
+      && !/钟楼地下|铜匣/.test(injRev) && fbProbs(h).length >= 0, JSON.stringify(evRev));
+    /* 再补线索 + 重新验证通过 + 收束 → 剧情收束 */
+    await nextFloor(h, '<world_edit>\n@ 线索｜藏宝图疑云｜林知夏找到真正的钟楼底座图纸｜状态:已理解｜关键:是｜来源:林知夏\n@ 验证｜藏宝图疑云｜通过｜说明:真图纸吻合\n@ 剧情进展｜藏宝图疑云｜阶段:收束\n@ 剧情收束｜藏宝图疑云｜收束｜原因:真相已揭晓\n</world_edit>');
+    const evEnd = evOf(h, '藏宝图疑云');
+    check('重新调查后可再次收束；@ 剧情收束 写入原因并关闭（reason / closedAt）',
+      evEnd.stage === '收束' && /真相已揭晓/.test(evEnd.reason) && evEnd.closedAt > 0, JSON.stringify(evEnd));
+  }
+
+  /* H. 简报上限：1 主 + 1 微痕；暂搁不注入；下一步剧情优先于简报 */
+  {
+    const h = mkPlotEnv();
+    const save = h.win.__sjdaPlotEventSave;
+    save({ title: '主线甲', kind: '主线', leadName: '沈砚', leadKind: '人物', leadId: 'r1', agency: 'world', stage: '延展', onstage: ['甲的切口'] });
+    save({ title: '悬念乙', kind: '悬念', leadName: '林知夏', leadKind: '人物', leadId: 'r2', agency: 'world', stage: '延展', onstage: ['乙的切口'], secret: '乙的后台真相' });
+    save({ title: '支线丙', kind: '支线', leadName: '沈砚', leadKind: '人物', leadId: 'r1', agency: 'world', stage: '延展', onstage: ['丙的切口'] });
+    const b1 = h.win.__sjdaPlotBrief();
+    check('简报最多 1 主 + 1 微痕：主线甲为主、悬念乙只作微痕、支线丙不出现；无 secret',
+      /主事件「主线甲」/.test(b1) && /微痕「悬念乙」/.test(b1) && !/支线丙/.test(b1) && !/乙的后台真相/.test(b1), b1);
+    save({ id: (plotState(h).events || []).find((e) => e.title === '主线甲').id, stall: true });
+    const b2 = h.win.__sjdaPlotBrief();
+    check('暂搁事件不注入简报（主线甲 暂搁 → 悬念乙 成主事件）', !/主线甲/.test(b2) && /主事件「悬念乙」/.test(b2), b2);
+    h.meta.sjda_story = JSON.stringify({ scene: { time: '', place: '', present: [], note: '', at: Date.now() }, next: { text: '作者本轮强制引导', at: Date.now() }, events: [], summaries: [] });
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    const injT = injBase(h);
+    check('注入顺序：下一步剧情（作者单轮强制）在 剧情驱动简报 之前（作者优先）',
+      injT.indexOf('【下一步剧情 · 本轮引导】') >= 0 && injT.indexOf('【剧情驱动 · 本轮简报】') > injT.indexOf('【下一步剧情 · 本轮引导】'), injT.slice(-500));
+  }
+
+  /* I. 删楼回退：剧情引擎按楼层快照恢复 */
+  {
+    const h = mkPlotEnv();
+    h.win.__sjdaPlotEventSave({ title: '回退测试', kind: '支线', leadName: '沈砚', leadKind: '人物', leadId: 'r1', agency: 'world', stage: '延展', desc: '初始', next: '等线索', onstage: ['旧切口'] });
+    const r5 = await nextFloor(h, '<world_edit>\n@ 台前切口｜回退测试｜新切口\n@ 主角小步｜回退测试｜沈砚去打听\n</world_edit>');
+    const evA = evOf(h, '回退测试');
+    check('删楼前：轻同步已改事件（onstage 新切口 / steps=1 / rounds=1）',
+      r5 && r5.ok && evA.onstage.includes('新切口') && evA.progress.steps === 1 && evA.progress.rounds === 1, JSON.stringify(evA));
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    const evB = evOf(h, '回退测试');
+    check('删掉该楼 → 剧情引擎回退到该楼前（onstage 旧切口 / steps=0 / rounds=0）',
+      !evB.onstage.includes('新切口') && evB.onstage.includes('旧切口') && evB.progress.steps === 0 && evB.progress.rounds === 0, JSON.stringify(evB));
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
