@@ -118,6 +118,23 @@ check('角色展开后有二级分组头（人物 / 动物）', P().querySelecto
 const itemCards = P().querySelectorAll('.sjda-item');
 check('角色展开后 2 张条目卡', itemCards.length === 2, String(itemCards.length));
 check('人物卡标题 + 摘要（字段拼接，不读 body）', /林知夏/.test(P().textContent) && /沉静/.test(P().textContent));
+/* v5.3.0 状态页：角色卡片「改」旁有「状态」按钮 → 角色状态页浮层（三格） */
+{
+  const btn = P().querySelector('[data-sjda-itemstate="r1"]');
+  const acts = P().querySelector('[data-sjda-itemcard="r1"] .sjda-itemacts');
+  const actBtns = acts ? Array.from(acts.querySelectorAll('button')).map((b) => b.textContent.trim()) : [];
+  check('角色卡片「改」右邻有「状态」按钮（只给角色分类，紧挨在 改 前面）', !!btn && btn.textContent.trim() === '状态' && actBtns.indexOf('状态') >= 0 && actBtns.indexOf('状态') === actBtns.indexOf('改') - 1, actBtns.join('|'));
+  click(btn);
+  const sh = P().querySelector('.sjda-sheet');
+  const keys = sh ? Array.from(sh.querySelectorAll('[data-sjda-st]')).map((e) => e.getAttribute('data-sjda-st')) : [];
+  check('角色状态页浮层：标题「当前状态 · 林知夏」+ 三格（当前动作 / 内心想法 / 下一步计划）', !!sh && /当前状态 · 林知夏/.test(sh.textContent) && keys.join('|') === '当前动作|内心想法|下一步计划', keys.join('|'));
+  setInput(sh.querySelector('[data-sjda-st="当前动作"]'), '在教室看书');
+  setInput(sh.querySelector('[data-sjda-st="内心想法"]'), '不想被人打扰');
+  setInput(sh.querySelector('[data-sjda-st="下一步计划"]'), '放学后去钟楼');
+  click(sh.querySelector('[data-sjda-stateok]'));
+  const it = itemOf('角色', '林知夏');
+  check('角色状态页保存：三格落库（非必填）且浮层关闭', !!it && it.fields['当前动作'] === '在教室看书' && it.fields['内心想法'] === '不想被人打扰' && it.fields['下一步计划'] === '放学后去钟楼' && !P().querySelector('.sjda-sheet'), JSON.stringify(it && it.fields));
+}
 click(P().querySelector('[data-sjda-edititem="r1"]'));
 check('进入编辑页（表单）', !!P().querySelector('.sjda-formpage'));
 const fGender = P().querySelector('.sjda-field[data-sjda-field="性别"]');
@@ -126,14 +143,14 @@ const inpGender = fGender.querySelector('[data-sjda-f="性别"]');
 check('输入框 placeholder 不含字段名', (inpGender.getAttribute('placeholder') || '') === '');
 check('必填字段带 * 标记', !!fGender.querySelector('.sjda-freq'));
 const fieldNames = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
-check('人物字段全渲染：直填字段在上（性别…外貌、衣装、爱好、补充、当前状态），关系字段在下（所属势力组织、器物、宠物、常住地址、关系）',
-  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|爱好|补充|当前状态|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
+check('人物字段全渲染：直填字段在上（性别…外貌、衣装、爱好、补充、当前动作、内心想法、下一步计划），关系字段在下（所属势力组织、器物、宠物、常住地址、关系）',
+  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|爱好|补充|当前动作|内心想法|下一步计划|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
 check('「补充」字段可空（没带必填 *）且排在关系字段上方',
   !!P().querySelector('.sjda-field[data-sjda-field="补充"] [data-sjda-f="补充"]') && !P().querySelector('.sjda-field[data-sjda-field="补充"] .sjda-freq')
   && fieldNames.indexOf('补充') < fieldNames.indexOf('所属势力组织'));
-check('「当前状态」字段可空（没带必填 *），紧跟在「补充」下面、关系字段上方',
-  !!P().querySelector('.sjda-field[data-sjda-field="当前状态"] [data-sjda-f="当前状态"]') && !P().querySelector('.sjda-field[data-sjda-field="当前状态"] .sjda-freq')
-  && fieldNames.indexOf('当前状态') === fieldNames.indexOf('补充') + 1 && fieldNames.indexOf('当前状态') < fieldNames.indexOf('所属势力组织'));
+check('「当前动作 / 内心想法 / 下一步计划」三格可空（没带必填 *），紧跟在「补充」下面、关系字段上方（v5.3.0 状态页）',
+  ['当前动作', '内心想法', '下一步计划'].every((k, i) => !!P().querySelector('.sjda-field[data-sjda-field="' + k + '"] [data-sjda-f="' + k + '"]') && !P().querySelector('.sjda-field[data-sjda-field="' + k + '"] .sjda-freq')
+    && fieldNames.indexOf(k) === fieldNames.indexOf('补充') + 1 + i && fieldNames.indexOf(k) < fieldNames.indexOf('所属势力组织')));
 check('「衣装」字段可空（没带必填 *），排在「外貌」之后、关系字段上方',
   !!P().querySelector('.sjda-field[data-sjda-field="衣装"] [data-sjda-f="衣装"]') && !P().querySelector('.sjda-field[data-sjda-field="衣装"] .sjda-freq')
   && fieldNames.indexOf('衣装') === fieldNames.indexOf('外貌') + 1 && fieldNames.indexOf('衣装') < fieldNames.indexOf('所属势力组织'));
@@ -160,7 +177,7 @@ openCat('角色');
 click(P().querySelector('[data-sjda-edititem="a1"]'));
 {
   const fieldNamesA = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
-  check('动物表单分区：性别|年龄|性格|种族|衣装|补充|当前状态 在 主人 上方', fieldNamesA.join('|') === '二级|标题|性别|年龄|性格|种族|衣装|补充|当前状态|主人', fieldNamesA.join('|'));
+  check('动物表单分区：性别|年龄|性格|种族|衣装|补充|当前动作|内心想法|下一步计划 在 主人 上方', fieldNamesA.join('|') === '二级|标题|性别|年龄|性格|种族|衣装|补充|当前动作|内心想法|下一步计划|主人', fieldNamesA.join('|'));
 }
 click(P().querySelector('[data-sjda-canceledit="1"]'));
 
@@ -688,9 +705,9 @@ if (!P().querySelector('[data-sjda-player]')) click(P().querySelector('[data-sjd
   const pl = itemOf('角色', '<user>');
   check('首次打开玩家页自动创建玩家（id=player、player:true、默认名存 <user> 宏）', !!pl && pl.player === true && pl.id === 'player' && pl.sub === '人物' && pl.title === '<user>', JSON.stringify(pl));
   check('注入时 <user> 宏换成当前用户角色名（【玩家】头行 = 林知夏｜玩家）', injTxt().includes('【玩家】\n林知夏｜玩家'), injTxt().slice(0, 120));
-  check('玩家页渲染：身份字段（名称* / 性别 / 年龄 / 种族 / 外貌 / 衣装 / 爱好 / 补充）', (() => {
+  check('玩家页渲染：身份字段（名称* / 性别 / 年龄 / 种族 / 外貌 / 衣装 / 爱好 / 补充）+ 其余区块（无 当前状态/当前动作/下一步计划 身份输入框）', (() => {
     const names = Array.from(P().querySelectorAll('[data-sjda-player] [data-sjda-pfield]')).map((el) => el.getAttribute('data-sjda-pfield'));
-    return ['名称', '性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前状态', '所属势力', '宠物', '角色关系', '常住地址', '金钱', '物品'].every((k) => names.indexOf(k) >= 0) && P().querySelector('[data-sjda-pf="名称"]').value === '<user>';
+    return ['名称', '性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '所属势力', '宠物', '角色关系', '常住地址', '金钱', '物品'].every((k) => names.indexOf(k) >= 0) && ['当前状态', '当前动作', '内心想法', '下一步计划'].every((k) => names.indexOf(k) < 0) && P().querySelector('[data-sjda-pf="名称"]').value === '<user>';
   })());
 }
 /* 改名后切 persona 不再自动同步 */
@@ -702,11 +719,37 @@ setInput(P().querySelector('[data-sjda-pf="外貌"]'), '短发');
 setInput(P().querySelector('[data-sjda-pf="衣装"]'), '校服');
 setInput(P().querySelector('[data-sjda-pf="爱好"]'), '看书');
 setInput(P().querySelector('[data-sjda-pf="补充"]'), '左眼角有痣');
-setInput(P().querySelector('[data-sjda-pf="当前状态"]'), '在教室等人，准备回家');
 click(P().querySelector('[data-sjda-psave]'));
 {
   const pl = itemOf('角色', '林夏');
-  check('保存资料：名称 + 玩家独有字段 衣装 + 其余字段（含当前状态）落库', !!pl && pl.player === true && pl.fields['衣装'] === '校服' && pl.fields['年龄'] === '17' && pl.fields['补充'] === '左眼角有痣' && pl.fields['当前状态'] === '在教室等人，准备回家', JSON.stringify(pl && pl.fields));
+  check('保存资料：名称 + 玩家独有字段 衣装 + 其余字段落库', !!pl && pl.player === true && pl.fields['衣装'] === '校服' && pl.fields['年龄'] === '17' && pl.fields['补充'] === '左眼角有痣', JSON.stringify(pl && pl.fields));
+}
+/* v5.3.0 状态页：玩家页「当前状态」按钮 → 玩家状态页浮层（两格：当前动作 / 下一步计划；无内心想法） */
+{
+  check('玩家页头部有「当前状态」按钮', !!P().querySelector('[data-sjda-pstate]') && /当前状态/.test(P().querySelector('[data-sjda-pstate]').textContent));
+  click(P().querySelector('[data-sjda-pstate]'));
+  const sh = P().querySelector('.sjda-sheet');
+  const keys = sh ? Array.from(sh.querySelectorAll('[data-sjda-st]')).map((e) => e.getAttribute('data-sjda-st')) : [];
+  check('玩家状态页浮层：标题「当前状态 · 玩家」+ 两格（当前动作 / 下一步计划，无内心想法）', !!sh && /当前状态 · 玩家/.test(sh.textContent) && keys.join('|') === '当前动作|下一步计划', keys.join('|'));
+  check('玩家状态页提示：三项非必填 / 留空=清空 / 下一步计划只由你填写、AI 不会改', !!sh && /非必填/.test(sh.textContent) && /下一步计划<\/b>只由你填写/.test(sh.innerHTML));
+  setInput(sh.querySelector('[data-sjda-st="当前动作"]'), '在教室等人');
+  setInput(sh.querySelector('[data-sjda-st="下一步计划"]'), '放学后去钟楼');
+  click(sh.querySelector('[data-sjda-stateok]'));
+  const pl = itemOf('角色', '林夏');
+  check('玩家状态页保存：当前动作 / 下一步计划 落库且浮层关闭', !!pl && pl.fields['当前动作'] === '在教室等人' && pl.fields['下一步计划'] === '放学后去钟楼' && !P().querySelector('.sjda-sheet'), JSON.stringify(pl && pl.fields));
+  click(P().querySelector('[data-sjda-psave]'));
+  check('再点「保存资料」：状态两格不被身份表单清空', itemOf('角色', '林夏').fields['当前动作'] === '在教室等人' && itemOf('角色', '林夏').fields['下一步计划'] === '放学后去钟楼', JSON.stringify(itemOf('角色', '林夏').fields));
+  click(P().querySelector('[data-sjda-pstate]'));
+  const sh2 = P().querySelector('.sjda-sheet');
+  check('重开玩家状态页回显已存值', sh2.querySelector('[data-sjda-st="当前动作"]').value === '在教室等人' && sh2.querySelector('[data-sjda-st="下一步计划"]').value === '放学后去钟楼');
+  setInput(sh2.querySelector('[data-sjda-st="下一步计划"]'), '');
+  click(sh2.querySelector('[data-sjda-stateok]'));
+  check('留空保存 = 清空该字段（非必填），另一格保留', itemOf('角色', '林夏').fields['当前动作'] === '在教室等人' && !('下一步计划' in itemOf('角色', '林夏').fields), JSON.stringify(itemOf('角色', '林夏').fields));
+  /* 恢复 下一步计划 供后面的注入断言 */
+  click(P().querySelector('[data-sjda-pstate]'));
+  const sh3 = P().querySelector('.sjda-sheet');
+  setInput(sh3.querySelector('[data-sjda-st="下一步计划"]'), '放学后去钟楼');
+  click(sh3.querySelector('[data-sjda-stateok]'));
 }
 {
   ctx.name1 = '别人';

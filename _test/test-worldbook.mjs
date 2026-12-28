@@ -85,15 +85,19 @@ console.log('\n=== 5. 最高铁律 / 写入协议 ===');
     /^\+ 分类｜标题｜字段:值…/m.test(c3) && /^~ 分类｜标题｜字段:新值…/m.test(c3)
     && /^- 分类｜标题/m.test(c3) && /^= 甲｜乙｜甲称:称谓/m.test(c3)
     && /^- = 甲｜乙｜关系类型/m.test(c3) && /^\? 对象｜问题/m.test(c3));
-  check('★★ 写入协议含 8 类字段键表（8 个分类名 + 关键字段全在 + 角色 衣装 / 补充 / 当前状态）',
+  check('★★ 写入协议含 8 类字段键表（8 个分类名 + 关键字段全在 + 角色 衣装 / 补充 / 当前动作 / 内心想法 / 下一步计划）',
     ['世界规则','地理环境','律法制度','势力组织','角色','器物','历史','力量体系'].every((n) => c3.includes(n))
     && /适用范围、规则内容/.test(c3) && /体系内容、适用范围/.test(c3) && /必填：介绍/.test(c3) && /可写 位置:方位/.test(c3)
     && /内容、适用范围/.test(c3) && /性别、年龄、性格、种族、外貌/.test(c3) && /历史内容/.test(c3)
-    && /另有 衣装、爱好、补充、当前状态/.test(c3) && /另有 年龄、性格、衣装、补充、当前状态/.test(c3));
+    && /另有 衣装、爱好、补充、当前动作、内心想法、下一步计划/.test(c3) && /另有 年龄、性格、衣装、补充、当前动作、内心想法、下一步计划/.test(c3)
+    && /下一步计划只有作者会写，AI 不要写/.test(c3));
   check('★ 写入协议含「衣装」维护行（此刻穿着；换装变了 ~ 角色｜名｜衣装:当前穿戴）',
     /衣装：此刻穿着；换装 \/ 衣着明显变化时 ~ 角色｜名｜衣装:当前穿戴（不写换衣过程，不把衣服写进外貌）/.test(c3));
-  check('★ 写入协议含「当前状态」维护行（此刻处境+下一步打算；变了 ~ 角色｜名｜当前状态:…）',
-    /当前状态：此刻处境\+下一步打算；变了 ~ 角色｜名｜当前状态:…/.test(c3));
+  check('★ 写入协议含「当前状态」三字段维护行（当前动作 / 内心想法 + 下一步计划仅作者、AI 禁写）',
+    /当前状态：当前动作 = 此刻正在做的事 \/ 处境（客观可见）；内心想法 = 此刻心里的念头（未必说出口）/.test(c3)
+    && /变了才用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖/.test(c3)
+    && /下一步计划（接下来打算做什么）只有作者会写：AI 不要写、不要改、不要清空（写了会被挡下）/.test(c3)
+    && !/当前状态:…/.test(c3));
   check('★★ 关系八种规范名 + 甲称语义（甲是乙的 X）全在',
     ['角色关系','常住地址','归属','隶属','位置','势力关系','主人','关联'].every((n) => c3.includes(n))
     && /甲称:X 表示「甲是乙的 X」/.test(c3) && /身份\/职位必填/.test(c3) && /- = 林知夏｜北京｜常住地址/.test(c3)
@@ -112,8 +116,8 @@ console.log('\n=== 5. 最高铁律 / 写入协议 ===');
 console.log('\n=== 6. 体量 ===');
 {
   const rTotal = arr.reduce((n, e) => n + String(e.content || '').length, 0);
-  check('★★ 总字数 ≤ 5000（护栏 3400 → 5000；tokenBudget 5200 的余量，用户 2026-12-28 批准）', rTotal <= 5000, rTotal + ' 字');
-  check('★★ skeleton.tokenBudget = 5200（护栏随主模式解放上调；2026-12-28 用户批准）', Number(skeleton.tokenBudget) === 5200 && Number(skeleton.extensions && skeleton.extensions.budget) === 5200, String(skeleton.tokenBudget));
+  check('★★ 总字数 ≤ 7000（护栏 3400 → 5000 → 7000；tokenBudget 7200 的余量，用户 2026-12-28 批准）', rTotal <= 7000, rTotal + ' 字');
+  check('★★ skeleton.tokenBudget = 7200（护栏 5000 → 7000 随副 API 接管上调；2026-12-28 用户批准）', Number(skeleton.tokenBudget) === 7200 && Number(skeleton.extensions && skeleton.extensions.budget) === 7200, String(skeleton.tokenBudget));
   check('★ 5 条规则的 position / depth / order 与改前逐项一致（摆放位置不动）',
     arr.map((e) => [e.position, e.depth, e.order].join(',')).join('|') === '0,4,-2|4,1,1|4,1,2|0,4,0|4,1,3',
     arr.map((e) => [e.position, e.depth, e.order].join(',')).join('|'));

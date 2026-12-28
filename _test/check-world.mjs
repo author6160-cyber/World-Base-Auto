@@ -33,8 +33,8 @@ const FIELDS = {
   '势力组织': [ { k: '介绍', req: true }, { k: '位置', rel: 'place' }, { k: '主要成员', rel: 'member' } ],
   '角色': {
     '人物': [ { k: '性别', req: true }, { k: '年龄', req: true }, { k: '性格', req: true }, { k: '种族', req: true }, { k: '外貌', req: true },
-      { k: '衣装' }, { k: '所属势力组织', rel: 'affil' }, { k: '器物', rel: 'own' }, { k: '爱好' }, { k: '宠物', rel: 'pet' }, { k: '补充' }, { k: '当前状态' } ],
-    '动物': [ { k: '性别', req: true }, { k: '年龄' }, { k: '性格' }, { k: '种族', req: true }, { k: '衣装' }, { k: '主人', rel: 'master' }, { k: '补充' }, { k: '当前状态' } ],
+      { k: '衣装' }, { k: '所属势力组织', rel: 'affil' }, { k: '器物', rel: 'own' }, { k: '爱好' }, { k: '宠物', rel: 'pet' }, { k: '补充' }, { k: '当前动作' }, { k: '内心想法' }, { k: '下一步计划' } ],
+    '动物': [ { k: '性别', req: true }, { k: '年龄' }, { k: '性格' }, { k: '种族', req: true }, { k: '衣装' }, { k: '主人', rel: 'master' }, { k: '补充' }, { k: '当前动作' }, { k: '内心想法' }, { k: '下一步计划' } ],
   },
   '器物': [ { k: '介绍', req: true }, { k: '特殊功能' }, { k: '属于', rel: 'owner' } ],
   '历史': [ { k: '历史内容', req: true }, { k: '关联人物', rel: 'aboutRole' }, { k: '关联势力', rel: 'aboutOrg' }, { k: '关联地理环境', rel: 'aboutGeo' } ],
@@ -159,7 +159,7 @@ if (port.玩家 != null) {
   if (!pw || typeof pw !== 'object' || Array.isArray(pw)) E('玩家: 必须是对象');
   else {
     if (!String(pw.名称 || '').trim()) E('玩家: 缺必填「名称」');
-    const allowF = ['名称', '金钱', '物品', '性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前状态'];
+    const allowF = ['名称', '金钱', '物品', '性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前动作', '下一步计划'];   // v5.3.0：玩家无「内心想法」
     for (const k of Object.keys(pw)) if (allowF.indexOf(k) < 0) W('玩家: 未知字段「' + k + '」（请检查是不是写错键名）');
     if (pw.金钱 != null) {
       if (!pw.金钱 || typeof pw.金钱 !== 'object' || Array.isArray(pw.金钱)) E('玩家·金钱: 必须是对象');

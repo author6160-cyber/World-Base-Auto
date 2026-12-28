@@ -212,11 +212,11 @@
         { k: '种族', req: true, t: 'line' }, { k: '外貌', req: true, t: 'text' }, { k: '衣装', t: 'text' },
         { k: '所属势力组织', t: 'rel', rel: 'affil' }, { k: '器物', t: 'rel', rel: 'own', agg: true },
         { k: '爱好', t: 'line' }, { k: '宠物', t: 'rel', rel: 'pet', agg: true },
-        { k: '补充', t: 'text' }, { k: '当前状态', t: 'text' } ],
+        { k: '补充', t: 'text' }, { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' }, { k: '下一步计划', t: 'text' } ],
       '动物': [
         { k: '性别', req: true, t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' },
         { k: '种族', req: true, t: 'line' }, { k: '衣装', t: 'text' }, { k: '主人', t: 'rel', rel: 'master' },
-        { k: '补充', t: 'text' }, { k: '当前状态', t: 'text' } ] } },
+        { k: '补充', t: 'text' }, { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' }, { k: '下一步计划', t: 'text' } ] } },
     { name: '器物', fields: [ { k: '介绍', req: true, t: 'text' }, { k: '特殊功能', t: 'text' }, { k: '属于', t: 'rel', rel: 'owner' } ] },
     { name: '历史', fields: [ { k: '历史内容', req: true, t: 'text' },
       { k: '关联人物', t: 'rel', rel: 'aboutRole' }, { k: '关联势力', t: 'rel', rel: 'aboutOrg' }, { k: '关联地理环境', t: 'rel', rel: 'aboutGeo' } ] },
@@ -889,7 +889,7 @@
       if (fd.t === 'rel') {
         return '<div class="sjda-field" data-d-field="' + esc(fd.k) + '"><label class="sjda-flabel">' + esc(fd.k) + '</label>' + relFieldHtml(fd.rel, selfId) + '</div>';
       }
-      var val = d.fields[fd.k] != null ? String(d.fields[fd.k]) : '';
+      var val = d.fields[fd.k] != null ? String(d.fields[fd.k]) : ((fd.k === '当前动作' && d.fields['当前状态'] != null) ? String(d.fields['当前状态']) : '');   // v5.3.0 旧文件读归一
       var input = fd.t === 'text'
         ? '<textarea class="sjda-textarea sjda-finput" data-d-f="' + esc(fd.k) + '">' + esc(val) + '</textarea>'
         : '<input class="sjda-input sjda-finput" data-d-f="' + esc(fd.k) + '" value="' + esc(val) + '">';
@@ -1576,7 +1576,12 @@
     if (dup) { setMsg('warn', '已有同名角色「' + name + '」—— 玩家名不能与角色重名。'); return; }
     pl.title = name;
     var F = {};
-    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前状态'].forEach(function (k) { var v = val(k); if (v) F[k] = v; });
+    /* v5.3.0 状态页：桌面玩家页身份表单不含 当前动作 / 下一步计划 → 保存资料时保留原值（旧 当前状态 归到 当前动作） */
+    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充'].forEach(function (k) { var v = val(k); if (v) F[k] = v; });
+    ['当前动作', '下一步计划'].forEach(function (k) {
+      var ov = String((pl.fields || {})[k] != null ? pl.fields[k] : (k === '当前动作' && (pl.fields || {})['当前状态'] != null ? pl.fields['当前状态'] : ''));
+      if (ov) F[k] = ov;
+    });
     pl.fields = F;
     render(); setMsg('ok', '玩家资料已保存。');
   }
@@ -1815,7 +1820,7 @@
     var ext = normPlayerExtD(pl.playerExt);
     var fld = function (k) {
       var v = String(F[k] == null ? '' : F[k]);
-      var isText = (k === '外貌' || k === '衣装' || k === '补充' || k === '当前状态');
+      var isText = (k === '外貌' || k === '衣装' || k === '补充');
       var inp = isText
         ? '<textarea class="sjda-textarea sjda-pinput" data-d-pf="' + esc(k) + '">' + esc(v) + '</textarea>'
         : '<input class="sjda-input sjda-pinput" data-d-pf="' + esc(k) + '" value="' + esc(v) + '">';
@@ -1864,7 +1869,7 @@
       + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-d-pitemnew="1">＋ 物品</button></div></div>';
     return '<div class="sjda-form sjda-formpage sjda-playerpage" data-d-player="1">'
       + '<div class="sjda-detailhead sjda-detailhead-edit"><span class="sjda-detailname">玩家</span><span class="sjda-grow"></span><button class="sjda-btn sjda-btn-primary" data-d-psave="1">保存资料</button></div>'
-      + nameField + fld('性别') + fld('年龄') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('补充') + fld('当前状态')
+      + nameField + fld('性别') + fld('年龄') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('补充')
       + relBlk('所属势力', 'affil', '身份 / 职位必填') + relBlk('宠物', 'pet') + roleBlk + relBlk('常住地址', 'addr')
       + moneySec + itemSec + '</div>';
   }
@@ -1873,7 +1878,11 @@
     var ext = normPlayerExtD(pl.playerExt);
     var o = { 名称: String(pl.title || '').trim() || PLAYER_DEFAULT_NAME };
     var F = pl.fields || {};
-    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前状态'].forEach(function (k) { var v = String(F[k] == null ? '' : F[k]); if (v.trim()) o[k] = v; });
+    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前动作', '下一步计划'].forEach(function (k) {
+      var v0 = String(F[k] == null ? '' : F[k]);
+      if (!v0.trim() && k === '当前动作' && F['当前状态'] != null) v0 = String(F['当前状态']);
+      if (v0.trim()) o[k] = v0;
+    });
     var m = ext.money, curById = {}; m.currencies.forEach(function (c) { curById[c.id] = c; });
     var baseCur = curById[m.base] || m.currencies[0] || null;
     if (m.currencies.length) {
@@ -1904,7 +1913,11 @@
     if (!name) { errors.push('[' + W + '] 缺必填「名称」'); return null; }
     if (name === PLAYER_LEGACY_NAME) name = PLAYER_DEFAULT_NAME;   // 旧默认「玩家」→ <user> 宏
     var F = {};
-    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前状态'].forEach(function (k) { if (obj[k] != null && String(obj[k]) !== '') F[k] = String(obj[k]); });
+    ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前动作', '下一步计划'].forEach(function (k) {
+      if (obj[k] != null && String(obj[k]) !== '') F[k] = String(obj[k]);
+      /* v5.3.0：旧便携文件里的「当前状态」归一到「当前动作」 */
+      if (k === '当前动作' && F[k] == null && obj['当前状态'] != null && String(obj['当前状态']) !== '') F[k] = String(obj['当前状态']);
+    });
     var ext = emptyPlayerExtD();
     var moneyIn = (obj.金钱 && typeof obj.金钱 === 'object') ? obj.金钱 : null;
     var curByName = {};
@@ -2005,6 +2018,7 @@
           fieldsOf(def.name, it.sub).forEach(function (fd) {
             if (fd.t === 'rel') return;
             var v = (it.fields || {})[fd.k];
+            if ((v == null || String(v) === '') && fd.k === '当前动作') v = (it.fields || {})['当前状态'];   // v5.3.0 旧字段读归一
             if (v != null && String(v) !== '') f[fd.k] = String(v);
           });
           if (Object.keys(f).length) o.字段 = f;
@@ -2095,8 +2109,9 @@
         var fields = {}; var bad = false;
         for (var k in fin) {
           if (!Object.prototype.hasOwnProperty.call(fin, k)) continue;
+          var kk = (k === '当前状态' || k === '状态' || k === '当前状况' || k === '近况') ? '当前动作' : k;   // v5.3.0 旧键归一
           var fd = null;
-          for (var q = 0; q < fs.length; q++) if (fs[q].k === k) { fd = fs[q]; break; }
+          for (var q = 0; q < fs.length; q++) if (fs[q].k === kk) { fd = fs[q]; break; }
           if (!fd) {
             var relField = fs.some(function (x) { return x.t === 'rel' && x.k === k; });
             errors.push('[' + where + '] ' + (relField ? '「' + k + '」是关系型字段，请写在「关系」里' : '字段「' + k + '」不在模板里'));
@@ -2104,7 +2119,7 @@
           }
           if (fd.t === 'rel') { errors.push('[' + where + '] 「' + k + '」是关系型字段，请写在「关系」里'); bad = true; continue; }
           var v = fin[k];
-          if (v != null && String(v) !== '') fields[k] = String(v);
+          if (v != null && String(v) !== '') fields[kk] = String(v);
         }
         if (bad) continue;
         var miss = requiredOf(cname, sub).filter(function (k2) { return !fields[k2] || !String(fields[k2]).trim(); });

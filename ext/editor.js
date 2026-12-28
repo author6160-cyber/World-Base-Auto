@@ -40,7 +40,7 @@ export function bootEditor() {
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '5.2.0';
+  const VERSION    = '5.3.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -129,11 +129,13 @@ export function bootEditor() {
         { k: '衣装', t: 'text' },      // v5.2.0 优化 6：衣装从玩家独有扩为所有角色可空字段（放在 外貌 后、关系字段前）
         { k: '所属势力组织', t: 'rel', rel: 'affil' }, { k: '器物', t: 'rel', rel: 'own', agg: true },
         { k: '爱好', t: 'line' }, { k: '宠物', t: 'rel', rel: 'pet', agg: true },
-        { k: '补充', t: 'text' }, { k: '当前状态', t: 'text' } ],
+        { k: '补充', t: 'text' },
+        /* v5.3.0 状态页：原「当前状态」拆三格 —— 当前动作 / 内心想法（AI 可写）/ 下一步计划（仅作者手填，AI 禁写） */
+        { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' }, { k: '下一步计划', t: 'text' } ],
       '动物': [
         { k: '性别', req: true, t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' },
         { k: '种族', req: true, t: 'line' }, { k: '衣装', t: 'text' }, { k: '主人', t: 'rel', rel: 'master' },
-        { k: '补充', t: 'text' }, { k: '当前状态', t: 'text' } ] } },
+        { k: '补充', t: 'text' }, { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' }, { k: '下一步计划', t: 'text' } ] } },
     { name: '器物', fields: [ { k: '介绍', req: true, t: 'text' }, { k: '特殊功能', t: 'text' }, { k: '属于', t: 'rel', rel: 'owner' } ] },
     { name: '历史', fields: [
       { k: '历史内容', req: true, t: 'text' },
@@ -193,8 +195,8 @@ export function bootEditor() {
     '所属势力': '所属势力组织', '所属势力组织': '所属势力组织', '所属组织': '所属势力组织',
     '关联地理': '关联地理环境', '关联地点': '关联地理环境', '关联地理环境': '关联地理环境',
     '特殊能力': '特殊功能', '功能': '特殊功能', '特殊功能': '特殊功能',
-    /* v5.2.1：角色「当前状态」的常见简称（只在有该字段的分类里生效，见 normFieldKey 末尾） */
-    '状态': '当前状态', '当前状况': '当前状态', '近况': '当前状态',
+    /* v5.3.0 状态页：旧「当前状态」并入「当前动作」（v5.2.0 单字段 → 三字段；旧楼层补丁 / 旧导入 JSON 走这里归一） */
+    '状态': '当前动作', '当前状况': '当前动作', '近况': '当前动作', '当前状态': '当前动作',
     /* v5.2.2：角色「衣装」的常见别名（角色·人物 / 动物 模板现已含 衣装） */
     '服装': '衣装', '衣着': '衣装', '穿着': '衣装', '服饰': '衣装',
   };
@@ -430,7 +432,9 @@ export function bootEditor() {
     const src = (it.fields && typeof it.fields === 'object') ? it.fields : {};
     for (const f of fs) {
       if (f.t === 'rel') continue;
-      const v = src[f.k];
+      /* v5.3.0 状态页：旧字段「当前状态」读归一为「当前动作」（存盘点仍是旧键时也不丢内容） */
+      let v = src[f.k];
+      if ((v == null || v === '') && f.k === '当前动作') v = src['当前状态'];
       if (v == null || v === '') continue;
       fields[f.k] = stripRefs(v);
     }
@@ -1365,9 +1369,14 @@ export function bootEditor() {
   const PLAYER_FIELDS = [
     { k: '性别', t: 'line' }, { k: '年龄', t: 'line' }, { k: '种族', t: 'line' },
     { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' }, { k: '爱好', t: 'line' }, { k: '补充', t: 'text' },
-    { k: '当前状态', t: 'text' },     // v5.2.1：此刻处境 + 下一步打算（可空；AI 维护 / 作者手动改）
+    /* v5.3.0 状态页：玩家没有「内心想法」（用户自己控制玩家）；「下一步计划」仅作者手填，AI 禁写 */
+    { k: '当前动作', t: 'text' }, { k: '下一步计划', t: 'text' },
   ];
-  const PLAYER_AI_FIELDS = ['年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前状态'];   // AI 可写；名称 / 性别 禁改
+  const PLAYER_AI_FIELDS = ['年龄', '种族', '外貌', '衣装', '爱好', '补充', '当前动作'];   // AI 可写；名称 / 性别 / 下一步计划 禁改
+  /* v5.3.0 状态页：玩家页身份表单（不含状态两格）；玩家状态页浮层专管 当前动作 / 下一步计划（仅作者） */
+  const PLAYER_STATE_FIELDS = ['当前动作', '下一步计划'];
+  const ROLE_STATE_FIELDS = ['当前动作', '内心想法', '下一步计划'];
+  const STATE_FIELD_LIMIT = { '当前动作': 30, '内心想法': 30, '下一步计划': 40 };
   const PLAYER_INJECT_KEY = 'sjda_pinject';                                  // 全局开关（默认开；'0' 关）
 
   function isPlayerItem(it) { return !!(it && it.player === true); }
@@ -1474,7 +1483,9 @@ export function bootEditor() {
     const src = (it && it.fields && typeof it.fields === 'object') ? it.fields : {};
     const fields = {};
     for (const f of PLAYER_FIELDS) {
-      const v = src[f.k];
+      let v = src[f.k];
+      /* v5.3.0 状态页：旧字段「当前状态」读归一为「当前动作」 */
+      if ((v == null || v === '') && f.k === '当前动作') v = src['当前状态'];
       if (v == null || v === '') continue;
       fields[f.k] = stripRefs(v);
     }
@@ -1662,7 +1673,7 @@ export function bootEditor() {
       lines.push(k + '：' + ps[0]);
       for (let i = 1; i < ps.length; i++) lines.push('　' + ps[i]);
     };
-    pushF('外貌'); pushF('衣装'); pushF('爱好'); pushF('补充'); pushF('当前状态');
+    pushF('外貌'); pushF('衣装'); pushF('爱好'); pushF('补充'); pushF('当前动作'); pushF('下一步计划');
     const withLabel = (x) => x.name + (x.label ? '（' + x.label + '）' : '');
     const aff = (R.affilBy[pl.id] || []).map(withLabel).join('、');
     if (aff) lines.push('所属：' + aff);
@@ -1702,7 +1713,7 @@ export function bootEditor() {
     if (eq.length) lines.push('物品：' + eq.map(fmtIt).join('、'));
     if (oth.length) lines.push('其他物品：' + oth.map((x) => fmtIt(x) + '（' + x.loc + '）').join('、'));
     if (withHowto !== false) {
-      lines.push('【玩家维护】改年龄/种族/外貌/衣装/爱好/补充/当前状态：~ 角色｜' + title + '｜字段:值（当前状态写此刻处境 + 下一步打算）；金钱：$ 金钱｜账户｜±金额；新建账户 $ 金钱｜+账户｜币种｜余额:金额（可省=0）；改名 $ 金钱｜~账户｜改名:新名；删除 $ 金钱｜-账户｜转入:另一同币种账户（余额不为 0 必须转入，不能虚空删）；负债：$ 负债｜债主｜±金额（须正文写明借贷）；物品：$ 物品｜+名｜随身｜数量:1（- 减 / ~ 改）；名称/性别不可改。');
+      lines.push('【玩家维护】改年龄/种族/外貌/衣装/爱好/补充/当前动作：~ 角色｜' + title + '｜字段:值（当前动作写此刻正在做的事 / 处境；下一步计划只能由作者手填、不要写）；金钱：$ 金钱｜账户｜±金额；新建账户 $ 金钱｜+账户｜币种｜余额:金额（可省=0）；改名 $ 金钱｜~账户｜改名:新名；删除 $ 金钱｜-账户｜转入:另一同币种账户（余额不为 0 必须转入，不能虚空删）；负债：$ 负债｜债主｜±金额（须正文写明借贷）；物品：$ 物品｜+名｜随身｜数量:1（- 减 / ~ 改）；名称/性别不可改。');
     }
     return '【玩家】\n' + lines.join('\n');
   }
@@ -2941,6 +2952,7 @@ export function bootEditor() {
           <button class="sjda-mini${on ? ' sjda-tgl-on' : ''}" data-sjda-itemtoggle="${esc(it.id)}" title="${on ? '这一条会注入给 AI。点一下停用（内容保留，随时开回来）' : '已停用：不注入给 AI。点一下启用'}">${on ? '开' : '关'}</button>
           <button class="sjda-mini" data-sjda-itemup="${esc(it.id)}"${ii === 0 ? ' disabled' : ''} title="上移">↑</button>
           <button class="sjda-mini" data-sjda-itemdown="${esc(it.id)}"${ii === arr.length - 1 ? ' disabled' : ''} title="下移">↓</button>
+          ${(c.name === '角色' && !isPlayerItem(it)) ? `<button class="sjda-mini" data-sjda-itemstate="${esc(it.id)}" title="当前状态：当前动作 / 内心想法 / 下一步计划">状态</button>` : ''}
           <button class="sjda-mini" data-sjda-edititem="${esc(it.id)}">改</button>
           <button class="sjda-mini sjda-mini-danger" data-sjda-delitem="${esc(it.id)}">删</button>
         </div>
@@ -3365,7 +3377,15 @@ export function bootEditor() {
     if (dup) { toast('warning', '已有同名角色「' + name + '」—— 玩家名不能与角色重名（关系按名字认人）。'); return; }
     pl.title = name;
     const F = {};
-    for (const f of PLAYER_FIELDS) { const v = val(f.k); if (v) F[f.k] = v; }
+    /* v5.3.0 状态页：身份表单不再含 当前动作 / 下一步计划（玩家状态页专管）→ 保存资料时保留原值，不清空 */
+    for (const f of PLAYER_FIELDS) {
+      if (PLAYER_STATE_FIELDS.indexOf(f.k) >= 0) continue;
+      const v = val(f.k); if (v) F[f.k] = v;
+    }
+    for (const k of PLAYER_STATE_FIELDS) {
+      const ov = String((pl.fields || {})[k] == null ? '' : pl.fields[k]);
+      if (ov) F[k] = ov;
+    }
     pl.fields = F;
     writeBase(base); inject(); rerender();
     toast('success', '玩家资料已保存。');
@@ -3771,11 +3791,84 @@ export function bootEditor() {
       + '</div>';
     return '<div class="sjda-form sjda-formpage sjda-playerpage" data-sjda-player="1">'
       + '<div class="sjda-detailhead sjda-detailhead-edit"><span class="sjda-detailname">玩家</span><span class="sjda-grow"></span>'
+      + '<button class="sjda-btn" data-sjda-pstate="1" title="打开玩家状态页：当前动作 / 下一步计划">当前状态</button>'
       + '<button class="sjda-btn sjda-btn-primary" data-sjda-psave="1">保存资料</button></div>'
-      + nameField + fld('性别') + fld('年龄') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('补充') + fld('当前状态')
+      + nameField + fld('性别') + fld('年龄') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('补充')
       + relBlk('所属势力', { k: '所属势力组织', rel: 'affil' }, '身份 / 职位必填') + relBlk('宠物', { k: '宠物', rel: 'pet' }) + roleBlk + relBlk('常住地址', { k: '常住地址', rel: 'addr' })
       + moneySec + itemSec
       + '</div>';
+  }
+
+  /* ---------- v5.3.0 状态页浮层（玩家 / 角色）：当前动作 / 内心想法 / 下一步计划 ----------
+   * 入口：玩家页头部「当前状态」按钮 → 玩家状态页（两格：当前动作 / 下一步计划）；
+   *       设定页 · 角色分类条目卡片「改」旁「状态」按钮 → 角色状态页（三格）。
+   * 三项全非必填；留空 = 清空。保存写 base 字段（作者手改路径：writeBase → inject → rerender，不产生 AI 补丁）。
+   * 「下一步计划」仅作者手填：主 AI（主模式）/ 管理员（副模式）写它会被引擎挡下。 */
+  function stateSheetPlaceholder(k) {
+    if (k === '下一步计划') return '接下来打算做什么（只由你填写，AI 不会改）';
+    if (k === '内心想法') return '此刻心里的念头（AI 会随正文更新）';
+    return '此刻正在做的事 / 处境（AI 会随正文更新）';
+  }
+  function openStateSheet(kind, id) {
+    const base = readBase();
+    let it = null, keys = [], title = '';
+    if (kind === 'player') {
+      it = playerOf(base);
+      if (!it) { toast('warning', '还没有玩家。'); return; }
+      keys = PLAYER_STATE_FIELDS;
+      title = '当前状态 · 玩家';
+    } else {
+      const loc = findItemById(base, id);
+      if (!loc || !loc.item || loc.item.rel || loc.cat !== '角色' || isPlayerItem(loc.item)) { toast('warning', '找不到这个角色条目。'); return; }
+      it = loc.item;
+      keys = ROLE_STATE_FIELDS;
+      title = '当前状态 · ' + (String(it.title || '').trim() || '（未命名）');
+    }
+    const F = it.fields || {};
+    const body = keys.map((k) => {
+      const v = String(F[k] == null ? '' : F[k]);
+      const lim = STATE_FIELD_LIMIT[k] || 30;
+      return '<div class="sjda-field"><label class="sjda-flabel">' + esc(k) + '<span class="sjda-formnote">非必填 · 建议 ' + lim + ' 字以内</span></label>'
+        + '<textarea class="sjda-textarea sjda-sinput" data-sjda-st="' + esc(k) + '" rows="2" placeholder="' + esc(stateSheetPlaceholder(k)) + '">' + esc(v) + '</textarea></div>';
+    }).join('')
+      + '<div class="sjda-sheetnote" style="margin-top:0">三项都<b>非必填</b>，留空 = 清空该字段。<b>下一步计划</b>只由你填写（涉及剧情走向），主 AI 与副 API 不会写、不会改；'
+      + (kind === 'player' ? '当前动作会随正文由 AI 更新，你也可以在这里手动改。' : '当前动作 / 内心想法会随正文由 AI 更新，你也可以在这里手动改。')
+      + '</div>'
+      + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>';
+    openSheet({
+      title: title,
+      body: body,
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-stateok="' + esc(kind + '|' + (kind === 'player' ? '' : String(id || ''))) + '">保存</button>',
+    });
+  }
+  function stateSheetOk(kind, id) {
+    const sh = sheetEl(); if (!sh) return;
+    const base = readBase();
+    let it = null, keys = [];
+    if (kind === 'player') { it = playerOf(base); keys = PLAYER_STATE_FIELDS; }
+    else {
+      const loc = findItemById(base, id);
+      it = (loc && loc.item && !loc.item.rel && loc.cat === '角色' && !isPlayerItem(loc.item)) ? loc.item : null;
+      keys = ROLE_STATE_FIELDS;
+    }
+    if (!it) { relLabelErr('找不到条目（可能已被删除）。'); return; }
+    const F = Object.assign({}, it.fields || {});
+    let changed = false;
+    const els = sh.querySelectorAll('[data-sjda-st]');
+    for (let i = 0; i < els.length; i++) {
+      const el = els[i];
+      const k = String(el.getAttribute('data-sjda-st') || '');
+      if (keys.indexOf(k) < 0) continue;
+      const nv = String(el.value || '').replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+      const ov = String(F[k] == null ? '' : F[k]).replace(/\s+$/, '');
+      if (nv === ov) continue;
+      if (nv) F[k] = nv; else delete F[k];
+      changed = true;
+    }
+    if (!changed) { closeSheet(); return; }
+    it.fields = F;
+    writeBase(base); inject(); closeSheet(); rerender();
+    toast('success', '已保存当前状态。');
   }
 
   function buildPanelHtml() {
@@ -4299,10 +4392,10 @@ export function bootEditor() {
       ? '【这轮写完后，最后一步】**本轮有「设定方向」在跟踪（见 <setting_goal>）—— 必须按它更新设定后再写 <world_edit>**：'
         + '缺的用 + 新建（本轮最多 ' + cap + ' 条），要改的用 ~ 改写；'
         + '**即使正文没有出现新名字 / 没有变化，也必须在正文最末写 <world_edit>**。'
-        + '若正文另有新名字 / 已有条目的新信息（把「不详」补成正文写明的值、处境变化），照常一并记录（改已有条目用 ~，只写新写明的字段）；角色处境或下一步打算变了用 ~ 角色｜名｜当前状态:… 覆盖（写此刻处境 + 下一步打算）；正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史。'
+        + '若正文另有新名字 / 已有条目的新信息（把「不详」补成正文写明的值、处境变化），照常一并记录（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；**「下一步计划」只能由作者手填，绝对不要写**；正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史。'
         + '符号照抄常驻协议、别自造。'
       : '【这轮写完后，最后一步】这一轮出现新名字、已有条目有了新信息（把「不详」补成正文写明的值，或处境变了）、或上一轮记的和正文对不上时，'
-        + '按常驻的「设定写入协议」在正文最末写 <world_edit> 区块（改已有条目用 ~，只写新写明的字段）；角色处境或下一步打算变了用 ~ 角色｜名｜当前状态:… 覆盖（写此刻处境 + 下一步打算）；'
+        + '按常驻的「设定写入协议」在正文最末写 <world_edit> 区块（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；**「下一步计划」只能由作者手填，绝对不要写**；'
         + '正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史；'
         + '**都没有就不写**，符号照抄常驻协议、别自造。';
     return '\n' + [
@@ -5826,7 +5919,7 @@ export function bootEditor() {
           if (anc.length) path = '（上级：' + anc.join('/') + '）';
         }
         const tags = [];
-        if (pl) tags.push('玩家（常驻，可改 年龄/种族/外貌/衣装/爱好/补充/当前状态；触发词不动；关系可整理；金钱/物品/负债用 $ 行）');
+        if (pl) tags.push('玩家（常驻，可改 年龄/种族/外貌/衣装/爱好/补充/当前动作；下一步计划仅作者、不可写；没有内心想法；触发词不动；关系可整理；金钱/物品/负债用 $ 行）');
         if (orgLockOf(it)) tags.push('禁整（管理员不改/不删，也不动关系与触发词）');
         if (it.lock === true) tags.push('锁定');
         if (it.on === false) tags.push('停用');
@@ -6679,7 +6772,7 @@ export function bootEditor() {
         for (const sub of (d.subs || [])) {
           const fs = d.subFields[sub] || [];
           const req = fs.filter((f) => f.req).map((f) => f.k);
-          const opt = fs.filter((f) => !f.req && f.t !== 'rel').map((f) => f.k);
+          const opt = fs.filter((f) => !f.req && f.t !== 'rel').map((f) => (f.k === '下一步计划' ? '下一步计划（仅作者，不可写）' : f.k));
           out.push('  ' + d.name + '（类别:' + sub + '）必填：' + (req.join('、') || '无') + (opt.length ? '；可写：' + opt.join('、') : ''));
         }
       } else {
@@ -6711,7 +6804,7 @@ export function bootEditor() {
         ? '3. 只做方向要求的事：建设类按条数与分类用 + 新建（已有能补全的可用 ~ 补全，原有条目不算进度）；修改类用 ~ 改写目标条目（只写要改的字段，其余保留）；自动判断类自己看现有条目决定 + 新建或 ~ 改写；需要的关系用 = / - = 补上；达成后写 ! 设定方向｜方向原文｜达成。不要记录最近对话里的其它新信息、不要顺手整理整库。'
         : '3. 整理与记录合并成一批（原「整理」功能已并入）：先记录本轮正文的新事实；再顺手整理整库——① 触发词：补齐该有的叫法、把冗余收敛为彼此不重叠的最短叫法；② 关系：补齐设定里已经明确写出但还缺的关系边、修正写反或写错的称谓、去掉重复边。整理只依据【设定库现状】/【条目目录】里能明确找到的依据，拿不准就不动；不要借整理改写已有条目的内容字段（内容只按本轮正文的新事实改）。',
       '4. 改已有条目只用 ~，只写本轮有新信息的字段（或要整理的 触发 / 粘性 / 停用 / 标题 / 上级 等控制项）；+ 只用于新建；删除用 -；关系用 = 行；解除关系用 - = …；玩家金钱/物品/负债用 $ 行；设定方向达成用 ! 行；拿不准用 ? 行。',
-      '5. 标了「锁定」或「禁整」的条目不能改、不能删、关系也不能动；标了「停用」的当它不在场（不要改）。玩家条目的触发词不动；玩家条目不能删；玩家的名称、性别不能改。',
+      '5. 标了「锁定」或「禁整」的条目不能改、不能删、关系也不能动；标了「停用」的当它不在场（不要改）。玩家条目的触发词不动；玩家条目不能删；玩家的名称、性别不能改。**「下一步计划」只能由作者手填，任何情况下都不要写它**（写了会被整行挡下）。',
       dirOnly
         ? '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：优先把方向要求真的落地，拿不准的不要写。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有可执行的方向改动就输出 <world_edit></world_edit>。'
         : '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：先保证本轮正文，再顺手整理。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有值得记录的变化且无需整理就输出 <world_edit></world_edit>。',
@@ -6761,7 +6854,7 @@ export function bootEditor() {
       '  - 两端分类不符合 / 器物连器物 / 世界规则·律法制度·力量体系参与关系都会被挡下。',
       '',
       '【玩家（特殊条目：角色·人物；标题是 <user> 或玩家名，面板「玩家」页的隐藏条目）】',
-      '  - 可改字段（用 ~ 角色｜玩家名｜字段:新值；玩家名照【玩家】块标题或正文里的名字写）：年龄、种族、外貌、衣装、爱好、补充、当前状态；玩家的名称、性别不可改；玩家条目的触发词不动。',
+      '  - 可改字段（用 ~ 角色｜玩家名｜字段:新值；玩家名照【玩家】块标题或正文里的名字写）：年龄、种族、外貌、衣装、爱好、补充、当前动作；「下一步计划」只能由作者手填、不要写；玩家没有「内心想法」；玩家的名称、性别不可改；玩家条目的触发词不动。',
       '  - 金钱（账户）：正文明确发生花钱 / 收钱 / 转账 / 付款时，用 $ 金钱｜账户名｜±金额 更新已有账户余额；账户名与金额单位必须照【玩家】块「金钱：账户 余额」或【玩家 · 金钱账户与币种】原样写（例：$ 金钱｜现金｜-30元）；余额不足会被挡下。',
       '  - 账户新建：正文明确开户 / 办银行卡 / 开新钱包时，用 $ 金钱｜+ 账户名｜币种｜余额:金额 新建（如 $ 金钱｜+ 银行卡｜人民币｜余额:0元；余额可省=0；币种必须是已有币种；若开户存入的钱来自某个已有账户，同批再写一行 $ 金钱｜原账户｜-金额 扣掉来源，引擎不会自动扣）。',
       '  - 账户改名：正文明确把某账户改名 / 换称呼时，用 $ 金钱｜~ 旧账户名｜改名:新账户名（余额与币种不变，不能与已有账户重名）。',
@@ -6775,16 +6868,17 @@ export function bootEditor() {
       '  - 衣装 = 某人此刻的穿着（如 碎花家居长裙、黑色风衣、校服）；新建角色时正文写了穿着可带上 衣装，没写可空（非必填）。',
       '  - 正文明确写到某人的衣着 / 换装变化（穿上、换上、披上、脱下、弄脏、破损、改扮、换回等）时，必须用 ~ 分类｜标题｜衣装:当前穿戴 更新（例：~ 角色｜莫莉·韦斯莱｜衣装:碎花家居长裙、~ 角色｜玩家名｜衣装:黑色风衣）；写当前这一身，不要写「换了衣服」这种过程；没有衣着变化不写；不要把衣服写进 外貌。',
       '',
-      '【当前状态（所有角色 · 玩家都适用）】',
-      '  - 「当前状态」= 此刻的处境 / 状态 + 下一步打算（例：在图书馆查档案，准备今晚潜入钟楼；重伤昏迷，被关在医务室）；简短写（二三十字以内），只写当下，不写过去经历、不复述外貌性格、不写旁白。',
-      '  - 正文明确写到某人处境 / 意图 / 下一步打算发生变化（出发、受伤、被俘、约定、改变主意、任务变更等）时，用 ~ 分类｜标题｜当前状态:… 覆盖更新（写新的当前状态，不是追加）；同批多人有变化就都写；没有变化不要每轮复述。',
-      '  - 新建角色时正文写了当前处境 / 打算就带上 当前状态；没写可空（非必填）。玩家写 ~ 角色｜玩家名｜当前状态:…。',
+      '【当前状态（角色 · 玩家）：当前动作 / 内心想法 / 下一步计划】',
+      '  - 「当前动作」= 此刻正在做的事 / 处境（现场可见的客观事实；例：在图书馆查档案、重伤昏迷被关在医务室）；「内心想法」= 此刻心里的念头（未必说出口；写当下念头，不要复述性格）；两者都简短（二三十字以内），只写当下，不写过去经历、不写旁白。',
+      '  - 「下一步计划」= 该角色 / 玩家接下来打算做什么（作者的剧情钩子）——**只能由作者手填，你绝对不要写、不要改、不要清空**（写了会被整行挡下）。',
+      '  - 正文明确写到某人的动作 / 处境 / 念头发生变化（出发、受伤、被俘、约定、改变主意、任务变更等）时，用 ~ 分类｜标题｜当前动作:… 或 ~ 分类｜标题｜内心想法:… 覆盖更新（写新的值，不是追加）；同批多人有变化就都写；没有变化不要每轮复述。',
+      '  - 新建角色时正文写了当前动作 / 内心想法就带上（没写可空，非必填）；不要带「下一步计划」。玩家写 ~ 角色｜玩家名｜当前动作:…（玩家没有「内心想法」）。',
       '',
       '【例（只示范格式，不要照抄里面的名字）】',
       '<world_edit>',
       '+ 角色｜林知夏｜性别:女｜年龄:17｜性格:沉静｜种族:人类｜外貌:短发｜类别:人物｜触发:林知夏',
       '~ 角色｜沈砚｜年龄:20｜衣装:黑色风衣｜触发:沈砚',
-      '~ 角色｜沈砚｜当前状态:在巷口等接应，准备夜探钟楼',
+      '~ 角色｜沈砚｜当前动作:在巷口等接应｜内心想法:接应的人怎么还没来',
       '= 沈砚｜林知夏｜甲称:同学｜乙称:同桌',
       '= 林知夏｜北京｜常住地址',
       '$ 金钱｜现金｜-30元',
@@ -6859,7 +6953,7 @@ export function bootEditor() {
     if (dirOnly) {
       secs.push('【任务 · 立即执行设定方向】\n只处理【设定方向 · 跟踪中】列出的方向（不要处理最近对话里的其它新信息、不要顺手整理整库）：① 建设类用 + 新建 / ~ 补全，达到目标条数（原有条目不算进度）；② 修改类用 ~ 改写目标条目（只写要改的字段）；③ 自动判断类自己决定 + 新建或 ~ 改写；④ 达成后写 ! 设定方向｜方向原文｜达成。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；没有可做的就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     } else {
-      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，角色或玩家的处境 / 下一步打算变了写 ~ 分类｜标题｜当前状态:此刻处境+下一步打算，玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…），「下一步计划」只能由作者手填、不要写，玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     }
     return secs.join('\n\n');
   }
@@ -9132,6 +9226,7 @@ export function bootEditor() {
         'data-sjda-rlok':       () => relLabelOk(),
         'data-sjda-rladdok':    () => relAddOk(),
         /* ---- v5.0.0 玩家页浮层 ---- */
+        'data-sjda-stateok':    (v) => { const s = String(v || ''); const i = s.indexOf('|'); stateSheetOk(s.slice(0, i), s.slice(i + 1)); },
         'data-sjda-pcurok':     (v) => playerCurOk(v),
         'data-sjda-pcpreset':   (v) => playerCurPreset(v),
         'data-sjda-pacctok':    (v) => playerAcctOk(v),
@@ -9307,6 +9402,8 @@ export function bootEditor() {
         },
         /* ---- v5.0.0 玩家页 ---- */
         'data-sjda-psave':      () => playerSaveIdentity(),
+        'data-sjda-pstate':     () => openStateSheet('player'),
+        'data-sjda-itemstate':  (v) => openStateSheet('role', v),
         'data-sjda-pcutnew':    () => openPlayerCurSheet(''),
         'data-sjda-pcutedit':   (v) => openPlayerCurSheet(v),
         'data-sjda-pcutdel':    (v) => playerCurDel(v),
@@ -9885,6 +9982,7 @@ export function bootEditor() {
       if (k === '正文') return { ok: false, why: '此分类没有自由正文；可用字段：' + weFieldListHint(cat, sub) };
       const fk = normFieldKey(cat, sub, k);
       if (!fk) return { ok: false, why: '字段「' + k + '」不在「' + cat + (def.subs ? '·' + sub : '') + '」的模板里；可用字段：' + weFieldListHint(cat, sub) };
+      if (fk === '下一步计划') return { ok: false, why: '「下一步计划」只能由作者手填，AI 不能写' };   // v5.3.0 状态页：仅作者
       const fd = fieldsOf(cat, sub).find((f) => f.k === fk);
       if (fd && fd.t === 'rel') return { ok: false, why: '「' + fk + '」是关系型字段，不写在 + 行：' + weRelSampleHint(cat, sub, fd) };
       fields[fk] = String(v == null ? '' : v);
@@ -10036,6 +10134,7 @@ export function bootEditor() {
       if (k === '正文') return { ok: false, why: '此分类没有自由正文；可用字段：' + weFieldListHint(cat, sub) };
       const fk = normFieldKey(cat, sub, k);
       if (!fk) return { ok: false, why: '字段「' + k + '」不在「' + cat + (def.subs ? '·' + sub : '') + '」的模板里；可用字段：' + weFieldListHint(cat, sub) };
+      if (fk === '下一步计划') return { ok: false, why: '「下一步计划」只能由作者手填，AI 不能写' };   // v5.3.0 状态页：仅作者
       const fd = fieldsOf(cat, sub).find((f) => f.k === fk);
       if (fd && fd.t === 'rel') return { ok: false, why: '「' + fk + '」是关系型字段，不能手填：' + weRelSampleHint(cat, sub, fd) };
       if (v === '') {
@@ -10130,7 +10229,12 @@ export function bootEditor() {
         if (s.v) return { ok: false, why: '字段要写成「字段名:值」（玩家可改：' + PLAYER_AI_FIELDS.join('、') + '）' };
         continue;
       }
-      const k = s.k, v = s.v;
+      const v = s.v;
+      let k = s.k;
+      /* v5.3.0 状态页：旧键「当前状态」归一为「当前动作」；玩家没有内心想法；下一步计划仅作者 */
+      if (k === '当前状态' || k === '状态' || k === '当前状况' || k === '近况') k = '当前动作';
+      if (k === '内心想法') return { ok: false, why: '玩家没有「内心想法」字段；AI 可改：' + PLAYER_AI_FIELDS.join('、') };
+      if (k === '下一步计划') return { ok: false, why: '「下一步计划」只能由作者手填，AI 不能写' };
       if (k === '标题' || k === '名称') return { ok: false, why: '玩家名称由玩家自己维护，AI 不能改' };
       if (k === '性别') return { ok: false, why: '玩家「性别」由玩家维护，AI 不能改' };
       if (/^(类型|类别|二级|上级|触发|触发词|粘性|跟随|跟随关系|锁定|停用)$/.test(k)) return { ok: false, why: '玩家条目不支持「' + k + '」' };
