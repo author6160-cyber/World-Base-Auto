@@ -177,7 +177,7 @@ openCat('角色');
 click(P().querySelector('[data-sjda-edititem="a1"]'));
 {
   const fieldNamesA = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
-  check('动物表单分区：性别|年龄|性格|种族|衣装|补充|当前动作|内心想法|下一步计划 在 主人 上方', fieldNamesA.join('|') === '二级|标题|性别|年龄|性格|种族|衣装|补充|当前动作|内心想法|下一步计划|主人', fieldNamesA.join('|'));
+  check('动物表单分区：性别|年龄|性格|种族|外貌|衣装|补充|当前动作|内心想法|下一步计划 在 主人 上方', fieldNamesA.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|补充|当前动作|内心想法|下一步计划|主人', fieldNamesA.join('|'));
 }
 click(P().querySelector('[data-sjda-canceledit="1"]'));
 
@@ -1713,6 +1713,38 @@ console.log('\n=== 5r. 删除 AI 楼层：反馈同步清理 / 空态 / 最近�
   const rMain = P().querySelector('[data-sjda-mgrmode][value="main"]');
   rMain.checked = true; rMain.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
   delete meta.sjda_feedback;
+  closeP();
+}
+
+/* ---------- 5s. v5.3.5 下一步计划一次性：AI 回复落地自动清空 ---------- */
+console.log('\n=== 5s. 下一步计划一次性：AI 回复落地后自动清空（状态页 / 注入 / 回显） ===');
+{
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_force;
+  meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] }]);
+  openCur(); openCat('角色');
+  click(P().querySelector('[data-sjda-itemstate="r1"]'));
+  let sh = P().querySelector('.sjda-sheet');
+  check('角色状态页提示写明：下一步计划只由你填写，填了会在下一轮 AI 回复落地后自动清空',
+    !!sh && /下一步计划<\/b>只由你填写/.test(sh.innerHTML) && /下一轮 AI 回复落地后自动清空/.test(sh.textContent));
+  setInput(sh.querySelector('[data-sjda-st="下一步计划"]'), '今晚去钟楼');
+  click(sh.querySelector('[data-sjda-stateok]'));
+  check('作者填下一步计划后落库并进入注入',
+    itemOf('角色', '林知夏').fields['下一步计划'] === '今晚去钟楼'
+    && /下一步计划：今晚去钟楼/.test((injections['sjda_base'] || {}).value || ''),
+    JSON.stringify(itemOf('角色', '林知夏').fields));
+  ctx.chat.push({ is_user: false, mes: '林知夏收拾好行囊。' });
+  fire('message_received');
+  check('AI 回复落地后：下一步计划自动清空（base 无该字段、注入不含）',
+    !('下一步计划' in itemOf('角色', '林知夏').fields)
+    && !/下一步计划：今晚去钟楼/.test((injections['sjda_base'] || {}).value || ''),
+    JSON.stringify(itemOf('角色', '林知夏').fields));
+  click(P().querySelector('[data-sjda-itemstate="r1"]'));
+  sh = P().querySelector('.sjda-sheet');
+  const ta = sh && sh.querySelector('[data-sjda-st="下一步计划"]');
+  check('重开角色状态页：下一步计划输入框已为空（显示已清空），当前动作等其它字段不受影响',
+    !!ta && ta.value === '' && !!sh.querySelector('[data-sjda-st="当前动作"]'));
+  click(sh.querySelector('[data-sjda-sheetclose]'));
   closeP();
 }
 

@@ -40,7 +40,7 @@ export function bootEditor() {
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '5.3.4';
+  const VERSION    = '5.3.5';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -134,7 +134,7 @@ export function bootEditor() {
         { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' }, { k: '下一步计划', t: 'text' } ],
       '动物': [
         { k: '性别', req: true, t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' },
-        { k: '种族', req: true, t: 'line' }, { k: '衣装', t: 'text' }, { k: '主人', t: 'rel', rel: 'master' },
+        { k: '种族', req: true, t: 'line' }, { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' }, { k: '主人', t: 'rel', rel: 'master' },
         { k: '补充', t: 'text' }, { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' }, { k: '下一步计划', t: 'text' } ] } },
     { name: '器物', fields: [ { k: '介绍', req: true, t: 'text' }, { k: '特殊功能', t: 'text' }, { k: '属于', t: 'rel', rel: 'owner' } ] },
     { name: '历史', fields: [
@@ -2688,7 +2688,9 @@ export function bootEditor() {
    * 顺序反了会踩外部写入守卫 —— 重放结果与元数据不一致时，守卫会以为"外部改过"，
    * 于是把旧版本的改动当成新基线留下（实测：甲撤不掉）。 */
   hookSave('MESSAGE_SWIPED', () => {
-    rebuildFromChat(); consumeWorldEdit(); inject(); rerender();
+    rebuildFromChat(); consumeWorldEdit();
+    try { clearConsumedPlans(); } catch (e) {}   // v5.3.5：swipe / 重新生成落地同样消耗「下一步计划」
+    inject(); rerender();
     if (mgrIsSub()) { try { mgrAfterMessage(); } catch (e) {} }
   });
   /* 删楼 / 编辑消息（v1.9.0）：这两个事件以前**根本没监听**，所以删掉几轮之后
@@ -2702,7 +2704,12 @@ export function bootEditor() {
    * ⚠️ 必须挂 MESSAGE_RECEIVED 而不是 MESSAGE_SENT —— 后者是**用户**消息入 chat 时，
    *    那时 AI 还没回，读到的永远是上一条。 */
   hookSave('MESSAGE_RECEIVED', () => {
-    consumeWorldEdit(); inject();
+    consumeWorldEdit();
+    /* v5.3.5：「下一步计划」只对下一轮生效 —— 这一轮 AI 回复落地后自动清空（含主 / 副模式） */
+    let planCleared = 0;
+    try { planCleared = clearConsumedPlans(); } catch (e) {}
+    inject();
+    if (planCleared) { try { rerender(); } catch (e) {} }
     if (mgrIsSub()) { try { mgrAfterMessage(); } catch (e) {} }
     else { try { orgAfterMessage(); } catch (e) {} }
   });
@@ -4047,7 +4054,7 @@ export function bootEditor() {
    * 三项全非必填；留空 = 清空。保存写 base 字段（作者手改路径：writeBase → inject → rerender，不产生 AI 补丁）。
    * 「下一步计划」仅作者手填：主 AI（主模式）/ 管理员（副模式）写它会被引擎挡下。 */
   function stateSheetPlaceholder(k) {
-    if (k === '下一步计划') return '接下来打算做什么（只由你填写，AI 不会改）';
+    if (k === '下一步计划') return '接下来打算做什么（只由你填写；下一轮 AI 回复后自动清空）';
     if (k === '内心想法') return '此刻心里的念头（AI 会随正文更新）';
     return '此刻正在做的事 / 处境（AI 会随正文更新）';
   }
@@ -4073,7 +4080,7 @@ export function bootEditor() {
       return '<div class="sjda-field"><label class="sjda-flabel">' + esc(k) + '<span class="sjda-formnote">非必填 · 建议 ' + lim + ' 字以内</span></label>'
         + '<textarea class="sjda-textarea sjda-sinput" data-sjda-st="' + esc(k) + '" rows="2" placeholder="' + esc(stateSheetPlaceholder(k)) + '">' + esc(v) + '</textarea></div>';
     }).join('')
-      + '<div class="sjda-sheetnote" style="margin-top:0">三项都<b>非必填</b>，留空 = 清空该字段。<b>下一步计划</b>只由你填写（涉及剧情走向），主 AI 与副 API 不会写、不会改；'
+      + '<div class="sjda-sheetnote" style="margin-top:0">三项都<b>非必填</b>，留空 = 清空该字段。<b>下一步计划</b>只由你填写（涉及剧情走向），主 AI 与副 API 不会写、不会改，<b>填了会在下一轮 AI 回复落地后自动清空</b>（一次性剧情钩子）；'
       + (kind === 'player' ? '当前动作会随正文由 AI 更新，你也可以在这里手动改。' : '当前动作 / 内心想法会随正文由 AI 更新，你也可以在这里手动改。')
       + '</div>'
       + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>';
@@ -11133,6 +11140,40 @@ export function bootEditor() {
       writeOps(o);
     } catch (e) { /* 基线登记失败不影响主流程：大不了这一轮不可回退 */ }
     finally { WE_BASIS_LOCK = false; }
+  }
+
+  /* v5.3.5：「下一步计划」= 作者给下一轮的一次性剧情钩子 —— 一轮 AI 回复落地后自动清空。
+   * 不能走普通 writeBase（会 weMarkBasis 清掉楼层补丁、破坏删楼回退）；
+   * 而 AI 不能写这个字段（weUpdV2 / weAddV2 / weUpdV2Player 都挡），补丁里不会出现它。
+   * 所以同时清「当前 base」与「ops.basis.base」→ 重放结果仍一致，楼层回退照常；不动 o.patches。 */
+  function clearNextPlanInBase(b) {
+    let n = 0;
+    for (const c of ((b && b.cats) || [])) {
+      for (const it of (c.items || [])) {
+        if (!it || !it.fields || typeof it.fields !== 'object') continue;
+        if (Object.prototype.hasOwnProperty.call(it.fields, '下一步计划')) {
+          if (String(it.fields['下一步计划'] == null ? '' : it.fields['下一步计划']) !== '') n++;
+          delete it.fields['下一步计划'];
+        }
+      }
+    }
+    return n;
+  }
+  function clearConsumedPlans() {
+    if (isLegacyChat()) return 0;
+    const base = readBase();
+    const n = clearNextPlanInBase(base);
+    if (!n) return 0;
+    const o = readOps();
+    if (o && o.basis && o.basis.base) {
+      clearNextPlanInBase(o.basis.base);
+      WE_AI_WRITING = true;
+      try { writeBase(base); } finally { WE_AI_WRITING = false; }
+      try { writeOps(o); } catch (e) {}
+    } else {
+      writeBase(base);
+    }
+    return n;
   }
 
   /* v5.2.0 优化 4：「设定方向 · 立即执行」批次重放。每个批次 = 某次立即执行成功的行原文 + 原始 opIdx +

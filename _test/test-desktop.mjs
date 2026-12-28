@@ -271,7 +271,7 @@ console.log('\n=== 5. 角色二级与模板切换（人物 / 动物 / 势力组�
   const s = doc.querySelector('[data-d-f-sub]');
   s.value = '动物'; fire(s, 'change');
   const keysA = Array.from(doc.querySelectorAll('.sjda-field[data-d-field]')).map((x) => x.getAttribute('data-d-field'));
-  check('切到动物：字段换成 性别|年龄|性格|种族|衣装|补充|当前动作|内心想法|下一步计划|主人（直填在上、主人关系在下；无 外貌 / 所属势力组织 / 宠物 / 常住地址 / 关系）', keysA.join('|') === '二级|标题|性别|年龄|性格|种族|衣装|补充|当前动作|内心想法|下一步计划|主人', keysA.join('|'));
+  check('切到动物：字段换成 性别|年龄|性格|种族|外貌|衣装|补充|当前动作|内心想法|下一步计划|主人（直填在上、主人关系在下；无 所属势力组织 / 宠物 / 常住地址 / 关系）', keysA.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|补充|当前动作|内心想法|下一步计划|主人', keysA.join('|'));
   setT('旺财'); setF('性别', '雄'); setF('种族', '犬');
   save();
   const pet = findIt('角色', '旺财');

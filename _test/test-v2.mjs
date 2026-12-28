@@ -2310,6 +2310,101 @@ console.log('\n=== 22. 强制注入（v5.3.3）：本轮点名必进 / 不占触
     JSON.stringify({ rule: itemOf(h, '世界规则', '宵禁').fields['规则内容'], fb: fbItems(h), last: oB.last }));
 }
 
+console.log('\n=== 23. 动物可写外貌（v5.3.5）+ 下一步计划一次性：AI 回复落地自动清空 ===');
+{
+  /* A. 动物加可选「外貌」：复现真机（猫头鹰 埃罗尔带外貌 + 同批主人关系） */
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('莫莉·韦斯莱', {}, { id: 'm1' })] }]);
+  h.ctx.chat = [{ is_user: true, mes: '开始' }];
+  run(h);
+  aiWrite(h, [
+    '+ 角色｜埃罗尔｜类别:动物｜性别:不详｜种族:猫头鹰｜外貌:浑身灰白，羽毛蓬乱蓬松，体型较大的老灰林鸮｜补充:韦斯莱家的老猫头鹰｜当前动作:腿上是卡林和罗',
+    '= 埃罗尔｜莫莉·韦斯莱｜主人',
+  ]);
+  const er = itemOf(h, '角色', '埃罗尔');
+  const relM = (catOf(h, '人物关系').items || []).find((x) => x.rel && x.rel.kind === 'master');
+  check('★ 动物可写「外貌」（v5.3.5）：+ 新建动物带外貌不再被挡，同批主人关系也成功（不再连带失败）',
+    !!er && er.sub === '动物' && er.fields['外貌'] === '浑身灰白，羽毛蓬乱蓬松，体型较大的老灰林鸮'
+    && !!relM && relM.rel.a === er.id && relM.rel.b === 'm1'
+    && !openBlocks(h).some((x) => /外貌/.test(String(x.problem || ''))),
+    JSON.stringify({ er: er && er.fields, rel: relM && relM.rel, blocks: openBlocks(h).map((x) => x.problem) }));
+  const va = injBase(h);
+  const iRace = va.indexOf('种族：猫头鹰'), iFace = va.indexOf('外貌：浑身灰白'), iSup = va.indexOf('补充：韦斯莱家');
+  check('动物注入顺序：种族 → 外貌 → 补充（外貌在种族后、补充前）', iRace >= 0 && iFace > iRace && iSup > iFace, va.slice(0, 500));
+  /* 动物改外貌也允许 */
+  aiWrite(h, ['~ 角色｜埃罗尔｜外貌:羽毛更乱了一些']);
+  check('动物 ~ 可改外貌（字段级）', itemOf(h, '角色', '埃罗尔').fields['外貌'] === '羽毛更乱了一些' && itemOf(h, '角色', '埃罗尔').fields['种族'] === '猫头鹰', JSON.stringify(itemOf(h, '角色', '埃罗尔').fields));
+}
+{
+  /* B. 主模式：下一步计划 = 一次性钩子 —— AI 回复落地后清空；清空不破坏 patch 与删楼回退 */
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([
+    { name: '角色', items: [
+      roleSpec('林知夏', { '年龄': '17', '下一步计划': '今晚潜入钟楼' }, { id: 'r1' }),
+      animalSpec('旺财', { '下一步计划': '跟去钟楼' }, { id: 'a1' }),
+    ] },
+  ]);
+  h.ctx.chat = [{ is_user: true, mes: '开始' }];
+  run(h);
+  check('回复前：角色与动物的下一步计划都在 base 与注入里',
+    itemOf(h, '角色', '林知夏').fields['下一步计划'] === '今晚潜入钟楼' && itemOf(h, '角色', '旺财').fields['下一步计划'] === '跟去钟楼'
+    && injBase(h).includes('下一步计划：今晚潜入钟楼'), injBase(h).slice(0, 400));
+  h.ctx.chat.push({ is_user: false, mes: '正文。\n<world_edit>\n~ 角色｜林知夏｜年龄:18\n</world_edit>' });
+  fire(h, 'message_received');
+  const o1 = JSON.parse(h.meta.sjda_ops || '{}');
+  const pk1 = Object.keys(o1.patches || {})[0];
+  const bch = o1.basis && o1.basis.base && o1.basis.base.cats.find((c) => c.name === '角色');
+  const br1 = bch && bch.items.find((x) => x.id === 'r1');
+  check('AI 回复落地 → 下一步计划自动清空（所有角色 / 动物；base 与注入都不再有）',
+    !('下一步计划' in itemOf(h, '角色', '林知夏').fields) && !('下一步计划' in itemOf(h, '角色', '旺财').fields)
+    && !injBase(h).includes('下一步计划：'),
+    JSON.stringify({ lin: itemOf(h, '角色', '林知夏').fields, dog: itemOf(h, '角色', '旺财').fields }));
+  check('本轮 AI 改动仍生效（年龄 18）、patch 保留、basis.base 同步清掉计划（重放一致）',
+    itemOf(h, '角色', '林知夏').fields['年龄'] === '18' && !!pk1 && o1.patches[pk1].lines.length === 1
+    && !!br1 && !('下一步计划' in br1.fields),
+    JSON.stringify({ age: itemOf(h, '角色', '林知夏').fields['年龄'], pk1, br: br1 && br1.fields }));
+  h.ctx.chat.pop();
+  fire(h, 'message_deleted');
+  check('清空计划后删楼回退仍正常：年龄回到 17、计划保持已清空（不复活）',
+    itemOf(h, '角色', '林知夏').fields['年龄'] === '17' && !('下一步计划' in itemOf(h, '角色', '林知夏').fields),
+    JSON.stringify(itemOf(h, '角色', '林知夏').fields));
+}
+{
+  /* C. swipe / 重新生成落地同样清空 */
+  const h = makeHarness();
+  h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('沈砚', { '下一步计划': '去钟楼' }, { id: 'r2', trigger: ['沈砚'] })] }]);
+  h.ctx.chat = [{ is_user: true, mes: '开始' }, { is_user: false, mes: '正文。' }];
+  run(h);
+  check('swipe 前：下一步计划在 base', itemOf(h, '角色', '沈砚').fields['下一步计划'] === '去钟楼');
+  fire(h, 'message_swiped');
+  check('swipe / 重新生成落地 → 下一步计划同样自动清空', !('下一步计划' in itemOf(h, '角色', '沈砚').fields), JSON.stringify(itemOf(h, '角色', '沈砚').fields));
+}
+{
+  /* D. 副 API 模式：回复落地清空计划，管理员照常管理；删楼回退仍正常 */
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const h = makeHarness();
+  h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+  h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+  h.ctx.mainApi = 'openai';
+  h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+  h.ctx.getChatCompletionModel = () => 'mgr-model';
+  run(h);
+  h.ctx.chat = [{ is_user: true, mes: '开始' }, { is_user: false, mes: '姚曦看着窗外。' }];
+  h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('姚曦', { '下一步计划': '去钟楼找林洋' }, { id: 'c1', trigger: ['姚曦'] })] }]);
+  fire(h, 'GENERATION_AFTER_COMMANDS');
+  h.ctx.ChatCompletionService = { async processRequest() { return { content: '<world_edit>\n~ 角色｜姚曦｜年龄:35\n</world_edit>' }; } };
+  fire(h, 'message_received');
+  await sleep(750);
+  check('副 API 模式：回复落地即清空下一步计划（管理员仍正常管理：年龄 35）',
+    itemOf(h, '角色', '姚曦').fields['年龄'] === '35' && !('下一步计划' in itemOf(h, '角色', '姚曦').fields),
+    JSON.stringify(itemOf(h, '角色', '姚曦').fields));
+  h.ctx.chat.pop();
+  fire(h, 'message_deleted');
+  check('副模式清空计划后删楼回退仍正常：年龄回 18、计划不复活',
+    itemOf(h, '角色', '姚曦').fields['年龄'] === '18' && !('下一步计划' in itemOf(h, '角色', '姚曦').fields),
+    JSON.stringify(itemOf(h, '角色', '姚曦').fields));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
