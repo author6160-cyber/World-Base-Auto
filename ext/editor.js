@@ -144,6 +144,76 @@ export function bootEditor() {
     { name: '力量体系', fields: [ { k: '体系内容', req: true, t: 'text' }, { k: '适用范围', req: true, t: 'line' } ] },
   ];
   const CAT_NAMES = CAT_DEFS.map((c) => c.name);
+  /* v6.0.0 分类提示词：默认提示词 = 03 写入协议里该类键行 + 归属写法行（与 ext/rules.js CAT_DEFAULT_PROMPTS 由 test-drift 守一致） */
+  const CAT_DEFAULT_PROMPTS = {
+    "世界规则": "世界规则（必填：适用范围、规则内容）",
+    "地理环境": "地理环境（必填：介绍。可写 位置:方位、上级:地名 —— 地理是树，子条目挂上级下）\n地理：需要上级时才建上级；建好上级，就把该挂其下的现有条目用 ~ 地理环境｜子条目｜上级:新上级 移入。",
+    "律法制度": "律法制度（必填：内容、适用范围）",
+    "势力组织": "势力组织（必填：介绍。可写 类型:国家 / 政府机构 / 军队 / 协会 / 宗门帮派 / 教会 / 家族 / 公司 / 学校 / 医院 / 基金会 / 俱乐部 / 其他）",
+    "角色": "角色（可写 类别:人物 / 动物。人物必填：性别、年龄、性格、种族、外貌，另有 衣装、爱好、补充、当前动作、内心想法。动物必填：性别、种族，另有 年龄、性格、外貌、衣装、补充、当前动作、内心想法）\n衣装：此刻穿着；换装 / 衣着明显变化时 ~ 角色｜名｜衣装:当前穿戴（不写换衣过程，不把衣服写进外貌）。\n当前状态：当前动作 = 此刻正在做的事 / 处境（客观可见）；内心想法 = 此刻心里的念头（未必说出口）；都只写当下、二三十字以内，不复述性格。变了才用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖，没变不要每轮复述。",
+    "器物": "器物（必填：介绍。可选：特殊功能）",
+    "历史": "历史（必填：历史内容）\n「历史」只记正文没演出来的世界背景与旧事（只被暗示的前置旧事、从未交代的背景）；正文已写出的不记。",
+    "力量体系": "力量体系（必填：体系内容、适用范围）"
+  };
+  const CATS_KEY = 'sjda_cats';
+  /* 归一分类配置（存 chatMetadata.sjda_cats = { v:1, cats: { 分类: { off?:true, prompt?:string } } }） */
+  function normCatsMapE(raw) {
+    let o = raw;
+    if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { o = null; } }
+    const src = (o && typeof o === 'object')
+      ? ((o.cats && typeof o.cats === 'object' && !Array.isArray(o.cats)) ? o.cats : (Array.isArray(o) ? {} : o))
+      : {};
+    const out = {};
+    for (const cat of CAT_NAMES) {
+      const one = src[cat];
+      if (!one || typeof one !== 'object') continue;
+      const off = one.off === true || one.off === 'true' || one.off === 1;
+      let prompt = String(one.prompt == null ? '' : one.prompt).replace(/\r\n?/g, '\n').trim();
+      if (prompt && prompt === String(CAT_DEFAULT_PROMPTS[cat] || '').trim()) prompt = '';
+      if (!off && !prompt) continue;
+      const it = {};
+      if (off) it.off = true;
+      if (prompt) it.prompt = prompt;
+      out[cat] = it;
+    }
+    return out;
+  }
+  function readCatsCfg() {
+    try {
+      const raw = meta()[CATS_KEY];
+      if (!raw) return { v: 1, cats: {} };
+      const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      return { v: 1, cats: normCatsMapE(o) };
+    } catch (e) { return { v: 1, cats: {} }; }
+  }
+  function writeCatsCfg(cfg) {
+    try {
+      const map = normCatsMapE(cfg && cfg.cats ? cfg : {});
+      const m = meta();
+      if (!Object.keys(map).length) delete m[CATS_KEY];
+      else m[CATS_KEY] = JSON.stringify({ v: 1, cats: map });
+      schedulePersist();
+    } catch (e) { warn('写分类配置失败', e); }
+  }
+  function isCatOff(name) {
+    const m = readCatsCfg().cats;
+    return !!(m[name] && m[name].off === true);
+  }
+  function catPromptOverride(name) {
+    const m = readCatsCfg().cats;
+    const p = m[name] && m[name].prompt;
+    const d = String(CAT_DEFAULT_PROMPTS[name] || '').trim();
+    return (p && p !== d) ? p : '';
+  }
+  function catsOffList() { return CAT_NAMES.filter(isCatOff); }
+  /* 分类配置变更后：通知扩展层（index.js）重算内存世界书 / 回退世界书里的 03 内容（复用维护模式刷新入口） */
+  function applyCatsRuntime() {
+    try {
+      const w = hostWin();
+      const f = w && w.__sjdaExtApplyMode;
+      if (typeof f === 'function') f();
+    } catch (e) { warn('刷新分类规则失败', e); }
+  }
   function catDef(name) {
     const n = String(name == null ? '' : name).trim();
     return CAT_DEFS.find((c) => c.name === n) || null;
@@ -2701,6 +2771,7 @@ export function bootEditor() {
   hookSave('CHAT_CHANGED', () => {
     // 切到新聊天：本聊天为空 → 按当前用户绑定的模板（或默认模板）带入一份副本
     if (!applyTemplateIfEmpty()) seedIfEmpty();
+    applyCatsRuntime();     // v6.0.0：按新聊天的分类配置重算主模式 03 内容
     inject(); refreshButton();
   });
   /* 切 persona（v2.1）。**只对空聊天自动套用**；已有设定一律不动 ——
@@ -2711,7 +2782,7 @@ export function bootEditor() {
     rerender(); refreshButton();
   });
   // 有些版本 CHAT_CHANGED 早于聊天数据落位，载入完成事件再补一次（缺失时静默）
-  hookSave('CHAT_LOADED', () => { seedIfEmpty(); consumeWorldEdit(); inject(); });
+  hookSave('CHAT_LOADED', () => { seedIfEmpty(); consumeWorldEdit(); applyCatsRuntime(); inject(); });
   /* swipe / 重新生成：被撤掉的那条没了，注入要按新的最后一条重算。
    * 2026-12-02：swipe 还会带来一个新的 <world_edit>，所以先消费（内部会回滚上一次）。 */
   /* swipe：**先把状态按现存楼层重建，再消费新区块**。
@@ -3238,6 +3309,7 @@ export function bootEditor() {
           <span class="sjda-cardinfo" data-sjda-opencat="${esc(c.id)}" role="button" tabindex="0" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起' : '展开'}「${esc(c.name)}」">
             <span class="sjda-catcaret">${open ? '▾' : '▸'}</span>
             <b class="sjda-cardname">${esc(c.name)}</b>
+            ${isCatOff(c.name) ? '<span class="sjda-offbadge" title="该分类已停用：提示词不注入、AI 不能写（已有条目仍注入，作者仍可手动编辑）">已停用</span>' : ''}
             ${open ? '' : `<em class="sjda-catprev">${esc(prevTxt)}</em>`}
           </span>
           <span class="sjda-badge" title="${n} 条${nOff ? '，其中 ' + nOff + ' 条停用' : ''}">${n}</span>
@@ -5140,8 +5212,62 @@ export function bootEditor() {
         <button class="sjda-tool" data-sjda-tpl="1" title="设定模板：存在 ST 全局，新聊天会自动带上；本聊天的修改不会回写模板">模板</button>
         <button class="sjda-tool" data-sjda-import="1" title="从 JSON 文本 / 文件导入（版本 2；整体替换前会先存一份快照，可换回）">导入</button>
         <button class="sjda-tool" data-sjda-export="1" title="把本聊天的全部设定导出为 JSON 文本">导出</button>
+        <button class="sjda-tool" data-sjda-catcfg="1" title="分类提示词与停用（本聊天）：停用的分类不注入提示词、AI 不能写；已有条目仍注入">分类</button>
         <button class="sjda-tool" data-sjda-restorecats="1" title="校验并恢复 8 个固定分类（不动已有分类与条目）">恢复 8 类</button>
       </div>`;
+  }
+  /* v6.0.0 分类配置浮层：启用开关 + 提示词（默认显示生效文本，可改写 / 恢复默认） */
+  function openCatCfgSheet() {
+    const cfg = readCatsCfg().cats;
+    const rows = CAT_DEFS.map((def) => {
+      const one = cfg[def.name] || {};
+      const off = one.off === true;
+      const cur = one.prompt || CAT_DEFAULT_PROMPTS[def.name] || '';
+      return '<div class="sjda-catcfgrow" data-sjda-catcfgrow="' + esc(def.name) + '">'
+        + '<label class="sjda-catcfghead"><input type="checkbox" data-sjda-catoff="' + esc(def.name) + '"' + (off ? ' checked' : '') + '>'
+        + '<b>' + esc(def.name) + '</b><span class="sjda-formnote">停用：提示词不注入、AI 不能写这类（已有条目仍照常注入）</span></label>'
+        + '<textarea class="sjda-textarea" data-sjda-catprompt="' + esc(def.name) + '" rows="3">' + esc(cur) + '</textarea>'
+        + '<div class="sjda-itemrelacts"><span class="sjda-formnote"><span data-sjda-catcnt="' + esc(def.name) + '">' + cur.length + '</span> 字 · 留空 = 使用默认</span><span class="sjda-grow"></span>'
+        + '<button type="button" class="sjda-mini" data-sjda-catreset="' + esc(def.name) + '">恢复默认</button></div>'
+        + '</div>';
+    }).join('');
+    openSheet({
+      title: '分类提示词与停用（本聊天）',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">默认提示词来自写入协议 03 里的分类段（字段键 + 该类写法）。改写保存后仅对本聊天的 AI 写入说明生效；<b>停用</b> = 该类提示词不注入、引擎挡下 AI 对该类的写入（含涉及它的关系），但已有条目仍照常注入、作者仍可手动编辑。设置属于本聊天，可随设定模板导出 / 导入。</div>'
+        + rows
+        + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-catcfgok="1">保存</button>',
+    });
+  }
+  function catCfgCountRow(row, cat) {
+    const ta = row && row.querySelector('[data-sjda-catprompt]');
+    const cnt = row && row.querySelector('[data-sjda-catcnt]');
+    if (ta && cnt) cnt.textContent = String(String(ta.value || '').replace(/\r\n?/g, '\n').trim().length);
+  }
+  function catCfgSave() {
+    const sh = sheetEl(); if (!sh) return;
+    const cfg = { v: 1, cats: {} };
+    let nOff = 0, nPrompt = 0;
+    const rows = Array.from(sh.querySelectorAll('[data-sjda-catcfgrow]'));
+    for (const row of rows) {
+      const cat = String(row.getAttribute('data-sjda-catcfgrow') || '');
+      if (CAT_NAMES.indexOf(cat) < 0) continue;
+      const offEl = row.querySelector('[data-sjda-catoff]');
+      const off = !!(offEl && offEl.checked);
+      const ta = row.querySelector('[data-sjda-catprompt]');
+      let p = String(ta ? ta.value : '').replace(/\r\n?/g, '\n').trim().slice(0, 2000);
+      const def = String(CAT_DEFAULT_PROMPTS[cat] || '').trim();
+      if (!p || p === def) p = '';
+      const one = {};
+      if (off) { one.off = true; nOff++; }
+      if (p) { one.prompt = p; nPrompt++; }
+      if (one.off || one.prompt) cfg.cats[cat] = one;
+    }
+    writeCatsCfg(cfg);
+    closeSheet();
+    applyCatsRuntime();
+    inject(); rerender({ top: true });
+    toast('success', '分类设置已保存' + (nOff ? '（停用 ' + nOff + ' 类）' : '') + (nPrompt ? '（自定义提示词 ' + nPrompt + ' 类）' : '') + '。');
   }
   /* v4.0.0：不再有旧关系按钮（关系改为条目内编辑）—— 保留空实现，避免旧调用点报错。 */
   function syncHeadCounts() {}
@@ -6235,6 +6361,7 @@ export function bootEditor() {
         }
         const tags = [];
         if (pl) tags.push('玩家（常驻，可改 年龄/种族/外貌/衣装/爱好/补充/当前动作；没有内心想法；触发词不动；关系可整理；金钱/物品/负债用 $ 行）');
+        if (isCatOff(c.name)) tags.push('分类已停用（提示词关闭，AI 不要写这类）');
         if (orgLockOf(it)) tags.push('禁整（管理员不改/不删，也不动关系与触发词）');
         if (it.lock === true) tags.push('锁定');
         if (it.on === false) tags.push('停用');
@@ -7082,7 +7209,17 @@ export function bootEditor() {
   /* 固定分类/字段（从 CAT_DEFS 生成，避免与 Schema 漂移） */
   function mgrSchemaText() {
     const out = [];
+    const promptLines = (name) => {
+      const p = catPromptOverride(name);
+      if (!p) return [];
+      const ls = p.split('\n').map((x) => x.trim()).filter(Boolean);
+      if (!ls.length) return [];
+      const r = ['  【' + name + ' · 作者补充写法】'];
+      ls.forEach((x) => r.push('    ' + x));
+      return r;
+    };
     for (const d of CAT_DEFS) {
+      if (isCatOff(d.name)) continue;      // v6.0.0：停用分类不进管理员字段表（写了也会被引擎挡下）
       if (d.subFields) {
         for (const sub of (d.subs || [])) {
           const fs = d.subFields[sub] || [];
@@ -7100,6 +7237,7 @@ export function bootEditor() {
         if (opt.length) bits.push('可写：' + opt.join('、'));
         out.push('  ' + d.name + (bits.length ? '（' + bits.join('；') + '）' : ''));
       }
+      for (const ln of promptLines(d.name)) out.push(ln);
     }
     return out.join('\n');
   }
@@ -7143,6 +7281,9 @@ export function bootEditor() {
       '',
       '【分类与字段】（固定 8 类，不能增删改名；类别 / 类型 写在字段里）',
       mgrSchemaText(),
+      (catsOffList().length
+        ? '  已停用分类：' + catsOffList().join('、') + '（这些分类的提示词已关闭：不要用 + / ~ / - 写它们，也不要写涉及它们的关系；已有条目保留不动）'
+        : '  所有分类均已启用。'),
       '  地理环境额外可写 上级:地名（地理是树：子条目挂上级下；位置只挂最具体一处，有下级就别再挂上级）',
       '',
       '【固定关系八种（方向错了会被挡下）】',
@@ -9364,6 +9505,12 @@ export function bootEditor() {
       }
       /* v6.0.0 剧情页：下一步剧情输入草稿（AI 重绘不丢字；保存才落盘） */
       if (t.getAttribute('data-sjda-nextinput') != null) { UI.nextDraft = String(t.value || ''); return; }
+      /* v6.0.0 分类浮层：提示词字数实时更新 */
+      if (t.getAttribute('data-sjda-catprompt') != null) {
+        const row = t.closest ? t.closest('[data-sjda-catcfgrow]') : null;
+        catCfgCountRow(row, t.getAttribute('data-sjda-catprompt'));
+        return;
+      }
       /* 搜索框：随打随记（重绘不丢字；这里只影响筛选，不写盘） */
       if (t.getAttribute('data-sjda-search') == null) return;
       const v = String(t.value || '');
@@ -9738,6 +9885,17 @@ export function bootEditor() {
         'data-sjda-itemstate':  (v) => openStateSheet('role', v),
         'data-sjda-nextsave':   () => storySaveNext(),
         'data-sjda-nextclear':  () => storyClearNext(),
+        'data-sjda-catcfg':     () => openCatCfgSheet(),
+        'data-sjda-catcfgok':   () => catCfgSave(),
+        'data-sjda-catreset':   (v) => {
+          const sh = sheetEl(); if (!sh) return;
+          const rows = Array.from(sh.querySelectorAll('[data-sjda-catcfgrow]'));
+          const row = rows.find((r) => String(r.getAttribute('data-sjda-catcfgrow') || '') === String(v || ''));
+          if (!row) return;
+          const ta = row.querySelector('[data-sjda-catprompt]');
+          if (ta) ta.value = String(CAT_DEFAULT_PROMPTS[v] || '');
+          catCfgCountRow(row, v);
+        },
         'data-sjda-pcutnew':    () => openPlayerCurSheet(''),
         'data-sjda-pcutedit':   (v) => openPlayerCurSheet(v),
         'data-sjda-pcutdel':    (v) => playerCurDel(v),
@@ -10877,6 +11035,7 @@ export function bootEditor() {
     for (const bt of bToks) {
       const B = weRelResolve(base, bt);
       if (!B.ok) return B;
+      if (isCatOff(A.cat) || isCatOff(B.cat)) return { ok: false, why: '分类「' + (isCatOff(A.cat) ? A.cat : B.cat) + '」已停用：AI 不能写涉及它的关系' };
       const lb0 = { cat: B.cat, item: B.item };
       if (A.item.id === B.item.id) return { ok: false, why: '关系两端不能是同一条' };
       const kd = weRelKindFor(la0, lb0, typeWord);
@@ -10913,6 +11072,7 @@ export function bootEditor() {
     for (const bt of bToks) {
       const B = weRelResolve(base, bt);
       if (!B.ok) return B;
+      if (isCatOff(A.cat) || isCatOff(B.cat)) return { ok: false, why: '分类「' + (isCatOff(A.cat) ? A.cat : B.cat) + '」已停用：AI 不能写涉及它的关系' };
       const kd = weRelKindFor({ cat: A.cat, item: A.item }, { cat: B.cat, item: B.item }, typeWord);
       if (!kd.kind) return { ok: false, why: kd.why };
       let aId = A.item.id, bId = B.item.id;
@@ -11026,7 +11186,10 @@ export function bootEditor() {
       if (op.idx != null && op.idx >= opIdx) opIdx = op.idx + 1;
       const ctx = { layerKey: layerKey, opIdx: usedIdx, dry: noFx, canAdd: newCount < maxNew, maxNew: maxNew, allowAdd: allowAdd };
       try {
-        if (op.sym === '+') {
+        const gateRc = (op.sym === '+' || op.sym === '~' || op.sym === '-') ? weResolveCat(op.parts && op.parts[0]) : null;
+        if (gateRc && gateRc.cat && isCatOff(gateRc.cat)) {
+          r = { ok: false, why: '分类「' + gateRc.cat + '」已停用：提示词已关闭，AI 不能写入这类条目（作者可在「分类」里重新启用）' };
+        } else if (op.sym === '+') {
           r = weAddV2(base, op.parts, ctx);
           if (r && r.ok && r.newItem) newCount++;
         } else if (op.sym === '~') r = weUpdV2(base, op.parts);
@@ -11540,9 +11703,14 @@ export function bootEditor() {
       const name = String(t.name == null ? '' : t.name).trim();
       if (!name) return null;
       const isV2 = !!(t.base && t.base.v === 2);
-      const one = isV2
-        ? { name: name, schema: 2, base: normBase(t.base), updatedAt: String(t.updatedAt == null ? '' : t.updatedAt) }
-        : { name: name, base: t.base, updatedAt: String(t.updatedAt == null ? '' : t.updatedAt) };
+      let one;
+      if (isV2) {
+        one = { name: name, schema: 2, base: normBase(t.base), updatedAt: String(t.updatedAt == null ? '' : t.updatedAt) };
+        const cm = normCatsMapE(t.cats);
+        if (Object.keys(cm).length) one.cats = cm;
+      } else {
+        one = { name: name, base: t.base, updatedAt: String(t.updatedAt == null ? '' : t.updatedAt) };
+      }
       const ps = tplNormPersona(t.persona);
       if (ps) {
         const keys = [];
@@ -11585,12 +11753,18 @@ export function bootEditor() {
     return ((lib && lib.list) || []).find((t) => t.name === want) || null;
   }
   // 同名即覆盖（用户点了确认之后才调用）
-  function tplUpsert(lib, name, base, at) {
+  function tplUpsert(lib, name, base, at, catsCfg) {
     const nm = String(name == null ? '' : name).trim();
     if (!nm) return null;
     const one = { name: nm, schema: 2, base: normBase(JSON.parse(JSON.stringify(base))), updatedAt: String(at == null ? '' : at) };
+    const cm = normCatsMapE(catsCfg && catsCfg.cats ? catsCfg : {});
+    if (Object.keys(cm).length) one.cats = cm;
     const hit = tplFind(lib, nm);
-    if (hit) { hit.base = one.base; hit.updatedAt = one.updatedAt; return hit; }
+    if (hit) {
+      hit.base = one.base; hit.updatedAt = one.updatedAt;
+      if (one.cats) hit.cats = one.cats; else delete hit.cats;
+      return hit;
+    }
     lib.list.push(one);
     return one;
   }
@@ -11794,6 +11968,8 @@ export function bootEditor() {
     if (!t) return false;
     if (!(t.base && t.base.v === 2)) { log('跳过旧格式模板《' + t.name + '》：只读，不可套用（请用桌面编辑器迁移）'); return false; }
     writeBase(JSON.parse(JSON.stringify(t.base)));   // ① 深拷贝：本聊天拿到的是副本
+    writeCatsCfg({ v: 1, cats: t.cats || {} });
+    applyCatsRuntime();
     tplUsedWrite({ name: t.name, persona: who.name, avatar: who.avatar });   // 只给提示条用
     log('已按' + why + '设定模板《' + t.name + '》初始化本聊天（副本；本聊天的改动不会回写模板）');
     try { toast('info', '已按' + why + '设定模板《' + t.name + '》初始化本聊天。本聊天的修改不会影响模板。'); } catch (e) {}
@@ -11915,7 +12091,7 @@ export function bootEditor() {
     const lib = r.lib;
     const hit = tplFind(lib, nm);
     if (hit && w.confirm && !w.confirm('已有同名模板「' + nm + '」（' + countItems(hit.base) + ' 条）。用本聊天当前设定覆盖它？')) return;
-    tplUpsert(lib, nm, base, tplNow());
+    tplUpsert(lib, nm, base, tplNow(), readCatsCfg());
     /* v2.1：**当前用户还没绑任何模板时**顺手绑上。
      * 为什么不问一句：这一步几乎总是用户想要的（他刚在这套设定里写完了自己的人设），
      * 多问一次就是一次打断。已经有绑定则绝不改 —— 覆盖绑定比不绑更糟。 */
@@ -11943,6 +12119,8 @@ export function bootEditor() {
     UI.catId = null; UI.itemId = null; UI.mode = 'read';
     const snapped = pushSnapshot('套用模板《' + name + '》前的设定');   // ← 必须在 writeBase 之前
     writeBase(JSON.parse(JSON.stringify(t.base)));    // 又一处深拷贝：套用 = 复制一份
+    writeCatsCfg({ v: 1, cats: t.cats || {} });
+    applyCatsRuntime();
     const who = curPersona();
     tplUsedWrite({ name: name, persona: who.name, avatar: who.avatar });   // 记下来，提示条才不会一直催
     inject(); closeSheet(); rerender();
@@ -11964,7 +12142,7 @@ export function bootEditor() {
     if (w.confirm && !w.confirm('把《' + name + '》的内容整体替换为本聊天当前的 ' + n + ' 条设定？\n'
       + '模板名称与它绑定的用户不变；本聊天不受影响。\n'
       + '⚠️ 模板里原来的 ' + countItems(t.base) + ' 条内容会被覆盖，且无法撤销。')) return;
-    tplUpsert(r.lib, name, base, tplNow());
+    tplUpsert(r.lib, name, base, tplNow(), readCatsCfg());
     if (!tplSaveLib(r.lib)) { toast('error', '保存失败（全局存储写入被拒绝）。'); return; }
     toast('success', '已用本聊天替换《' + name + '》的内容（' + n + ' 条；名称与绑定不变）。');
     doTemplates();

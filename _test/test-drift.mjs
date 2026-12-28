@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { CAT_DEFAULT_PROMPTS } from '../ext/rules.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -92,6 +93,17 @@ console.log('\n=== 3. 源码合法性与无废弃残留 ===');
   check('★★ 固定 8 类恰好 8 个且顺序锁死',
     JSON.stringify(catsEditor) === JSON.stringify(['世界规则', '地理环境', '律法制度', '势力组织', '角色', '器物', '历史', '力量体系']),
     JSON.stringify(catsEditor));
+}
+
+console.log('\n=== 3b. 分类默认提示词：编辑器源码与 ext/rules.js 一致（防漂移） ===');
+{
+  const editorSrc2 = fs.readFileSync(path.join(ROOT, 'script', '编辑器.src.js'), 'utf8');
+  const m = editorSrc2.match(/const CAT_DEFAULT_PROMPTS = (\{[\s\S]*?\n  \});/);
+  let got = null;
+  try { got = m ? new Function('return ' + m[1])() : null; } catch (e) { got = null; }
+  check('★★ 编辑器 CAT_DEFAULT_PROMPTS 与 ext/rules.js 导出逐项一致',
+    !!got && JSON.stringify(got) === JSON.stringify(CAT_DEFAULT_PROMPTS),
+    got ? Object.keys(got).join(',') : 'parse failed');
 }
 
 console.log('\n=== 4. 已退役旧根产物不再回潮 ===');

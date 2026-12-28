@@ -64,12 +64,43 @@ function buildRulesModule() {
     }
   }
 
+  /* v6.0.0：把写入协议 03 拆成「8 个分类段」的元数据（供按聊天启用 / 停用 / 改写分类提示词用）。
+   * 默认全启用、无改写时拼装结果与原 03 逐字一致；这里只标记每类的字段键行 + 归属该类的写法行。 */
+  function buildProtocolTemplate() {
+    const protoFile = Object.values(entriesMap).map((x) => x.file).find((f) => /^03-/.test(f));
+    if (!protoFile) throw new Error('找不到 03 写入协议片段（books/entries.json）');
+    const text = readText(path.join('books/frag', protoFile)).replace(/\r\n/g, '\n');
+    const lines = text.split('\n');
+    const catOrder = ['世界规则', '地理环境', '律法制度', '势力组织', '角色', '器物', '历史', '力量体系'];
+    const extraPrefix = {
+      '地理环境': ['- 地理：'],
+      '角色': ['- 衣装：', '- 当前状态：'],
+      '历史': ['- 「历史」只记'],
+    };
+    const cats = {}, defaults = {};
+    for (const cat of catOrder) {
+      const keyLine = lines.find((l) => l.startsWith('  ' + cat + '（'));
+      if (!keyLine) throw new Error('03 写入协议缺少分类键行：' + cat);
+      const prefixes = extraPrefix[cat] || [];
+      const extras = lines.filter((l) => prefixes.some((p) => l.startsWith(p)));
+      if (extras.length !== prefixes.length) throw new Error('03 写入协议分类写法行数量不符：' + cat + '（期望 ' + prefixes.length + '，实际 ' + extras.length + '）');
+      cats[cat] = { key: keyLine, extras: extras };
+      const dparts = [keyLine.replace(/^  /, '').trim()].concat(extras.map((l) => l.replace(/^- /, '').trim()));
+      defaults[cat] = dparts.join('\n');
+    }
+    return { file: protoFile, text: text, cats: cats, defaults: defaults };
+  }
+  const proto = buildProtocolTemplate();
+
   return [
     '/* 由 ext/build-ext.mjs 从 books/frag/*.md + books/skeleton.json 自动生成，请勿手改。 */',
     'export const RULES_BOOK_NAME = ' + JSON.stringify(String(skeleton.name || '')) + ';',
     'export const RULES_TOTAL_CHARS = ' + totalChars + ';',
     'export const BUILTIN_RULES = ' + JSON.stringify(items, null, 2) + ';',
     'export const SUB_RULES = ' + JSON.stringify(subItems, null, 2) + ';',
+    'export const PROTOCOL_FILE = ' + JSON.stringify(proto.file) + ';',
+    'export const PROTOCOL_TEMPLATE = ' + JSON.stringify({ text: proto.text, cats: proto.cats }, null, 2) + ';',
+    'export const CAT_DEFAULT_PROMPTS = ' + JSON.stringify(proto.defaults, null, 2) + ';',
     '',
   ].join('\n');
 }

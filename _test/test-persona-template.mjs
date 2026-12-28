@@ -85,4 +85,21 @@ console.log('\n=== 4. 旧格式（v1）模板只读：不自动套用 ===');
   check('旧格式模板不会被套用（空设定仍是 0 条）', (JSON.parse(h.meta.sjda_base || '{"cats":[]}').cats || []).every((c) => !(c.items || []).length));
 }
 
+console.log('\n=== 5. v6.0.0：模板携带分类配置（自动套用） ===');
+{
+  const h = makeHarness();
+  h.ctx.accountStorage.setItem('sjda_templates', JSON.stringify({
+    v: 2, def: '分类套',
+    list: [{ name: '分类套', base: mkBase('分类法则'), cats: { '力量体系': { off: true }, '角色': { prompt: '只写人物，不写动物' } }, updatedAt: '2026-12-28 15:00' }],
+  }));
+  h.ctx.name1 = '';
+  h.meta.sjda_base = v2Seed([]);
+  run(h);
+  fire(h, 'chat_id_changed');
+  const cfg = JSON.parse(h.meta.sjda_cats || '{}');
+  check('新聊天自动套用模板时带上分类配置（力量体系 停用 + 角色自定义提示词）',
+    !!itemOf(h, '世界规则', '分类法则') && cfg.v === 1 && cfg.cats && cfg.cats['力量体系'] && cfg.cats['力量体系'].off === true
+    && cfg.cats['角色'] && cfg.cats['角色'].prompt === '只写人物，不写动物', JSON.stringify(cfg));
+}
+
 done();

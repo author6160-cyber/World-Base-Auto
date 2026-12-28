@@ -13,7 +13,7 @@
  *      · 世界基底（自动）编辑器（魔棒菜单 + 扩展设置抽屉入口）
  *   4. 在 ST「扩展」面板提供三个独立开关与一键打开/导出入口
  * ============================================================ */
-import { BUILTIN_RULES, SUB_RULES, RULES_BOOK_NAME, RULES_TOTAL_CHARS } from './ext/rules.js';
+import { BUILTIN_RULES, SUB_RULES, RULES_BOOK_NAME, RULES_TOTAL_CHARS, PROTOCOL_FILE, PROTOCOL_TEMPLATE, CAT_DEFAULT_PROMPTS } from './ext/rules.js';
 import { bootEditor } from './ext/editor.js';
 
 const EXT_TAG = '[世界基底（自动）·扩展]';
@@ -140,11 +140,86 @@ export function readMaintainMode() {
   } catch (e) {}
   return 'main';
 }
+/* v6.0.0：按聊天「分类提示词 + 停用」—— 写入协议 03 的分类段在主模式下运行时拼装。
+ * cats 配置存 chatMetadata.sjda_cats = { v:1, cats: { 分类名: { off?:true, prompt?:string } } }；
+ * 全启用且无改写 → 原样返回 03（逐字一致）；停用类删掉其键行与归属写法行；自定义提示词替换整段（键行 + 写法行）。 */
+const CATS_KEY = 'sjda_cats';
+const CAT_NAMES_PROTO = Object.keys(PROTOCOL_TEMPLATE.cats);
+
+export function normCatsMap(raw) {
+  let o = raw;
+  if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { o = null; } }
+  const src = (o && typeof o === 'object')
+    ? ((o.cats && typeof o.cats === 'object' && !Array.isArray(o.cats)) ? o.cats : (Array.isArray(o) ? {} : o))
+    : {};
+  const out = {};
+  for (const cat of CAT_NAMES_PROTO) {
+    const one = src[cat];
+    if (!one || typeof one !== 'object') continue;
+    const off = one.off === true || one.off === 'true' || one.off === 1;
+    let prompt = String(one.prompt == null ? '' : one.prompt).replace(/\r\n?/g, '\n').trim();
+    if (prompt && prompt === String(CAT_DEFAULT_PROMPTS[cat] || '').trim()) prompt = '';
+    if (!off && !prompt) continue;
+    const it = {};
+    if (off) it.off = true;
+    if (prompt) it.prompt = prompt;
+    out[cat] = it;
+  }
+  return out;
+}
+
+function readChatCatsMap() {
+  try {
+    const m = ctx().chatMetadata;
+    const raw = m && m[CATS_KEY];
+    if (!raw) return {};
+    const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return normCatsMap(o);
+  } catch (e) { return {}; }
+}
+
+export function buildProtocolText(text, catsRaw) {
+  const base = String(text == null ? '' : text);
+  const cats = normCatsMap(catsRaw);
+  const changed = CAT_NAMES_PROTO.filter((c) => cats[c] && (cats[c].off || cats[c].prompt));
+  if (!changed.length) return base;
+  const keyOf = {}, extraOf = {};
+  for (const c of CAT_NAMES_PROTO) {
+    const t = PROTOCOL_TEMPLATE.cats[c];
+    if (!t) continue;
+    keyOf[t.key] = c;
+    for (const e of (t.extras || [])) extraOf[e] = c;
+  }
+  const out = [];
+  for (const line of base.split('\n')) {
+    const ck = keyOf[line];
+    if (ck) {
+      const cf = cats[ck];
+      if (cf && cf.off) continue;
+      if (cf && cf.prompt) {
+        for (const pl of String(cf.prompt).split('\n')) {
+          const t = pl.trim();
+          out.push(t ? '  ' + t : '  ');
+        }
+        continue;
+      }
+      out.push(line);
+      continue;
+    }
+    const ce = extraOf[line];
+    if (ce && cats[ce] && (cats[ce].off || cats[ce].prompt)) continue;
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
 /* 副 API 模式：01/02/03 三条规则换成 books/sub 下同名片段（主 AI 不再需要输出 <world_edit>）；
- * 位置 / 深度 / 顺序完全沿用主规则（同一 uid），切模式不打乱世界书落位。3 条规则（主模式 / 副 API 模式）各自替换。 */
+ * 位置 / 深度 / 顺序完全沿用主规则（同一 uid）。主模式下 03 按当前聊天的分类配置拼装。 */
 export function ruleContentForMode(r, mode) {
   if (mode === 'sub' && r && SUB_RULES && SUB_RULES[r.file]) return String(SUB_RULES[r.file]);
-  return r && r.content != null ? String(r.content) : '';
+  const content = r && r.content != null ? String(r.content) : '';
+  if (r && r.file === PROTOCOL_FILE) return buildProtocolText(content, readChatCatsMap());
+  return content;
 }
 
 export function buildRulesWorldbookObject(settings) {

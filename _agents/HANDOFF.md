@@ -4,20 +4,22 @@
 
 - **活跃分支**：dev（`main` 禁推；停 `v5.3.5`）
 - **当前目标**：**v6.0.0「记忆能力补齐 + 精简」**（需求与决策：`_docs/需求-记忆补齐与精简.md`）
-- **当前状态**：`P1、P2 已完成；下一阶段 P3 分类提示词 + 停用`
+- **当前状态**：`P1、P2、P3 已完成；下一阶段 P4 剧情页（场景 + 事件流水 + 大总结）`
 - **最近更新**：2026-12-28
 
 ## 已完成
-- **P1 删特殊系统**：删 `script/特殊系统.src.js`、`ext/special.js`、`books/frag/04/05`、3 支 special 测试；世界书 3 条；`index.js` 去 boots/开关/抽屉/冲突书；编辑器去导演联动；旧 `tsxt_*` 槽启动清空
-- **P2 字段整合（下一步计划 → 下一步剧情）**：
-  - 删 角色/动物/玩家 `下一步计划`（CAT_DEFS / PLAYER_FIELDS / 状态页 / 提示词 03 + 管理员 / 桌面 / check-world / 测试）；旧值**直接丢弃**；AI 写它按未知字段挡下
-  - 玩家「当前动作」**并入玩家资料编辑页**（查看页状态卡只显示当前动作；取消玩家「当前状态」按钮/浮层）；角色状态页两格（当前动作/内心想法）
-  - 新增 `sjda_story`（聊天元数据：scene / next / events / summaries，P4 扩展后两者）+ 剧情页签（插「设定」后）+ 顶部「下一步剧情」栏（仅作者；保存/清空；输入草稿不落盘；填了页签挂小标记）
-  - 注入：主/副模式都给主 AI 发 `【下一步剧情 · 本轮引导】`（在 `<world_auto>` 之外、recordBlock 前）；AI 回复/ swipe 落地自动清空（删楼不复活）
-- 测试：**25 支 1249 项 0 失败**；`build-ext --check`、`test-drift` 通过
+- **P1 删特殊系统**：删面板/导演指令/上帝模式/世界书 04·05/3 支测试；世界书 3 条
+- **P2 下一步计划 → 下一步剧情**：删角色/玩家 `下一步计划`（旧值丢弃）；玩家当前动作并入资料编辑页；角色状态页两格；`sjda_story`（scene/next/events/summaries）+ 剧情页签 + 顶部下一步剧情栏；注入 `【下一步剧情 · 本轮引导】`，回复/swipe 落地清空
+- **P3 分类提示词 + 停用**：
+  - `ext/rules.js` 导出 `PROTOCOL_TEMPLATE`（03 文本 + 8 类键行/写法行）、`PROTOCOL_FILE`、`CAT_DEFAULT_PROMPTS`
+  - `index.js`：`normCatsMap` / `buildProtocolText`（全启用无改写=原 03 逐字；停用删键行+写法行；自定义提示词替换整段）；`ruleContentForMode` 主模式按 chatMetadata `sjda_cats` 动态拼 03（副模式仍 books/sub）
+  - 编辑器：`CAT_DEFAULT_PROMPTS`（与 rules.js 双源一致，test-drift 守）；`readCatsCfg/writeCatsCfg/isCatOff/catPromptOverride/applyCatsRuntime`（调 `__sjdaExtApplyMode` 刷新）；设定页工具栏「分类」浮层（8 行：开关 / 提示词 / 恢复默认 / 字数）；分类头「已停用」徽标；聊天切换/模板套用刷新
+  - 引擎闸门：`weApply` 对停用分类 `+ ~ -` 挡下；`=` / `- =` 关系任一端停用也挡；作者面板手动不受限
+  - 管理员：`mgrSchemaText` 跳过停用类、追加自定义写法；规则写明「已停用分类」；`orgCatalog` 标注「分类已停用」；管理员写停用类进未生效记录
+  - 模板：`sjda_cats` 随设定模板保存 / 套用 / 归一（`tplUpsert` / `tplNormLib` / `tplUse` / `applyTemplateIfEmpty` / 替换模板）
+  - 测试：新增 `test-cats`（23 项：协议拼装 / 引擎 / 管理员）；test-drift 加双源一致；ui-v2 5t（10 项）；persona-template §5；全量 **26 支 1284 项 0 失败**
 
 ## 待实现（按序）
-- **P3 分类**：`sjda_cats` 按聊天；03 分段（全启用逐字等于原 03）；停用闸门（提示词不注入 + `weApply` 挡 AI 写 + 相关关系挡）；管理员字段表跳过停用类；设定页「分类」浮层（开关 / 提示词 / 恢复默认）；模板导出导入携带
 - **P4 剧情页（B+C）**：场景卡（时间/地点/在场角色/备注）+ 管理员 `@ 场景` / `@ 事件` 行 + 事件绑 mkey（删楼清）+ 大总结（手动 + 自动每 20 轮默认关）+ 注入 `【当前场景】`/`【剧情纪事】`
 - **P5 整库维护**：整理/修复/简化/重建（仅按分类）、预览 diff、新基线 + 维护前快照「撤销这次维护」
 - **P6 收尾**：版本 `6.0.0`、README/经验库、全量回归、酒馆验收清单

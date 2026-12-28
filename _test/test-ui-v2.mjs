@@ -1739,6 +1739,66 @@ console.log('\n=== 5s. 剧情页 · 下一步剧情：保存 / 注入 / AI 回�
   closeP();
 }
 
+/* ---------- 5t. v6.0.0 设定页 · 分类提示词与停用 ---------- */
+console.log('\n=== 5t. 设定页 · 分类：默认提示词 / 停用 / 自定义 / 恢复默认 / 徽标 ===');
+{
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  delete meta.sjda_cats; delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_story;
+  meta.sjda_base = v2Seed([
+    { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] },
+    { name: '力量体系', items: [{ id: 'p1', title: '炼气', fields: { '体系内容': '引气入体', '适用范围': '修真界' } }] },
+  ]);
+  openCur();
+  check('设定页工具栏有「分类」按钮', !!P().querySelector('[data-sjda-catcfg]') && /分类/.test(P().querySelector('[data-sjda-catcfg]').textContent));
+  click(P().querySelector('[data-sjda-catcfg]'));
+  let sh = P().querySelector('.sjda-sheet');
+  const rows = sh ? Array.from(sh.querySelectorAll('[data-sjda-catcfgrow]')).map((r) => r.getAttribute('data-sjda-catcfgrow')) : [];
+  check('分类浮层：8 个分类行（顺序同 CAT_DEFS）+ 每行开关 / 提示词框 / 恢复默认 / 字数',
+    rows.join('|') === '世界规则|地理环境|律法制度|势力组织|角色|器物|历史|力量体系'
+    && !!sh.querySelector('[data-sjda-catoff][data-sjda-catoff="角色"]') && !!sh.querySelector('[data-sjda-catprompt][data-sjda-catprompt="角色"]')
+    && !!sh.querySelector('[data-sjda-catreset][data-sjda-catreset="角色"]') && !!sh.querySelector('[data-sjda-catcnt][data-sjda-catcnt="角色"]'), rows.join('|'));
+  const roleTa = sh.querySelector('[data-sjda-catprompt][data-sjda-catprompt="角色"]');
+  check('角色默认提示词 = 03 分类段（字段键 + 衣装 / 当前状态维护行）',
+    !!roleTa && /角色（可写 类别:人物/.test(roleTa.value) && /衣装：此刻穿着/.test(roleTa.value) && /当前状态：当前动作/.test(roleTa.value));
+  const pChk = sh.querySelector('[data-sjda-catoff][data-sjda-catoff="力量体系"]');
+  pChk.checked = true;
+  setInput(roleTa, '只写人物，不写动物');
+  click(sh.querySelector('[data-sjda-catcfgok]'));
+  const saved = JSON.parse(meta.sjda_cats || '{}');
+  check('保存分类设置：停用力量体系 + 角色自定义提示词写入 sjda_cats（并关闭浮层）',
+    saved.v === 1 && saved.cats && saved.cats['力量体系'] && saved.cats['力量体系'].off === true
+    && saved.cats['角色'] && saved.cats['角色'].prompt === '只写人物，不写动物' && !P().querySelector('.sjda-sheet'), JSON.stringify(saved));
+  check('停用分类在设定总览分类头显示「已停用」徽标', (() => {
+    const row = Array.from(P().querySelectorAll('.sjda-catrow')).find((c) => c.querySelector('.sjda-cardname') && c.querySelector('.sjda-cardname').textContent === '力量体系');
+    return !!row && /已停用/.test(row.querySelector('.sjda-cardhead').textContent);
+  })());
+  check('停用分类的条目仍在面板显示（作者仍可手动编辑）', !!P().querySelector('[data-sjda-itemcard="p1"]') || /炼气/.test(P().textContent), P().textContent.slice(0, 200));
+  /* 重新打开：回显 */
+  click(P().querySelector('[data-sjda-catcfg]'));
+  sh = P().querySelector('.sjda-sheet');
+  check('重开分类浮层回显：力量体系已勾选停用；角色提示词为自定义文本',
+    !!sh.querySelector('[data-sjda-catoff][data-sjda-catoff="力量体系"]').checked
+    && sh.querySelector('[data-sjda-catprompt][data-sjda-catprompt="角色"]').value === '只写人物，不写动物');
+  click(sh.querySelector('[data-sjda-catreset][data-sjda-catreset="角色"]'));
+  const roleTa2 = sh.querySelector('[data-sjda-catprompt][data-sjda-catprompt="角色"]');
+  check('「恢复默认」把该分类提示词填回默认文本（含 衣装 / 当前状态）且字数同步',
+    /角色（可写 类别:人物/.test(roleTa2.value) && /衣装：此刻穿着/.test(roleTa2.value)
+    && sh.querySelector('[data-sjda-catcnt][data-sjda-catcnt="角色"]').textContent === String(roleTa2.value.trim().length));
+  click(sh.querySelector('[data-sjda-catcfgok]'));
+  const saved2 = JSON.parse(meta.sjda_cats || '{}');
+  check('恢复默认保存：角色自定义被清除（与默认相同不存覆盖），力量体系仍停用',
+    saved2.cats && !saved2.cats['角色'] && saved2.cats['力量体系'] && saved2.cats['力量体系'].off === true, JSON.stringify(saved2));
+  /* 取消停用 → 配置全默认：sjda_cats 删除、徽标消失 */
+  click(P().querySelector('[data-sjda-catcfg]'));
+  sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-catoff][data-sjda-catoff="力量体系"]').checked = false;
+  click(sh.querySelector('[data-sjda-catcfgok]'));
+  check('取消停用保存：sjda_cats 清空删除；设定页分类头不再有「已停用」徽标',
+    meta.sjda_cats === undefined && !Array.from(P().querySelectorAll('.sjda-catrow')).some((c) => /已停用/.test((c.querySelector('.sjda-cardhead') || {}).textContent || '')),
+    String(meta.sjda_cats));
+  closeP();
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
