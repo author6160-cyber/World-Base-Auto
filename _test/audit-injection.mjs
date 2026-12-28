@@ -66,6 +66,6 @@ console.log('\n=== D. 每轮重复量（固定成本粗估）===');
   const m = v.match(/<world_edit_rule>[\s\S]*?<\/world_edit_rule>/);
   const ruleLen = m ? m[0].length : 0;
   console.log('有设定时总注入 =', v.length, '字符；其中每轮动态规则 =', ruleLen, '字符');
-  console.log('10 轮重复的规则块 ≈', ruleLen * 10, '字符（5 条常驻世界书规则另计、由 ST 世界书引擎注入）');
+  console.log('10 轮重复的规则块 ≈', ruleLen * 10, '字符（3 条常驻世界书规则另计、由 ST 世界书引擎注入）');
   void h; void aiWrite;
 }

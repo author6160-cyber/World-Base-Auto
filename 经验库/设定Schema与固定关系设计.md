@@ -306,3 +306,34 @@
   - 文案：状态页说明「…填了会在下一轮 AI 回复落地后自动清空（一次性剧情钩子）」；占位符「（只由你填写；下一轮 AI 回复后自动清空）」；`03`「下一步计划」行补自动清空说明。
 - **测试**：`test-v2` §23 共 11 项（动物外貌新建/关系成功/顺序/`~` 改；主模式回复清空 + patch/basis 一致 + 清空后删楼回退；swipe 清空；副 API 模式清空 + 管理员正常 + 回退）；`test-ui-v2` 5s 4 项 + 动物字段顺序更新；`test-desktop` / `test-worldbook` 断言同步。全量 **28 支 1395 项 0 失败**。
 - **经验**：① 给「作者手填、由运行时消费」的字段做自动清理时，**先确认 AI 能不能写它**：不能写（引擎已挡）就能安全地只改 `base` 与 `basis.base` 两处快照而保留 `patches`；若 AI 能写，就必须把清理记成楼层补丁或推进基线。② 直接 `writeBase` 会触发 `weMarkBasis()`，悄悄清空所有楼层补丁 —— 任何“非作者手动”的写入都要设 `WE_AI_WRITING = true` 绕过。③ 模板缺字段时模型会反复踩同一个坑（自然语言描写塞进 `外貌:`），与其只改提示词，不如让 Schema 接住模型合理意图（动物也有外貌）；一个字段被挡还会让同批引用它的关系行连带失败，反馈页会一次冒多条。
+
+### v6.0.0 记忆能力补齐与精简（2026-12-28，P1–P5 实战）
+
+> 背景：用户对照 `st-memory-enhancement`（记忆增强表格）与 `LSR 的记忆增强表格预设 v2.3.0` 评估后确认——世界基底已覆盖实体档案 / 关系 / 触发注入 / 按楼回退，缺的是「分类级提示词调控、当前场景、事件流水 + 大总结、整库维护」。拍板 6 项（A–F），按 P1–P6 落地；目标是用固定 8 类 Schema + 副 API 自动维护覆盖记忆插件核心能力后，日常不再需要装记忆插件。
+
+- **F 删除特殊系统（P1）**：整块删除 `script/特殊系统.src.js` / `ext/special.js` / `books/frag/04·05` / 3 支测试；`index.js` 去 `bootSpecial` / `enableSpecial` / 抽屉 / 冲突书 / `spTop`·`spD1` 槽（旧 `tsxt_*` 槽启动清空，旧数据不读不注入）；编辑器去「导演指令」联动与「导演命中」徽标；世界书 5 条 → 3 条（2773 字）。经验：**删功能要连「构建管线 / 规则槽 / 世界书条目 / 测试 / README」一起删**，只删面板会留幽灵注入槽；旧版本遗留的状态键（`tsxt_*`）保守清槽而不迁移。
+- **E 下一步计划 → 全局下一步剧情（P2）**：
+  - 角色（人物 / 动物）与玩家删 `下一步计划` 全链路（Schema / PLAYER_FIELDS / 状态页 / 01·03 / 主模式动态规则 / 管理员提示词 / 桌面 / check-world / 测试）；旧值直接丢弃（`normItem` 按新模板过滤 + 旧补丁该行重放跳过）。
+  - 新全局 `sjda_story.next = { text, at }`（聊天元数据，不进 base/补丁，删楼不复活）；剧情页最顶部栏（仅作者）+ 页签小标记；`injectCore` 在主 / 副模式都拼 `【下一步剧情 · 本轮引导】`（`<world_auto>` 之外）；`MESSAGE_RECEIVED` / `MESSAGE_SWIPED` 清空（复用 `aiDepth` 同口径一次性语义）。
+  - 玩家「当前动作」并入资料编辑页（`PLAYER_STATE_FIELDS` 取消，去掉玩家状态浮层）；角色状态页保留两格。
+  - 经验：**「玩家 / 角色状态」这类混合语义字段拆走后，要先盘点谁写谁不能写**；引入全局一次性引导时，放「聊天元数据 + 按轮清空」而不是塞进 base（否则删楼回退会把一次性引导复活）。
+- **A 分类提示词 + 分类停用（P3）**：
+  - `books/frag/03` 按 8 类拆段：`ext/rules.js` 导出 `PROTOCOL_TEMPLATE`（文本 + 每类「键行 / 写法行」归属）、`PROTOCOL_FILE`、`CAT_DEFAULT_PROMPTS`；`index.js` 导出 `normCatsMap / buildProtocolText / ruleContentForMode`（主模式按 `chatMetadata.sjda_cats` 动态拼 03；副模式仍 `books/sub` 不动）。**全启用且无改写 = 原 03 逐字**（零回归 + `test-cats` 断言逐字；`test-drift` 守编辑器 `CAT_DEFAULT_PROMPTS` 与 `rules.js` 双源一致）。
+  - 配置 `sjda_cats = { v:1, cats: { 类: { off?, prompt? } } }`（与默认相同不落盘）；停用语义三处一致：提示词不注入（拼装删段）、管理员字段表跳过 + 规则写「已停用分类」、引擎 `weApply` 挡 `+ ~ -` 且 `weRelV2 / weRelDelV2` 挡任一端在停用类的关系；已有条目仍照常注入、作者仍可手动编辑。
+  - UI：设定页工具栏「分类」浮层（8 行：开关 / 提示词 / 恢复默认 / 字数）+ 分类头「已停用」徽标；`applyCatsRuntime()` 调宿主 `__sjdaExtApplyMode` 刷新内存世界书；设定模板 `cats` 随 `tplUpsert / tplNormLib / tplUse / applyTemplateIfEmpty` 携带。
+  - 经验：**「提示词按分类绑定」要把单一真源切成可拼装的段，并先保证「全启用 = 原文逐字」**，否则任何拼装误差都会悄悄改掉主协议；停用不能只在提示词层做（模型不听话），必须同时有引擎闸门。
+- **B+C 剧情页（P4）**：
+  - `sjda_story` 扩为 `{ scene, next, events[], summaries[], autoSum, autoSumAt }`（`storySlot` accept 归一；`autoSum` 开着时 `isEmpty` 不删槽）。
+  - 管理员同一次调用多输出 `@ 场景｜时间:…｜地点:…｜在场:…｜备注:…`、`@ 事件｜时间｜地点｜事件内容`（`@` 行不进 `weParseLine / weApply`、不进补丁；`mgrExtractBody` 行首兜底加 `@＠`）。场景按字段覆盖（未写保留、写空清空、未知或玩家在场名忽略进 skip；**全部名字不认识时不清空原名单**）；事件 ≤2 条/轮、时间地点留空取场景、重复忽略；事件 `mkey = weKey(msg)` 绑楼：`rebuildFromChat` 调 `storyPruneDeadEvents()`（删楼 / 编辑 / swipe 清该层），`mgrRunFloor` 同层重跑先 `storyDropFloorKeys` 防叠加；**场景是单例最新态，不随删楼回退**。
+  - 注入顺序 `<world_auto>` 内 `【玩家】→【当前场景】→【剧情纪事】→ 分类条目`：`coreText` 加第 4 参 `withStory`（管理员传 false，避免场景 / 事件混进「设定正文」，改用独立小节）；空块省略；不占触发 / 跟随配额。
+  - 大总结：`storyGenSummary`（生成 / 重生成以更早一版为底 / 编辑 / 清空 / 看上一版）；输入 = 上一版 + 其后未总结事件 + 当前场景 + 追加要求；≤400 字、保留最近 2 版；`eventIds` 记录覆盖事件，引用已删事件 → `storySummaryStale` 显示「可能包含已删除的楼层 / 事件，可重生成」；自动每 20 轮（AI 楼层数 % 20 === 0 且 `autoSumAt` 防同轮重复），默认关。
+  - 经验：① 事件 / 总结是**叙事进度**，与设定分槽存（不进 base / 模板）；② 删楼清理要像 patch 一样按 `mkey` 归属；③ 注入顺序放在「玩家之后、分类之前」，并给 `coreText` 一个「不含叙事块」的调用口径，避免管理员把场景误当设定；④ 自动任务用「计数 + 已触发标记」防重入，模型调用失败不推进标记语义要清楚。
+- **D 整库维护（P5）**：
+  - 入口：设定页「维护」浮层（4 模式单选 / 8 类复选 / 追加要求）；范围过滤出有内容分类逐批 `orgCallModel`（不是一次全库大请求），单批 30 行由 `weApply` 上限约束。
+  - 模式闸门 `maintModeBlock`：整理 `~` 仅控制项 + 禁 `+ / -`；简化仅 `~` 内容字段（禁关系 / 控制项 / 增删）；修复允许 `~` / 关系 / `+`（错分类迁移）；重建全开；`mgrOrgLockBlock` 拦禁整；引擎 lock / 玩家 / 停用分类 / 校验照常；只收 `+ ~ - = - =`。
+  - `-` 行不直接应用：克隆 base 干跑 `weApply` 校验通过才进「待删（默认不删，预览勾选才删；未勾选计 `skipN`）」；最终 base 与维护前 `weStable` 相同 → 短路「没有实际改动」不建基线不存快照。
+  - 预览 `maintDiff(before, work)`：改（字段 + 控制项 旧→新）/ ＋新增 / 关系变化；整理另有本地 `maintReportTidy`（重名 / 触发词包含或冗余 / 悬空关系 / 无关系条目）；跳过列表（raw + why）。
+  - 应用：`sjda_maint_snap` 存维护前 base（仅 1 份，覆盖）→ 从快照重放各批 doneLines（+ 勾选 delOps）→ `writeBase(finalBase)` 触发 `weMarkBasis`（新基线清 `patches / dirPatches`、封存活跃整理批次）→ `o.maint = { mode, cats, at, n, skipN, model, fromTo:{items,chars} }` → 结果浮层 + toast；`maintUndo` 恢复快照 → `writeBase` 重 mark 基线 → 删快照与 `o.maint`。
+  - 教训（踩坑）：**`readOps()` 返回白名单对象**——新增 `o.maint` 字段必须在 `readOps` 补上，否则 `writeOps(o)` 时被静默丢掉（表现为记录明明写了却读不到）；同理新增任何 ops 字段都要检查 `readOps`。**待删校验不能跳过引擎**：先试运行 `weApply`，否则 `- 角色｜<user>` 会被当成合法待删而不是被玩家保护挡下。**预览 / 应用两段式重放**：预览存 doneLines 不存全部行，重放 id 种子可能因跳过行位移而变，但语义同构（按标题 / 关系匹配），可接受。
+  - 调试入口：`__sjdaMaintPreview(form)` / `__sjdaMaintApply({ del })` / `__sjdaMaintUndo()`。
+- **测试 / 文档**：新增 `test-cats`（23）+ `test-v2 §24`（30）/ `§25`（20）+ `test-ui-v2 5s/5t/5u/5v`（4+10+23+18）；全量 **26 支 1371 项 0 失败**；`_docs/需求-记忆补齐与精简.md` §13 逐阶段实现记录 + `_docs/验收-v6.0.0.md` 统一验收清单；版本 6.0.0。
