@@ -5,8 +5,8 @@
  *   Part A（ST 1.14+ 纯内存内置模式，含 WORLDINFO_ENTRIES_LOADED）：
  *     1. supportsMemoryWorldInfo 正反判定
  *     2. 启动零 saveWorldInfo / 零 updateWorldInfoList / 零建书 + 清空 4 个旧规则槽
- *     3. WORLDINFO_ENTRIES_LOADED 精确注入 5 条到 globalLore（逐字等于 books/frag/*.md，含双 ignore_budget）
- *     4. 单关 enableSpecial / enableWorldBase / 双关 / 关 builtinWorldInfo
+ *     3. WORLDINFO_ENTRIES_LOADED 精确注入 3 条到 globalLore（逐字等于 books/frag/*.md，含双 ignore_budget）
+ *     4. 单关 enableWorldBase / 关 builtinWorldInfo（特殊系统已移除）
  *     5. 从 v3.2.0-wb-sync 升级过渡：未修改版自动取消勾选（保留文件）→ 内存正常注入
  *     6. 用户手改版同名书：不强行取消勾选 + 去重守卫绝不重复注入
  *     7. onDisable() 解除 WORLDINFO_ENTRIES_LOADED 监听，后续不再注入
@@ -258,45 +258,28 @@ console.log('\n=== Part A: ST 1.14+ 纯内存内置模式（WORLDINFO_ENTRIES_LO
 
   const payload = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
   env.emit('worldinfo_entries_loaded', payload);
-  check('★★★ 触发 WORLDINFO_ENTRIES_LOADED 后精确注入 5 条到 globalLore（Before Char + @D d1 + 双 ignore_budget）',
-    payload.globalLore.length === 5
+  check('★★★ 触发 WORLDINFO_ENTRIES_LOADED 后精确注入 3 条到 globalLore（Before Char + @D d1 + 双 ignore_budget）',
+    payload.globalLore.length === 3
     && payload.globalLore.every((e) => e.world === BOOK && e.ignoreBudget && e.extensions && e.extensions.ignore_budget)
-    && payload.globalLore[0].position === 0 && payload.globalLore[3].position === 0
+    && payload.globalLore[0].position === 0
     && payload.globalLore[1].position === 4 && payload.globalLore[1].depth === 1
-    && payload.globalLore[2].position === 4 && payload.globalLore[2].depth === 1
-    && payload.globalLore[4].position === 4 && payload.globalLore[4].depth === 1);
+    && payload.globalLore[2].position === 4 && payload.globalLore[2].depth === 1);
 
   const fragEntries = JSON.parse(fs.readFileSync(path.join(ROOT, 'books/entries.json'), 'utf8'));
   const allFragMatch = payload.globalLore.every((e) => {
     const raw = fs.readFileSync(path.join(ROOT, 'books/frag', fragEntries[String(e.uid)].file), 'utf8').replace(/\r\n/g, '\n');
     return e.content === raw;
   });
-  check('★★ 内存注入的 5 条正文逐字等于 books/frag/*.md', allFragMatch);
+  check('★★ 内存注入的 3 条正文逐字等于 books/frag/*.md', allFragMatch);
 
-  /* 单关 enableSpecial → 仅 3 条 */
-  env.extensionSettings.world_base_auto.enableSpecial = false;
-  const pNoSp = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
-  env.emit('worldinfo_entries_loaded', pNoSp);
-  check('单关 enableSpecial：仅注入 0..2 共 3 条',
-    pNoSp.globalLore.length === 3 && pNoSp.globalLore.every((e) => e.uid <= 2));
-
-  /* 单关 enableWorldBase → 仅 2 条 */
+  /* 关世界基底 → 0 条 */
   env.extensionSettings.world_base_auto.enableWorldBase = false;
-  env.extensionSettings.world_base_auto.enableSpecial = true;
   const pNoWb = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
   env.emit('worldinfo_entries_loaded', pNoWb);
-  check('单关 enableWorldBase：仅注入 3..4 共 2 条',
-    pNoWb.globalLore.length === 2 && pNoWb.globalLore.every((e) => e.uid >= 3));
-
-  /* 双关 → 0 条 */
-  env.extensionSettings.world_base_auto.enableSpecial = false;
-  const pBothOff = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
-  env.emit('worldinfo_entries_loaded', pBothOff);
-  check('双模块全关：注入 0 条', pBothOff.globalLore.length === 0);
+  check('关闭 enableWorldBase：注入 0 条', pNoWb.globalLore.length === 0);
+  env.extensionSettings.world_base_auto.enableWorldBase = true;
 
   /* 关闭 builtinWorldInfo → 0 条 */
-  env.extensionSettings.world_base_auto.enableWorldBase = true;
-  env.extensionSettings.world_base_auto.enableSpecial = true;
   env.extensionSettings.world_base_auto.builtinWorldInfo = false;
   const pManual = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
   env.emit('worldinfo_entries_loaded', pManual);
@@ -313,7 +296,7 @@ console.log('\n=== Part A: ST 1.14+ 纯内存内置模式（WORLDINFO_ENTRIES_LO
 console.log('\n=== Part A2: 从 v3.2.0-wb-sync 升级过渡 & 用户手改书避重 ===');
 {
   /* 未修改托管版：应自动取消勾选并保留文件 */
-  const unmanagedCopy = extMod.buildRulesWorldbookObject({ enableWorldBase: true, enableSpecial: false });
+  const unmanagedCopy = extMod.buildRulesWorldbookObject({ enableWorldBase: true });
   const envUp = createMockEnv({
     withEntriesLoadedEvent: true,
     initWorldInfoBound: true,
@@ -331,7 +314,7 @@ console.log('\n=== Part A2: 从 v3.2.0-wb-sync 升级过渡 & 用户手改书避
 
   const pUp = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
   envUp.emit('worldinfo_entries_loaded', pUp);
-  check('升级过渡后内存注入 5 条正常生效', pUp.globalLore.length === 5);
+  check('升级过渡后内存注入 3 条正常生效', pUp.globalLore.length === 3);
   await envUp.teardown();
 
   /* 用户手改版同名书：绝不强行取消勾选，且去重守卫跳过内存注入 */
@@ -373,7 +356,7 @@ console.log('\n=== Part B: ST <1.14.0 兼容回退模式（自动同步全局世
     objA !== objB && objA.entries !== objB.entries && objA.entries['0'] !== objB.entries['0']);
 
   const diffs = [];
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 3; i++) {
     const a = built.entries[String(i)];
     const b = objA.entries[String(i)];
     for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
@@ -381,7 +364,7 @@ console.log('\n=== Part B: ST <1.14.0 兼容回退模式（自动同步全局世
       if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) diffs.push(`entry[${i}].${k}`);
     }
   }
-  check('5 条条目所有字段（除 displayIndex）与构建世界书一致', diffs.length === 0, diffs.join(', '));
+  check('3 条条目所有字段（除 displayIndex）与构建世界书一致', diffs.length === 0, diffs.join(', '));
 
   const desired = extMod.buildRulesWorldbookObject();
   const missingExt = structuredClone(desired);
@@ -406,30 +389,29 @@ console.log('\n=== Part B: ST <1.14.0 兼容回退模式（自动同步全局世
 
   /* 旧版残缺世界书升级 */
   const partial = extMod.buildRulesWorldbookObject();
-  delete partial.entries['3'];
-  delete partial.entries['4'];
+  partial.entries['3'] = { uid: 3, comment: '旧特殊系统残留', content: '旧规则', disable: false, constant: true, position: 0, depth: 1, order: 0, probability: 100, useProbability: true, excludeRecursion: true, preventRecursion: true, ignoreBudget: true, extensions: { ignore_budget: true } };
   const envPartial = createMockEnv({ initialBooks: { [BOOK]: partial }, initWorldInfoBound: true });
   extMod.activate();
   await tick();
-  check('回退模式旧版残缺书自动升级到 5 条', Object.keys(envPartial.worldStore.get(BOOK).entries).length === 5);
+  check('回退模式旧版含特殊系统 4 条的书自动升级到 3 条（旧特殊系统条目被清掉）', Object.keys(envPartial.worldStore.get(BOOK).entries).length === 3);
   await envPartial.teardown();
 
   /* 单关 / 双关 / 重开 */
   const envSw = createMockEnv({
     initWorldInfoBound: true,
-    settings: { enableWorldBase: true, enableSpecial: false, builtinWorldInfo: true, builtinHide: true },
+    settings: { enableWorldBase: true, builtinWorldInfo: true, builtinHide: true },
   });
   extMod.activate();
   await tick();
   let b = envSw.worldStore.get(BOOK);
-  check('回退模式仅开世界基底：0..2 启 3..4 禁', !b.entries['0'].disable && b.entries['3'].disable && envSw.getSelected().includes(BOOK));
+  check('回退模式仅开世界基底：3 条全启', Object.keys(b.entries).length === 3 && Object.values(b.entries).every((e) => !e.disable) && envSw.getSelected().includes(BOOK));
   envSw.extensionSettings.world_base_auto.enableWorldBase = false;
   await extMod.syncManagedWorldbook();
-  check('回退模式双关：自动取消勾选', !envSw.getSelected().includes(BOOK));
-  envSw.extensionSettings.world_base_auto.enableSpecial = true;
+  check('回退模式关闭世界基底：自动取消勾选', !envSw.getSelected().includes(BOOK));
+  envSw.extensionSettings.world_base_auto.enableWorldBase = true;
   await extMod.syncManagedWorldbook();
   b = envSw.worldStore.get(BOOK);
-  check('回退模式重开特殊系统：自动重勾且 3..4 启', envSw.getSelected().includes(BOOK) && !b.entries['3'].disable && b.entries['0'].disable);
+  check('回退模式重开世界基底：自动重勾且 3 条全启', envSw.getSelected().includes(BOOK) && Object.keys(b.entries).length === 3 && Object.values(b.entries).every((e) => !e.disable));
   await envSw.teardown();
 
   /* DOM 回退 */
@@ -444,7 +426,7 @@ console.log('\n=== Part B: ST <1.14.0 兼容回退模式（自动同步全局世
   const envMig = createMockEnv({
     initWorldInfoBound: true,
     initialBooks: { [BOOK]: customBook },
-    settings: { enableWorldBase: true, enableSpecial: true, autoSyncWorldbook: false, builtinHide: true },
+    settings: { enableWorldBase: true, autoSyncWorldbook: false, builtinHide: true },
   });
   extMod.activate();
   await tick();
@@ -561,7 +543,7 @@ console.log('\n=== Part C: <world_edit> 三层隐藏、DOMPurify 脱标签漏隐
   };
   const extensionSettings = {
     world_info: {},
-    world_base_auto: { enableWorldBase: true, enableSpecial: true, builtinWorldInfo: true, builtinHide: true },
+    world_base_auto: { enableWorldBase: true, builtinWorldInfo: true, builtinHide: true },
   };
   globalThis.document = {
     getElementById() { return null; },

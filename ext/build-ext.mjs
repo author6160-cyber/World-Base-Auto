@@ -4,12 +4,10 @@
  * 源：
  *   books/skeleton.json + books/entries.json + books/frag/*.md
  *   script/编辑器.src.js
- *   script/特殊系统.src.js
  *
  * 产物（纯 ASCII 模块路径，供根目录 index.js 作为 ES Module 直接加载）：
  *   ext/rules.js    5 条内置常驻规则（逐字等于 books/frag/*.md）
  *   ext/editor.js   世界基底编辑器 ESM 包装（export function bootEditor）
- *   ext/special.js  特殊系统面板 ESM 包装（export function bootSpecial）
  *
  * 用法：
  *   node ext/build-ext.mjs          生成 ext/*.js
@@ -41,7 +39,7 @@ function buildRulesModule() {
     const file = entriesMap[uid].file;
     const content = readText(path.join('books/frag', file)).replace(/\r\n/g, '\n');
     if (!content.trim()) throw new Error('规则片段为空：' + file);
-    const scope = Number(uid) >= 3 ? 'special' : 'world_base';
+    const scope = 'world_base';
     items.push({
       uid: Number(uid),
       file,
@@ -104,14 +102,11 @@ function wrapIifeAsModule(srcRel, exportName) {
 
 const editorRaw = readText('script/编辑器.src.js');
 const editorVer = (editorRaw.match(/const VERSION\s*=\s*'([\d.]+)'/) || [])[1];
-const specialRaw = readText('script/特殊系统.src.js');
-const specialVer = (specialRaw.match(/const VERSION\s*=\s*'([\d.]+)'/) || [])[1];
-if (!editorVer || !specialVer) throw new Error('无法从脚本源码读取 VERSION');
+if (!editorVer) throw new Error('无法从编辑器脚本源码读取 VERSION');
 
 const outputs = [
   { rel: 'ext/rules.js', content: buildRulesModule() },
   { rel: 'ext/editor.js', content: wrapIifeAsModule('script/编辑器.src.js', 'bootEditor') },
-  { rel: 'ext/special.js', content: wrapIifeAsModule('script/特殊系统.src.js', 'bootSpecial') },
 ];
 
 let bad = false;
@@ -146,7 +141,7 @@ if (!fs.existsSync(manifestPath)) {
       console.log('同步 manifest.json version → ' + editorVer);
     }
   } else {
-    console.log('manifest.json：version = ' + manifest.version + '（编辑器 ' + editorVer + ' / 特殊系统 ' + specialVer + '）');
+    console.log('manifest.json：version = ' + manifest.version + '（编辑器 ' + editorVer + '）');
   }
 }
 

@@ -2,38 +2,38 @@
  * 世界基底（自动） · SillyTavern 原生扩展入口
  * ------------------------------------------------------------
  * 纯安装壳原生扩展，不依赖酒馆助手（Tavern Helper）：
- *   1. 5 条常驻规则走原生世界书引擎（彻底退出 setExtensionPrompt）：
+ *   1. 3 条常驻规则走原生世界书引擎（彻底退出 setExtensionPrompt）：
  *      · ST 1.14+：通过 WORLDINFO_ENTRIES_LOADED 纯内存注入 data.globalLore
- *        （零世界书文件、不占下拉框；01/04 进 Before Char，02/03/05 进 customDepthWI_1_0）
+ *        （零世界书文件、不占下拉框；01 进 Before Char，02/03 进 customDepthWI_1_0）
  *      · ST <1.14：自动回退创建/同步并勾选真实全局世界书【世界基底（自动）】
  *   2. 内置 <world_edit> 双层隐藏（方案 A，无需手动挂载全局正则）：
  *      · 提示词层：通过 manifest.generate_interceptor 浅克隆消息去块（绝不修改原始 chat[i].mes）
  *      · 显示层：监听渲染/编辑/滑动/流式事件，用 messageFormatting 重绘干净视图
- *   3. 内置两个零耦合原版面板模块（注入与存放 100% 沿用 v3.2.0）：
+ *   3. 内置零耦合原版面板模块（注入与存放 100% 沿用 v3.2.0）：
  *      · 世界基底（自动）编辑器（魔棒菜单 + 扩展设置抽屉入口）
- *      · 特殊系统面板（导演指令 + 上帝模式）
- *   4. 在 ST「扩展」面板提供四个独立开关与一键打开/导出入口
+ *   4. 在 ST「扩展」面板提供三个独立开关与一键打开/导出入口
  * ============================================================ */
 import { BUILTIN_RULES, SUB_RULES, RULES_BOOK_NAME, RULES_TOTAL_CHARS } from './ext/rules.js';
 import { bootEditor } from './ext/editor.js';
-import { bootSpecial } from './ext/special.js';
 
 const EXT_TAG = '[世界基底（自动）·扩展]';
 const SETTINGS_KEY = 'world_base_auto';
 const SETTINGS_DOM_ID = 'sjda-ext-settings';
-const CONFLICT_WORLDBOOKS = ['【特殊系统】', '世界基底-自动-世界书'];
+const CONFLICT_WORLDBOOKS = ['世界基底-自动-世界书'];
 
 /* 仅用于启动/切换/拦截/停用时清空旧版插件遗留的规则注入槽 */
 export const RULE_SLOTS = {
   wbTop: 'sjda_rule_top',
   wbD1: 'sjda_rule_d1',
+  /* 已移除的特殊系统旧注入槽（仅用于启动/切换/停用时清掉上一版遗留） */
   spTop: 'tsxt_rule_top',
   spD1: 'tsxt_rule_d1',
+  spState: 'tsxt_state',
+  spDir: 'tsxt_dir',
 };
 
 export const DEFAULT_SETTINGS = Object.freeze({
   enableWorldBase: true,
-  enableSpecial: true,
   builtinWorldInfo: true,
   builtinHide: true,
 });
@@ -141,7 +141,7 @@ export function readMaintainMode() {
   return 'main';
 }
 /* 副 API 模式：01/02/03 三条规则换成 books/sub 下同名片段（主 AI 不再需要输出 <world_edit>）；
- * 位置 / 深度 / 顺序完全沿用主规则（同一 uid），切模式不打乱世界书落位。04/05 特殊系统规则不变。 */
+ * 位置 / 深度 / 顺序完全沿用主规则（同一 uid），切模式不打乱世界书落位。3 条规则（主模式 / 副 API 模式）各自替换。 */
 export function ruleContentForMode(r, mode) {
   if (mode === 'sub' && r && SUB_RULES && SUB_RULES[r.file]) return String(SUB_RULES[r.file]);
   return r && r.content != null ? String(r.content) : '';
@@ -150,12 +150,12 @@ export function ruleContentForMode(r, mode) {
 export function buildRulesWorldbookObject(settings) {
   const s = settings
     ? { ...DEFAULT_SETTINGS, ...settings }
-    : { ...DEFAULT_SETTINGS, enableWorldBase: true, enableSpecial: true };
+    : { ...DEFAULT_SETTINGS, enableWorldBase: true };
   const mode = readMaintainMode();
   const entries = {};
   const sorted = BUILTIN_RULES.slice().sort((a, b) => Number(a.uid) - Number(b.uid));
   sorted.forEach((r, i) => {
-    const disabled = r.scope === 'special' ? !s.enableSpecial : !s.enableWorldBase;
+    const disabled = !s.enableWorldBase;
     entries[String(i)] = {
       uid: i,
       key: [],
@@ -204,7 +204,7 @@ export function buildRulesWorldbookObject(settings) {
   });
   return {
     name: RULES_BOOK_NAME,
-    description: '世界基底（自动）+ 特殊系统（共用一本）：世界设定即事实（遵守法则 / 最高铁律 / 写入协议）+ 特殊系统强制干预（导演指令 / 上帝模式：遵守法则 / 子块语义）。5 条常驻。',
+    description: '世界基底（自动）：世界设定即事实（遵守法则 / 最高铁律 / 写入协议）。3 条常驻。',
     scanDepth: 4,
     tokenBudget: 2800,
     recursiveScanning: true,
@@ -279,7 +279,7 @@ export function isManagedWorldbookUpToDate(existing, desired) {
 }
 
 export function isUnmodifiedManagedWorldbook(existing) {
-  const standard = buildRulesWorldbookObject({ enableWorldBase: true, enableSpecial: true });
+  const standard = buildRulesWorldbookObject({ enableWorldBase: true });
   return matchesManagedEntries(existing, standard, true);
 }
 
@@ -309,6 +309,9 @@ function readSettings() {
   }
   if ('builtinRules' in raw) {
     delete raw.builtinRules;
+  }
+  if ('enableSpecial' in raw) {
+    delete raw.enableSpecial;
   }
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
     if (typeof raw[k] !== 'boolean') raw[k] = v;
@@ -674,7 +677,7 @@ export function syncManagedWorldbook(opts = {}) {
     }
 
     try {
-      const shouldSelect = !!(s.enableWorldBase || s.enableSpecial);
+      const shouldSelect = !!s.enableWorldBase;
       const desired = buildRulesWorldbookObject(s);
       const knownNames = getKnownWorldNames(c);
       const exists = knownNames.includes(RULES_BOOK_NAME);
@@ -1158,7 +1161,6 @@ export function registerChatSurface() {
 
 let extActive = false;
 let editorHandle = null;
-let specialHandle = null;
 const extHooked = [];
 let chatObserver = null;
 let obsScheduled = false;
@@ -1298,14 +1300,6 @@ function syncModules() {
     editorHandle = null;
   }
 
-  if (s.enableSpecial && !specialHandle) {
-    try { specialHandle = bootSpecial() || null; }
-    catch (e) { warn('启动特殊系统面板失败', e); }
-  } else if (!s.enableSpecial && specialHandle) {
-    try { specialHandle.teardown(); } catch (e) {}
-    specialHandle = null;
-  }
-
   syncRulesRuntime({ reason: 'sync_modules' });
   if (isBuiltinHideOn()) hideAllRenderedMessages();
   else restoreRenderedMessages();
@@ -1375,16 +1369,13 @@ function mountSettingsDrawer() {
       '    <div class="sjda-exts-meta" data-sjda-exts-diag></div>',
       '    <div class="sjda-exts-actions">',
       '      <button type="button" class="menu_button" data-sjda-exts-open="editor">打开世界基底面板</button>',
-      '      <button type="button" class="menu_button" data-sjda-exts-open="special">打开特殊系统面板</button>',
       '      <button type="button" class="menu_button" data-sjda-exts-sync-wb="1" style="display:none">立即同步规则世界书</button>',
       '      <button type="button" class="menu_button" data-sjda-exts-export-wb="1">导出规则世界书 JSON</button>',
       '    </div>',
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="enableWorldBase">',
       '      <span><b>启用世界基底（自动）</b><span class="sjda-exts-sub">设定面板、触发分流注入、设定方向与 &lt;world_edit&gt; 自动维护</span></span></label>',
-      '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="enableSpecial">',
-      '      <span><b>启用特殊系统</b><span class="sjda-exts-sub">导演指令（一次性 IN_CHAT d0）与上帝模式</span></span></label>',
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="builtinWorldInfo">',
-      '      <span><b>内置 5 条常驻规则（原生世界书引擎注入）</b><span class="sjda-exts-sub">ST 1.14+ 通过 WORLDINFO_ENTRIES_LOADED 纯内存注入（Before Char + @D depth 1，零文件不占下拉框，共 ' + RULES_TOTAL_CHARS + ' 字）；旧版 ST 自动回退同步全局世界书</span></span></label>',
+      '      <span><b>内置 ' + BUILTIN_RULES.length + ' 条常驻规则（原生世界书引擎注入）</b><span class="sjda-exts-sub">ST 1.14+ 通过 WORLDINFO_ENTRIES_LOADED 纯内存注入（Before Char + @D depth 1，零文件不占下拉框，共 ' + RULES_TOTAL_CHARS + ' 字）；旧版 ST 自动回退同步全局世界书</span></span></label>',
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="builtinHide">',
       '      <span><b>内置隐藏 &lt;world_edit&gt;</b><span class="sjda-exts-sub">聊天显示与历史提示词双隐藏，无需手动挂载全局正则</span></span></label>',
       '    <div class="sjda-exts-warn" data-sjda-exts-warn style="display:none"></div>',
@@ -1426,14 +1417,6 @@ function mountSettingsDrawer() {
           syncModules();
         }
         if (editorHandle && typeof editorHandle.openPanel === 'function') editorHandle.openPanel();
-      } else if (which === 'special') {
-        if (!specialHandle) {
-          const s = readSettings();
-          s.enableSpecial = true;
-          saveSettings();
-          syncModules();
-        }
-        if (specialHandle && typeof specialHandle.openPanel === 'function') specialHandle.openPanel();
       }
     });
 
@@ -1471,23 +1454,22 @@ function refreshSettingsDrawer() {
   const statusEl = root.querySelector('[data-sjda-exts-status]');
   if (statusEl) {
     const ev = editorHandle ? ('v' + editorHandle.version) : '已停用';
-    const sv = specialHandle ? ('v' + specialHandle.version) : '已停用';
     if (rulesMode === 'memory') {
       let label;
       if (!s.builtinWorldInfo) label = '已关闭（手动管理）';
-      else if (!(s.enableWorldBase || s.enableSpecial)) label = '已按开关停用';
+      else if (!(s.enableWorldBase)) label = '已按开关停用';
       else if (memRulesState.skippedDuplicate || selected) label = '检测到同名世界书（已避重）';
       else label = '内存内置 ' + buildMemoryWorldInfoEntries(s).length + ' 条（零文件）';
-      statusEl.textContent = '原生扩展（纯内存世界书）｜编辑器 ' + ev + ' ｜特殊系统 ' + sv + ' ｜规则：' + label;
+      statusEl.textContent = '原生扩展（纯内存世界书）｜编辑器 ' + ev + ' ｜规则：' + label;
     } else {
       let wbLabel;
       if (wbSyncState.status === 'api_unavailable') wbLabel = '需手动导入';
       else if (wbSyncState.status === 'select_failed') wbLabel = '已写入但未勾选';
       else if (wbSyncState.status === 'error') wbLabel = '同步失败';
-      else if (!(s.enableWorldBase || s.enableSpecial)) wbLabel = '已按开关停用';
+      else if (!(s.enableWorldBase)) wbLabel = '已按开关停用';
       else if (selected) wbLabel = '已启用';
       else wbLabel = '未勾选';
-      statusEl.textContent = '原生扩展（兼容回退·全局世界书）｜编辑器 ' + ev + ' ｜特殊系统 ' + sv + ' ｜规则世界书：' + wbLabel;
+      statusEl.textContent = '原生扩展（兼容回退·全局世界书）｜编辑器 ' + ev + ' ｜规则世界书：' + wbLabel;
     }
   }
   const warnEl = root.querySelector('[data-sjda-exts-warn]');
@@ -1497,7 +1479,7 @@ function refreshSettingsDrawer() {
       if (conflicts.length) {
         warnEl.style.display = '';
         warnEl.textContent = '提示：检测到旧世界书「' + conflicts.join('、') + '」仍处于勾选状态；建议取消勾选旧世界书以免重复注入。';
-      } else if (s.builtinWorldInfo && (s.enableWorldBase || s.enableSpecial) && selected) {
+      } else if (s.builtinWorldInfo && (s.enableWorldBase) && selected) {
         warnEl.style.display = '';
         warnEl.textContent = '检测到全局世界书仍勾选了「' + RULES_BOOK_NAME + '」，当前已自动跳过内存重复注入；如需切回纯内存内置请取消勾选该世界书。';
       } else {
@@ -1511,7 +1493,7 @@ function refreshSettingsDrawer() {
       } else if (conflicts.length) {
         warnEl.style.display = '';
         warnEl.textContent = '提示：检测到旧世界书「' + conflicts.join('、') + '」仍处于勾选状态；当前已改用统一的「' + RULES_BOOK_NAME + '」，建议取消勾选旧世界书以免重复注入。';
-      } else if ((s.enableWorldBase || s.enableSpecial) && !selected) {
+      } else if ((s.enableWorldBase) && !selected) {
         warnEl.style.display = '';
         warnEl.textContent = '提示：规则世界书「' + RULES_BOOK_NAME + '」当前未在酒馆世界书中勾选；可点「立即同步规则世界书」或手动勾选启用。';
       } else {
@@ -1549,10 +1531,8 @@ export function activate() {
   globalThis.__sjdaExtApplyMode = applyMaintainModeRuntime;
   globalThis.__worldBaseAutoExt = {
     version: editorHandle ? editorHandle.version : '3.2.0',
-    specialVersion: specialHandle ? specialHandle.version : '2.3.0',
     rulesMode: () => rulesMode,
     openEditor: () => editorHandle && editorHandle.openPanel(),
-    openSpecial: () => specialHandle && specialHandle.openPanel(),
     applyMode: () => applyMaintainModeRuntime(),
     maintainMode: () => readMaintainMode(),
     syncWorldbook: () => syncManagedWorldbook({ force: true }),
@@ -1566,12 +1546,12 @@ export function activate() {
     teardown: teardownExtension,
   };
   log(rulesMode === 'memory'
-    ? '原生扩展已就绪（纯内存世界书规则 + 内置隐藏 + 双面板）。'
-    : '原生扩展已就绪（兼容回退·全局世界书规则 + 内置隐藏 + 双面板）。');
+    ? '原生扩展已就绪（纯内存世界书规则 + 内置隐藏 + 编辑器面板）。'
+    : '原生扩展已就绪（兼容回退·全局世界书规则 + 内置隐藏 + 编辑器面板）。');
 }
 
 export function teardownExtension() {
-  if (!extActive && !editorHandle && !specialHandle) return Promise.resolve();
+  if (!extActive && !editorHandle) return Promise.resolve();
   const shouldUnselectFallback = rulesMode === 'worldbook_fallback' && !!readSettings().builtinWorldInfo;
   extActive = false;
   isStreamingNow = false;
@@ -1586,10 +1566,6 @@ export function teardownExtension() {
   if (editorHandle) {
     try { editorHandle.teardown(); } catch (e) {}
     editorHandle = null;
-  }
-  if (specialHandle) {
-    try { specialHandle.teardown(); } catch (e) {}
-    specialHandle = null;
   }
   restoreRenderedMessages();
   removeSettingsDrawer();

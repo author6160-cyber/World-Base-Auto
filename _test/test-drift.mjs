@@ -5,7 +5,7 @@
  * 本守卫确保：
  *   1. ext/build-ext.mjs --check 通过（ext/* 与 manifest.json 对齐单一真源）
  *   2. 全部源/产物文件纯 LF，无 CRLF 与 LF 混用
- *   3. script/编辑器.src.js 与 script/特殊系统.src.js 语法合法、无旧条件编译标记与废弃表头
+ *   3. script/编辑器.src.js 语法合法、无旧条件编译标记与废弃表头
  *   4. DEFAULT_CATS 在编辑器源码与 _test/check-world.mjs 中完全一致
  *   5. 已清理的旧根产物不再回潮
  *
@@ -28,7 +28,7 @@ console.log('\n=== 1. 单一真源 → 原生扩展产物一致性 ===');
   let ok = true, msg = '';
   try { execFileSync(process.execPath, [path.join(ROOT, 'ext', 'build-ext.mjs'), '--check'], { stdio: 'pipe' }); }
   catch (e) { ok = false; msg = String(e.stderr || e.stdout || e.message).slice(0, 200); }
-  check('★★ ext/build-ext.mjs --check 通过（rules.js / editor.js / special.js / manifest.json）', ok, msg);
+  check('★★ ext/build-ext.mjs --check 通过（rules.js / editor.js / manifest.json）', ok, msg);
 }
 
 console.log('\n=== 2. 行尾一致性（严禁混用 CRLF 与 LF）===');
@@ -45,10 +45,8 @@ console.log('\n=== 2. 行尾一致性（严禁混用 CRLF 与 LF）===');
     'index.js',
     'style.css',
     'script/编辑器.src.js',
-    'script/特殊系统.src.js',
     'ext/rules.js',
     'ext/editor.js',
-    'ext/special.js',
     ...fragFiles,
     ...subFiles,
   ];
@@ -63,18 +61,13 @@ console.log('\n=== 2. 行尾一致性（严禁混用 CRLF 与 LF）===');
 console.log('\n=== 3. 源码合法性与无废弃残留 ===');
 {
   const editorSrc = fs.readFileSync(path.join(ROOT, 'script', '编辑器.src.js'), 'utf8');
-  const specialSrc = fs.readFileSync(path.join(ROOT, 'script', '特殊系统.src.js'), 'utf8');
   const checkWorldSrc = fs.readFileSync(path.join(ROOT, '_test', 'check-world.mjs'), 'utf8');
 
   let editorOk = true, editorErr = '';
   try { new Function(editorSrc); } catch (e) { editorOk = false; editorErr = e.message; }
   check('★★ script/编辑器.src.js 语法合法', editorOk, editorErr);
 
-  let specialOk = true, specialErr = '';
-  try { new Function(specialSrc); } catch (e) { specialOk = false; specialErr = e.message; }
-  check('★★ script/特殊系统.src.js 语法合法', specialOk, specialErr);
-
-  for (const [label, src] of [['编辑器源', editorSrc], ['特殊系统源', specialSrc]]) {
+  for (const [label, src] of [['编辑器源', editorSrc]]) {
     check('★ ' + label + ' 无条件编译标记（@god-start/@roleplay-start）',
       !/@god-(start|end)|@roleplay-(start|end)/.test(src));
     check('★ ' + label + ' 无已废弃表头（【世界基底 · 当前设定】）',

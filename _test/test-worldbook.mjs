@@ -27,25 +27,23 @@ const entMap = JSON.parse(fs.readFileSync(path.join(ROOT, 'books', 'entries.json
 const arr = BUILTIN_RULES.map((r) => ({ ...(skeleton.entries[String(r.uid)] || {}), ...r }));
 const text = arr.map((e) => String(e.content || '')).join('\n');
 
-console.log('\n=== 1. 5 条常驻（世界基底 3 + 特殊系统 2）===');
-check('恰好 5 条（合并规则：世界基底 3 + 特殊系统 2）', arr.length === 5, String(arr.length));
-check('五条都是 constant=true（常驻）', arr.every((e) => e.constant === true));
-check('五条都没被关掉', arr.every((e) => e.enabled !== false && e.disable !== true));
+console.log('\n=== 1. 3 条常驻（世界基底 3 条）===');
+check('恰好 3 条（特殊系统已删除）', arr.length === 3, String(arr.length));
+check('三条都是 constant=true（常驻）', arr.every((e) => e.constant === true));
+check('三条都没被关掉', arr.every((e) => e.enabled !== false && e.disable !== true));
 check('规则集名称是【世界基底（自动）】', RULES_BOOK_NAME === '【世界基底（自动）】', String(RULES_BOOK_NAME));
 
 console.log('\n=== 1b. ★ 位置：压平的在 Before Char，两条贴到最近处 ===');
 {
   const by = (pre) => arr.find((e) => String(e.comment || '').startsWith(pre));
-  const a = by('遵守法则·设定即基底'), b = by('最高铁律'), d = by('写入协议'), sp = by('遵守法则·特殊系统'), sd = by('子块语义');
-  check('五条都在（遵守法则 / 最高铁律 / 写入协议 / 特殊系统法则 / 子块语义）', !!a && !!b && !!d && !!sp && !!sd);
+  const a = by('遵守法则·设定即基底'), b = by('最高铁律'), d = by('写入协议');
+  check('三条都在（遵守法则 / 最高铁律 / 写入协议）', !!a && !!b && !!d);
   check('★ 遵守法则·设定即基底在 Before Char（position=0）', a && a.position === 0, a && String(a.position));
   check('★★ 最高铁律贴到最近处（position=4 / depth=1）', b && b.position === 4 && b.depth === 1);
   check('★★ 写入协议也常驻（position=4 / depth=1）', d && d.position === 4 && d.depth === 1);
-  check('★★ 特殊系统法则在 Before Char（position=0）', sp && sp.position === 0, sp && String(sp.position));
-  check('★★ 子块语义贴到最近处（position=4 / depth=1）', sd && sd.position === 4 && sd.depth === 1);
-  check('★ 五条都勾了「忽略预算」（含 extensions.ignore_budget）',
+  check('★ 三条都勾了「忽略预算」（含 extensions.ignore_budget）',
     arr.every((e) => e.ignoreBudget === true && e.extensions && e.extensions.ignore_budget === true));
-  check('★ order 互不相同（5 条）', new Set(arr.map((e) => e.order)).size === 5, JSON.stringify(arr.map((e) => e.order)));
+  check('★ order 互不相同（3 条）', new Set(arr.map((e) => e.order)).size === 3, JSON.stringify(arr.map((e) => e.order)));
 }
 
 console.log('\n=== 2. ★ 删除的功能不许回潮（想法 / 目标 / 事件 / 心气）===');
@@ -118,15 +116,15 @@ console.log('\n=== 6. 体量 ===');
   const rTotal = arr.reduce((n, e) => n + String(e.content || '').length, 0);
   check('★★ 总字数 ≤ 7000（护栏 3400 → 5000 → 7000；tokenBudget 7200 的余量，用户 2026-12-28 批准）', rTotal <= 7000, rTotal + ' 字');
   check('★★ skeleton.tokenBudget = 7200（护栏 5000 → 7000 随副 API 接管上调；2026-12-28 用户批准）', Number(skeleton.tokenBudget) === 7200 && Number(skeleton.extensions && skeleton.extensions.budget) === 7200, String(skeleton.tokenBudget));
-  check('★ 5 条规则的 position / depth / order 与改前逐项一致（摆放位置不动）',
-    arr.map((e) => [e.position, e.depth, e.order].join(',')).join('|') === '0,4,-2|4,1,1|4,1,2|0,4,0|4,1,3',
+  check('★ 3 条规则的 position / depth / order 固定（摆放位置不动）',
+    arr.map((e) => [e.position, e.depth, e.order].join(',')).join('|') === '0,4,-2|4,1,1|4,1,2',
     arr.map((e) => [e.position, e.depth, e.order].join(',')).join('|'));
 }
 
 console.log('\n=== 7. 产物 = 源片段（改了片段忘了 ext/build-ext.mjs 会在这里红）===');
 {
   const uids = Object.keys(entMap);
-  check('entries.json 恰好 5 条', uids.length === 5, String(uids.length));
+  check('entries.json 恰好 3 条', uids.length === 3, String(uids.length));
   check('★ 不再有 scope 字段（entries.json 保持纯映射）',
     uids.every((u) => entMap[u].scope === undefined), JSON.stringify(uids.map((u) => entMap[u].scope)));
   const bad = [];

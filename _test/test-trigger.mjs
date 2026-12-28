@@ -221,27 +221,14 @@ console.log('\n=== 9. 3A-1：扫描触发词前剥离 <world_edit>（不自触�
   check('★ 正文里出现的触发词照常命中', v(h2).includes('商会'), JSON.stringify(v(h2)));
 }
 
-console.log('\n=== 10. 3A-2：只读联动当前生效的导演指令（不污染 sjda_hits）===');
+console.log('\n=== 10. 导演指令已移除（v6.0.0）：旧 tsxt_director 不再激活条目 ===');
 {
   const h = makeHarness();
   h.meta.sjda_base = book([TRIG]);
-  /* 1 条用户 + 1 条 AI → aiDepth() === 1 */
   h.ctx.chat = [msg('开始', true), msg('院子里很安静。')];
   h.meta.tsxt_director = JSON.stringify({ text: '下一幕把人物带到码头交易。', at: 1 });
   run(SRC, h); fire(h);
-  check('★★ 导演指令点名触发词 → 本轮激活并注入该条目', v(h).includes('商会'), JSON.stringify(v(h)));
-  check('★★ 导演联动不污染 sjda_hits（下一轮不会凭空粘住）', hitsOf(h).a === undefined, JSON.stringify(hitsOf(h)));
-
-  /* 清掉导演指令 → 立刻停止注入 */
-  delete h.meta.tsxt_director;
-  fire(h);
-  check('★ 清掉导演指令后立刻停止注入', !v(h).includes('商会'), JSON.stringify(v(h)));
-
-  /* 过期导演指令（at 比当前 aiDepth 落后 ≥ 2）→ 不再激活 */
-  h.ctx.chat.push(msg('继续', true), msg('第二轮结束。'), msg('再继续', true), msg('第三轮结束。'));
-  h.meta.tsxt_director = JSON.stringify({ text: '去码头。', at: 1 });
-  fire(h);
-  check('★ 已过期导演指令不再触发条目', !v(h).includes('商会'), JSON.stringify(v(h)));
+  check('旧 tsxt_director 残留不再激活条目、也不污染 sjda_hits', !v(h).includes('商会') && hitsOf(h).a === undefined, JSON.stringify(v(h)));
 }
 
 console.log('\n----------------------------------------');

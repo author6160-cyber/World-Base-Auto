@@ -1830,38 +1830,11 @@
     return raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
   }
 
-  /* 3A-2：只读读取当前生效中的导演指令文本（不写 tsxt_*、没装特殊系统时静默返回空串），
-   * 供 activeBase() 在本轮临时激活被导演指令点名的触发条目（不污染 sjda_hits 粘性记录）。 */
-  function activeDirectorText() {
-    try {
-      const raw = meta().tsxt_director;
-      if (!raw) return '';
-      const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (!o || typeof o !== 'object') return '';
-      const text = String(o.text == null ? '' : o.text).trim();
-      if (!text) return '';
-      const at = Number.isFinite(Number(o.at)) ? Number(o.at) : -1;
-      const now = aiDepth();
-      if (at === now) return text;
-      const arr = ctx().chat;
-      const lastIsAi = Array.isArray(arr) && arr.length > 0 && arr[arr.length - 1] && !arr[arr.length - 1].is_user;
-      if (at === now - 1 && lastIsAi) return text;
-      return '';
-    } catch (e) { return ''; }
-  }
-  function isDirectorHit(it, dirText) {
-    if (!dirText || !it) return false;
-    const tr = Array.isArray(it.trigger) ? it.trigger : [];
-    if (!tr.length) return false;
-    for (const kw of tr) if (kw && dirText.indexOf(kw) >= 0) return true;
-    return false;
-  }
-
   /* ---------- v5.3.3 强制注入（本轮点名）----------
    * 作者在条目卡点「强制注入」→ 本轮（含重新生成 / swipe）注入一定带上该条目，
    * 不占触发 20 / 跟随 7 任何配额，也不写 sjda_hits（不产生粘性）。
    * 状态存本聊天元数据：{ ids: [...], at: aiDepth() }（at = 点击时的 AI 回复数）。
-   * 生效判定沿用导演指令同一规则（activeDirectorText）：
+   * 生效判定（同 aiDepth 规则）：
    *   aiDepth() === at               → 还没回复：本轮生成必带；
    *   aiDepth() === at + 1 且末条是 AI → 已回复，仍属同一轮：swipe / 重新生成 / 删回复重发继续有效；
    *   其余（发出下一条用户消息后）→ 失效。读取时顺手删键，避免删楼后 aiDepth 回退让旧强注复活。 */
@@ -2350,7 +2323,7 @@
   }
 
   /* 本轮注入的 base（v2）：
-   *   · 普通条目按 常驻 / 触发词 / 粘性 / 导演指令 筛选，触发条目受 MAX_INJECT_HIT 截断；
+   *   · 普通条目按 常驻 / 触发词 / 粘性 筛选，触发条目受 MAX_INJECT_HIT 截断；
    *   · 「跟随关系」唤醒（沿用）；
    *   · 地理祖先链补齐（只带祖先、不占配额）；
    *   · 历史连带：被注入的历史 → 关联目标（只一跳、不占配额；目标为地理再补祖先）；
@@ -2359,7 +2332,6 @@
     const base = readBase();
     const hits = refreshHits();
     const len = chatLen();
-    const dirText = activeDirectorText();
     let left = MAX_INJECT_HIT;
     const keep = {};
     const cats = (base.cats || []).map((c) => ({ id: c.id, name: c.name, items: [] }));
@@ -2375,7 +2347,7 @@
       for (const it of (c.items || [])) {
         if (!it || !isItemOn(it)) continue;
         const isForced = !!forceSet[it.id];
-        if (!isForced && !isEntryActive(it, hits, len) && !isDirectorHit(it, dirText)) continue;
+        if (!isForced && !isEntryActive(it, hits, len)) continue;
         const tr = Array.isArray(it.trigger) ? it.trigger : [];
         if (tr.length && !isForced) {
           if (left <= 0) continue;      // 命中太多 → 截断（防把注入撑爆；强注不占这个配额）
@@ -3065,13 +3037,10 @@
     <div class="sjda-srows">${list}</div>`;
   }
 
-  function hitBadge(it, hits, len, dirText) {
+  function hitBadge(it, hits, len) {
     const tr = (it && Array.isArray(it.trigger)) ? it.trigger : [];
     if (!tr.length) return '';
     const kw = '触发词：' + tr.join('、') + '｜';
-    if (!isEntryActive(it, hits, len) && isDirectorHit(it, dirText)) {
-      return `<span class="sjda-hit sjda-hit-on" title="${esc(kw)}当前生效中的导演指令点到了它 → 本轮会注入">导演命中</span>`;
-    }
     const at = (hits && typeof hits[it.id] === 'number') ? hits[it.id] : null;
     if (at == null) {
       return `<span class="sjda-hit sjda-hit-no" title="${esc(kw)}最近 ${SCAN_DEPTH} 条消息里没有出现 → 这一条目前不注入">未命中</span>`;
@@ -3084,12 +3053,12 @@
   }
 
   /* 条目卡（非地理分类）：标题 + 摘要（展开看全部字段）+ 操作。 */
-  function itemCardHtml(c, it, arr, hits, len, dirText, forceSet) {
+  function itemCardHtml(c, it, arr, hits, len, forceSet) {
     const on = isItemOn(it);
     const open = !!UI.expanded[it.id];
     const hasTrig = Array.isArray(it.trigger) && it.trigger.length;
     const forcedNow = !!(forceSet && forceSet[it.id]);
-    const live = on && (forcedNow || !hasTrig || isEntryActive(it, hits, len) || isDirectorHit(it, dirText));
+    const live = on && (forcedNow || !hasTrig || isEntryActive(it, hits, len));
     const itChars = itemCharCount(c.name, it);
     const ii = arr.indexOf(it);
     const fl = open ? itemFieldLines(c.name, it).map((x) => `<div class="sjda-fv"><span class="sjda-fk">${esc(x.k)}：</span>${bodyHtml(x.v)}</div>`).join('') : '';
@@ -3104,7 +3073,7 @@
           ${(on && forcedNow) ? '<span class="sjda-kind sjda-forcebadge" title="本轮强制注入：这一轮一定注入（不占 20 条上限）；重新生成 / swipe 仍有效；发下一条消息后自动撤销">强注</span>' : ''}
           ${(on && it.follow === true && canRelCat(c.name)) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>'
             : (on && c.name === '器物' && implicitFollowOwnerId(readBase(), it)) ? '<span class="sjda-kind" title="器物归属自动跟随：归属的人物在场时自动注入（不用勾「跟随关系」）">跟随</span>' : ''}
-          ${on ? hitBadge(it, hits, len, dirText) : ''}
+          ${on ? hitBadge(it, hits, len) : ''}
           <button class="sjda-mini sjda-more" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起：只留标题与摘要' : '看全部字段与操作'}">${open ? '收起' : '⋯'}</button>
         </div>
         ${open && fl ? `<div class="sjda-itemfields">${fl}</div>` : `<div class="sjda-itembody sjda-itemsum">${bodyHtml(itemSummaryV2(c.name, it))}</div>`}
@@ -3122,7 +3091,7 @@
   }
 
   /* 地理树：全部节点以缩进树形展示（按需展开 = 字段点开才渲染）。 */
-  function geoTreeHtml(base, c, hits, len, dirText, forceSet) {
+  function geoTreeHtml(base, c, hits, len, forceSet) {
     const items = (c.items || []).filter((x) => x && !x.rel);
     if (!items.length) return `<div class="sjda-empty">这个分类还没有条目。<br>点上面的「<b>＋</b>」建一条。</div>`;
     const byId = {};
@@ -3140,7 +3109,7 @@
       const open = !!UI.expanded[it.id];
       const hasTrig = Array.isArray(it.trigger) && it.trigger.length;
       const forcedNow = !!(forceSet && forceSet[it.id]);
-      const live = on && (forcedNow || !hasTrig || isEntryActive(it, hits, len) || isDirectorHit(it, dirText));
+      const live = on && (forcedNow || !hasTrig || isEntryActive(it, hits, len));
       const ind = Math.min(depth, 5) * 14;
       const fl = open ? itemFieldLines('地理环境', it).map((x) => `<div class="sjda-fv"><span class="sjda-fk">${esc(x.k)}：</span>${bodyHtml(x.v)}</div>`).join('') : '';
       return `<div class="sjda-georow${on ? '' : ' sjda-item-off'}" data-sjda-itemcard="${esc(it.id)}" data-sjda-incat="${esc(c.id)}" style="padding-left:${ind}px">
@@ -3151,7 +3120,7 @@
           ${on ? '' : '<span class="sjda-offbadge">已停用</span>'}
           ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
           ${(on && forcedNow) ? '<span class="sjda-kind sjda-forcebadge" title="本轮强制注入：这一轮一定注入（不占 20 条上限）；重新生成 / swipe 仍有效；发下一条消息后自动撤销">强注</span>' : ''}
-          ${on ? hitBadge(it, hits, len, dirText) : ''}
+          ${on ? hitBadge(it, hits, len) : ''}
           <span class="sjda-grow"></span>
           <button class="sjda-mini" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起' : '看位置 / 介绍'}">${open ? '收起' : '⋯'}</button>
           <button class="sjda-mini" data-sjda-addchild="${esc(it.id)}" title="在「${esc(it.title || '')}」下面新建子条目">＋子</button>
@@ -3174,20 +3143,19 @@
     if (!arr.length) return `<div class="sjda-empty">这个分类还没有条目。<br>点上面的「<b>＋</b>」建一条。</div>`;
     const hits = readHits();
     const len = chatLen();
-    const dirText = activeDirectorText();
     const forceSet = forceSetNow(base);
-    if (def && def.tree) return geoTreeHtml(base, c, hits, len, dirText, forceSet);
+    if (def && def.tree) return geoTreeHtml(base, c, hits, len, forceSet);
     if (def && def.subs) {
       let html = '';
       for (const sub of def.subs) {
         const list = arr.filter((it) => String(it.sub || def.defaultSub || '') === sub);
         if (!list.length) continue;
         html += `<div class="sjda-subhead">${esc(sub)}<span class="sjda-subn">${list.length}</span></div>`
-          + `<div class="sjda-items">${list.map((it) => itemCardHtml(c, it, arr, hits, len, dirText, forceSet)).join('')}</div>`;
+          + `<div class="sjda-items">${list.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet)).join('')}</div>`;
       }
       return html;
     }
-    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len, dirText, forceSet)).join('')}</div>`;
+    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet)).join('')}</div>`;
   }
 
   /* 分类总览：固定 8 行（CAT_DEFS 顺序）；不可增删改名。 */
@@ -5045,10 +5013,9 @@
         + ' —— 点名字直达条目，给它填「触发词」，就能把它从每轮注入里省掉。</div>'
       : '';
 
-    /* 命中记录：与注入同一套口径（readHits 存的就是"第几楼提到"；同时显示本轮导演指令点名的条目）。 */
+    /* 命中记录：与注入同一套口径（readHits 存的就是"第几楼提到"）。 */
     const hits = readHits();
     const len = chatLen();
-    const dirText = activeDirectorText();
     const hitRows = [];
     for (const c of (ab.cats || [])) for (const it of (c.items || [])) {
       const at = (hits && typeof hits[it.id] === 'number') ? hits[it.id] : null;
@@ -5058,9 +5025,6 @@
         hitRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(it.title || '（无标题）')) + '</span>'
           + '<span class="sjda-v">第 ' + (at + 1) + ' 楼 · 粘性剩 ' + left + ' 轮'
           + (it.rel ? ' · 关系' : '') + '</span></div>');
-      } else if (isDirectorHit(it, dirText)) {
-        hitRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(it.title || '（无标题）')) + '</span>'
-          + '<span class="sjda-v">导演指令点名 · 本轮生效</span></div>');
       }
     }
     const hitHtml = hitRows.length

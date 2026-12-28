@@ -12,10 +12,10 @@
 
 本仓库本身就是 SillyTavern 原生第三方扩展（根目录 `manifest.json` + `index.js` + `style.css` + `ext/*`）：
 - **零外部依赖**：无需安装酒馆助手，无需手动导入世界书 / 脚本 / 正则。
-- **5 条常驻规则走原生世界书引擎**：ST `>= 1.14.0` 通过 `WORLDINFO_ENTRIES_LOADED` 纯内存注入 `data.globalLore`（`01`/`04` 进 `Before Char`，`02`/`03`/`05` 进 `customDepthWI_1_0`，双 `ignoreBudget`）；ST `< 1.14.0` 自动回退同步真实全局世界书 `【世界基底（自动）】`。
+- **3 条常驻规则走原生世界书引擎**（v6.0.0 已移除特殊系统）：ST `>= 1.14.0` 通过 `WORLDINFO_ENTRIES_LOADED` 纯内存注入 `data.globalLore`（`01` 进 `Before Char`，`02`/`03` 进 `customDepthWI_1_0`，双 `ignoreBudget`）；ST `< 1.14.0` 自动回退同步真实全局世界书 `【世界基底（自动）】`。
 - **`<world_edit>` 四层隐藏（零全局正则）**：`generate_interceptor` 提示词层去块 → ST 1.15+/1.18+ `messageFormatter`（BEFORE_REGEX）同步去块 → TauriTavern `ChatSurface` 内容处理器（`manifest.hooks.chatSurface`，在宿主把 HTML 交给运行时前剪块）→ 显示层就地清理（双指纹 / 脱标签行探针 + `makeLast`/延迟复核；**含 `iframe` / `.TH-render` 等前端卡片绝不整条重绘**）。扩展设置抽屉附「隐藏诊断」一行。
 - **已验证环境**：TauriTavern 2.5.1（兼容基线 ST 1.19.1，移动端）真机通过；上游 SillyTavern 浏览器路径保留。**不自动改写 ST 正则表**（要抢先后请把删块脚本放预设侧）。
-- **双面板**：魔棒菜单「编辑世界基底（自动）」/「编辑特殊系统」+ 扩展抽屉热启停。
+- **单面板**：魔棒菜单「编辑世界基底（自动）」+ 扩展抽屉热启停（特殊系统面板 / 导演指令 / 上帝模式已于 v6.0.0 整体删除）。
 - **安装**：酒馆「扩展 → 安装扩展」粘贴 `https://github.com/author6160-cyber/World-Base-Auto.git`（分支 `dev` 或留空用 `main`）。
 - **与必装插件共存**：与 `st-memory-enhancement`（记忆增强表格）、`ST-Prompt-Template` 同场运行；详见证 `经验库/常配生态插件.md`。建议把记忆表格的注入深度设为 **`deep ≥ 1`**（**待实测**，避免它的表格提示词排在 `<world_edit_rule>` 之后）。设定文本含 `<%` 时保存会提示（Prompt Template 可能当模板执行；不静默改原文）。
 
@@ -179,8 +179,8 @@
 
 - **设定方向**：建设 / 修改 / 自动判断三类；`落到分类` 为 8 类下拉（可留空）+ 二级下拉；进度按「分类 + 二级」计（地理按整类）；相关现有条目以**字段**形式注入（`分类「角色·人物」｜标题「…」` + 字段逐行）；支持 `! 设定方向｜原文｜达成`。
 - **反馈页**：AI `?` 提问箱 + 被挡记录（可重试 / 重扫上一条）。
-- **注入槽**（位置不变）：`sjda_base` = `<world_auto>` + `<world_edit_rule>`（IN_CHAT d1）；`sjda_before` = `<setting_goal>`（BEFORE_PROMPT d0）；特殊系统 `tsxt_state`（IN_CHAT d1）/ `tsxt_dir`（IN_CHAT d0）。
-- **世界书规则**：`ext/rules.js` = 5 条常驻（遵守法则 / 最高铁律 / 写入协议 + 特殊系统法则 / 子块语义；**3506 字** ≤ 护栏 5000，`tokenBudget` 5200）。
+- **注入槽**（位置不变）：`sjda_base` = `<world_auto>` + `<world_edit_rule>`（IN_CHAT d1）；`sjda_before` = `<setting_goal>`（BEFORE_PROMPT d0）。特殊系统 `tsxt_state` / `tsxt_dir` 等旧槽在启动 / 停用时自动清空，v6.0.0 起不再注入。
+- **世界书规则**：`ext/rules.js` = 3 条常驻（遵守法则 / 最高铁律 / 写入协议；**2773 字** ≤ 护栏 7000，`tokenBudget` 7200）。
 
 ## 目录
 
@@ -188,9 +188,9 @@
 World-Base-Auto/
 ├── manifest.json / index.js / style.css  SillyTavern 原生扩展入口
 ├── 桌面编辑器.html         离线单文件：① 旧数据只读（旧样式） ② 新模板新样式可视化编辑（与插件一致）→ 导出 v2
-├── ext/                    构建器 build-ext.mjs 与生成模块（rules.js / editor.js / special.js）
-├── books/                  内置 5 条常驻规则源（skeleton.json / entries.json / frag/*.md）
-├── script/                 两个面板模块真源（编辑器.src.js / 特殊系统.src.js）
+├── ext/                    构建器 build-ext.mjs 与生成模块（rules.js / editor.js）
+├── books/                  内置 3 条常驻规则源（skeleton.json / entries.json / frag/*.md）
+├── script/                 面板模块真源（编辑器.src.js）
 ├── _test/                  测试与校验工具（含 test-v2 / test-ui-v2 / test-desktop / check-world 等）
 ├── _docs/                  需求 / 优化方案 / 生成协议 / 样例（样例-设定-v4.json 等）
 ├── 经验库/                 ST 实战经验库（随仓库版本化）
