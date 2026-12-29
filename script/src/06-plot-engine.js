@@ -50,7 +50,7 @@
     const on = Array.isArray(o.onstage) ? o.onstage.map((x) => String(x == null ? '' : x).trim()).filter(Boolean) : [];
     const used = Array.isArray(o.usedCuts) ? o.usedCuts.map((x) => String(x == null ? '' : x).trim()).filter(Boolean) : [];
     const rej = Array.isArray(o.rejected) ? o.rejected.map((x) => String(x == null ? '' : x).trim().slice(0, 160)).filter(Boolean) : [];
-    const clues = Array.isArray(o.clues) ? o.clues.map(plotClueNorm).filter((c) => c.text).slice(0, 30) : [];
+    const clues = Array.isArray(o.clues) ? o.clues.map(plotClueNorm).filter((c) => c.text || (c.type === '物品' && c.itemId)).slice(0, 30) : [];
     /* v6.4.0：旧数据没有 seed → 用旧 desc 充当想法种子；新数据 seed 可独立为空（不回落 desc） */
     const seedRaw = (o.seed === undefined && o.desc != null) ? o.desc : o.seed;
     const cdVal = (o.countdown == null || o.countdown === '') ? null : plotNum(o.countdown, 0, 0, 999);
@@ -173,6 +173,54 @@
   }
   function plotClueLinked(base, c) {
     return !!(c && c.itemId && findItemById(base, c.itemId));
+  }
+  /* v6.5.1：物品线索关联已有器物时，线索内容可留空 —— 自动读取器物条目「介绍」→「特殊功能」→ 标题（随器物修改实时跟随）。 */
+  function plotClueAutoText(base, c) {
+    if (!c || !c.itemId) return '';
+    const loc = findItemById(base, c.itemId);
+    if (!loc || !loc.item) return '';
+    const f = loc.item.fields || {};
+    const intro = String(f['介绍'] == null ? '' : f['介绍']).replace(/\s+/g, ' ').trim();
+    if (intro) return intro;
+    const sf = String(f['特殊功能'] == null ? '' : f['特殊功能']).replace(/\s+/g, ' ').trim();
+    if (sf) return sf;
+    return String(loc.item.title || '').trim();
+  }
+  function plotClueText(base, c) {
+    const own = String((c && c.text) || '').replace(/\s+/g, ' ').trim();
+    if (own) return own;
+    return plotClueAutoText(base, c);
+  }
+  function plotCluePlaceholder(type, itemSel) {
+    if (type !== '物品') return '线索内容（物品 / 他人无意中的言语 / 其他）';
+    if (String(itemSel || '').indexOf('item:') === 0) return '线索内容（留空 = 自动使用关联器物的「介绍」）';
+    if (itemSel === '__pending') return '线索内容（待建立器物：请写线索内容）';
+    return '线索内容（选择已有器物后可留空，自动使用器物「介绍」）';
+  }
+  /* v6.5.1：器物条目 → 关联事件映射（按事件线索 itemId 反查；设定页器物卡片 / 编辑页显示用） */
+  function plotEventEnded(e) {
+    return !!(e && (e.stage === '已完结' || e.stage === '淡出' || e.outcome === '悬案'));
+  }
+  function plotItemLinkedEvents() {
+    const map = {};
+    try {
+      const state = readPlot();
+      for (const ev of (state.events || [])) {
+        if (!ev || !Array.isArray(ev.clues)) continue;
+        const seen = {};
+        for (const c of ev.clues) {
+          if (!c || c.type !== '物品' || !c.itemId || seen[c.itemId]) continue;
+          seen[c.itemId] = 1;
+          (map[c.itemId] = map[c.itemId] || []).push({
+            id: String(ev.id || ''),
+            title: String(ev.title || '（未命名事件）'),
+            stage: String(ev.stage || ''),
+            ended: plotEventEnded(ev),
+          });
+        }
+      }
+    } catch (e) {}
+    return map;
   }
   /* 线索标签：类型[·关键][·器物/待建立/关联已失效][·建议经手] */
   function plotClueTag(c, base) {
@@ -613,14 +661,18 @@
     } else if (p.kind === 'expose') {
       const kw = String(p.text || '').trim();
       if (!kw) return { applied: false, why: '@ 线索露出 行缺少线索文本/关键词' };
-      const cl = (ev.clues || []).find((c) => c && (c.text === kw || c.text.indexOf(kw) >= 0 || kw.indexOf(c.text) >= 0));
+      const cl = (ev.clues || []).find((c) => {
+        if (!c) return false;
+        const ct = plotClueText(base, c);
+        return !!ct && (ct === kw || ct.indexOf(kw) >= 0 || kw.indexOf(ct) >= 0);
+      });
       if (!cl) return { applied: false, why: '事件「' + ev.title + '」线索清单里找不到匹配「' + kw.slice(0, 24) + '」的作者锁定线索（不可新增线索）' };
       if (!cl.exposed) {
         cl.exposed = true;
         cl.exposedFloor = plotNum(layer && layer.floor, 0, 0, 99999);
         mutated = true;
       } else {
-        return { applied: false, why: '线索「' + cl.text.slice(0, 24) + '」已标记为露出（F' + (cl.exposedFloor || '?') + '），无需重复标记' };
+        return { applied: false, why: '线索「' + plotClueText(base, cl).slice(0, 24) + '」已标记为露出（F' + (cl.exposedFloor || '?') + '），无需重复标记' };
       }
     } else if (p.kind === 'close') {
       if (p.stage === '悬案') {
@@ -729,7 +781,7 @@
         '  Seed（作者想法种子 · 只读）: ' + (e.seed || '（空）'),
         '  线索清单（作者锁定 · 只读素材；已露出的不要重复投放，新露出的写 @ 线索露出）: '
           + ((e.clues || []).length
-            ? e.clues.map((c) => '[' + (c.exposed ? ('已露出' + (c.exposedFloor ? ' F' + c.exposedFloor : '')) : '未露出') + '·' + plotClueTag(c, base) + '] ' + c.text + (c.source ? '（' + c.source + '）' : '') + (c.note ? '（' + c.note + '）' : '')).join(' ｜ ')
+            ? e.clues.map((c) => '[' + (c.exposed ? ('已露出' + (c.exposedFloor ? ' F' + c.exposedFloor : '')) : '未露出') + '·' + plotClueTag(c, base) + '] ' + plotClueText(base, c) + (c.source ? '（' + c.source + '）' : '') + (c.note ? '（' + c.note + '）' : '')).join(' ｜ ')
             : '（作者未填线索）'),
         '  真相（作者锁定 · 主 AI 不可见；只在阶段进入 收束 后主 AI 才会拿到并要求揭晓）: ' + (e.secret || '（空）'),
         '  Desc（当前进展 · 可更新）: ' + (e.desc || '（空）'),
@@ -943,7 +995,7 @@
       title: ev.title, kind: ev.kind, lead: plotLeadLabel(ev, base), agency: ev.agency, stage: ev.stage,
       when: ev.when, countdown: ev.countdown, seed: ev.seed, desc_now: ev.desc, next: ev.next, onstage: ev.onstage,
       used_cuts_avoid_repeat: (ev.usedCuts || []).length ? ev.usedCuts.slice(-6) : undefined,
-      clues: ev.clues.map((c) => ({ exposed: c.exposed ? ('已露出 F' + (c.exposedFloor || '?')) : '未露出', tag: plotClueTag(c, base), text: c.text, source: c.source || undefined, note: c.note || undefined })),
+      clues: ev.clues.map((c) => ({ exposed: c.exposed ? ('已露出 F' + (c.exposedFloor || '?')) : '未露出', tag: plotClueTag(c, base), text: plotClueText(base, c), source: c.source || undefined, note: c.note || undefined })),
       secret_for_reference_only_never_put_in_onstage: ev.secret || undefined,
     }, null, 2));
     secs.push('【其他活跃事件（避免撞车 / 抢同一个线索）】\n' + others);
@@ -1141,7 +1193,7 @@
     return '<div class="sjda-cluerow" data-sjda-cluerow="1" data-sjda-cid="' + esc(o.id || '') + '" data-sjda-clueexp-val="' + esc(expAttr) + '" style="display:flex;flex-direction:column;gap:4px;margin-bottom:8px;padding:6px;border:1px solid var(--sjda-line);border-radius:6px">'
       + '<div style="display:flex;gap:4px;align-items:center;flex-wrap:nowrap">'
       + '<select class="sjda-input sjda-pinput" style="width:74px;flex:0 0 auto" data-sjda-cluetype="1">' + PLOT_CLUE_TYPES.map((x) => '<option value="' + x + '"' + (type === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>'
-      + '<input class="sjda-input" style="flex:1 1 auto;min-width:100px" data-sjda-cluetext="1" value="' + esc(o.text || '') + '" placeholder="线索内容（物品 / 他人无意中的言语 / 其他）">'
+      + '<input class="sjda-input" style="flex:1 1 auto;min-width:100px" data-sjda-cluetext="1" value="' + esc(o.text || '') + '" placeholder="' + esc(plotCluePlaceholder(type, sel)) + '">'
       + '<label style="white-space:nowrap;flex:0 0 auto;font-size:12px"><input type="checkbox" data-sjda-cluekey="1"' + (o.key ? ' checked' : '') + '> 关键</label>'
       + '<button class="sjda-mini sjda-mini-danger" style="flex:0 0 auto" data-sjda-cluedel="1" title="移除这条线索">移除</button>'
       + '</div>'
@@ -1151,7 +1203,7 @@
       + (o.exposed ? '<span class="sjda-kind" style="flex:0 0 auto">已露出' + (o.exposedFloor ? ' F' + o.exposedFloor : '') + '</span>' : '')
       + '<span data-sjda-clueitembox="1" style="display:' + (isItem ? 'flex' : 'none') + ';flex-wrap:wrap;gap:4px;align-items:center;width:100%">'
       + '<select class="sjda-input sjda-pinput" style="flex:1;min-width:150px" data-sjda-clueitem="1">' + plotItemOptionsHtml(base, sel) + '</select>'
-      + '<input class="sjda-input" style="width:150px" data-sjda-clueitemname="1" value="' + esc(pendName) + '" placeholder="待建立器物名">'
+      + '<input class="sjda-input" style="width:150px;display:' + (sel === '__pending' ? 'block' : 'none') + '" data-sjda-clueitemname="1" value="' + esc(pendName) + '" placeholder="待建立器物名">'
       + '</span>'
       + '</div>'
       + '</div>';
@@ -1165,13 +1217,6 @@
     Array.from(sh.querySelectorAll('[data-sjda-cluerow]')).forEach((row) => {
       const q = (a) => row.querySelector('[' + a + ']');
       const val = (a) => { const el = q(a); return el ? String(el.value == null ? '' : el.value).trim() : ''; };
-      const text = val('data-sjda-cluetext');
-      if (!text) return;
-      const cid = String(row.getAttribute('data-sjda-cid') || '').trim();
-      const prev = cid ? oldById[cid] : null;
-      const expRaw = String(row.getAttribute('data-sjda-clueexp-val') || '').split('|');
-      const exposed = prev ? !!prev.exposed : (expRaw[0] === '1');
-      const exposedFloor = prev ? (Number(prev.exposedFloor) || 0) : (Number(expRaw[1]) || 0);
       const type = PLOT_CLUE_TYPES.indexOf(val('data-sjda-cluetype')) >= 0 ? val('data-sjda-cluetype') : '其他';
       const itemSel = val('data-sjda-clueitem');
       let itemId = '', itemName = '';
@@ -1179,6 +1224,14 @@
         if (itemSel.indexOf('item:') === 0) itemId = itemSel.slice(5);
         else if (itemSel === '__pending') itemName = val('data-sjda-clueitemname');
       }
+      const text = val('data-sjda-cluetext');
+      /* v6.5.1：关联已有器物的物品线索允许线索内容留空（渲染/提示词自动用器物「介绍」） */
+      if (!text && !(type === '物品' && itemId)) return;
+      const cid = String(row.getAttribute('data-sjda-cid') || '').trim();
+      const prev = cid ? oldById[cid] : null;
+      const expRaw = String(row.getAttribute('data-sjda-clueexp-val') || '').split('|');
+      const exposed = prev ? !!prev.exposed : (expRaw[0] === '1');
+      const exposedFloor = prev ? (Number(prev.exposedFloor) || 0) : (Number(expRaw[1]) || 0);
       out.push(plotClueNorm({
         id: cid,
         text, type,
@@ -1309,6 +1362,55 @@
     /* v6.2.1：「保存并让 AI 策划」——保存成功后直接进入总编剧过程策划（先出预览，不自动应用） */
     if (opts && opts.plan) { plotPlanGene(ev.id).catch(() => {}); }
   }
+  /* v6.5.1：引擎页「快速关联器物」—— 选事件 + 器物直接追加一条物品线索（线索内容可留空 = 自动取器物「介绍」）。 */
+  function openClueQuickSheet() {
+    const base = readBase();
+    const state = readPlot();
+    const evs = (state.events || []).slice().sort((a, b) => (plotEventEnded(a) ? 1 : 0) - (plotEventEnded(b) ? 1 : 0) || ((Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)));
+    if (!evs.length) { toast('warning', '还没有剧情事件，先点「＋ 新建事件」。'); return; }
+    const c = (base.cats || []).find((x) => x.name === '器物');
+    const items = ((c && c.items) || []).filter((it) => it && !it.rel && isItemOn(it));
+    if (!items.length) { toast('warning', '设定库里还没有启用的「器物」条目。'); return; }
+    const evOpts = evs.map((e) => '<option value="' + esc(e.id) + '">' + esc(e.title) + '（' + esc(e.stage) + (plotEventEnded(e) ? ' · 已结束' : '') + '）</option>').join('');
+    const itOpts = '<option value="">请选择器物…</option>' + items.map((it) => '<option value="' + esc(it.id) + '">' + esc(String(it.title || '（未命名器物）')) + '</option>').join('');
+    openSheet({
+      title: '快速关联器物到事件',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">直接给选定的事件追加一条「物品」线索；同一事件不会重复关联同一器物。线索内容留空 = 自动使用该器物条目的「介绍」（器物内容修改后线索自动跟随）。</div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">事件<span class="sjda-freq">*</span></label><select class="sjda-input sjda-pinput" data-sjda-ql-event="1">' + evOpts + '</select></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">器物<span class="sjda-freq">*</span></label><select class="sjda-input sjda-pinput" data-sjda-ql-item="1">' + itOpts + '</select></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">线索内容<span class="sjda-formnote">可选；留空 = 自动使用关联器物的「介绍」</span></label><input class="sjda-input" data-sjda-ql-text="1" placeholder="留空 = 自动使用器物「介绍」"></div>'
+        + '<label class="sjda-secrow"><input type="checkbox" data-sjda-ql-key="1"> 关键线索（仅作提示）</label>'
+        + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-ql-ok="1">关联</button>',
+    });
+  }
+  function clueQuickOk() {
+    const sh = sheetEl(); if (!sh) return;
+    const val = (a) => { const el = sh.querySelector('[' + a + ']'); return el ? String(el.value == null ? '' : el.value).trim() : ''; };
+    const evId = val('data-sjda-ql-event');
+    const itemId = val('data-sjda-ql-item');
+    if (!itemId) { relLabelErr('请选择要关联的器物。'); return; }
+    const base = readBase();
+    const loc = findItemById(base, itemId);
+    if (!loc || !loc.item || loc.cat !== '器物' || loc.item.rel) { relLabelErr('找不到该器物条目（可能已被删除）。'); return; }
+    const state = readPlot();
+    const ev = (state.events || []).find((e) => e && e.id === String(evId));
+    if (!ev) { relLabelErr('找不到该事件（可能已被删除）。'); return; }
+    if ((ev.clues || []).some((c) => c && c.type === '物品' && String(c.itemId || '') === itemId)) {
+      relLabelErr('事件「' + ev.title + '」已经关联了器物「' + String(loc.item.title || '') + '」，无需重复关联。');
+      return;
+    }
+    if ((ev.clues || []).length >= 30) { relLabelErr('该事件的线索已达上限 30 条。'); return; }
+    const clue = plotClueNorm({ type: '物品', itemId, text: val('data-sjda-ql-text'), key: !!(sh.querySelector('[data-sjda-ql-key]') || {}).checked, source: '', hintWho: '', note: '', exposed: false, exposedFloor: 0 });
+    plotHistoryPush(state);
+    ev.clues = (ev.clues || []).concat([clue]).slice(0, 30);
+    ev.clueRev = (Number(ev.clueRev) || 0) + 1;
+    ev.updatedAt = Date.now();
+    writePlot(state);
+    closeSheet();
+    inject(); rerender({ top: true });
+    toast('success', '已把器物「' + String(loc.item.title || '') + '」关联到事件「' + ev.title + '」。');
+  }
   function plotToggleFlag(id, key) {
     const state = readPlot();
     const ev = (state.events || []).find((e) => e.id === String(id));
@@ -1343,7 +1445,7 @@
     ev.updatedAt = Date.now();
     writePlot(state);
     rerender();
-    toast('info', '线索「' + cl.text.slice(0, 18) + '」已标记为' + (cl.exposed ? '已露出' : '未露出'));
+    toast('info', '线索「' + plotClueText(readBase(), cl).slice(0, 18) + '」已标记为' + (cl.exposed ? '已露出' : '未露出'));
   }
   function plotToggleSecret(id) {
     if (!UI.plotSecretOpen) UI.plotSecretOpen = {};
@@ -1459,7 +1561,7 @@
         ? (e.clues || []).map((c) => {
           const expLbl = c.exposed ? ('已露出' + (c.exposedFloor ? ' F' + c.exposedFloor : '')) : '未露出';
           return '<span class="sjda-clueitem"><button class="sjda-cluebadge' + (c.exposed ? ' is-exposed' : '') + '" data-sjda-clueexp="' + esc(e.id + '|' + c.id) + '" title="点击切换露出状态（避免长对话重复抛出）">' + esc(expLbl) + '</button> '
-            + '[' + esc(plotClueTag(c, base)) + '] ' + esc(c.text) + (c.source ? ('（' + esc(c.source) + '）') : '') + '</span>';
+            + '[' + esc(plotClueTag(c, base)) + '] ' + esc(plotClueText(base, c)) + (c.source ? ('（' + esc(c.source) + '）') : '') + '</span>';
         }).join(' ')
         : '（未填）';
       const stallKey = (e.stall && (e.blockWhy || e.resumeWhen))
@@ -1510,6 +1612,7 @@
       + '<div class="sjda-pfcard" data-sjda-engdir="1">'
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">剧情引擎</span><span class="sjda-pftag">' + (splitPlot ? '独立剧情导演 · 轻量同步' : '副 API 合并轻同步') + ' · 因果由你手控</span><span class="sjda-grow"></span>'
       + (state.history && state.history.length ? '<button class="sjda-mini" data-sjda-drvundo="1" title="撤销上一次引擎改动（编辑 / 删 / 策划应用）">撤销改动</button>' : '')
+      + '<button class="sjda-mini sjda-mini-ai" data-sjda-cluequick="1" title="不用进入事件编辑：直接选择事件与器物，追加一条器物线索">＋ 快速关联器物</button>'
       + '<button class="sjda-mini sjda-mini-ai" data-sjda-drvnew="1">＋ 新建事件</button></div>'
       + '<div class="sjda-formhint">半自动模式：每条事件的<b>想法种子 / 线索清单 / 真相</b>由你锁定；副 API 每轮轻同步只写<b>过程</b>（阶段 / 当前进展 / 下一步 / 当前切口 / 线索露出 / 主角小步 / 何时收束），不改三要素。真相只给副 API 与你，永不提前注入主 AI（进入「收束」阶段后才会随简报给出）。活跃事件 ' + activeN + ' 条（上限 ' + state.director.maxActive + '）。</div>'
       + '<div class="sjda-formhint">简报侵入度：' + levelSel + '　上限：' + maxSel + '　<button class="sjda-mini" data-sjda-drvnow="1" title="立即让剧情导演同步最后一条 AI 回复">立即轻同步</button></div>'

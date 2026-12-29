@@ -4041,6 +4041,61 @@ console.log('\n=== 33. v6.5.0-P2 全插件 P1 关键回归（orgParseJson / Open
   }
 }
 
+
+console.log('\n=== 34. v6.5.1 器物线索联动：物品线索内容可留空并自动跟随器物「介绍」/ @线索露出 按自动内容匹配 ===');
+{
+  const h = makeHarness();
+  h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4, plotSplit: false }));
+  h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+  h.ctx.mainApi = 'openai';
+  h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+  h.ctx.getChatCompletionModel = () => 'mgr-model';
+  run(h);
+  h.ctx.chat = [{ is_user: true, mes: '开场。' }, { is_user: false, mes: '沈砚打开铜匣。' }];
+  h.meta.sjda_base = v2Seed([
+    { name: '角色', items: [roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] })] },
+    { name: '器物', items: [{ id: 'it1', title: '铜匣', fields: { '介绍': '旧铜匣，锁扣刻着星纹' }, trigger: ['铜匣'] }] },
+  ]);
+  fire(h, 'GENERATION_AFTER_COMMANDS');
+  h.win.__sjdaPlotEventSave({ title: '藏宝图疑云', kind: '主线', agency: 'world', stage: '延展', clues: [{ type: '物品', itemId: 'it1', text: '' }] });
+  const evOf = () => (JSON.parse(h.meta.sjda_plot || '{}').events || [])[0];
+  check('v6.5.1 plotEventNorm：保留「关联已有器物 + 线索内容留空」的线索',
+    (() => { const ev = evOf(); return ev && ev.clues.length === 1 && ev.clues[0].itemId === 'it1' && ev.clues[0].text === ''; })(),
+    JSON.stringify(evOf()));
+  let cap = [];
+  h.ctx.ChatCompletionService = { async processRequest(p) { cap.push(JSON.parse(JSON.stringify(p.messages || []))); return { content: '<world_edit>\n</world_edit>' }; } };
+  h.ctx.chat.push({ is_user: false, mes: '沈砚端详铜匣。' });
+  await h.win.__sjdaMgrNow();
+  const usr1 = String((cap[0] && cap[0][1] && cap[0][1].content) || '');
+  check('v6.5.1 副 API 上下文：空线索内容自动使用关联器物「介绍」（器物:铜匣｜旧铜匣，锁扣刻着星纹）',
+    /器物:铜匣\]\s*旧铜匣，锁扣刻着星纹/.test(usr1),
+    usr1.slice(usr1.indexOf('线索清单'), usr1.indexOf('线索清单') + 300));
+  /* 修改器物介绍 → 下一轮上下文实时跟随；@ 线索露出 可用自动内容中的关键词匹配 */
+  {
+    const b = JSON.parse(h.meta.sjda_base);
+    const it = b.cats.find((c) => c.name === '器物').items.find((x) => x.id === 'it1');
+    it.fields['介绍'] = '新刻痕：铜匣内藏地图';
+    h.meta.sjda_base = JSON.stringify(b);
+  }
+  const cap2 = [];
+  h.ctx.chat.push({ is_user: false, mes: '沈砚细看铜匣，发现内藏地图。' });
+  h.ctx.ChatCompletionService = { async processRequest(p) { cap2.push(JSON.parse(JSON.stringify(p.messages || []))); return { content: '<world_edit>\n@ 线索露出｜藏宝图疑云｜新刻痕\n</world_edit>' }; } };
+  await h.win.__sjdaMgrNow();
+  const usr2 = String((cap2[0] && cap2[0][1] && cap2[0][1].content) || '');
+  check('v6.5.1 动态跟随 + @线索露出：器物介绍修改后上下文用新介绍；按自动线索内容匹配「新刻痕」成功标记已露出',
+    /新刻痕：铜匣内藏地图/.test(usr2) && !/旧铜匣，锁扣刻着星纹/.test(usr2) && evOf().clues[0].exposed === true,
+    JSON.stringify({ exposed: evOf().clues[0].exposed, usr: usr2.slice(usr2.indexOf('线索清单'), usr2.indexOf('线索清单') + 220) }));
+  /* 手填线索内容优先（覆盖器物介绍） */
+  h.win.__sjdaPlotEventSave({
+    id: evOf().id, title: '藏宝图疑云', kind: '主线', agency: 'world', stage: '延展', clueRev: 1,
+    clues: [{ type: '物品', itemId: 'it1', text: '作者手填的线索内容', exposed: true, exposedFloor: 2 }],
+  });
+  const ev3 = evOf();
+  check('v6.5.1 手填线索内容保留并优先于器物介绍；暴露状态编辑后不丢',
+    ev3.clues[0].text === '作者手填的线索内容' && ev3.clues[0].exposed === true && ev3.clues[0].exposedFloor === 2,
+    JSON.stringify(ev3.clues[0]));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

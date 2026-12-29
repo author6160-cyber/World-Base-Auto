@@ -498,3 +498,5 @@
 #${PANEL_ID} .sjda-cluebadge{display:inline-block;font-size:10.5px;line-height:18px;padding:0 6px;border-radius:999px;border:1px solid var(--sjda-border);background:var(--sjda-subtle);color:var(--sjda-muted);font-family:inherit;cursor:pointer;}
 #${PANEL_ID} .sjda-cluebadge:hover{border-color:var(--sjda-accent-bd);color:var(--sjda-text);}
 #${PANEL_ID} .sjda-cluebadge.is-exposed{color:var(--sjda-accent);background:var(--sjda-accent-bg);border-color:var(--sjda-accent-bd);font-weight:600;}
+#${PANEL_ID} .sjda-itemevlinks{font-size:11.5px;line-height:1.65;color:var(--sjda-info);margin-top:4px;word-break:break-word;}
+#${PANEL_ID} .sjda-itemevlinks b{font-weight:600;color:var(--sjda-info);}

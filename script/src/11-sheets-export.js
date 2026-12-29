@@ -1961,11 +1961,27 @@
         inject(); try { rerender(); } catch (e) {}
         return;
       }
-      /* v6.4.0：事件表单——线索类型切「物品」时显示「关联器物 / 待建立名」那一行，其他类型隐藏 */
+      /* v6.4.0：事件表单——线索类型切「物品」时显示「关联器物 / 待建立名」那一行，其他类型隐藏；
+       * v6.5.1：待建立名仅在选「待建立」时显示；线索内容占位提示按类型 / 关联状态同步。 */
       if (t.getAttribute('data-sjda-cluetype') != null) {
         const rowX = t.closest ? t.closest('[data-sjda-cluerow]') : null;
         const boxX = rowX ? rowX.querySelector('[data-sjda-clueitembox]') : null;
-        if (boxX) boxX.style.display = (String(t.value || '') === '物品') ? 'flex' : 'none';
+        const tyX = String(t.value || '');
+        if (boxX) boxX.style.display = (tyX === '物品') ? 'flex' : 'none';
+        const itemSelX = boxX && boxX.querySelector('[data-sjda-clueitem]') ? String(boxX.querySelector('[data-sjda-clueitem]').value || '') : '';
+        const pendX = rowX ? rowX.querySelector('[data-sjda-clueitemname]') : null;
+        if (pendX) pendX.style.display = (tyX === '物品' && itemSelX === '__pending') ? 'block' : 'none';
+        const txX = rowX ? rowX.querySelector('[data-sjda-cluetext]') : null;
+        if (txX) txX.placeholder = plotCluePlaceholder(tyX, itemSelX);
+        return;
+      }
+      if (t.getAttribute('data-sjda-clueitem') != null) {
+        const rowX = t.closest ? t.closest('[data-sjda-cluerow]') : null;
+        const selX = String(t.value || '');
+        const pendX = rowX ? rowX.querySelector('[data-sjda-clueitemname]') : null;
+        if (pendX) pendX.style.display = (selX === '__pending') ? 'block' : 'none';
+        const txX = rowX ? rowX.querySelector('[data-sjda-cluetext]') : null;
+        if (txX) txX.placeholder = plotCluePlaceholder('物品', selX);
         return;
       }
       /* v6.0.0 P4：自动大总结开关（按聊天存 sjda_story.autoSum；默认关；开启后每 20 轮在管理员完成后触发） */
@@ -2133,6 +2149,7 @@
        *    否则点浮层里的按钮会连带把整个面板关掉。 */
       const SHEET_ACTIONS = {
         'data-sjda-sheetclose': () => closeSheet(),
+        'data-sjda-ql-ok':      () => clueQuickOk(),
         'data-sjda-psok':       () => promptSheetOk(),
         'data-sjda-tploldexp':  (v) => tplOldExport(tplLoadLib().lib, v),
         'data-sjda-itploldexp': (v) => tplOldExport(itplLoadLib().lib, v),
@@ -2335,6 +2352,7 @@
         'data-sjda-nextsave':   () => storySaveNext(),
         'data-sjda-nextclear':  () => storyClearNext(),
         /* v6.2.0 剧情驱动引擎（顶栏「引擎」页） */
+        'data-sjda-cluequick':  () => openClueQuickSheet(),
         'data-sjda-drvnew':     () => openPlotSheet(''),
         'data-sjda-drvedit':    (v) => openPlotSheet(v),
         'data-sjda-drvok':      (v) => plotSheetOk(v),

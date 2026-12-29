@@ -2568,6 +2568,131 @@ console.log('\n=== 5aa. v6.5.0-P0 UI 回归：大总结编辑弹窗 / 二级切�
   closeP();
 }
 
+
+console.log('\n=== 5ab. v6.5.1 器物线索联动：选器物免填线索内容 / 器物条目显示关联事件 / 引擎页快速关联 ===');
+{
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_cats; delete meta.sjda_story; delete meta.sjda_plot;
+  meta.sjda_base = v2Seed([
+    { name: '角色', items: [roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] })] },
+    { name: '器物', items: [
+      { id: 'it1', title: '铜匣', fields: { '介绍': '旧铜匣，锁扣刻着星纹' } },
+      { id: 'it2', title: '铁尺', fields: { '介绍': '一柄铁尺', '特殊功能': '量地脉' } },
+    ] },
+  ]);
+  openCur();
+  click(P().querySelector('[data-sjda-tab="eng"]'));
+  const chg = (el) => { el.dispatchEvent(new parentWin.Event('change', { bubbles: true })); };
+  const evCard = () => P().querySelector('[data-sjda-drvev]');
+  const evNow = () => (JSON.parse(meta.sjda_plot || '{"events":[]}').events || []);
+  check('v6.5.1 引擎页：「＋ 快速关联器物」按钮存在', !!P().querySelector('[data-sjda-cluequick]') && /快速关联器物/.test(P().querySelector('[data-sjda-cluequick]').textContent));
+  click(P().querySelector('[data-sjda-drvnew]'));
+  let sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-drv-title]').value = '藏宝图疑云';
+  click(sh.querySelector('[data-sjda-clueadd]'));
+  let rows = Array.from(sh.querySelectorAll('[data-sjda-cluerow]'));
+  rows[0].querySelector('[data-sjda-cluetype]').value = '物品';
+  chg(rows[0].querySelector('[data-sjda-cluetype]'));
+  {
+    const row = rows[0];
+    const nameEl = row.querySelector('[data-sjda-clueitemname]');
+    const textEl = row.querySelector('[data-sjda-cluetext]');
+    const hiddenAtFirst = nameEl.style.display === 'none';
+    row.querySelector('[data-sjda-clueitem]').value = 'item:it1';
+    chg(row.querySelector('[data-sjda-clueitem]'));
+    check('v6.5.1 线索行：选「物品」后待建立名默认隐藏；选已有器物后仍隐藏，线索内容占位提示「留空自动使用器物介绍」',
+      hiddenAtFirst && nameEl.style.display === 'none' && textEl.value === ''
+      && /自动使用关联器物的「介绍」/.test(textEl.placeholder), nameEl.style.display + ' | ' + textEl.placeholder);
+    row.querySelector('[data-sjda-clueitem]').value = '__pending';
+    chg(row.querySelector('[data-sjda-clueitem]'));
+    const pendShown = nameEl.style.display === 'block';
+    row.querySelector('[data-sjda-clueitem]').value = 'item:it1';
+    chg(row.querySelector('[data-sjda-clueitem]'));
+    check('v6.5.1 线索行：选「待建立」才显示待建立器物名；切回已有器物再隐藏', pendShown && nameEl.style.display === 'none');
+  }
+  click(sh.querySelector('[data-sjda-drvok]'));
+  check('v6.5.1 保存：关联已有器物时线索内容可留空（text="" 且 itemId=it1 落库）',
+    evNow().length === 1 && evNow()[0].clues.length === 1 && evNow()[0].clues[0].itemId === 'it1' && evNow()[0].clues[0].text === '',
+    JSON.stringify(evNow()[0] && evNow()[0].clues));
+  check('v6.5.1 引擎卡片：留空线索自动显示器物「介绍」（旧铜匣，锁扣刻着星纹）',
+    /旧铜匣，锁扣刻着星纹/.test(evCard().textContent), evCard().textContent.slice(0, 400));
+  /* 修改器物介绍 → 卡片线索内容动态跟随 */
+  {
+    const b = JSON.parse(meta.sjda_base);
+    const it = b.cats.find((c) => c.name === '器物').items.find((x) => x.id === 'it1');
+    it.fields['介绍'] = '改后的铜匣介绍';
+    meta.sjda_base = JSON.stringify(b);
+  }
+  click(P().querySelector('[data-sjda-tab="cur"]'));
+  click(P().querySelector('[data-sjda-tab="eng"]'));
+  check('v6.5.1 动态跟随：修改器物「介绍」后引擎卡片线索内容随之更新',
+    /改后的铜匣介绍/.test(evCard().textContent) && !/旧铜匣，锁扣刻着星纹/.test(evCard().textContent));
+  /* 手填线索内容覆盖器物介绍 */
+  click(evCard().querySelector('[data-sjda-drvedit]'));
+  sh = P().querySelector('.sjda-sheet');
+  const t0 = sh.querySelectorAll('[data-sjda-cluerow]')[0].querySelector('[data-sjda-cluetext]');
+  check('v6.5.1 编辑回显：留空线索输入框仍为空（提示自动取器物介绍）', t0.value === '' && /自动使用关联器物的「介绍」/.test(t0.placeholder));
+  t0.value = '作者手填的线索内容';
+  click(sh.querySelector('[data-sjda-drvok]'));
+  check('v6.5.1 手填线索内容优先：卡片显示手填内容，不再显示器物介绍',
+    /作者手填的线索内容/.test(evCard().textContent) && !/改后的铜匣介绍/.test(evCard().textContent));
+  /* 器物卡片与编辑页显示关联事件 */
+  click(P().querySelector('[data-sjda-tab="cur"]'));
+  openCat('器物');
+  const card1 = P().querySelector('[data-sjda-itemcard="it1"]');
+  check('v6.5.1 器物卡片显示关联事件（铜匣 → 藏宝图疑云）',
+    !!card1 && !!card1.querySelector('[data-sjda-itemevents]') && /关联事件：/.test(card1.querySelector('[data-sjda-itemevents]').textContent)
+    && /藏宝图疑云/.test(card1.querySelector('[data-sjda-itemevents]').textContent),
+    card1 ? card1.textContent.slice(0, 300) : 'no card');
+  click(card1.querySelector('[data-sjda-edititem]'));
+  check('v6.5.1 器物编辑页也显示关联事件', !!P().querySelector('[data-sjda-itemevents]') && /藏宝图疑云/.test(P().querySelector('[data-sjda-itemevents]').textContent));
+  click(P().querySelector('[data-sjda-canceledit]'));
+  /* 快速关联器物到事件 */
+  click(P().querySelector('[data-sjda-tab="eng"]'));
+  click(P().querySelector('[data-sjda-cluequick]'));
+  sh = P().querySelector('.sjda-sheet');
+  const evId = evNow()[0].id;
+  check('v6.5.1 快速关联浮层：含事件下拉（藏宝图疑云）与器物下拉（铜匣 / 铁尺）',
+    !!sh && Array.from(sh.querySelector('[data-sjda-ql-event]').options).some((o) => o.value === evId && /藏宝图疑云/.test(o.textContent))
+    && Array.from(sh.querySelector('[data-sjda-ql-item]').options).some((o) => o.value === 'it1' && /铜匣/.test(o.textContent))
+    && Array.from(sh.querySelector('[data-sjda-ql-item]').options).some((o) => o.value === 'it2' && /铁尺/.test(o.textContent)));
+  sh.querySelector('[data-sjda-ql-event]').value = evId;
+  sh.querySelector('[data-sjda-ql-item]').value = 'it2';
+  click(sh.querySelector('[data-sjda-ql-ok]'));
+  check('v6.5.1 快速关联成功：事件追加铁尺物品线索（text=""、itemId=it2、clueRev+1）；卡片显示铁尺「介绍」',
+    evNow()[0].clues.length === 2 && evNow()[0].clues[1].itemId === 'it2' && evNow()[0].clues[1].text === ''
+    && evNow()[0].clueRev === 2 && /一柄铁尺/.test(evCard().textContent) && !P().querySelector('.sjda-sheet'),
+    JSON.stringify({ clues: evNow()[0].clues, rev: evNow()[0].clueRev }));
+  /* 重复关联同一器物拦截 */
+  click(P().querySelector('[data-sjda-cluequick]'));
+  sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-ql-event]').value = evId;
+  sh.querySelector('[data-sjda-ql-item]').value = 'it1';
+  click(sh.querySelector('[data-sjda-ql-ok]'));
+  check('v6.5.1 快速关联：同一事件重复关联同一器物被拦下（浮层保留错误提示、线索数不变）',
+    /已经关联了器物「铜匣」/.test((sh.querySelector('[data-sjda-rlerr]') || {}).textContent || '')
+    && !!P().querySelector('.sjda-sheet') && evNow()[0].clues.length === 2,
+    (sh.querySelector('[data-sjda-rlerr]') || {}).textContent || 'no err');
+  click(sh.querySelector('[data-sjda-sheetclose]'));
+  click(P().querySelector('[data-sjda-tab="cur"]'));
+  openCat('器物');
+  const card2 = P().querySelector('[data-sjda-itemcard="it2"]');
+  check('v6.5.1 快速关联后器物卡片同步：铁尺 → 藏宝图疑云',
+    !!card2 && !!card2.querySelector('[data-sjda-itemevents]') && /藏宝图疑云/.test(card2.querySelector('[data-sjda-itemevents]').textContent));
+  /* 非物品 / 待建立仍需线索内容 */
+  click(P().querySelector('[data-sjda-tab="eng"]'));
+  click(evCard().querySelector('[data-sjda-drvedit]'));
+  sh = P().querySelector('.sjda-sheet');
+  click(sh.querySelector('[data-sjda-clueadd]'));
+  rows = Array.from(sh.querySelectorAll('[data-sjda-cluerow]'));
+  rows[2].querySelector('[data-sjda-cluetype]').value = '言语';
+  chg(rows[2].querySelector('[data-sjda-cluetype]'));
+  click(sh.querySelector('[data-sjda-drvok]'));
+  check('v6.5.1 其他类型（言语）线索内容仍必填：空行被丢弃，线索数不变',
+    evNow()[0].clues.length === 2, JSON.stringify(evNow()[0].clues.map((c) => c.type)));
+  closeP();
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
