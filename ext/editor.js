@@ -40,7 +40,7 @@ export function bootEditor() {
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '6.2.0';
+  const VERSION    = '6.2.1';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -5204,32 +5204,37 @@ export function bootEditor() {
     const e = ev || plotEventNorm({ title: '', kind: '主线', leadKind: '环境', agency: 'world', stage: '起线' });
     const sel = (attr, vals, cur) => '<select class="sjda-input sjda-pinput" ' + attr + '="1">'
       + vals.map((v) => '<option value="' + esc(v[0]) + '"' + (String(cur) === String(v[0]) ? ' selected' : '') + '>' + esc(v[1]) + '</option>').join('') + '</select>';
+    const moreOpen = e.kind === '悬念';
     const body = '<div class="sjda-sheetnote" style="margin-top:0">'
-      + '事件主角与推进权决定“玩家不推时谁来推”：<b>world/co</b> 由主角按冷却小步推进；<b>player</b> 必须等玩家行动。后台真相只给副 API 与作者，永不注入主 AI。'
+      + '只有<b>标题</b>必填；其余都能用默认值，或保存后在事件卡片上点「AI 策划」补全。<b>事件主角</b>与<b>推进权</b>决定“玩家不推时谁来推”：<b>world/co</b> 由主角按冷却小步推进；<b>player</b> 必须等玩家行动。<b>后台真相</b>只给副 API 与作者，永不注入主 AI。'
       + '</div>'
       + '<div class="sjda-field"><label class="sjda-flabel">标题<span class="sjda-freq">*</span></label><input class="sjda-input" data-sjda-drv-title="1" value="' + esc(e.title) + '" placeholder="如 藏宝图疑云"></div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">类型</label>' + sel('data-sjda-drv-kind', [['主线', '主线'], ['悬念', '悬念'], ['支线', '支线'], ['倒计时', '倒计时']], e.kind) + '</div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">事件主角（主动推动者）</label><select class="sjda-input sjda-pinput" data-sjda-drv-lead="1">' + plotLeadOptionsHtml(base, plotLeadToVal(e)) + '</select></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">类型</label>' + sel('data-sjda-drv-kind', [['主线', '主线'], ['悬念', '悬念'], ['支线', '支线'], ['倒计时', '倒计时']], e.kind) + '<div class="sjda-formnote">选「悬念」会自动展开线索板与揭晓门槛；其它类型不用填。</div></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">事件主角（主动推动者）</label><select class="sjda-input sjda-pinput" data-sjda-drv-lead="1">' + plotLeadOptionsHtml(base, plotLeadToVal(e)) + '</select><div class="sjda-formnote">选「无（环境 / 制度）」= 没有具体人物，按世界自身推进。</div></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">当前状态 / 想法种子<span class="sjda-formnote">可空；先写你的大致想法，保存后点「AI 策划」或由副 API 按它完善</span></label><textarea class="sjda-textarea" data-sjda-drv-desc="1" rows="3" placeholder="例如：主角收到一张缺角藏宝图，还不知道缺角在哪">' + esc(e.desc) + '</textarea></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">后台真相 / 幕后后果<span class="sjda-formnote">仅副 API 与作者可见，永不注入主 AI；悬念建议填，非悬念可空</span></label><textarea class="sjda-textarea" data-sjda-drv-secret="1" rows="3" placeholder="例如：缺角其实藏在钟楼地下的铜匣里">' + esc(e.secret) + '</textarea></div>'
+      + '<details class="sjda-fold" data-sjda-drv-more="1"' + (moreOpen ? ' open' : '') + '><summary>更多设置（可选）：协助方 / 推进权 / 阶段 / 时机 / 下一步 / 台前切口 / 线索板 / 揭晓门槛</summary>'
       + '<div class="sjda-field"><label class="sjda-flabel">协助方<span class="sjda-formnote">可选，如 势力 / 同伴名字</span></label><input class="sjda-input" data-sjda-drv-assist="1" value="' + esc(e.assist) + '"></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">推进权</label>' + sel('data-sjda-drv-agency', [['world', 'world：玩家不推主角也按规则小步推进'], ['co', 'co：玩家/主角都可推'], ['player', 'player：必须等玩家行动']], e.agency) + '</div>'
       + '<div class="sjda-field"><label class="sjda-flabel">阶段</label>' + sel('data-sjda-drv-stage', PLOT_STAGES.map((x) => [x, x]), e.stage) + '<div class="sjda-formnote">悬念进入「收束 / 揭晓」默认受门槛限制（AI 输出会被挡下；作者手动可越过，但请谨慎）。</div></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">时机 / 触发条件<span class="sjda-formnote">可选，如 每 2 轮 / 玩家到钟楼后 / 收到回信时</span></label><input class="sjda-input" data-sjda-drv-when="1" value="' + esc(e.when) + '"></div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">当前状态 Desc<span class="sjda-formnote">已发生的事实与各方位置；新建时可先写你的想法种子，再点卡片「AI 策划」完善</span></label><textarea class="sjda-textarea" data-sjda-drv-desc="1" rows="3">' + esc(e.desc) + '</textarea></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">下一步 Next<span class="sjda-formnote">有依据的下一步 / 恢复条件；不要写成计划结局</span></label><textarea class="sjda-textarea" data-sjda-drv-next="1" rows="2">' + esc(e.next) + '</textarea></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">台前切口<span class="sjda-formnote">每行一条（最多 3 条）；给主 AI 的可见迹象 / 线索苗头，<b>绝不能写后台真相</b></span></label><textarea class="sjda-textarea" data-sjda-drv-onstage="1" rows="3">' + esc((e.onstage || []).join('\n')) + '</textarea></div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">后台真相 / 幕后后果<span class="sjda-formnote">仅副 API 与作者可见，永不注入主 AI；悬念必填，非悬念可空</span></label><textarea class="sjda-textarea" data-sjda-drv-secret="1" rows="3">' + esc(e.secret) + '</textarea></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">线索板<span class="sjda-formnote">每行：状态|关键/普通|线索内容|来源（状态：未投放/已投放/已发现/已理解/已验证）</span></label><textarea class="sjda-textarea" data-sjda-drv-clues="1" rows="4" placeholder="未投放|关键|钟楼图纸缺了一角|老管理员">' + esc(plotClueLines(e.clues)) + '</textarea></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">揭晓门槛<span class="sjda-formnote">悬念默认：最少 3 个有效回复、2 条关键线索已理解、需 1 次验证；验证失败可重新调查</span></label>'
       + '<div class="sjda-itemrelacts" style="flex-wrap:wrap">最少轮数 <input class="sjda-input" style="width:64px" type="number" min="0" max="50" data-sjda-drv-minr="1" value="' + e.reveal.minRounds + '"> 关键线索 <input class="sjda-input" style="width:64px" type="number" min="0" max="20" data-sjda-drv-keys="1" value="' + e.reveal.needKeyClues + '">'
       + '<label><input type="checkbox" data-sjda-drv-needv="1"' + (e.reveal.needVerify ? ' checked' : '') + '> 需验证</label></div></div>'
+      + '</details>'
       + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>';
     openSheet({
       title: ev ? '编辑事件' : '新建事件',
       body: body,
-      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-drvok="' + esc(ev ? ev.id : '') + '">保存</button>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>'
+        + '<button class="sjda-btn" data-sjda-drvokplan="' + esc(ev ? ev.id : '') + '" title="先保存，再让副 API 总编剧按种子起草 Desc / Next / 台前切口 / 线索板（先出预览再应用）">保存并让 AI 策划</button>'
+        + '<button class="sjda-btn sjda-btn-primary" data-sjda-drvok="' + esc(ev ? ev.id : '') + '">保存</button>',
     });
   }
-  function plotSheetOk(id) {
+  function plotSheetOk(id, opts) {
     const sh = sheetEl(); if (!sh) return;
     const get = (attr) => { const el = sh.querySelector('[' + attr + ']'); return el ? String(el.value == null ? '' : el.value) : ''; };
     const title = get('data-sjda-drv-title').trim().slice(0, 30);
@@ -5277,6 +5282,8 @@ export function bootEditor() {
     closeSheet();
     inject(); rerender({ top: true });
     toast('success', ev0 ? '事件已更新。' : '事件已创建。');
+    /* v6.2.1：「保存并让 AI 策划」——保存成功后直接进入总编剧策划（先出预览，不自动应用） */
+    if (opts && opts.plan) { plotPlanGene(ev.id).catch(() => {}); }
   }
   function plotToggleFlag(id, key) {
     const state = readPlot();
@@ -7521,6 +7528,8 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-formbody{min-height:170px;}
 #${PANEL_ID} .sjda-adv{margin-top:10px;border-top:1px dashed var(--sjda-border);padding-top:9px;}
 #${PANEL_ID} .sjda-adv summary{font-size:12px;font-weight:500;color:var(--sjda-muted);cursor:pointer;}
+#${PANEL_ID} .sjda-fold{margin-top:12px;border:1px solid var(--sjda-border);border-radius:9px;padding:8px 10px;background:var(--sjda-bg);}
+#${PANEL_ID} .sjda-fold summary{font-size:12px;font-weight:600;color:var(--sjda-muted);cursor:pointer;user-select:none;}
 #${PANEL_ID} .sjda-formdel{width:100%;margin-top:14px;color:var(--sjda-danger);border-color:var(--sjda-danger-bd);background:var(--sjda-danger-bg);}
 #${PANEL_ID} .sjda-item{border:1px solid var(--sjda-border);border-radius:10px;padding:10px 12px;background:var(--sjda-bg);transition:border-color .14s ease;}
 #${PANEL_ID} .sjda-item-live{border-left:3px solid var(--sjda-accent);}
@@ -11652,6 +11661,13 @@ export function bootEditor() {
         inject(); try { rerender({ top: true }); } catch (e) {}
         return;
       }
+      /* v6.2.1：事件表单——类型改「悬念」时自动展开「更多设置」（线索板 / 揭晓门槛） */
+      if (t.getAttribute('data-sjda-drv-kind') != null) {
+        const sheetElX = t.closest ? t.closest('.sjda-sheet') : null;
+        const moreEl = sheetElX ? sheetElX.querySelector('[data-sjda-drv-more]') : null;
+        if (moreEl && String(t.value || '') === '悬念') moreEl.open = true;
+        return;
+      }
       /* v6.0.0 P4：自动大总结开关（按聊天存 sjda_story.autoSum；默认关；开启后每 20 轮在管理员完成后触发） */
       if (t.getAttribute('data-sjda-sumauto') != null) {
         const stS = readStory();
@@ -11992,6 +12008,7 @@ export function bootEditor() {
         'data-sjda-drvnew':     () => openPlotSheet(''),
         'data-sjda-drvedit':    (v) => openPlotSheet(v),
         'data-sjda-drvok':      (v) => plotSheetOk(v),
+        'data-sjda-drvokplan':  (v) => plotSheetOk(v, { plan: true }),
         'data-sjda-drvplan':    (v) => { plotPlanGene(v).catch(() => {}); },
         'data-sjda-drvplanapply': () => plotPlanApply(),
         'data-sjda-drvstall':   (v) => plotToggleFlag(v, 'stall'),

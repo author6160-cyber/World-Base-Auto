@@ -2230,6 +2230,75 @@ console.log('\n=== 5w. v6.2.0 引擎页：新建/编辑 / 事件主角 / 推进�
   delete ctx.ChatCompletionService; delete ctx.getChatCompletionModel; delete ctx.chatCompletionSettings; delete ctx.mainApi;
 }
 
+console.log('\n=== 5x. v6.2.1 精简新建事件表单：首屏 5 项 + 更多设置折叠 + 悬念联动 + 保存并 AI 策划 ===');
+{
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_cats; delete meta.sjda_story; delete meta.sjda_plot;
+  meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] })] }]);
+  openCur();
+  click(P().querySelector('[data-sjda-tab="eng"]'));
+  click(P().querySelector('[data-sjda-drvnew]'));
+  let sh = P().querySelector('.sjda-sheet');
+  const more = sh.querySelector('[data-sjda-drv-more]');
+  check('新建事件：首屏只有 标题 / 类型 / 事件主角 / 当前状态种子 / 后台真相（均不在折叠区）',
+    ['data-sjda-drv-title', 'data-sjda-drv-kind', 'data-sjda-drv-lead', 'data-sjda-drv-desc', 'data-sjda-drv-secret'].every((a) => {
+      const el = sh.querySelector('[' + a + ']');
+      return el && !el.closest('[data-sjda-drv-more]');
+    }));
+  check('其余字段（协助方/推进权/阶段/时机/Next/台前/线索板/门槛）在「更多设置」折叠区、默认收起；只有标题带必填 *',
+    !!more && more.open === false
+    && ['data-sjda-drv-assist', 'data-sjda-drv-agency', 'data-sjda-drv-stage', 'data-sjda-drv-when', 'data-sjda-drv-next',
+      'data-sjda-drv-onstage', 'data-sjda-drv-clues', 'data-sjda-drv-minr', 'data-sjda-drv-keys', 'data-sjda-drv-needv']
+      .every((a) => { const el = sh.querySelector('[' + a + ']'); return el && !!el.closest('[data-sjda-drv-more]'); })
+    && sh.querySelectorAll('.sjda-freq').length === 1);
+  sh.querySelector('[data-sjda-drv-kind]').value = '悬念';
+  sh.querySelector('[data-sjda-drv-kind]').dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+  check('类型改「悬念」：自动展开「更多设置」（线索板 / 揭晓门槛可达）', more.open === true);
+  check('表单底部两个保存按钮：保存 + 保存并让 AI 策划', !!sh.querySelector('[data-sjda-drvok]') && !!sh.querySelector('[data-sjda-drvokplan]'));
+  /* 只填标题点「保存」→ 默认值建库 */
+  sh.querySelector('[data-sjda-drv-title]').value = '风声';
+  click(sh.querySelector('[data-sjda-drvok]'));
+  {
+    const e1 = (JSON.parse(meta.sjda_plot || '{}').events || [])[0];
+    check('只填标题就能保存：类型 悬念 / 默认 推进权 world / 阶段 起线 / 门槛 3·2·需验证 / Desc 空',
+      !!e1 && e1.title === '风声' && e1.kind === '悬念' && e1.agency === 'world' && e1.stage === '起线'
+      && e1.reveal.minRounds === 3 && e1.reveal.needKeyClues === 2 && e1.reveal.needVerify === true && e1.desc === '',
+      JSON.stringify(e1));
+  }
+  /* 新建 + 保存并让 AI 策划：先保存，再调副 API，弹出预览（未应用） */
+  const planCalls = [];
+  ctx.getChatCompletionModel = () => 'plan-model';
+  ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+  ctx.ChatCompletionService = { async processRequest(p) {
+    planCalls.push(JSON.parse(JSON.stringify(p.messages || [])));
+    return { content: '<plot_plan>\nEvent: 藏宝图疑云|主线|沈砚|world|延展|每 2 轮\nDesc: 藏宝图缺角，沈砚查到档案室\nNext: 找老管理员核对图纸\nOnstage: 档案室有人翻旧卷宗\nSecret: 缺角藏在钟楼地下铜匣\nClue: 关键|已理解|旧图纸缺角|藏宝图\nReveal: 3|2|是\n</plot_plan>' };
+  } };
+  click(P().querySelector('[data-sjda-drvnew]'));
+  sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-drv-title]').value = '藏宝图疑云';
+  setInput(sh.querySelector('[data-sjda-drv-desc]'), '收到缺角藏宝图');
+  click(sh.querySelector('[data-sjda-drvokplan]'));
+  await new Promise((r) => setTimeout(r, 80));
+  {
+    const ev = (JSON.parse(meta.sjda_plot || '{}').events || []).find((x) => x.title === '藏宝图疑云');
+    sh = P().querySelector('.sjda-sheet');
+    check('「保存并让 AI 策划」：事件已建（Desc 仍是作者种子、未应用策划）+ 已调副 API（总编剧）+ 弹出策划预览',
+      !!ev && ev.desc === '收到缺角藏宝图' && ev.kind === '主线' && ev.leadKind === '环境'
+      && planCalls.length === 1 && /总编剧/.test(String((planCalls[0][0] || {}).content || ''))
+      && !!sh && /策划预览/.test(sh.textContent) && !!sh.querySelector('[data-sjda-drvplanpreview]'),
+      JSON.stringify({ ev, calls: planCalls.length, sheet: sh ? sh.textContent.slice(0, 60) : '' }));
+    if (sh && sh.querySelector('[data-sjda-sheetclose]')) click(sh.querySelector('[data-sjda-sheetclose]'));
+  }
+  /* 编辑悬念事件：折叠区默认展开（线索板 / 门槛直接可见） */
+  click(P().querySelector('[data-sjda-drvedit]'));
+  sh = P().querySelector('.sjda-sheet');
+  check('编辑已有「悬念」事件：更多设置默认展开（线索板 / 门槛直接可见）',
+    !!sh && !!sh.querySelector('[data-sjda-drv-more]') && sh.querySelector('[data-sjda-drv-more]').open === true);
+  if (sh && sh.querySelector('[data-sjda-sheetclose]')) click(sh.querySelector('[data-sjda-sheetclose]'));
+  closeP();
+  delete ctx.ChatCompletionService; delete ctx.getChatCompletionModel; delete ctx.chatCompletionSettings;
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
