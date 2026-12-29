@@ -1053,7 +1053,7 @@
       .map((c) => ({
         id: String(c.id || ''),
         name: String(c.name || ''),
-        items: (c.items || []).filter((x) => x && !x.rel),
+        items: (c.items || []).filter((x) => x && !x.rel && !isPlayerItem(x)),
       }))
       .filter((g) => g.items.length);
   }
@@ -1228,7 +1228,7 @@
       const rels = (rcats.items || []).filter((e) => e && e.rel && pickedIds.has(String(e.rel.a)) && pickedIds.has(String(e.rel.b)));
       if (rels.length) sub.cats.push({ name: REL_CAT_NAME, items: JSON.parse(JSON.stringify(rels)) });
     }
-    const mg = mergeBase(readBase(), sub);
+    const mg = mergeBase(readBase(), sub, { skipSameTitle: true });
     const rep = mg.report;
     if (!rep.addedItems && !rep.addedRels) {
       toast('warning', rep.conflicts.length
@@ -1441,6 +1441,7 @@
       if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
       if (bootToastTimer) { clearTimeout(bootToastTimer); bootToastTimer = null; }
       if (orgSchedTimer) { clearTimeout(orgSchedTimer); orgSchedTimer = null; }
+      if (typeof mgrTimer !== 'undefined' && mgrTimer) { clearTimeout(mgrTimer); mgrTimer = null; }
       flushPersist();     // 卸载前把待写的一次性结清（先于清注入/关面板）
       const c = ctx();
       for (const [ev, cb] of hooked) {

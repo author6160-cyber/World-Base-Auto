@@ -3103,8 +3103,8 @@ console.log('\n=== 27. v6.4.0 半自动剧情引擎（想法种子 / 线索清�
 
     await nextFloor(h, '<world_edit>\n@ 剧情收束｜藏宝图疑云｜收束｜原因:真相已揭晓\n</world_edit>');
     const evEnd = evOf(h, '藏宝图疑云');
-    check('@ 剧情收束 写入原因并关闭（stage=收束 / reason / closedAt）',
-      evEnd.stage === '收束' && /真相已揭晓/.test(evEnd.reason) && evEnd.closedAt > 0, JSON.stringify(evEnd));
+    check('@ 剧情收束 写入原因并关闭（stage=已完结 / reason / closedAt）',
+      evEnd.stage === '已完结' && /真相已揭晓/.test(evEnd.reason) && evEnd.closedAt > 0, JSON.stringify(evEnd));
   }
 
   /* E. 简报上限：1 主 + 1 微痕；暂搁不注入；下一步剧情优先 */
@@ -3227,8 +3227,8 @@ console.log('\n=== 28. v6.2.2 悬案 / 受阻（明确无法调查 ≠ 暂时不
       ev2(h, '断线案').outcome !== '悬案' && fbp(h).some((x) => /暂时不具备条件/.test(x) && /受阻/.test(x)), fbp(h).join(' | '));
     await floor(h, '<world_edit>\n@ 剧情收束｜断线案｜悬案｜原因:关键证据被毁，线索全断\n</world_edit>');
     const e = ev2(h, '断线案');
-    check('有效理由 → 悬案成立：outcome 悬案 / stage 收束 / reason / closedAt（v6.4.0 起不再检查线索状态，旧线索状态字段已忽略）',
-      e.outcome === '悬案' && e.stage === '收束' && /关键证据被毁/.test(e.reason) && e.closedAt > 0
+    check('有效理由 → 悬案成立：outcome 悬案 / stage 已完结 / reason / closedAt（v6.4.0 起不再检查线索状态，旧线索状态字段已忽略）',
+      e.outcome === '悬案' && e.stage === '已完结' && /关键证据被毁/.test(e.reason) && e.closedAt > 0
       && e.clues[0].status === undefined, JSON.stringify(e));
     const b = h.win.__sjdaPlotBrief();
     check('悬案事件不进主 AI 简报（即使 stage 收束也不给真相 / 切口）',
@@ -3432,6 +3432,143 @@ console.log('\n=== 30. v6.4.0 线索清单：关联器物 / 待建立 / 建议�
     !/@ 线索｜事件标题｜线索内容｜状态:/.test(sys6) && !/@ 验证｜事件标题｜通过\/失败/.test(sys6)
     && !/揭晓门槛：有效回复轮数/.test(sys6) && !/已失效线索不计入门槛/.test(sys6)
     && /线索有「建议经手」时优先按建议安排/.test(sys6) && /半自动分工（硬规则）/.test(sys6), sys6.slice(0, 600));
+}
+
+console.log('\n=== 31. v6.5.0-P0 核心回归（CSS 括号 / 提问不冲掉 / 重放不受实时开关干扰 / 单卡重生成回滚 / 剧情过程快照 / 纯 @ 撤销 / 跨聊天防误落盘） ===');
+{
+  /* A. PANEL_CSS @media 括号平衡 + v4.0 规则在桌面端生效且带作用域 */
+  const cssTxt = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'script', 'src', '09-panel.css'), 'utf8');
+  const openBr = (cssTxt.match(/\{/g) || []).length;
+  const closeBr = (cssTxt.match(/\}/g) || []).length;
+  const mediaPos = cssTxt.indexOf('@media (max-width:640px)');
+  const v4Pos = cssTxt.indexOf('v4.0.0');
+  const closeBeforeV4 = cssTxt.lastIndexOf('}', v4Pos);
+  check('P0 PANEL_CSS：括号配对平衡、v4.0 规则位于 @media 块外且带 #${PANEL_ID} 作用域',
+    openBr === closeBr && mediaPos >= 0 && closeBeforeV4 > mediaPos && /#\$\{PANEL_ID\} \.sjda-field\{/.test(cssTxt),
+    'open=' + openBr + ' close=' + closeBr);
+
+  /* B. 同轮两条 ? + 已有 挡 条目不互相冲掉 */
+  {
+    const h = makeHarness();
+    h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('沈砚', {}, { id: 'r1' })] }]);
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: 'hi' }];
+    aiWrite(h, ['- 角色｜不存在', '? 物件甲｜这东西是谁的？', '? 物件乙｜从哪里来的？']);
+    const opens = fbItems(h).filter((x) => x && x.state === 'open');
+    check('P0 反馈箱：同轮两条 ? 提问与 挡 条目全部保留（不再被 fbMerge 清空）',
+      opens.some((x) => x.kind === '挡')
+      && opens.some((x) => x.kind === '问' && x.title === '物件甲')
+      && opens.some((x) => x.kind === '问' && x.title === '物件乙'),
+      JSON.stringify(opens.map((x) => x.kind + ':' + x.title)));
+  }
+
+  /* C. 重放不受实时 isCatOff / isGodMode 影响 */
+  {
+    const h = makeHarness();
+    h.ctx.name1 = '林知夏';
+    h.meta.sjda_playmode = JSON.stringify('god');
+    h.meta.sjda_base = v2Seed([
+      { name: '角色', items: [
+        { id: 'player', title: '<user>', sub: '人物', player: true, fields: { '性别': '女' }, playerExt: {} },
+        roleSpec('沈砚', {}, { id: 'r1' }),
+      ] },
+    ]);
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开场' }];
+    h.ctx.chat.push({ is_user: false, mes: '<world_edit>\n+ 器物｜玉佩｜介绍:旧玉佩｜出处:祖传\n~ 角色｜林知夏｜内心想法:有点紧张\n</world_edit>' });
+    fire(h, 'message_received');
+    h.ctx.chat.push({ is_user: false, mes: '<world_edit>\n~ 角色｜沈砚｜当前动作:喝茶\n</world_edit>' });
+    fire(h, 'message_received');
+    /* 现在停用「器物」并切回玩家模式，然后删掉最后一层触发重放 */
+    h.meta.sjda_cats = JSON.stringify({ off: ['器物'] });
+    delete h.meta.sjda_playmode;
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    const itemsW = ((JSON.parse(h.meta.sjda_base).cats || []).find((c) => c.name === '器物') || {}).items || [];
+    const plNow = ((JSON.parse(h.meta.sjda_base).cats || []).find((c) => c.name === '角色') || {}).items.find((x) => x && x.player);
+    check('P0 重放隔离：停用分类/退出上帝模式后删楼重放，历史楼层写入的器物与内心想法不被静默抹除',
+      itemsW.some((x) => x.title === '玉佩') && plNow && plNow.fields['内心想法'] === '有点紧张',
+      JSON.stringify({ itemsW: itemsW.map((x) => x.title), pl: plNow && plNow.fields }));
+  }
+
+  /* D. 单卡重新生成（不发 MESSAGE_SWIPED）：无区块 / 全失败均能回滚 */
+  {
+    const h = makeHarness();
+    h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('沈砚', { '当前动作': '站着' }, { id: 'r1' })] }]);
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开场' }, { is_user: false, mes: '第1版<world_edit>\n~ 角色｜沈砚｜当前动作:坐下\n</world_edit>' }];
+    fire(h, 'message_received');
+    check('P0 单卡重生成前提：第1版已把动作改为坐下',
+      JSON.parse(h.meta.sjda_base).cats.find((c) => c.name === '角色').items[0].fields['当前动作'] === '坐下');
+    /* 模拟单卡 Regenerate：直接替换最后一条 mes，不发 MESSAGE_SWIPED */
+    h.ctx.chat[1].mes = '第2版（没有 world_edit 区块）';
+    fire(h, 'message_received');
+    check('P0 单卡重生成（无区块）：自动回滚到站着（未把废弃楼层 bake 进基线）',
+      JSON.parse(h.meta.sjda_base).cats.find((c) => c.name === '角色').items[0].fields['当前动作'] === '站着');
+    /* 再测一次：新版本全失败 */
+    h.ctx.chat[1].mes = '第3版<world_edit>\n~ 角色｜沈砚｜当前动作:奔跑\n</world_edit>';
+    fire(h, 'message_received');
+    h.ctx.chat[1].mes = '第4版<world_edit>\n- 角色｜不存在的人\n</world_edit>';
+    fire(h, 'message_received');
+    check('P0 单卡重生成（新区块全失败）：仍回滚到站着',
+      JSON.parse(h.meta.sjda_base).cats.find((c) => c.name === '角色').items[0].fields['当前动作'] === '站着');
+  }
+
+  /* E. 剧情过程快照：不删作者新建事件、不覆盖锁定三要素、上限 30 条；纯 @ 可撤销 */
+  {
+    const h = makeHarness();
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+    h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+    h.ctx.mainApi = 'openai';
+    h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h.ctx.getChatCompletionModel = () => 'm';
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开始' }];
+    h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('沈砚', {}, { id: 'r1' })] }]);
+    h.win.__sjdaPlotEventSave({ title: '事件甲', kind: '主线', leadKind: '人物', leadId: 'r1', leadName: '沈砚', agency: 'world', stage: '延展', seed: '初始种子', secret: '初始真相', onstage: ['旧切口'] });
+    h.ctx.chat.push({ is_user: false, mes: '剧情第 1 楼' });
+    h.ctx.ChatCompletionService = { async processRequest() { return { content: '<world_edit>\n@ 场景｜地点:茶馆\n@ 剧情进展｜事件甲｜状态:刚推进\n</world_edit>' }; } };
+    await h.win.__sjdaMgrNow();
+    /* 在该楼同步后，作者新建「事件乙」并修改事件甲的 seed */
+    h.win.__sjdaPlotEventSave({ title: '事件乙', kind: '支线', agency: 'world', stage: '起线', seed: '作者后加' });
+    const evA0 = (JSON.parse(h.meta.sjda_plot).events || []).find((e) => e.title === '事件甲');
+    h.win.__sjdaPlotEventSave({ id: evA0.id, seed: '作者改过种子' });
+    /* 纯 @ 楼层：撤销应回退 story + plot，但保留作者后加的事件乙和修改过的 seed */
+    const undoR = h.win.__sjdaMgrUndo();
+    const stAfter = JSON.parse(h.meta.sjda_plot);
+    const evAAfter = (stAfter.events || []).find((e) => e.title === '事件甲');
+    const evBAfter = (stAfter.events || []).find((e) => e.title === '事件乙');
+    check('P0 纯 @ 撤销 + 过程快照：mgrUndoFloor 可撤销纯 @ 楼层，回退事件甲 desc，同时保留作者后建事件乙与改过的 seed',
+      undoR && undoR.ok && evAAfter && evAAfter.desc === '' && evAAfter.seed === '作者改过种子' && !!evBAfter,
+      JSON.stringify({ undoR, evAAfter, hasB: !!evBAfter }));
+    /* 快照上限 30 */
+    for (let i = 0; i < 35; i++) {
+      h.ctx.chat.push({ is_user: false, mes: '批量楼层 ' + i });
+      h.ctx.ChatCompletionService = { async processRequest() { return { content: '<world_edit>\n</world_edit>' }; } };
+      await h.win.__sjdaMgrNow();
+    }
+    const snapCount = Object.keys((JSON.parse(h.meta.sjda_plot).snaps) || {}).length;
+    check('P0 剧情快照上限：连续 35 轮同步后 snaps 不超过 30 条', snapCount <= 30, 'snaps=' + snapCount);
+  }
+
+  /* F. 切换聊天不把上一个聊天的待落盘定时器冲到新聊天 */
+  {
+    const h = makeHarness();
+    let saves = 0;
+    const origMeta = h.ctx.chatMetadata;
+    h.ctx.saveMetadata = () => { saves++; return Promise.resolve(); };
+    h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('沈砚', {}, { id: 'r1' })] }]);
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: 'hi' }];
+    h.ctx.chat.push({ is_user: false, mes: '<world_edit>\n~ 角色｜沈砚｜当前动作:挥手\n</world_edit>' });
+    fire(h, 'message_received');
+    const savesBefore = saves;
+    /* 立即换成全新的 chatMetadata 对象模拟切聊天，等待旧定时过期（确认旧定时不会误写新 chatMetadata） */
+    h.ctx.chatMetadata = { sjda_base: v2Seed([{ name: '角色', items: [roleSpec('路人', {}, { id: 'p2' })] }]) };
+    await new Promise((r) => setTimeout(r, 1700));
+    h.ctx.chatMetadata = origMeta;
+    check('P0 跨聊天防误落盘：待落盘期间切换聊天，旧定时不会对新 chatMetadata 调用 saveMetadata', saves === savesBefore, 'before=' + savesBefore + ' after=' + saves);
+  }
 }
 
 console.log('\n----------------------------------------');

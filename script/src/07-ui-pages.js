@@ -47,14 +47,14 @@
       title: '编辑大总结',
       body: '<div class="sjda-sheetnote" style="margin-top:0">直接修改最新版大总结正文（≤' + STORY_SUMMARY_MAX + ' 字）。要清空请用卡片上的「清空」。</div>'
         + '<div class="sjda-field"><label class="sjda-flabel">大总结正文</label>'
-        + '<textarea class="sjda-textarea" data-sjda-sumedit="1" rows="8">' + esc(last.text) + '</textarea></div>'
+        + '<textarea class="sjda-textarea" data-sjda-sumedit-ta="1" rows="8">' + esc(last.text) + '</textarea></div>'
         + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
       foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-sumeditok="1">保存</button>',
     });
   }
   function summaryEditOk() {
     const sh = sheetEl(); if (!sh) return;
-    const el = sh.querySelector('[data-sjda-sumedit]');
+    const el = sh.querySelector('[data-sjda-sumedit-ta]');
     const txt = String(el ? el.value : '').replace(/\r\n?/g, '\n').trim().slice(0, STORY_SUMMARY_MAX);
     if (!txt) { relLabelErr('大总结正文不能为空（要清空请用卡片上的「清空」）。'); return; }
     const st = readStory();

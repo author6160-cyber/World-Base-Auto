@@ -13,7 +13,12 @@
     closePanel();
   }
 
+  let panelCleanupFns = [];
   function closePanel() {
+    while (panelCleanupFns.length) {
+      const fn = panelCleanupFns.pop();
+      try { fn(); } catch (e) {}
+    }
     const win = hostWin();
     try { if (win) win.removeEventListener('keydown', escCloseHandler, true); } catch (e) {}
     const doc = hostDoc();
@@ -228,7 +233,7 @@
     const keep = !!(opts && opts.keepEdit);
     const savedId = target && target.id ? String(target.id) : '';
     UI.itemId = keep ? (savedId || null) : null;
-    UI.prefill = null; UI.parentDraft = ''; UI.subDraft = '';
+    UI.prefill = null; UI.parentDraft = ''; UI.subDraft = ''; UI.formDraft = null;
     writeBase(base); inject(); rerender({ top: !keep });
     toast('success', editing ? '已保存修改。' : '已添加设定。');
     return savedId || true;
@@ -1007,6 +1012,13 @@
       if (!cat.items.length) { if (manual) toast('info', '还没有任何条目，没什么可整理的。'); return { ok: false, why: 'empty' }; }
       const rawTxt = await orgCallModel(orgSystemPrompt(), orgUserPrompt(cat));
       if (chatKey0 && orgChatKey() !== chatKey0) { log('[自动整理] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
+      const latestBase = normBase(readBase());
+      if (weStable(latestBase) !== weStable(curBase)) {
+        const msgStale = '整理期间设定已发生变化，已放弃应用以防覆盖（可重新整理）。';
+        log('[自动整理] ' + msgStale);
+        if (manual) toast('warning', msgStale);
+        return { ok: false, why: 'stale_base' };
+      }
       const parsed = orgParseJson(rawTxt);
       if (!parsed) throw new Error('整理模型输出不是可解析的 JSON');
       const work = normBase(JSON.parse(JSON.stringify(curBase)));
@@ -1053,7 +1065,6 @@
       try { inject(); } catch (e) {}
       try { rerender(); } catch (e) {}
       if (manual) { try { openOrgResultSheet(batch); } catch (e) {} }
-      else { try { if (sheetEl()) openSettingsSheet(); } catch (e) {} }
       const sm = orgBatchSummary(batch);
       toast('success', (manual ? '整理完成：' : '自动整理：') + sm + (batch.dropped.length ? ('，跳过 ' + batch.dropped.length + ' 条' ) : '') + (manual ? '（结果里可立即撤销）' : '（设置里可撤销）'));
       log('[自动整理] 完成：' + sm + (batch.dropped.length ? ('；跳过：' + batch.dropped.slice(0, 4).join('；')) : ''));
@@ -1593,7 +1604,7 @@
     if (dirOnly) {
       secs.push('【任务 · 立即执行设定方向】\n只处理【设定方向 · 跟踪中】列出的方向（不要处理最近对话里的其它新信息、不要顺手整理整库）：① 建设类用 + 新建 / ~ 补全，达到目标条数（原有条目不算进度）；② 修改类用 ~ 改写目标条目（只写要改的字段）；③ 自动判断类自己决定 + 新建或 ~ 改写；④ 达成后写 ! 设定方向｜方向原文｜达成。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；没有可做的就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     } else {
-      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…），剧情事件有变化 / 线索发现 / 主角小步 / 验证结果 / 收束 写对应的 @ 剧情行（见【活跃剧情事件】与写格式；没有变化不写）；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，未写保留）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写；④ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…），剧情事件有变化 / 主角小步 / 台前切口 / 收束时机 写对应的 @ 剧情行（见【活跃剧情事件】；作者锁定的种子 / 线索清单 / 真相只读，不要写 @ 线索 或 @ 验证；没有变化不写）；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，未写保留）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写；④ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     }
     return secs.join('\n\n');
   }
@@ -1705,6 +1716,10 @@
         try { writeBase(baseNext); } finally { WE_AI_WRITING = false; }
         writeOps(o0);
       }
+      if (opts.force) {
+        try { storyDropFloorKeys([key]); } catch (e) {}
+        try { plotDropFloorKeys([key]); } catch (e) {}
+      }
       if (o0.patches[key] && !opts.force) return { ok: true, skipped: true, why: 'already' };
       if (o0.basis && !forcedBase) weAdoptExternal(o0, id);
       const rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt());
@@ -1728,8 +1743,10 @@
        * 否则旧的失败记录会和新结果叠在一起，删掉楼层也说不清是哪一层的。 */
       fbDropFloorKeys([key]);
       /* v6.0.0 P4：同层重跑先把这层上次记的事件清掉，防叠加（场景是单例，按字段覆盖） */
-      try { storyDropFloorKeys([key]); } catch (e) {}
-      try { plotDropFloorKeys([key]); } catch (e) {}   // v6.2.0：剧情引擎同层重跑先恢复本层前快照（再重算，防叠加）
+      if (!opts.force) {
+        try { storyDropFloorKeys([key]); } catch (e) {}
+        try { plotDropFloorKeys([key]); } catch (e) {}   // v6.2.0：剧情引擎同层重跑先恢复本层前快照（再重算，防叠加）
+      }
       const ops = [];
       const atLines = [];
       for (const ln of String(body || '').split(/\r?\n/)) {
@@ -1796,8 +1813,10 @@
       const lines = r.done.map((x) => x.raw).filter(Boolean);
       const idxs = r.done.map((x) => x.idx);
       if (r.changed) weCommit({ base: work });
-      /* 剧情引擎改动不写设定补丁；只计入统计 / 诊断 */
-      if (ops.length && lines.length) o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}) };
+      /* 剧情引擎 / @ 场景改动也写轻量占位补丁（lines 为空），让 mgrUndoFloor 能定位并回退 */
+      if ((ops.length && lines.length) || storyN || plotChanged) {
+        o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}) };
+      }
       o.last = { mesId: id, key: key, fp: weFp(msg, id), snap: '', at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length, lines, src: 'sub' };
       o.mgrLast = { floor: id + 1, at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, model: orgModelLabel(), err: '' };
       writeOps(o);
@@ -1823,7 +1842,6 @@
         if (manual) toast('info', '副 API 管理完成：没有需要改动的地方' + (nSkip ? ('（跳过 ' + nSkip + ' 条）') : '') + '。');
       }
       try { storyMaybeAutoSummary(); } catch (e) {}
-      try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
       return { ok: true, applied: !!(r.changed || storyN || plotChanged), done: nDone, skipped: nSkip, story: storyN, plot: plotN, lines };
     } catch (e) {
       const msgErr = String((e && e.message) || e).slice(0, 180);
@@ -1993,16 +2011,20 @@
     if (!(id >= 0 && id < arr.length) || !arr[id]) return { ok: false, why: 'no_ai' };
     const o = readOps();
     const key = weKey(arr[id]);
-    if (!o.patches[key]) return { ok: false, why: 'no_patch' };
-    delete o.patches[key];
+    const hasStory = (() => { try { return (readStory().events || []).some((e) => e && String(e.mkey || '') === key); } catch (e) { return false; } })();
+    const hasPlot = (() => { try { const ps = readPlot(); return !!(ps.snaps && ps.snaps[key]); } catch (e) { return false; } })();
+    if (!o.patches[key] && !hasStory && !hasPlot) return { ok: false, why: 'no_patch' };
+    if (o.patches[key]) delete o.patches[key];
     if (o.dirPatches && o.dirPatches[key]) delete o.dirPatches[key];
     const st = weRebuild(chatLen(), o);
     if (st) { WE_AI_WRITING = true; try { writeBase(st.base); } finally { WE_AI_WRITING = false; } }
+    try { fbDropFloorKeys([key]); } catch (e) {}
+    try { storyDropFloorKeys([key]); } catch (e) {}
+    try { plotDropFloorKeys([key]); } catch (e) {}
     if (o.mgrLast && Number(o.mgrLast.floor) === id + 1) o.mgrLast = Object.assign({}, o.mgrLast, { n: 0, skipN: 0, undo: true, at: Date.now() });
     writeOps(o);
     try { inject(); } catch (e) {}
     try { rerender(); } catch (e) {}
-    try { if (sheetEl()) openSettingsSheet(); } catch (e) {}
     return { ok: true };
   }
 

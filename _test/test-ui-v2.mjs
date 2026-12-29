@@ -2305,10 +2305,10 @@ console.log('\n=== 5w. v6.4.0 引擎页（半自动模式）：新建 / 线索�
     (sh.querySelector('[data-sjda-rlerr]') || {}).textContent || 'no err');
   sh.querySelector('[data-sjda-drv-reason]').value = '关键证据被毁，线索全断';
   click(sh.querySelector('[data-sjda-drvok]'));
-  check('保存悬案：outcome=悬案 / stage=收束 / reason 写入；卡片显示「悬案」徽标与「重开」按钮；简报空态（不注入）',
+  check('保存悬案：outcome=悬案 / stage=已完结 / reason 写入；卡片显示「悬案」徽标与「重开」按钮；简报空态（不注入）',
     (() => {
       const e = JSON.parse(meta.sjda_plot).events[0];
-      return e.outcome === '悬案' && e.stage === '收束' && /关键证据被毁/.test(e.reason)
+      return e.outcome === '悬案' && e.stage === '已完结' && /关键证据被毁/.test(e.reason)
         && !!evCard() && /悬案/.test(evCard().querySelector('.sjda-pfcard-h').textContent) && /重开/.test(evCard().textContent)
         && /还没有活跃事件/.test(P().querySelector('[data-sjda-drvbrief]').textContent);
     })());
@@ -2401,6 +2401,62 @@ console.log('\n=== 5z. v6.3.0 玩家页顶部「叙事视角」三模式 + 性�
   click(P().querySelector('[data-sjda-pedit]'));
   check('玩家模式编辑表单：无 内心想法 输入框（有 性格）', !!P().querySelector('[data-sjda-pf="性格"]') && !P().querySelector('[data-sjda-pf="内心想法"]'));
   click(P().querySelector('[data-sjda-pcancel]'));
+  closeP();
+}
+
+console.log('\n=== 5aa. v6.5.0-P0 UI 回归：大总结编辑弹窗 / 二级切换草稿 / 模板排除玩家 / 切聊天清浮层 ===');
+{
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_cats; delete meta.sjda_plot;
+  meta.sjda_story = JSON.stringify({
+    scene: { time: '', place: '', present: [], note: '', at: 0 },
+    next: { text: '', at: 0 },
+    events: [],
+    summaries: [{ id: 's1', text: '旧大总结原文', fromFloor: 1, toFloor: 2, at: Date.now(), model: 'm' }],
+  });
+  meta.sjda_base = v2Seed([{ name: '角色', items: [
+    { id: 'player', title: '<user>', sub: '人物', player: true, fields: { '性别': '女' }, playerExt: {} },
+    roleSpec('林知夏', { '性别': '女', '外貌': '长发' }, { id: 'r1', trigger: ['林知夏'] }),
+  ] }]);
+  openCur();
+  click(P().querySelector('[data-sjda-tab="story"]'));
+  click(P().querySelector('[data-sjda-sumedit="1"]'));
+  const sumTa = P().querySelector('[data-sjda-sumedit-ta]');
+  check('P0 大总结编辑弹窗：textarea 使用 data-sjda-sumedit-ta（不与按钮冲突）', !!sumTa && !P().querySelector('textarea[data-sjda-sumedit]'));
+  sumTa.value = '改后的总结内容';
+  click(sumTa);
+  check('P0 大总结编辑弹窗：点击 textarea 不会重开弹窗丢内容', P().querySelector('[data-sjda-sumedit-ta]').value === '改后的总结内容');
+  click(P().querySelector('[data-sjda-sumeditok="1"]'));
+  check('P0 大总结编辑弹窗：保存生效', (JSON.parse(meta.sjda_story).summaries[0].text === '改后的总结内容'));
+
+  /* 二级下拉切换：不立即写盘，保留共享字段（如外貌/标题） */
+  click(P().querySelector('[data-sjda-tab="cur"]'));
+  const roleCat = JSON.parse(meta.sjda_base).cats.find((c) => c.name === '角色');
+  click(P().querySelector('[data-sjda-opencat="' + roleCat.id + '"]'));
+  click(P().querySelector('[data-sjda-edititem="' + roleCat.id + '|r1"]'));
+  const baseBeforeSub = meta.sjda_base;
+  const subSel = P().querySelector('[data-sjda-f-sub]');
+  subSel.value = '动物';
+  subSel.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+  const r1AfterSwitch = JSON.parse(meta.sjda_base).cats.find((c) => c.name === '角色').items.find((x) => x.id === 'r1');
+  check('P0 切换二级下拉：不立即写盘（原 sub/fields 未被清空）',
+    meta.sjda_base === baseBeforeSub && r1AfterSwitch.sub === '人物' && r1AfterSwitch.fields['外貌'] === '长发');
+  check('P0 切换二级下拉：暂存草稿保留共享字段（标题 / 外貌）',
+    P().querySelector('[data-sjda-f-title]').value === '林知夏' && P().querySelector('[data-sjda-f="外貌"]').value === '长发');
+  click(P().querySelector('[data-sjda-canceledit="1"]'));
+  const r1AfterCancel = JSON.parse(meta.sjda_base).cats.find((c) => c.name === '角色').items.find((x) => x.id === 'r1');
+  check('P0 切换二级下拉后点取消：原条目完好无损', r1AfterCancel.sub === '人物' && r1AfterCancel.fields['性别'] === '女');
+
+  /* itplPickableGroups 排除玩家 */
+  click(P().querySelector('[data-sjda-settings="1"]'));
+  click(P().querySelector('[data-sjda-tpl="1"]'));
+  click(P().querySelector('[data-sjda-itplnew="1"]'));
+  const picks = Array.from(P().querySelectorAll('[data-sjda-itplpick]')).map((el) => el.getAttribute('data-sjda-itplpick'));
+  check('P0 模板条目选择器：排除玩家条目（id=player 不在可勾列表）',
+    picks.some((p) => p.endsWith('|r1')) && picks.every((p) => !p.endsWith('|player')), JSON.stringify(picks));
+  /* CHAT_CHANGED 关闭浮层 */
+  fire('chat_id_changed');
+  check('P0 CHAT_CHANGED：自动关闭打开的浮层（避免把上一聊天的表单提交到新聊天）', !P().querySelector('.sjda-sheet'));
   closeP();
 }
 

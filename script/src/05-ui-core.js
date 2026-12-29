@@ -181,6 +181,9 @@
     nextDraft: null,           // v6.0.0 剧情页：下一步剧情输入草稿（临时视图态，不落盘）
     sumOld: false,             // v6.0.0 P4 剧情页：大总结「看上一版」是否展开（临时视图态）
     sumDone: false,            // v6.0.0 P4 剧情页：已总结事件分组是否展开（临时视图态）
+    subDraft: '',
+    parentDraft: '',
+    formDraft: null,           // v6.5.0：切换二级下拉时暂存未保存表单字段，避免直接写盘丢字段
   };
   /* 当前该渲染哪一屏。**唯一的分派依据**（render 与 typing-view 都读它）。 */
   function viewOf() {
@@ -591,13 +594,17 @@
     const preBanner = pre
       ? ('<div class="sjda-fbprefill"><b>来自反馈</b><div>' + esc(pre.advice || '（没有给出建议）') + '</div></div>')
       : '';
+    const fdDraft = (UI.formDraft && UI.formDraft.catId === UI.catId && String(UI.formDraft.itemId || '') === String(UI.itemId || '')) ? UI.formDraft : null;
     let sub = '';
     if (def.subs) {
-      sub = editing ? String(editing.sub || def.defaultSub || def.subs[0])
-        : ((UI.subDraft && def.subs.indexOf(UI.subDraft) >= 0) ? UI.subDraft : (def.defaultSub || def.subs[0]));
+      sub = (UI.subDraft && def.subs.indexOf(UI.subDraft) >= 0) ? UI.subDraft
+        : (editing ? String(editing.sub || def.defaultSub || def.subs[0]) : (def.defaultSub || def.subs[0]));
     }
     const fields = fieldsOf(c.name, sub);
-    const fval = (k) => (editing && editing.fields && editing.fields[k] != null) ? String(editing.fields[k]) : '';
+    const fval = (k) => {
+      if (fdDraft && fdDraft.fields && Object.prototype.hasOwnProperty.call(fdDraft.fields, k)) return String(fdDraft.fields[k]);
+      return (editing && editing.fields && editing.fields[k] != null) ? String(editing.fields[k]) : '';
+    };
     const subSel = def.subs ? `
         <div class="sjda-field" data-sjda-field="二级">
           <label class="sjda-flabel">${c.name === '角色' ? '类别' : '类型'}<span class="sjda-freq">*</span></label>
@@ -617,7 +624,7 @@
         const p = (it.parent && byId[it.parent]) ? it.parent : null;
         if (p) (kids[p] = kids[p] || []).push(it); else roots.push(it);
       }
-      const curParent = editing ? String(editing.parent || '') : String(UI.parentDraft || '');
+      const curParent = (fdDraft && fdDraft.parent != null) ? String(fdDraft.parent) : (editing ? String(editing.parent || '') : String(UI.parentDraft || ''));
       const opts = ['<option value="">（顶级）</option>'];
       const seen = {};
       const walk = (it, depth) => {
@@ -689,8 +696,14 @@
       ? '<div class="sjda-formhint sjda-relfollowhint">想让它跟着关系里的对方出现（成员在场 → 势力也来；相关人物在场 → 旧事也来）？展开下面「高级」勾<b>跟随关系</b>并填<b>触发词</b>。（<b>器物</b>有归属人物关系时会<b>自动跟随</b>，不用勾。）</div>'
       : '';
     const advOpen = editing && (editing.sticky != null || (Array.isArray(editing.trigger) && editing.trigger.length) || (canFollow && editing.follow === true) || editing.orgLock === true);
+    const followVal = fdDraft ? !!fdDraft.follow : !!(editing && editing.follow === true);
+    const lockVal = fdDraft ? !!fdDraft.lock : !!(editing && editing.lock === true);
+    const orgLockVal = fdDraft ? !!fdDraft.orgLock : !!(editing && editing.orgLock === true);
+    const titleVal = fdDraft ? String(fdDraft.title || '') : (editing ? String(editing.title || '') : (pre ? String(pre.title || '') : ''));
+    const trigVal = fdDraft ? String(fdDraft.trigger || '') : (editing && Array.isArray(editing.trigger) ? editing.trigger.join('，') : '');
+    const stickyVal = fdDraft ? String(fdDraft.sticky || '') : (editing && editing.sticky != null ? String(editing.sticky) : '');
     const followRow = canFollow
-      ? `<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-follow${editing && editing.follow === true ? ' checked' : ''}> 跟随关系
+      ? `<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-follow${followVal ? ' checked' : ''}> 跟随关系
             <span>勾上后：<b>与它有关系的条目在场时（主人 / 所属势力 / 关联人物 / 关联地点…），这条没被点名也会一起注入</b>（只拉一跳、每轮最多 7 条，与器物自动跟随共用）。<b>必须先填触发词</b>，否则本来就常驻，勾了没用。器物与普通人物有「归属」关系时会自动跟随，不用勾（归属玩家不自动跟随）。</span></label>`
       : '';
     const advHintGeo = c.name === '地理环境' ? '地理子条目新建时默认用标题作触发词。' : '';
@@ -706,7 +719,7 @@
         ${subSel}
         <div class="sjda-field" data-sjda-field="标题">
           <label class="sjda-flabel">标题<span class="sjda-freq">*</span><span class="sjda-formnote">条目名，会原样注入给 AI</span></label>
-          <input class="sjda-input sjda-finput" data-sjda-f-title placeholder="" value="${editing ? esc(editing.title) : esc(pre ? pre.title : '')}">
+          <input class="sjda-input sjda-finput" data-sjda-f-title placeholder="" value="${esc(titleVal)}">
         </div>
         ${parentSel}
         ${plainFieldsHtml}
@@ -716,14 +729,14 @@
         <details class="sjda-adv"${advOpen ? ' open' : ''}>
           <summary>高级：触发词 / 粘性${canFollow ? ' / 跟随关系' : ''} / 锁定 / 禁止整理</summary>
           <div class="sjda-frow">
-            <input class="sjda-input sjda-f-trigger" data-sjda-f-trigger placeholder="触发词（留空 = 常驻）" value="${editing && Array.isArray(editing.trigger) ? esc(editing.trigger.join('，')) : ''}">
-            <input class="sjda-input sjda-f-sticky" data-sjda-f-sticky type="number" min="0" max="9" inputmode="numeric" placeholder="粘性轮数" value="${editing && editing.sticky != null ? esc(String(editing.sticky)) : ''}">
+            <input class="sjda-input sjda-f-trigger" data-sjda-f-trigger placeholder="触发词（留空 = 常驻）" value="${esc(trigVal)}">
+            <input class="sjda-input sjda-f-sticky" data-sjda-f-sticky type="number" min="0" max="9" inputmode="numeric" placeholder="粘性轮数" value="${esc(stickyVal)}">
           </div>
           <div class="sjda-formhint"><b>留空 = 常驻</b>（每轮都注入）。填了<b>触发词</b>（逗号分隔）→ 这条只在最近几条消息里出现该词、或还在<b>粘性轮数</b>内时才注入。${advHintGeo}</div>
           ${followRow}
-          <label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-lock${editing && editing.lock === true ? ' checked' : ''}> 锁定
+          <label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-f-lock${lockVal ? ' checked' : ''}> 锁定
             <span><b>AI 不能改、不能删这一条。</b>你自己仍可随时改。</span></label>
-          <label class="sjda-secrow" style="margin-top:6px"><input type="checkbox" data-sjda-f-orglock${editing && editing.orgLock === true ? ' checked' : ''}> 禁止整理
+          <label class="sjda-secrow" style="margin-top:6px"><input type="checkbox" data-sjda-f-orglock${orgLockVal ? ' checked' : ''}> 禁止整理
             <span><b>副 API 接管时管理员不改 / 不删这一条，也不动它的关系与触发词</b>（主 API 写入模式只约束旧版整理；和「锁定」相互独立）。</span></label>
         </details>
         ${editing ? `<button class="sjda-btn sjda-formdel" data-sjda-delitem="${esc(editing.id)}">删除这一条</button>` : ''}

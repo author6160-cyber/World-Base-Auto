@@ -570,7 +570,7 @@
   }
 
   /* 修改（v2）：只改写出来的字段 / 控制键，其余保留；先在副本上改，全部校验通过才落回。 */
-  function weUpdV2(base, parts) {
+  function weUpdV2(base, parts, ctx) {
     const rc = weResolveCat(parts[0]);
     if (!rc) return { ok: false, why: '分类固定为 8 类（' + CAT_NAMES.join(' / ') + '），不认「' + String(parts[0] || '') + '」' };
     if (rc.badSub) return { ok: false, why: '「' + rc.cat + '」的二级只能是：' + subsOf(rc.cat).join(' / ') + '（你写的是「' + rc.badSub + '」）' };
@@ -579,7 +579,7 @@
     const loc = weLocateItem(base, cat, parts[1], weCatExplicitSub(parts[0]) ? rc.sub : '');
     if (!loc.ok) return loc;
     const it = loc.item;
-    if (isPlayerItem(it)) return weUpdV2Player(it, parts);
+    if (isPlayerItem(it)) return weUpdV2Player(it, parts, ctx);
     if (it.lock === true) return { ok: false, why: '「' + it.title + '」已锁定，AI 不可修改' };
     const oldTitleW = String(it.title || '').trim();
     const segs = weScanKV(parts, 2);
@@ -722,8 +722,8 @@
 
   /* 玩家条目（v6.3.0）：非上帝模式 → AI 只能改 PLAYER_AI_FIELDS（性格已加入），名称 / 性别 / 内心想法 / 控制项挡下；
    * 上帝模式（用户不扮演该角色）→ 按普通「角色·人物」演绎：可改名称与任一常规字段（含性别 / 内心想法），控制项与关系仍走专门写法。 */
-  function weUpdV2Player(it, parts) {
-    const god = isGodMode();
+  function weUpdV2Player(it, parts, ctx) {
+    const god = isGodMode() || !!(ctx && ctx.replay);
     const segs = weScanKV(parts, 2);
     const draft = JSON.parse(JSON.stringify(it));
     draft.fields = draft.fields || {};
@@ -1060,7 +1060,7 @@
     for (const bt of bToks) {
       const B = weRelResolve(base, bt);
       if (!B.ok) return B;
-      if (isCatOff(A.cat) || isCatOff(B.cat)) return { ok: false, why: '分类「' + (isCatOff(A.cat) ? A.cat : B.cat) + '」已停用：AI 不能写涉及它的关系' };
+      if (!ctx.replay && (isCatOff(A.cat) || isCatOff(B.cat))) return { ok: false, why: '分类「' + (isCatOff(A.cat) ? A.cat : B.cat) + '」已停用：AI 不能写涉及它的关系' };
       const lb0 = { cat: B.cat, item: B.item };
       if (A.item.id === B.item.id) return { ok: false, why: '关系两端不能是同一条' };
       const kd = weRelKindFor(la0, lb0, typeWord);
@@ -1097,7 +1097,7 @@
     for (const bt of bToks) {
       const B = weRelResolve(base, bt);
       if (!B.ok) return B;
-      if (isCatOff(A.cat) || isCatOff(B.cat)) return { ok: false, why: '分类「' + (isCatOff(A.cat) ? A.cat : B.cat) + '」已停用：AI 不能写涉及它的关系' };
+      if (!ctx.replay && (isCatOff(A.cat) || isCatOff(B.cat))) return { ok: false, why: '分类「' + (isCatOff(A.cat) ? A.cat : B.cat) + '」已停用：AI 不能写涉及它的关系' };
       const kd = weRelKindFor({ cat: A.cat, item: A.item }, { cat: B.cat, item: B.item }, typeWord);
       if (!kd.kind) return { ok: false, why: kd.why };
       let aId = A.item.id, bId = B.item.id;
@@ -1188,6 +1188,7 @@
     const dry = !!opts.dry;
     const noFx = !!opts.noFx;
     const silent = !!opts.silent;
+    const replay = !!opts.replay;
     const base = opts.base ? opts.base : readBase();
     const layerKey = opts.layerKey || 'x';
     const done = [], skip = [];
@@ -1209,15 +1210,15 @@
       let r;
       const usedIdx = (op.idx != null) ? op.idx : opIdx++;
       if (op.idx != null && op.idx >= opIdx) opIdx = op.idx + 1;
-      const ctx = { layerKey: layerKey, opIdx: usedIdx, dry: noFx, canAdd: newCount < maxNew, maxNew: maxNew, allowAdd: allowAdd };
+      const ctx = { layerKey: layerKey, opIdx: usedIdx, dry: noFx, replay: replay, canAdd: newCount < maxNew, maxNew: maxNew, allowAdd: allowAdd };
       try {
         const gateRc = (op.sym === '+' || op.sym === '~' || op.sym === '-') ? weResolveCat(op.parts && op.parts[0]) : null;
-        if (gateRc && gateRc.cat && isCatOff(gateRc.cat)) {
+        if (!replay && gateRc && gateRc.cat && isCatOff(gateRc.cat)) {
           r = { ok: false, why: '分类「' + gateRc.cat + '」已停用：提示词已关闭，AI 不能写入这类条目（作者可在「分类」里重新启用）' };
         } else if (op.sym === '+') {
           r = weAddV2(base, op.parts, ctx);
           if (r && r.ok && r.newItem) newCount++;
-        } else if (op.sym === '~') r = weUpdV2(base, op.parts);
+        } else if (op.sym === '~') r = weUpdV2(base, op.parts, ctx);
         else if (op.sym === '-') r = weDelV2(base, op.parts, deadIds, ctx);
         else if (op.sym === '#') r = weCat();
         else if (op.sym === '?') {
@@ -1227,11 +1228,15 @@
           if (noFx || silent) { r = { ok: true, title: '提问：' + (obj || '（未指明）') }; }
           else {
             const fb = readFb();
-            const fresh = fbNewItem({ kind: '问', cat: '', title: obj || '（未指明）', problem: q, at: chatLen(),
-              floor: opts.floor, mkey: (opts.fbMkey != null ? String(opts.fbMkey) : '') });
-            const merged = fbMerge(fb.items, [fresh]);
-            writeFb({ v: 1, at: fb.at, runs: fb.runs, items: merged });
-            r = { ok: true, title: '提问：' + (obj || '（未指明）') };
+            const qTitle = obj || '（未指明）';
+            const qMkey = opts.fbMkey != null ? String(opts.fbMkey) : '';
+            const dup = (fb.items || []).some((x) => x && x.state === 'open' && x.kind === '问' && x.title === qTitle && x.problem === q && String(x.mkey || '') === qMkey);
+            if (!dup) {
+              fb.items = (fb.items || []).concat([fbNewItem({ kind: '问', cat: '', title: qTitle, problem: q, at: chatLen(),
+                floor: opts.floor, mkey: qMkey })]);
+              writeFb({ v: 1, at: fb.at, runs: fb.runs, items: fb.items });
+            }
+            r = { ok: true, title: '提问：' + qTitle };
           }
         }
         else if (op.sym === '!') r = weGoalDone(op.parts, { noFx: noFx, silent: silent });
@@ -1253,8 +1258,8 @@
       if (done.length + skip.length >= maxOps) { skip.push({ raw: op.raw, why: '超过' + capTag + ' ' + maxOps + ' 行上限' }); continue; }
       let r = null;
       try {
-        r = op.del ? weRelDelV2(base, op.parts, { dry: noFx, layerKey: layerKey, opIdx: it0.opIdx })
-                   : weRelV2(base, op.parts, { dry: noFx, layerKey: layerKey, opIdx: it0.opIdx });
+        r = op.del ? weRelDelV2(base, op.parts, { dry: noFx, replay: replay, layerKey: layerKey, opIdx: it0.opIdx })
+                   : weRelV2(base, op.parts, { dry: noFx, replay: replay, layerKey: layerKey, opIdx: it0.opIdx });
       } catch (e) { r = { ok: false, why: '应用出错：' + ((e && e.message) || e) }; }
       if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: false, updated: false, idx: it0.opIdx });
       else skip.push({ raw: op.raw, why: (r && r.why) || '未执行' });
@@ -1379,7 +1384,7 @@
       }).filter(Boolean);
       if (!list.length) continue;
       weApply(list, {
-        manual: true, base: base, dry: true, noFx: true, silent: true,
+        manual: true, base: base, dry: true, noFx: true, silent: true, replay: true,
         layerKey: String(b.layerKey || 'dir'), maxOps: MGR_MAX_OPS, maxNew: MGR_MAX_OPS,
       });
     }
@@ -1420,7 +1425,7 @@
          * dry 拦住落盘/回收站/反馈箱这些副作用。
          * v5.2.0：副 API 管理员楼层补丁必须按 MGR_MAX_OPS（30 行/30 条新增）重放 ——
          * 否则超过 12 行的部分会在重放时被截掉 → 重放结果与当前设定不一致（删后楼层补丁/外部改写守卫全乱）。 */
-        const ro = { manual: true, base: base, dry: true, noFx: true, silent: true, layerKey: mk };
+        const ro = { manual: true, base: base, dry: true, noFx: true, silent: true, replay: true, layerKey: mk };
         if (p.src === 'sub') { ro.maxOps = MGR_MAX_OPS; ro.maxNew = MGR_MAX_OPS; }
         weApply(list, ro);
         layerUsed = true;
@@ -1554,15 +1559,60 @@
       o.patches = {};
       o.dirPatches = {};
     } else {
-      weAdoptExternal(o, idx);
+      let handledRegen = false;
+      const prevLastKey = (o.last && Number(o.last.mesId) === idx && o.last.key && String(o.last.key) !== key) ? String(o.last.key) : '';
+      if (prevLastKey && o.patches && o.patches[prevLastKey]) {
+        const alive = {};
+        for (const mm of arr) if (mm && !mm.is_user) alive[weKey(mm)] = 1;
+        if (!alive[prevLastKey]) {
+          const stPre = weRebuild(idx, o);
+          let curNow = null;
+          try { curNow = normBase(readBase()); } catch (e) {}
+          if (stPre && curNow && weStable(stPre.base) !== weStable(curNow)) {
+            const stPrevBase = normBase(JSON.parse(JSON.stringify(stPre.base)));
+            const pp = o.patches[prevLastKey];
+            if (pp && Array.isArray(pp.lines) && pp.lines.length) {
+              const pList = pp.lines.map((raw, j) => {
+                const op = weParseLine(raw);
+                if (op && Array.isArray(pp.idxs) && pp.idxs[j] != null) op.idx = pp.idxs[j];
+                return op;
+              }).filter(Boolean);
+              if (pList.length) {
+                const ro = { manual: true, base: stPrevBase, dry: true, noFx: true, silent: true, replay: true, layerKey: prevLastKey };
+                if (pp.src === 'sub') { ro.maxOps = MGR_MAX_OPS; ro.maxNew = MGR_MAX_OPS; }
+                weApply(pList, ro);
+              }
+            }
+            const dp = (o.dirPatches && Array.isArray(o.dirPatches[prevLastKey])) ? o.dirPatches[prevLastKey] : [];
+            if (dp.length) weApplyDirBatches(stPrevBase, dp);
+            try { for (const b of (Array.isArray(o.org) ? o.org : [])) orgApplyBatch(stPrevBase, b); } catch (e) {}
+            if (weStable(normBase(stPrevBase)) === weStable(curNow)) {
+              delete o.patches[prevLastKey];
+              if (o.dirPatches && o.dirPatches[prevLastKey]) delete o.dirPatches[prevLastKey];
+              try { fbDropFloorKeys([prevLastKey]); } catch (e) {}
+              try { storyDropFloorKeys([prevLastKey]); } catch (e) {}
+              try { plotDropFloorKeys([prevLastKey]); } catch (e) {}
+              try { writeOps(o); } catch (e) {}
+              handledRegen = true;
+              log('检测到单卡重新生成（无 MESSAGE_SWIPED），已清除旧版补丁准备回滚');
+            }
+          }
+        }
+      }
+      if (!handledRegen) weAdoptExternal(o, idx);
     }
 
     if (body == null) {
       /* 没有任何区块。**这里不能直接 return** —— 重新生成后 AI 没写区块是常见情形，
        * 此时必须把设定退回"上一层"的状态，否则上一轮的改动就永久留下了（v1.8.0 的缺陷）。 */
       const st = weRebuild(idx, o);
-      if (st && st.used) {
-        weCommit(st); try { inject(); } catch (e) {} try { rerender(); } catch (e) {}
+      let curNow = null;
+      try { curNow = normBase(readBase()); } catch (e) {}
+      if (st && curNow && weStable(st.base) !== weStable(curNow)) {
+        weCommit(st);
+        o.last = { mesId: idx, key: key, fp: weFp(m, idx), snap: '', at: Date.now(), n: 0, skipN: 0, raw: 0, patched: 0, lines: [] };
+        writeOps(o);
+        try { inject(); } catch (e) {} try { rerender(); } catch (e) {}
         try { diagPush({ k: 'r', f: idx + 1, n: 0, ok: 0, sk: 0, ch: 1, rb: 2, d: [], s: [] }); } catch (e2) {}
       }
       return;
@@ -1570,6 +1620,8 @@
 
     /* 先把状态重放到"本层之前"，再应用本层的新记录 —— 相当于旧的"先回滚再应用"，但不依赖快照。 */
     const st = weRebuild(idx, o) || { base: normBase(readBase()) };
+    let curBeforeApply = null;
+    try { curBeforeApply = normBase(readBase()); } catch (e) {}
     const ops = [];
     for (const ln of String(body == null ? '' : body).split(/\r?\n/)) {
       const one = weParseLine(ln);
@@ -1590,7 +1642,8 @@
     if (lines.length) {
       o.patches[key] = { fp: weFp(m, idx), lines: lines, idxs: idxs, at: Date.now() };
     }
-    if (r.changed) weCommit(st);
+    const rolledBackDiff = !!(curBeforeApply && weStable(normBase(st.base)) !== weStable(curBeforeApply));
+    if (r.changed || rolledBackDiff) weCommit(st);
 
     o.last = {
       mesId: idx, key: key, fp: weFp(m, idx), snap: '', at: Date.now(),
@@ -1601,24 +1654,26 @@
 
     /* v4.0.7：写诊断日志（本轮读过什么、哪几行生效、哪几行被挡及原因） */
     try {
-      if (ops.length || r.changed || nSkip || (st && st.used)) {
+      if (ops.length || r.changed || rolledBackDiff || nSkip || (st && st.used)) {
         const briefs = [];
         for (const x of r.done) {
           const b = weFormatOpLabel(x.raw, x.title, x.updated).brief;
           if (b && briefs.indexOf(b) < 0) briefs.push(b);
         }
         diagPush({
-          k: 'r', f: idx + 1, n: ops.length, ok: nDone, sk: nSkip, ch: r.changed ? 1 : 0,
-          rb: (st && st.used) ? 1 : 0,
+          k: 'r', f: idx + 1, n: ops.length, ok: nDone, sk: nSkip, ch: (r.changed || rolledBackDiff) ? 1 : 0,
+          rb: (st && st.used) ? 1 : (rolledBackDiff ? 2 : 0),
           d: briefs.slice(0, 6).map((x) => String(x).slice(0, 80)),
           s: r.skip.slice(0, 6).map((x) => ({ r: String(x.raw || '').slice(0, 90), w: String(x.why || '').slice(0, 140) })),
         });
       }
     } catch (e2) {}
 
-    if (r.changed) {
+    if (r.changed || rolledBackDiff) {
       try { inject(); } catch (e) {}
       try { rerender(); } catch (e) {}
+    }
+    if (r.changed) {
       log('主 API 写入：设定 ' + r.done.length + ' 条 · 跳过 ' + nSkip
         + (st.used ? '（已重放到本层之前）' : ''));
       if (r.done.length) {

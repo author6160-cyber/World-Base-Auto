@@ -8,8 +8,9 @@
   const PLOT_KEY = 'sjda_plot';
   const PLOT_KINDS = ['主线', '悬念', '支线', '倒计时'];
   const PLOT_AGENCIES = ['player', 'world', 'co'];
-  const PLOT_STAGES = ['起线', '延展', '成形', '收束', '淡出'];
+  const PLOT_STAGES = ['起线', '延展', '成形', '收束', '已完结', '淡出'];
   const PLOT_ACTIVE_STAGES = ['起线', '延展', '成形', '收束'];
+  const PLOT_SNAP_MAX = 30;
   /* v6.4.0 半自动模式：线索 = 作者锁定的素材清单（类型 / 关联器物 / 待建立 / 建议经手 / 关键仅作提示），
    * 不再有「状态 / 验证 / 门槛」；副 API 只能写过程（阶段 / 现状 / 下一步 / 切口 / 小步 / 收束时机）。 */
   const PLOT_CLUE_TYPES = ['物品', '言语', '其他'];
@@ -255,26 +256,74 @@
       /* v6.4.0：同上——半自动模式不再有验证状态机 */
       return { kind: 'verify', title: parts.shift() || '', raw: line };
     }
-    if (head === '剧情收束' || head === '收束' || head === '淡出' || head === '悬案') {
+    if (head === '剧情收束' || head === '收束' || head === '完结' || head === '已完结' || head === '淡出' || head === '悬案') {
       const title = parts.shift() || '';
-      let stage = head === '淡出' ? '淡出' : (head === '悬案' ? '悬案' : '收束');
+      let stage = head === '淡出' ? '淡出' : (head === '悬案' ? '悬案' : '已完结');
       let reason = '';
       for (const p of parts) {
         const q = weKV(p);
-        if (q && /^(阶段|结果)$/.test(q.k)) { stage = /悬案/.test(q.v) ? '悬案' : (/淡出/.test(q.v) ? '淡出' : '收束'); }
+        if (q && /^(阶段|结果)$/.test(q.k)) { stage = /悬案/.test(q.v) ? '悬案' : (/淡出/.test(q.v) ? '淡出' : '已完结'); }
         else if (q && /^(原因|说明|备注)$/.test(q.k)) reason = q.v;
-        else if (/^(收束|淡出|结案|已结案|结束|悬案)$/.test(p)) stage = /悬案/.test(p) ? '悬案' : (/淡出|结束/.test(p) ? '淡出' : '收束');
+        else if (/^(收束|完结|已完结|结案|已结案|结束|悬案|淡出)$/.test(p)) stage = /悬案/.test(p) ? '悬案' : (/淡出|结束/.test(p) ? '淡出' : '已完结');
         else if (p) reason = reason ? (reason + '｜' + p) : p;
       }
       return { kind: 'close', title, stage, reason, raw: line };
     }
     return null;
   }
+  const PLOT_PROC_KEYS = ['stage', 'desc', 'next', 'onstage', 'progress', 'stall', 'blockWhy', 'resumeWhen', 'outcome', 'closedAt', 'reason', 'updatedAt'];
+  function plotSnapProcOf(ev) {
+    const o = {};
+    for (const k of PLOT_PROC_KEYS) o[k] = (k === 'onstage' || k === 'progress') ? JSON.parse(JSON.stringify(ev[k] == null ? (k === 'onstage' ? [] : {}) : ev[k])) : ev[k];
+    return o;
+  }
+  function plotRestoreProcInto(state, snap) {
+    if (!snap) return 0;
+    let changed = 0;
+    if (snap.proc && typeof snap.proc === 'object') {
+      for (const ev of (state.events || [])) {
+        if (!ev || !snap.proc[ev.id] || ev.pin) continue;
+        const p = snap.proc[ev.id];
+        for (const k of PLOT_PROC_KEYS) {
+          if (Object.prototype.hasOwnProperty.call(p, k)) {
+            ev[k] = (k === 'onstage' || k === 'progress') ? JSON.parse(JSON.stringify(p[k])) : p[k];
+          }
+        }
+        changed++;
+      }
+      return changed;
+    }
+    /* 兼容旧快照（曾存整份 events[]）：只按 id 回填过程字段，不删作者新建事件、不覆盖锁定三要素/标题/主角/锁线 */
+    if (Array.isArray(snap.events)) {
+      const byId = {};
+      for (const old of snap.events) if (old && old.id) byId[old.id] = old;
+      for (const ev of (state.events || [])) {
+        if (!ev || !byId[ev.id] || ev.pin) continue;
+        const old = byId[ev.id];
+        for (const k of PLOT_PROC_KEYS) {
+          if (Object.prototype.hasOwnProperty.call(old, k)) {
+            ev[k] = (k === 'onstage' || k === 'progress') ? JSON.parse(JSON.stringify(old[k])) : old[k];
+          }
+        }
+        changed++;
+      }
+    }
+    return changed;
+  }
   function plotEnsureSnap(state, layer) {
     if (!state.snaps) state.snaps = {};
     const key = layer && layer.mkey;
     if (!key) return;
-    if (!state.snaps[key]) state.snaps[key] = { events: plotSnapshotEvents(state), floor: Number(layer.floor) || 0, at: Date.now() };
+    if (!state.snaps[key]) {
+      const proc = {};
+      for (const ev of (state.events || [])) if (ev && ev.id) proc[ev.id] = plotSnapProcOf(ev);
+      state.snaps[key] = { proc, floor: Number(layer.floor) || 0, at: Date.now() };
+      const ks = Object.keys(state.snaps);
+      if (ks.length > PLOT_SNAP_MAX) {
+        ks.sort((a, b) => (Number(state.snaps[a] && state.snaps[a].at) || 0) - (Number(state.snaps[b] && state.snaps[b].at) || 0));
+        while (ks.length > PLOT_SNAP_MAX) delete state.snaps[ks.shift()];
+      }
+    }
   }
   function plotApplyAt(base, raw, layer) {
     const p = plotAtParse(raw);
@@ -296,7 +345,7 @@
       if (nextStage) {
         if (PLOT_STAGES.indexOf(nextStage) < 0) return { applied: false, why: '阶段「' + nextStage + '」无效（可用：' + PLOT_STAGES.join('/') + '）' };
         /* v6.4.0：收束时机由副 API 按正文自然程度决定（不再有线索 / 轮数 / 验证门槛） */
-        if (ev.stage !== nextStage) { ev.stage = nextStage; mutated = true; if (nextStage === '收束' || nextStage === '淡出') ev.closedAt = Date.now(); }
+        if (ev.stage !== nextStage) { ev.stage = nextStage; mutated = true; if (nextStage === '收束' || nextStage === '已完结' || nextStage === '淡出') ev.closedAt = Date.now(); }
       }
       if (fs['状态'] != null && String(fs['状态']).trim()) { ev.desc = String(fs['状态']).trim().slice(0, 400); mutated = true; }
       if (fs['下一步'] != null) { ev.next = String(fs['下一步']).trim().slice(0, 240); mutated = true; }
@@ -336,14 +385,14 @@
         const chk = plotUnsolvedCheck(ev, p.reason);
         if (!chk.ok) return { applied: false, why: chk.why };
         ev.outcome = '悬案';
-        ev.stage = '收束';
+        ev.stage = '已完结';
         ev.closedAt = Date.now();
         ev.reason = String(p.reason || '').trim().slice(0, 200);
         ev.stall = false; ev.blockWhy = ''; ev.resumeWhen = '';
         mutated = true;
       } else {
         ev.outcome = '';
-        ev.stage = p.stage === '淡出' ? '淡出' : '收束';
+        ev.stage = p.stage === '淡出' ? '淡出' : (p.stage === '已完结' ? '已完结' : '收束');
         ev.closedAt = Date.now();
         ev.reason = String(p.reason || '').trim().slice(0, 200);
         mutated = true;
@@ -357,7 +406,7 @@
   /* 每轮副 API 有效回复：所有活跃未终态、未暂搁/未受阻事件 rounds +1（按楼层快照，可删楼回退） */
   function plotTickRounds(layer) {
     const state = readPlot();
-    const evs = (state.events || []).filter((e) => e && !e.pin && !e.stall && PLOT_ACTIVE_STAGES.indexOf(e.stage) >= 0);
+    const evs = (state.events || []).filter((e) => e && !e.pin && plotIsActive(e));
     if (!evs.length) return 0;
     plotEnsureSnap(state, layer);
     for (const e of evs) {
@@ -374,8 +423,7 @@
     for (const k of kill) {
       if (!k) continue;
       const snap = state.snaps && state.snaps[String(k)];
-      if (snap && Array.isArray(snap.events)) { state.events = snap.events; changed++; }
-      if (state.snaps && state.snaps[String(k)]) { delete state.snaps[String(k)]; changed++; }
+      if (snap) { changed += plotRestoreProcInto(state, snap); delete state.snaps[String(k)]; changed++; }
     }
     if (changed) writePlot(state);
     return changed;
@@ -394,7 +442,7 @@
       for (const k of snapKeys) {
         if (!alive[k]) {
           const sn = state.snaps[k] || {};
-          dead.push({ key: k, floor: Number(sn.floor) || 0, at: Number(sn.at) || 0, events: sn.events });
+          dead.push({ key: k, floor: Number(sn.floor) || 0, at: Number(sn.at) || 0, snap: sn });
           delete state.snaps[k];
           changed++;
         }
@@ -403,9 +451,8 @@
         dead.sort((a, b) => (b.floor - a.floor) || (b.at - a.at));
         const latest = dead[0];
         const aliveLater = Object.keys(state.snaps || {}).some((k) => (Number(state.snaps[k] && state.snaps[k].floor) || 0) > latest.floor);
-        if (!aliveLater && Array.isArray(latest.events)) {
-          state.events = latest.events;
-          changed++;
+        if (!aliveLater && latest.snap) {
+          changed += plotRestoreProcInto(state, latest.snap);
         }
       }
       if (changed) writePlot(state);
@@ -415,7 +462,7 @@
   /* ---- 每轮管理员上下文 & 总编剧策划 ---- */
   function plotAdminContextText() {
     const state = readPlot();
-    const evs = (state.events || []).filter((e) => e && e.stage !== '淡出');
+    const evs = (state.events || []).filter((e) => e && e.stage !== '淡出' && e.stage !== '已完结');
     if (!evs.length) return '';
     const base = readBase();
     const lines = [];
@@ -483,7 +530,7 @@
     const ev = (state.events || []).find((e) => e.id === String(eventId));
     if (!ev) return '';
     const base = readBase();
-    const others = (state.events || []).filter((e) => e && e.id !== ev.id && e.stage !== '淡出')
+    const others = (state.events || []).filter((e) => e && e.id !== ev.id && e.stage !== '淡出' && e.stage !== '已完结')
       .map((e) => '- ' + e.title + '（' + e.kind + '｜' + e.stage + '｜' + plotLeadLabel(e) + '）').join('\n') || '（无）';
     let scene = '';
     try { const sc = readStory().scene; scene = '时间：' + (sc.time || '未填') + '；地点：' + (sc.place || '未填') + '；在场：' + (storySceneNames(base, sc.present).join('、') || '未填'); } catch (e) {}
@@ -747,7 +794,7 @@
       leadId: lead.leadId, leadName: lead.leadName, leadKind: lead.leadKind,
       assist: get('data-sjda-drv-assist'),
       agency: get('data-sjda-drv-agency') || 'world',
-      stage: unsolved ? '收束' : (get('data-sjda-drv-stage') || '起线'),
+      stage: unsolved ? '已完结' : (get('data-sjda-drv-stage') || '起线'),
       outcome: unsolved ? '悬案' : '',
       reason: reason,
       when: get('data-sjda-drv-when'),
@@ -800,7 +847,7 @@
     if (!ev) return;
     plotHistoryPush(state);
     ev.outcome = '';
-    ev.stage = stage === '淡出' ? '淡出' : '收束';
+    ev.stage = stage === '淡出' ? '淡出' : (stage === '收束' ? '收束' : '已完结');
     ev.closedAt = Date.now();
     ev.updatedAt = Date.now();
     writePlot(state);
@@ -849,7 +896,7 @@
     const base = readBase();
     const brief = plotBriefText();
     const evs = state.events || [];
-    const activeN = evs.filter((e) => !e.stall && ['起线', '延展', '成形'].indexOf(e.stage) >= 0).length;
+    const activeN = evs.filter(plotIsActive).length;
     const levelSel = '<select class="sjda-input sjda-pinput" style="width:auto;display:inline-block" data-sjda-drvlevel="1">'
       + PLOT_INJECT_LEVELS.map((x) => '<option value="' + x + '"' + (state.director.injectLevel === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>';
     const card = (e) => {
@@ -884,9 +931,9 @@
         + '<div class="sjda-itemrelacts">'
         + '<button class="sjda-mini" data-sjda-drvstall="' + esc(e.id) + '">' + (e.stall ? '恢复推进' : '暂搁') + '</button>'
         + '<button class="sjda-mini" data-sjda-drvpin="' + esc(e.id) + '">' + (e.pin ? '解锁' : '锁线') + '</button>'
-        + (e.stage === '收束' || e.stage === '淡出' || e.outcome === '悬案'
+        + (e.stage === '收束' || e.stage === '已完结' || e.stage === '淡出' || e.outcome === '悬案'
           ? '<button class="sjda-mini" data-sjda-drvreopen="' + esc(e.id) + '" title="重新开启：回到「成形」继续调查（清掉悬案标记与受阻）">重开</button>' : '')
-        + '<button class="sjda-mini" data-sjda-drvclose="' + esc(e.id) + '">收束</button>'
+        + '<button class="sjda-mini" data-sjda-drvclose="' + esc(e.id) + '">完结</button>'
         + '<button class="sjda-mini" data-sjda-drvfade="' + esc(e.id) + '">淡出</button>'
         + '<button class="sjda-mini sjda-mini-danger" data-sjda-drvdel="' + esc(e.id) + '">删</button>'
         + '</div></div>';

@@ -288,14 +288,19 @@
   function fieldsSig(it) {
     const f = (it && it.fields) || {};
     const keys = Object.keys(f).sort();
-    return keys.map((k) => k + '=' + f[k]).join('\u0001');
+    let sig = keys.map((k) => k + '=' + f[k]).join('\u0001');
+    if (isPlayerItem(it)) {
+      sig += '\u0002' + JSON.stringify(normPlayerExt(it && it.playerExt));
+    }
+    return sig;
   }
 
   /* 合并导入：把 src 并进 dst。**不修改 dst**，返回新对象 { base, report }。
    * v2 判重：同 (分类, 二级, 地理路径, 标题) 且字段完全一样 → 跳过；
-   * 同键但字段不同 → 两条都留（记为冲突）；关系边按「两端都映射成功 + 完全同边」去重。
-   * 已有条目的 id / 顺序 / 内容一字不动；新增条目重映射 id 并重绑 parent / 关系端点。 */
-  function mergeBase(dst, src) {
+   * 同键但字段不同 → 两条都留（记为冲突，除非 opts.skipSameTitle=true）；
+   * 玩家条目单实例保护（绝不产生第二个 player:true）；关系边对称去重并保留 r.on。 */
+  function mergeBase(dst, src, opts) {
+    opts = opts || {};
     const out = normBase(JSON.parse(JSON.stringify((dst && Array.isArray(dst.cats)) ? dst : emptyBase())));
     const add = normBase(JSON.parse(JSON.stringify(src || {})));
     const report = { addedCats: [], addedItems: 0, addedRels: 0, skipped: [], conflicts: [] };
@@ -306,16 +311,49 @@
       if (c.name === REL_CAT_NAME) continue;
       for (const it of (c.items || [])) dstIndex.set(itemMatchKey(out, c.name, it), it);
     }
+    const dstPlayer = playerOf(out);
     for (const sc of add.cats) {
       if (sc.name === REL_CAT_NAME) continue;
       const tgt = out.cats.find((c) => c.name === sc.name);
       if (!tgt) continue;
       for (const sit of (sc.items || [])) {
+        if (isPlayerItem(sit)) {
+          if (dstPlayer) {
+            idMap[sit.id] = dstPlayer.id;
+            let merged = false;
+            dstPlayer.fields = dstPlayer.fields || {};
+            const sf = sit.fields || {};
+            for (const fk of Object.keys(sf)) {
+              if ((dstPlayer.fields[fk] == null || String(dstPlayer.fields[fk]).trim() === '') && String(sf[fk] || '').trim() !== '') {
+                dstPlayer.fields[fk] = sf[fk]; merged = true;
+              }
+            }
+            if (fieldsSig(dstPlayer) === fieldsSig(sit) || !merged) {
+              report.skipped.push({ kind: 'identical', cat: sc.name, title: sit.title });
+            } else {
+              report.conflicts.push({ cat: sc.name, title: sit.title });
+            }
+            continue;
+          }
+          const copyPl = normPlayerItem(JSON.parse(JSON.stringify(sit)));
+          copyPl.id = PLAYER_ID;
+          tgt.items.push(copyPl);
+          idMap[sit.id] = PLAYER_ID;
+          dstIndex.set(itemMatchKey(out, sc.name, copyPl), copyPl);
+          report.addedItems++;
+          continue;
+        }
         const key = itemMatchKey(add, sc.name, sit);
         const hit = dstIndex.get(key);
         if (hit && fieldsSig(hit) === fieldsSig(sit)) {
           idMap[sit.id] = hit.id;
           report.skipped.push({ kind: 'identical', cat: sc.name, title: sit.title });
+          continue;
+        }
+        if (hit && opts.skipSameTitle) {
+          idMap[sit.id] = hit.id;
+          report.skipped.push({ kind: 'sameTitle', cat: sc.name, title: sit.title });
+          report.conflicts.push({ cat: sc.name, title: sit.title });
           continue;
         }
         const copy = JSON.parse(JSON.stringify(sit));
@@ -333,22 +371,55 @@
       const pid = idMap[srcParent];
       if (pid) copy.parent = pid;
     }
+    const finalPl = playerOf(out);
+    if (finalPl && finalPl.playerExt) {
+      const ext = finalPl.playerExt;
+      for (const d of ((ext.money && ext.money.debts) || [])) {
+        if (d && d.ref && idMap[d.ref]) d.ref = idMap[d.ref];
+        else if (d && d.ref && !findItemById(out, d.ref)) delete d.ref;
+      }
+      for (const pi of (ext.items || [])) {
+        if (pi && pi.relic && idMap[pi.relic]) pi.relic = idMap[pi.relic];
+        else if (pi && pi.relic && !findItemById(out, pi.relic)) delete pi.relic;
+      }
+    }
     let relCat = out.cats.find((c) => c.name === REL_CAT_NAME);
     const srcRelCat = add.cats.find((c) => c.name === REL_CAT_NAME);
     if (srcRelCat) {
+      const relSig = (rr) => {
+        const kd = rr.kind, a = rr.a, b = rr.b, ab = rr.ab || '', ba = rr.ba || '';
+        if (kd === 'role' || kd === 'orgrel') {
+          const s1 = kd + '|' + a + '|' + b + '|' + ab + '|' + ba;
+          const s2 = kd + '|' + b + '|' + a + '|' + ba + '|' + ab;
+          return s1 < s2 ? s1 : s2;
+        }
+        return kd + '|' + a + '|' + b + '|' + ab + '|' + ba;
+      };
       for (const r of (srcRelCat.items || [])) {
+        if (!r || !r.rel) continue;
         const a = idMap[r.rel.a], b = idMap[r.rel.b];
-        if (!a || !b) continue;
-        const sig = r.rel.kind + '|' + a + '|' + b + '|' + (r.rel.ab || '') + '|' + (r.rel.ba || '');
-        const dup = relCat && relCat.items.some((x) => (x.rel.kind + '|' + x.rel.a + '|' + x.rel.b + '|' + (x.rel.ab || '') + '|' + (x.rel.ba || '')) === sig);
+        if (!a || !b || a === b) continue;
+        const probe = Object.assign({}, r.rel, { a, b });
+        const sig = relSig(probe);
+        const dup = relCat && relCat.items.some((x) => x && x.rel && relSig(x.rel) === sig);
         if (dup) { report.skipped.push({ kind: 'rel', cat: REL_CAT_NAME, title: r.title }); continue; }
+        if (r.on !== false && (probe.kind === 'addr' || probe.kind === 'own' || probe.kind === 'master')
+            && relCat && relCat.items.some((x) => x && x.rel && x.on !== false && x.rel.kind === probe.kind && x.rel.a === probe.a)) {
+          report.skipped.push({ kind: 'rel', cat: REL_CAT_NAME, title: r.title });
+          continue;
+        }
         if (!relCat) {
           relCat = { id: newId('cat|' + REL_CAT_NAME), name: REL_CAT_NAME, items: [] };
           out.cats.push(relCat);
         }
-        relCat.items.push({ id: newId(), title: r.title, rel: Object.assign({}, r.rel, { a, b }) });
+        const nr = { id: newId(), title: r.title, rel: probe };
+        if (r.on === false) nr.on = false;
+        relCat.items.push(nr);
         report.addedRels++;
       }
+    }
+    if (report.addedRels > 0) {
+      try { placeNormalize(out, { dry: true }); } catch (e) {}
     }
     return { base: out, report };
   }
@@ -698,9 +769,17 @@
       const c = ctx();
       // 首选 saveMetadata（= saveChatConditional，真正落盘）。
       // 若不可用，退到 saveMetadataDebounced；再退到 saveChat。
-      if (typeof c.saveMetadata === 'function') { const p = c.saveMetadata(); if (p && p.catch) p.catch(() => {}); return; }
+      if (typeof c.saveMetadata === 'function') {
+        const p = c.saveMetadata();
+        if (p && p.catch) p.catch((e) => warn('保存元数据失败', e));
+        return;
+      }
       if (typeof c.saveMetadataDebounced === 'function') { c.saveMetadataDebounced(); return; }
-      if (typeof c.saveChat === 'function') { const p = c.saveChat(); if (p && p.catch) p.catch(() => {}); return; }
+      if (typeof c.saveChat === 'function') {
+        const p = c.saveChat();
+        if (p && p.catch) p.catch((e) => warn('保存聊天失败', e));
+        return;
+      }
       warn('没有可用的保存接口，设定可能无法落盘。');
     } catch (e) { warn('保存元数据失败', e); }
   }
@@ -709,22 +788,37 @@
   // 这是**主通道**——用户不该为了保存而记得点按钮。手动按钮只是保险。
   let autosaveTimer = null;
   let autosavePending = false;
+  let autosaveMetaRef = null;
   function schedulePersist() {
     autosavePending = true;
+    try { autosaveMetaRef = meta(); } catch (e) { autosaveMetaRef = null; }
     try {
       if (autosaveTimer) clearTimeout(autosaveTimer);
       autosaveTimer = setTimeout(() => {
         autosaveTimer = null;
+        if (!autosavePending) return;
+        let sameChat = true;
+        try { if (autosaveMetaRef && meta() !== autosaveMetaRef) sameChat = false; } catch (e) {}
         autosavePending = false;
+        autosaveMetaRef = null;
+        if (!sameChat) { warn('检测到已切换聊天，取消上一个聊天的延迟落盘（避免误写新聊天）。'); return; }
         persist();
       }, AUTOSAVE_DELAY);
-    } catch (e) { persist(); }   // 定时器不可用（极端环境）→ 立即落盘，宁多勿漏
+    } catch (e) { autosavePending = false; autosaveMetaRef = null; persist(); }   // 定时器不可用（极端环境）→ 立即落盘，宁多勿漏
   }
   // 真正落盘一次（若还有待落盘的改动）。用于关面板 / 切后台 / 卸载这些"必须结算"的时刻。
   function flushPersist() {
     try {
       if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; }
-      if (autosavePending) { autosavePending = false; persist(); return true; }
+      if (autosavePending) {
+        let sameChat = true;
+        try { if (autosaveMetaRef && meta() !== autosaveMetaRef) sameChat = false; } catch (e) {}
+        autosavePending = false;
+        autosaveMetaRef = null;
+        if (!sameChat) return false;
+        persist();
+        return true;
+      }
     } catch (e) { warn('结账落盘失败', e); }
     return false;
   }

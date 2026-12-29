@@ -365,7 +365,7 @@
     return {
       mode: mode, cats: form.cats || [], add: form.add || '', model: modelLbl,
       catsDone: targetCats, batches: batches, pendingDels: pendingDels, skips: skips,
-      diff: diff, report: report, canApply: canApply, beforeSnap: base0,
+      diff: diff, report: report, canApply: canApply, beforeSnap: base0, beforeRaw: String(meta()[KEY] || ''),
     };
   }
   function openMaintSheet(errMsg) {
@@ -498,7 +498,15 @@
     if (typeof opts.del === 'boolean') delOn = opts.del;
     else if (sh) { const el = sh.querySelector('[data-sjda-maintdel]'); delOn = !!(el && el.checked); }
     const beforeBase = normBase(JSON.parse(JSON.stringify(pv.beforeSnap)));
-    writeMaintSnap({ base: beforeBase, at: Date.now(), n: chatLen() });
+    const stale = (typeof pv.beforeRaw === 'string')
+      ? (String(meta()[KEY] || '') !== pv.beforeRaw)
+      : (weStable(normBase(JSON.parse(JSON.stringify(readBase())))) !== weStable(beforeBase));
+    if (stale) {
+      maintPreview = null;
+      toast('warning', '预览期间设定已发生变化，已取消应用以防覆盖（请重新生成预览）。');
+      closeSheet();
+      return;
+    }
     const finalBase = normBase(JSON.parse(JSON.stringify(pv.beforeSnap)));
     let nDone = 0, skipped = pv.skips.length;
     for (const b of (pv.batches || [])) {
@@ -523,6 +531,7 @@
       closeSheet();
       return;
     }
+    writeMaintSnap({ base: beforeBase, at: Date.now(), n: chatLen() });
     writeBase(finalBase);      // 触发 weMarkBasis：新基线（清楼层补丁、封存活跃整理批次）
     const after = normBase(readBase());
     const o = readOps();

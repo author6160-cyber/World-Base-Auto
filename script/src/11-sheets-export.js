@@ -1617,7 +1617,7 @@
     if (!isLegacyChat()) { try { syncRels(readBase()); } catch (e) { warn('同步关系失败', e); } }
     /* 旧版自动建的 <mind_now> 隐藏正则：留在设置里是"幽灵配置"，顺手清掉。幂等。 */
     try { cleanupMindNowRegex(); } catch (e) { /* 清不掉也无妨 */ }
-    UI.catId = null; UI.itemId = null; UI.mode = 'read'; UI.expanded = {}; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = '';
+    UI.catId = null; UI.itemId = null; UI.mode = 'read'; UI.expanded = {}; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
     UI.playerEdit = false; playerDraft = null;   // v5.3.2：每次打开面板回到玩家资料页（编辑态草稿不跨开合保留）
     UI.nextDraft = null;                         // v6.0.0：下一步剧情草稿不跨开合保留
     UI.sumOld = false; UI.sumDone = false;       // v6.0.0 P4：剧情页展开态不跨开合保留
@@ -1665,16 +1665,34 @@
       } catch (e) { /* 读不到就沿用 CSS 的 100% */ }
     };
     syncPanelH();
-    const laterSync = () => { syncPanelH(); setTimeout(syncPanelH, 80); setTimeout(syncPanelH, 320); };
+    const syncTimers = [];
+    const laterSync = () => {
+      syncPanelH();
+      syncTimers.push(setTimeout(syncPanelH, 80), setTimeout(syncPanelH, 320));
+    };
+    panelCleanupFns.push(() => { while (syncTimers.length) clearTimeout(syncTimers.pop()); });
     try {
       if (W && W.addEventListener) {
         W.addEventListener('resize', laterSync);
         W.addEventListener('orientationchange', laterSync);
+        panelCleanupFns.push(() => {
+          W.removeEventListener('resize', laterSync);
+          W.removeEventListener('orientationchange', laterSync);
+        });
       }
       const vv = W && W.visualViewport;
-      if (vv && vv.addEventListener) { vv.addEventListener('resize', laterSync); vv.addEventListener('scroll', laterSync); }
+      if (vv && vv.addEventListener) {
+        vv.addEventListener('resize', laterSync);
+        vv.addEventListener('scroll', laterSync);
+        panelCleanupFns.push(() => {
+          vv.removeEventListener('resize', laterSync);
+          vv.removeEventListener('scroll', laterSync);
+        });
+      }
       if (W && W.ResizeObserver && sheld) {
-        new W.ResizeObserver(laterSync).observe(sheld);
+        const ro = new W.ResizeObserver(laterSync);
+        ro.observe(sheld);
+        panelCleanupFns.push(() => ro.disconnect());
       }
     } catch (e) { /* 观察器不可用不算错：resize 仍会兜底 */ }
     laterSync();
@@ -1828,16 +1846,43 @@
         }
         return;
       }
-      /* 二级下拉（角色 / 势力组织）：切换后按新模板重绘字段 */
+      /* 二级下拉（角色 / 势力组织）：切换后只暂存草稿并按新模板重绘，点「保存」才落盘（不丢字段） */
       if (t.getAttribute('data-sjda-f-sub') != null) {
         const v = String(t.value || '');
-        UI.subDraft = v;
-        if (UI.itemId) {
-          const base = readBase();
-          const c = findCat(base, UI.catId);
-          const it = c && (c.items || []).find((x) => x && x.id === UI.itemId);
-          if (it) { it.sub = v; it.fields = {}; writeBase(base); }
+        const curRoot = panelRoot();
+        const prevFields = (UI.formDraft && UI.formDraft.catId === UI.catId && String(UI.formDraft.itemId || '') === String(UI.itemId || '') && UI.formDraft.fields) ? Object.assign({}, UI.formDraft.fields) : {};
+        if (curRoot && curRoot.querySelectorAll) {
+          Array.from(curRoot.querySelectorAll('[data-sjda-f]')).forEach((el) => {
+            const k = el.getAttribute('data-sjda-f');
+            if (k) prevFields[k] = String(el.value == null ? '' : el.value);
+          });
         }
+        const qv = (sel) => { const el = curRoot && curRoot.querySelector ? curRoot.querySelector(sel) : null; return el ? String(el.value == null ? '' : el.value) : null; };
+        const qc = (sel) => { const el = curRoot && curRoot.querySelector ? curRoot.querySelector(sel) : null; return el ? !!el.checked : null; };
+        const titleV = qv('[data-sjda-f-title]');
+        const parentV = qv('[data-sjda-f-parent]');
+        const trigV = qv('[data-sjda-f-trigger]');
+        const stickyV = qv('[data-sjda-f-sticky]');
+        const base = readBase();
+        const c = findCat(base, UI.catId);
+        const editing = (UI.itemId && c) ? (c.items || []).find((x) => x && x.id === UI.itemId) : null;
+        if (editing && editing.fields) {
+          for (const ek of Object.keys(editing.fields)) {
+            if (!Object.prototype.hasOwnProperty.call(prevFields, ek)) prevFields[ek] = String(editing.fields[ek] == null ? '' : editing.fields[ek]);
+          }
+        }
+        UI.subDraft = v;
+        UI.formDraft = {
+          catId: UI.catId, itemId: UI.itemId || '',
+          title: titleV != null ? titleV : (editing ? String(editing.title || '') : ''),
+          parent: parentV != null ? parentV : (editing ? String(editing.parent || '') : ''),
+          trigger: trigV != null ? trigV : (editing && Array.isArray(editing.trigger) ? editing.trigger.join('，') : ''),
+          sticky: stickyV != null ? stickyV : (editing && editing.sticky != null ? String(editing.sticky) : ''),
+          follow: qc('[data-sjda-f-follow]') != null ? qc('[data-sjda-f-follow]') : !!(editing && editing.follow === true),
+          lock: qc('[data-sjda-f-lock]') != null ? qc('[data-sjda-f-lock]') : !!(editing && editing.lock === true),
+          orgLock: qc('[data-sjda-f-orglock]') != null ? qc('[data-sjda-f-orglock]') : !!(editing && editing.orgLock === true),
+          fields: prevFields,
+        };
         rerender();
         return;
       }
@@ -2031,7 +2076,7 @@
          * 现在条目直接铺在下面，所以同一个手势变成了折叠开关。 */
         'data-sjda-opencat':    (v) => { if (UI.catOpen[v]) delete UI.catOpen[v]; else UI.catOpen[v] = 1; rerender(); },
         /* 分类旁边的「＋」：直接在这个分类里新建（进编辑页，分类已选好） */
-        'data-sjda-additem':    (v) => { UI.catId = v; UI.itemId = ''; UI.mode = 'edit'; UI.parentDraft = ''; UI.subDraft = ''; rerender({ top: true }); },
+        'data-sjda-additem':    (v) => { UI.catId = v; UI.itemId = ''; UI.mode = 'edit'; UI.parentDraft = ''; UI.subDraft = ''; UI.formDraft = null; rerender({ top: true }); },
         /* 全部展开 / 全部收起：分类多、想通读一遍时比一个个点快得多 */
         'data-sjda-toggleall':  () => {
           const cats = (readBase().cats || []).filter((c) => c.name !== REL_CAT_NAME);
@@ -2043,7 +2088,7 @@
         /* 条目卡现在渲染在总览里，所属分类由卡上的 data-sjda-incat 带过来（UI.catId 是编辑页状态） */
         'data-sjda-itemup':     (v) => moveItem(catOfEl(v) || UI.catId, v, -1),
         'data-sjda-itemdown':   (v) => moveItem(catOfEl(v) || UI.catId, v, 1),
-        'data-sjda-addchild':   (v) => { UI.catId = catOfEl(v) || UI.catId; UI.itemId = ''; UI.mode = 'edit'; UI.parentDraft = v; UI.subDraft = ''; rerender({ top: true }); },
+        'data-sjda-addchild':   (v) => { UI.catId = catOfEl(v) || UI.catId; UI.itemId = ''; UI.mode = 'edit'; UI.parentDraft = v; UI.subDraft = ''; UI.formDraft = null; rerender({ top: true }); },
         'data-sjda-reladdk':    (v) => { const k = String(v || '').split('|'); panelRelAdd(k[0], k.slice(1).join('|')); },
         'data-sjda-reldelr':    (v) => panelRelDel(v),
         'data-sjda-reledge':    (v) => panelRelEdit(v),
@@ -2066,10 +2111,10 @@
         'data-sjda-import':     () => doImport(),
         'data-sjda-save':       () => saveNow(),
         'data-sjda-toggle':     (v) => { if (UI.catOpen[v]) delete UI.catOpen[v]; else UI.catOpen[v] = 1; rerender(); },
-        'data-sjda-backcat':    () => { UI.itemId = null; rerender({ top: true }); },
+        'data-sjda-backcat':    () => { UI.itemId = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null; rerender({ top: true }); },
         // ⚠️ 不自动聚焦：手机上自动聚焦＝立刻弹键盘＝面板立刻压成上半屏，
         //    正是"点一下改就只剩一半"的来源。让用户自己点输入框。
-        'data-sjda-newitem':    () => { UI.itemId = ''; UI.mode = 'edit'; rerender({ top: true }); },
+        'data-sjda-newitem':    () => { UI.itemId = ''; UI.mode = 'edit'; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null; rerender({ top: true }); },
         'data-sjda-itemexpand': (v) => { if (UI.expanded[v]) delete UI.expanded[v]; else UI.expanded[v] = 1; rerender(); },
         'data-sjda-tab':        (v) => {
           const nx = (TAB_IDS.indexOf(v) >= 0) ? v : 'cur';
@@ -2077,6 +2122,7 @@
           UI.tab = nx;
           searchQuery = '';             // 搜索是「当前设定」页的临时状态，切走就清
           plotEdit = null;              // 切页时退出方向的编辑态，避免下次进来停在半截表单
+          UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
           if (nx === 'player') ensurePlayerForPanel();   // v5.0.0：首次进玩家页自动建
           rerender({ top: true });      // 换页 = 换内容 → 回到顶部（而不是沿用上页的滚动位置）
           /* 导航栏横向滚动：当前项要自动滚进可视区，否则点完末尾的页它可能还在屏幕外。 */
@@ -2094,7 +2140,7 @@
         'data-sjda-plotdel':    (v) => { const k = plotKey(v); if (k) plotDelItem(k.cat, k.id); },
         'data-sjda-itemtoggle': (v) => toggleItem(v),
         'data-sjda-forceitem':  (v) => toggleForce(v),   // v5.3.3：本轮强制注入（再点取消）
-        'data-sjda-canceledit': () => { UI.itemId = null; UI.prefill = null; UI.parentDraft = ''; UI.subDraft = ''; rerender({ top: true }); },
+        'data-sjda-canceledit': () => { UI.itemId = null; UI.prefill = null; UI.parentDraft = ''; UI.subDraft = ''; UI.formDraft = null; rerender({ top: true }); },
         'data-sjda-searchclear': () => { searchQuery = ''; rerender({ top: true }); },
         'data-sjda-restoretrash': (v) => {
           const r = restoreTrash(parseInt(v, 10));
@@ -2118,12 +2164,12 @@
         'data-sjda-drvplanapply': () => plotPlanApply(),
         'data-sjda-drvstall':   (v) => plotToggleFlag(v, 'stall'),
         'data-sjda-drvpin':     (v) => plotToggleFlag(v, 'pin'),
-        'data-sjda-drvclose':   (v) => plotAuthorClose(v, '收束'),
+        'data-sjda-drvclose':   (v) => plotAuthorClose(v, '已完结'),
         'data-sjda-drvfade':    (v) => plotAuthorClose(v, '淡出'),
         'data-sjda-drvreopen':  (v) => plotReopen(v),
         'data-sjda-drvdel':     (v) => plotDelete(v),
         'data-sjda-drvundo':    () => plotUndoHistory(),
-        'data-sjda-drvnow':     () => { try { mgrRunFloor(mgrLastAiIdx(), { manual: true }); } catch (e) {} },
+        'data-sjda-drvnow':     () => { try { mgrRunFloor(mgrLastAiIdx(), { manual: true, force: true }); } catch (e) {} },
         /* v6.4.0：事件表单线索行（加一行 / 移除一行） */
         'data-sjda-clueadd':    () => {
           const shC = sheetEl(); if (!shC) return;

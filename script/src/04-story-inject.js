@@ -1165,10 +1165,28 @@
   // 切聊天 / 聊天载入完成：重新读取该聊天的设定并注入，并补齐缺失的默认分类骨架。
   // ⚠️ 必须重读（readBase 每次都现场取 meta()），因为 ST 此时刚刚换过 chat_metadata 引用。
   hookSave('CHAT_CHANGED', () => {
+    try {
+      if (autosaveMetaRef && meta() !== autosaveMetaRef) {
+        if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; }
+        autosavePending = false;
+        autosaveMetaRef = null;
+      }
+    } catch (e) {}
+    try { closeSheet(); } catch (e) {}
+    try {
+      UI.itemId = null; UI.catId = null; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
+      UI.playerEdit = false; UI.nextDraft = null; UI.sumOld = false; UI.sumDone = false;
+      playerDraft = null; plotEdit = null; plotPlanDraft = null;
+      maintPreview = null; maintFormErr = '';
+      if (typeof rlDlg !== 'undefined') rlDlg = null;
+      if (typeof relAddDlg !== 'undefined') relAddDlg = null;
+      searchQuery = '';
+    } catch (e) {}
     // 切到新聊天：本聊天为空 → 按当前用户绑定的模板（或默认模板）带入一份副本
     if (!applyTemplateIfEmpty()) seedIfEmpty();
     applyCatsRuntime();     // v6.0.0：按新聊天的分类配置重算主模式 03 内容
     inject(); refreshButton();
+    try { if (panelRoot()) rerender({ top: true }); } catch (e) {}
   });
   /* 切 persona（v2.1）。**只对空聊天自动套用**；已有设定一律不动 ——
    * 切用户是全局动作，不该顺手把人家正在写的这份设定换掉（换了还要靠快照才能找回）。
@@ -1178,7 +1196,7 @@
     rerender(); refreshButton();
   });
   // 有些版本 CHAT_CHANGED 早于聊天数据落位，载入完成事件再补一次（缺失时静默）
-  hookSave('CHAT_LOADED', () => { seedIfEmpty(); consumeWorldEdit(); applyCatsRuntime(); inject(); });
+  hookSave('CHAT_LOADED', () => { if (!applyTemplateIfEmpty()) seedIfEmpty(); consumeWorldEdit(); applyCatsRuntime(); inject(); });
   /* swipe / 重新生成：被撤掉的那条没了，注入要按新的最后一条重算。
    * 2026-12-02：swipe 还会带来一个新的 <world_edit>，所以先消费（内部会回滚上一次）。 */
   /* swipe：**先把状态按现存楼层重建，再消费新区块**。
