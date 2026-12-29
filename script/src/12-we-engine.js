@@ -794,6 +794,7 @@
   function weUpdV2Player(base, it, parts, ctx) {
     const god = isGodMode() || !!(ctx && ctx.replay);
     const segs = weScanKV(parts, 2);
+    const oldTitleP = String(it.title || '').trim();
     const draft = JSON.parse(JSON.stringify(it));
     draft.fields = draft.fields || {};
     let touched = 0;
@@ -845,6 +846,7 @@
     if (!touched) return { ok: false, why: '没有可识别的字段（' + (god ? ('可改：' + weFieldListHint('角色', '人物')) : ('玩家可改：' + PLAYER_AI_FIELDS.join('、'))) + '）' };
     for (const k of Object.keys(it)) delete it[k];
     Object.assign(it, draft);
+    if (oldTitleP && oldTitleP !== String(it.title || '').trim()) followTriggerRename(it, oldTitleP, it.title);
     return { ok: true, title: draft.title, cat: '角色', updated: true };
   }
   function nextListId(list, prefix) {

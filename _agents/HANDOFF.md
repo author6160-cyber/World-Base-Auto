@@ -3,10 +3,11 @@
 > 规范见 [_agents/PROTOCOL.md](./PROTOCOL.md)。本文件严格控制在 **40 行以内**，每次 `wip` 提交顺手更新；合回 `main` 前重置为空闲状态。
 
 - **活跃分支**：dev（`main` 禁推；严禁触碰 `main`）
-- **当前目标**：推进 **v6.5.0**（Phase 2.6 §33 测试 → Phase 3 收尾）
-- **当前状态**：**进行中**（`build-ext --check` 通过；`test-drift` 31/0；`test-v2` 507/0；`test-desktop` 199/0；`test-extension` 68/0；`test-ui-v2` **357/357 全绿**）
+- **当前目标**：推进 **v6.5.0**（Phase 2 已完成 → Phase 3 性能/清理/守卫/发版）
+- **当前状态**：**进行中**（Phase 2.1–2.6 全完成；全量 **26 支 1537 项 0 失败 0 SKIP**：`test-v2` 532/0、`test-ui-v2` 357/0、`test-desktop` 199/0、`test-extension` 68/0、`test-drift` 31/0；`build-ext --check` 通过）
 - **最近更新**：2026-12-29
 - **5v 修复**：`08-maint.js` `onProgress` 文案保留「正在按分类调用副 API 模型（模式，范围）…」前缀再追加逐批进度，避免同步覆盖首帧加载提示；已重建产物。
+- **2.6 已完成**：`test-v2.mjs` 新增 §33（25 项）覆盖 orgParseJson / OpenAI choices[0] / 超时·429重试·customModel / 上帝模式金钱物品与 storyResolvePresent·weUpdV2Player·mgrSystemPrompt / 千位逗号 / weExtract 多块未闭合反引号 / weScanKV / 关系禁自环与多目标原子 / reparentPass 先于 relOps / index.js RULES_TOKEN_BUDGET 与双模式 isUnmodifiedManagedWorldbook；顺手修 `weUpdV2Player` 改名跟随触发词。
 
 ## 本次已落地（Phase 2 剩余项 2.1–2.5，详见方案 §6）
 - **2.1/2.2**：副 API 配置补 maxTokens/timeout 输入、共享 maintBusy 锁；上帝模式闭环（场景在场含主角 / 编辑表单触发词粘性 / weUpdV2Player normFieldKey·触发·粘性·跟随·改名重名校验 / 管理员提示词上帝口径 / 常驻大户排除玩家）；币种基准切换重算汇率、删币先判数量、单位链 `1 上=步 本`；物品重名校验；setPlayMode 未保存确认；panelRelEdit 显式 selfId；切 tab 清 itemId；全部 `window.prompt` 改面板浮层 `openPromptSheet`。
@@ -16,8 +17,7 @@
 - **测试改动**：test-v2 P0 重放夹具 `出处`→`特殊功能`（未知字段现在被挡）；test-ui-v2 势力成员「改」改为操作面板输入浮层。
 
 ## 下一步最小动作（Next Action）
-1. Phase 2.6：`test-v2.mjs` 新增 `§33` 覆盖 P1 关键回归（清单见方案 §4 2.6）→ 全量 26 支（`ST_JSDOM_URL` 指向可用 jsdom，0 失败 0 SKIP）→ checkpoint。
-2. Phase 3：性能缓存 / 死 CSS·handler 清理 + a11y / `test-drift` + `audit-injection` 守卫 / `VERSION = '6.5.0'` + `build-ext` + README + `_docs/需求-剧情引擎v2与全插件优化.md` → 全量门禁 → checkpoint（严禁动 main）。
+1. Phase 3：按方案 §4 Phase 3 依次做性能缓存（inject/buildPanelHtml/injPageHtml 共享 base+relIndex、hooks 去重 inject、catsOffList 复用、flushOnLeave 仅待落盘、diagInjSig 重置、index.js 指纹缓存与流式节流）、清理与 a11y（死 CSS/handler、补缺失样式、键盘委托）、`test-drift` + `audit-injection` 守卫增强 → `VERSION='6.5.0'` + `build-ext` + README + `_docs/需求-剧情引擎v2与全插件优化.md` → 全量门禁 → checkpoint（严禁动 main）。
 
 ## 已拍板决策与避坑（勿推翻）
 - 上帝模式：`<user>` 是普通角色，严守 `test-v2 §29C`（零 `【玩家】`/`｜玩家`/`【玩家维护】`、保留防删）。

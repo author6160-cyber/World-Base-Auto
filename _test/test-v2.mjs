@@ -4,7 +4,7 @@
  * ============================================================ */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { v2Seed, roleSpec, animalSpec, geoSpec, orgSpec } from './_fixtures.mjs';
 
 const SRC = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'script', '编辑器.src.js'), 'utf8');
@@ -3705,6 +3705,339 @@ console.log('\n=== 32. v6.5.0-P1 剧情引擎重构（默认独立导演管线 /
     const bCoord = h.win.__sjdaPlotBrief();
     check('P1 与【下一步剧情】协同：降级为 1 条背景事件，不抢戏且无微痕/节奏强化',
       /背景事件「支线推」/.test(bCoord) && /优先执行上方【下一步剧情】/.test(bCoord) && !/微痕/.test(bCoord) && !/节奏强化/.test(bCoord), bCoord);
+  }
+}
+
+
+console.log('\n=== 33. v6.5.0-P2 全插件 P1 关键回归（orgParseJson / OpenAI / 超时重试 customModel / 上帝模式闭环 / 千位逗号 / weExtract / 关系原子校验 / reparent 顺序 / index 预算与双模式） ===');
+{
+  /* ---------- 33A. 副 API 传输层：orgParseJson / choices / 超时 / 重试 / customModel ---------- */
+  const mkOrgEnv = (baseSeed, cfg) => {
+    const h = makeHarness();
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开始' }, { is_user: false, mes: '第一轮正文。' }];
+    h.meta.sjda_base = baseSeed || v2Seed([{ name: '角色', items: [
+      roleSpec('姚曦', {}, { id: 'c1', trigger: ['姚曦'] }),
+      roleSpec('林洋', {}, { id: 'c2', trigger: ['林洋'] }),
+    ] }]);
+    h.ctx.mainApi = 'openai';
+    h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h.ctx.getChatCompletionModel = () => 'main-model';
+    h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify(Object.assign({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }, cfg || {})));
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    return h;
+  };
+  const orgNoOf = (prompt, title) => {
+    const m = String(prompt || '').match(new RegExp('\\[(i\\d+)\\][^\\n]*?｜' + title + '｜'));
+    return m ? m[1] : '';
+  };
+  {
+    const h = mkOrgEnv();
+    h.ctx.ChatCompletionService = { async processRequest(p) {
+      const usr = p.messages[p.messages.length - 1].content;
+      const iYX = orgNoOf(usr, '姚曦');
+      return { content: '<thought>先想一下 {坏掉的括号</thought>\n好的，结果：\n```json\n{"triggers":[{"item":"' + iYX + '","op":"add","words":["大括号{测试}"],"why":"围栏内带花括号的合法 JSON"}],"relations":[]}\n```\n<think>尾巴还没闭合……' };
+    } };
+    const r = await h.win.__sjdaOrgNow();
+    check('P2 orgParseJson：剔除 <thought> 与未闭合 <think 尾 + 提取 ```json 围栏 + 含花括号字符串的 JSON 正常解析应用',
+      r && r.ok === true && r.applied === true && JSON.stringify(itemOf(h, '角色', '姚曦').trigger) === JSON.stringify(['姚曦', '大括号{测试}']),
+      JSON.stringify({ r: r && { ok: r.ok, why: r.why }, tr: itemOf(h, '角色', '姚曦').trigger }));
+  }
+  {
+    const h = mkOrgEnv();
+    h.ctx.ChatCompletionService = { async processRequest() { return { content: '<think>只有思考没有 JSON {坏的' }; } };
+    const r = await h.win.__sjdaOrgNow();
+    check('P2 orgParseJson：无有效 JSON → 报「不是可解析的 JSON」且不写盘',
+      r && r.ok === false && /不是可解析的 JSON/.test(String(r.why || '')) && JSON.stringify(itemOf(h, '角色', '姚曦').trigger) === JSON.stringify(['姚曦']),
+      JSON.stringify({ r: r && { ok: r.ok, why: r.why } }));
+  }
+  {
+    const h = mkOrgEnv(null, { model: 'flash-mini', maxTokens: 2048, timeoutSec: 30 });
+    let seenPayload = null;
+    h.ctx.ChatCompletionService = { async processRequest(p) {
+      seenPayload = JSON.parse(JSON.stringify(p));
+      const iYX = orgNoOf(p.messages[p.messages.length - 1].content, '姚曦');
+      return { choices: [{ message: { content: JSON.stringify({ triggers: [{ item: iYX, op: 'add', words: ['姚姨'], why: 'OpenAI 格式' }], relations: [] }) } }] };
+    } };
+    const r = await h.win.__sjdaOrgNow();
+    check('P2 OpenAI choices[0].message.content 兼容 + maxTokens 透传 payload.max_tokens',
+      r && r.ok === true && r.applied === true && JSON.stringify(itemOf(h, '角色', '姚曦').trigger) === JSON.stringify(['姚曦', '姚姨'])
+      && !!seenPayload && seenPayload.max_tokens === 2048,
+      JSON.stringify({ r: r && { ok: r.ok, why: r.why }, mt: seenPayload && seenPayload.max_tokens }));
+  }
+  {
+    const h = mkOrgEnv(null, { model: 'flash-mini' });
+    h.ctx.ChatCompletionService = { async processRequest(p) {
+      const iYX = orgNoOf(p.messages[p.messages.length - 1].content, '姚曦');
+      return { choices: [{ text: JSON.stringify({ triggers: [{ item: iYX, op: 'add', words: ['小姚'], why: 'choices.text' }], relations: [] }) }] };
+    } };
+    const r = await h.win.__sjdaOrgNow();
+    check('P2 OpenAI choices[0].text 兼容',
+      r && r.ok === true && r.applied === true && JSON.stringify(itemOf(h, '角色', '姚曦').trigger) === JSON.stringify(['姚曦', '小姚']),
+      JSON.stringify({ r: r && { ok: r.ok, why: r.why }, tr: itemOf(h, '角色', '姚曦').trigger }));
+  }
+  {
+    const h = mkOrgEnv(null, { model: 'flash-mini' });
+    let n = 0;
+    h.ctx.ChatCompletionService = { async processRequest(p) {
+      n++;
+      if (n === 1) { const e = new Error('rate limit'); e.status = 429; throw e; }
+      const iYX = orgNoOf(p.messages[p.messages.length - 1].content, '姚曦');
+      return { content: JSON.stringify({ triggers: [{ item: iYX, op: 'add', words: ['姚姨'], why: '重试成功' }], relations: [] }) };
+    } };
+    const r = await h.win.__sjdaOrgNow();
+    check('P2 瞬时错误（429）重试 1 次后成功应用',
+      n === 2 && r && r.ok === true && r.applied === true && JSON.stringify(itemOf(h, '角色', '姚曦').trigger) === JSON.stringify(['姚曦', '姚姨']),
+      JSON.stringify({ n, r: r && { ok: r.ok, why: r.why } }));
+  }
+  {
+    const h = mkOrgEnv(null, { model: 'flash-mini' });
+    let n = 0;
+    h.ctx.ChatCompletionService = { async processRequest() { n++; const e = new Error('bad request'); e.status = 400; throw e; } };
+    const r = await h.win.__sjdaOrgNow();
+    check('P2 非瞬时错误（400）不重试（只调用 1 次）',
+      n === 1 && r && r.ok === false, JSON.stringify({ n, r: r && { ok: r.ok, why: r.why } }));
+  }
+  {
+    const h = mkOrgEnv(null, { model: 'flash-mini', timeoutSec: 15 });
+    let n = 0;
+    h.ctx.ChatCompletionService = { processRequest() { n++; return new Promise(() => {}); } };
+    const origST = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...args) => origST(fn, Math.min(Number(ms) || 0, 20), ...args);
+    let r = null;
+    try { r = await h.win.__sjdaOrgNow(); } finally { globalThis.setTimeout = origST; }
+    check('P2 超时：请求挂起触发超时错误（不重试，失败原因含「超时」）',
+      r && r.ok === false && /超时/.test(String(r.why || '')) && n === 1,
+      JSON.stringify({ n, r: r && { ok: r.ok, why: r.why } }));
+  }
+  {
+    const h = mkOrgEnv(null, { model: 'flash-mini' });
+    delete h.ctx.ChatCompletionService;
+    let gen = 0;
+    h.ctx.generateRaw = async () => { gen++; return '{}'; };
+    const r = await h.win.__sjdaOrgNow();
+    check('P2 customModel 落到 generateRaw 通道 → 直接报错，不悄悄退回主模型',
+      r && r.ok === false && /无法覆盖指定模型/.test(String(r.why || '')) && /flash-mini/.test(String(r.why || '')) && gen === 0,
+      JSON.stringify({ gen, r: r && { ok: r.ok, why: r.why } }));
+  }
+
+  /* ---------- 33B. 上帝模式闭环：角色内金钱/物品渲染 + 管理员提示词 + weUpdV2Player + @场景在场 ---------- */
+  const mkPlayerEnv = (god) => {
+    const h = makeHarness();
+    h.ctx.name1 = '林知夏';
+    if (god) h.meta.sjda_playmode = JSON.stringify('god');
+    h.meta.sjda_base = v2Seed([
+      { name: '角色', items: [
+        { id: 'player', title: '<user>', sub: '人物', player: true,
+          fields: { '性别': '女', '年龄': '17', '性格': '沉静', '种族': '人类', '外貌': '短发', '衣装': '校服', '当前动作': '在茶馆' },
+          playerExt: {
+            money: {
+              base: 'c1',
+              currencies: [{ id: 'c1', name: '人民币', units: [{ name: '元', step: 1 }, { name: '角', step: 10 }, { name: '分', step: 10 }], rate: 1 }],
+              accounts: [{ id: 'a1', name: '现金', cur: 'c1', balance: 30000 }],
+              debts: [{ id: 'd1', creditor: '张三', cur: 'c1', amount: 700, note: '救急' }],
+            },
+            items: [{ id: 'i1', name: '钥匙', qty: 2 }, { id: 'i2', name: '铜匣', qty: 1, loc: '家中' }],
+          } },
+        roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] }),
+      ] },
+    ]);
+    run(h);
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    return h;
+  };
+  {
+    const h = mkPlayerEnv(true);
+    const auto = autoOnly(h);
+    check('P2 上帝模式：角色条目内附带 金钱 / 负债 / 随身物品（随身为在身物品，不含存放家里的）且无玩家标识',
+      auto.includes('金钱：现金 300.00元') && auto.includes('负债：欠张三 7.00元（救急）')
+      && /随身物品：钥匙×2(\n|$)/.test(auto) && !/随身物品：[^\n]*铜匣/.test(auto)
+      && !auto.includes('【玩家】') && !auto.includes('｜玩家') && !auto.includes('【玩家维护】'),
+      auto.slice(0, 700));
+  }
+  {
+    const h = makeHarness();
+    h.ctx.name1 = '林知夏';
+    h.meta.sjda_playmode = JSON.stringify('god');
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4, plotSplit: false }));
+    h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+    h.ctx.mainApi = 'openai';
+    h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h.ctx.getChatCompletionModel = () => 'mgr-model';
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开场。' }, { is_user: false, mes: '林知夏走进茶馆，坐下喝茶。' }];
+    h.meta.sjda_base = v2Seed([
+      { name: '角色', items: [
+        { id: 'player', title: '林知夏', sub: '人物', player: true,
+          fields: { '性别': '女', '年龄': '17', '性格': '沉静', '种族': '人类', '外貌': '短发', '衣装': '校服', '当前动作': '走进茶馆' },
+          playerExt: {
+            money: {
+              base: 'c1',
+              currencies: [{ id: 'c1', name: '人民币', units: [{ name: '元', step: 1 }, { name: '角', step: 10 }, { name: '分', step: 10 }], rate: 1 }],
+              accounts: [{ id: 'a1', name: '现金', cur: 'c1', balance: 30000 }],
+              debts: [],
+            },
+            items: [],
+          } },
+        roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] }),
+      ] },
+    ]);
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    const plOf = () => (catOf(h, '角色').items || []).find((x) => x && x.player) || null;
+    const pstate = () => { try { return JSON.parse(h.meta.sjda_story || '{}'); } catch (e) { return {}; } };
+    let cap = null;
+    h.ctx.ChatCompletionService = { async processRequest(p) {
+      cap = JSON.parse(JSON.stringify(p.messages || []));
+      return { content: '<world_edit>\n~ 角色｜林知夏｜触发:阿夏、林知夏｜粘性:3｜跟随:是｜服装:黑色风衣｜当前状态:在茶馆喝茶\n@ 场景｜时间:傍晚｜地点:茶馆｜在场:林知夏、沈砚\n</world_edit>' };
+    } };
+    const r1 = await h.win.__sjdaMgrNow();
+    check('P2 上帝模式 weUpdV2Player：normFieldKey（服装→衣装 / 当前状态→当前动作）+ 触发词 / 粘性 / 跟随 放开并归一',
+      r1 && r1.ok === true && plOf().fields['衣装'] === '黑色风衣' && plOf().fields['当前动作'] === '在茶馆喝茶'
+      && plOf().sticky === 3 && plOf().follow === true && JSON.stringify(plOf().trigger) === JSON.stringify(['阿夏', '林知夏']),
+      JSON.stringify({ r: r1 && { ok: r1.ok, why: r1.why }, pl: plOf() }));
+    const sys1 = String((cap && cap[0] && cap[0].content) || '');
+    const usr1 = String((cap && cap[1] && cap[1].content) || '');
+    check('P2 上帝模式管理员提示词：无「玩家没有内心想法」矛盾 + 主角可写内心想法 + @场景注明主角可进在场',
+      !/玩家没有「内心想法」/.test(sys1) && /主角（<user> 或角色名）也照此写/.test(sys1) && /上帝模式主角按普通角色可写进在场/.test(sys1),
+      sys1.slice(0, 1200));
+    check('P2 上帝模式管理员上下文：金钱账户标题改为「【主角 · 金钱账户与币种…】」',
+      /【主角 · 金钱账户与币种（\$ 金钱 行用）】/.test(usr1) && !/【玩家 · 金钱账户与币种/.test(usr1),
+      usr1.slice(0, 800));
+    check('P2 上帝模式 storyResolvePresent：主角写进 @场景 在场 → 解析为玩家条目 id（与沈砚一起入 present）',
+      (() => { const sc = (pstate().scene || {}); const pr = sc.present || []; return sc.time === '傍晚' && sc.place === '茶馆' && pr.includes('player') && pr.includes('r1'); })(),
+      JSON.stringify(pstate().scene));
+    /* 改名：重名拦截 → 合法改名并跟随触发词 */
+    h.ctx.chat.push({ is_user: false, mes: '第二楼正文。' });
+    h.ctx.ChatCompletionService = { async processRequest() { return { content: '<world_edit>\n~ 角色｜林知夏｜名称:沈砚\n</world_edit>' }; } };
+    await h.win.__sjdaMgrNow();
+    check('P2 上帝模式改名重名校验：改成已有角色名「沈砚」被挡，条目名不变',
+      plOf() && plOf().title === '林知夏' && fbItems(h).some((x) => x && x.state === 'open' && /已有同名角色「沈砚」/.test(String(x.problem || ''))),
+      JSON.stringify({ title: plOf() && plOf().title, fb: fbItems(h).slice(-2) }));
+    h.ctx.chat.push({ is_user: false, mes: '第三楼正文。' });
+    h.ctx.ChatCompletionService = { async processRequest() { return { content: '<world_edit>\n~ 角色｜林知夏｜名称:林夏\n</world_edit>' }; } };
+    await h.win.__sjdaMgrNow();
+    check('P2 上帝模式改名成功：标题变「林夏」且触发词旧名跟随',
+      plOf() && plOf().title === '林夏' && JSON.stringify(plOf().trigger) === JSON.stringify(['阿夏', '林夏']),
+      JSON.stringify({ title: plOf() && plOf().title, tr: plOf() && plOf().trigger }));
+  }
+
+  /* ---------- 33C. 千位逗号 ---------- */
+  {
+    const h = mkPlayerEnv(false);
+    h.ctx.chat = [{ is_user: true, mes: '开始' }];
+    h.meta.sjda_base = v2Seed([{ name: '角色', items: [
+      { id: 'player', title: '<user>', sub: '人物', player: true, fields: { '性别': '女', '年龄': '17', '性格': '沉静', '种族': '人类', '外貌': '短发' },
+        playerExt: {
+          money: {
+            base: 'c1',
+            currencies: [{ id: 'c1', name: '人民币', units: [{ name: '元', step: 1 }, { name: '角', step: 10 }, { name: '分', step: 10 }], rate: 1 }],
+            accounts: [{ id: 'a1', name: '现金', cur: 'c1', balance: 1500000 }],
+            debts: [{ id: 'd1', creditor: '张三', cur: 'c1', amount: 700, note: '救急' }],
+          },
+          items: [],
+        } },
+    ] }]);
+    const pl = () => (catOf(h, '角色').items || []).find((x) => x && x.player);
+    aiWrite(h, ['$ 金钱｜现金｜-10,000元']);
+    const bal0 = pl().playerExt.money.accounts.find((a) => a.name === '现金').balance;
+    aiWrite(h, ['$ 金钱｜现金｜+1,234元']);
+    const bal1 = pl().playerExt.money.accounts.find((a) => a.name === '现金').balance;
+    aiWrite(h, ['$ 负债｜张三｜+1,000元']);
+    const debt = pl().playerExt.money.debts.find((d) => d.creditor === '张三');
+    check('P2 千位逗号：$ 金钱 -10,000元 / +1,234元 与 $ 负债 +1,000元 正确解析',
+      bal0 === 500000 && bal1 === 623400 && !!debt && debt.amount === 100700,
+      JSON.stringify({ bal0, bal1, debt }));
+  }
+
+  /* ---------- 33D. weExtract 多块 / 未闭合尾 / 行内反引号；未知中文键切分 ---------- */
+  {
+    const h = makeHarness();
+    h.meta.sjda_base = v2Seed([{ name: '角色', items: [
+      roleSpec('沈砚', { '当前动作': '站着' }, { id: 'r1', trigger: ['沈砚'] }),
+      roleSpec('林知夏', { '当前动作': '坐着' }, { id: 'r2', trigger: ['林知夏'] }),
+    ] }]);
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开始' }];
+    h.ctx.chat.push({ is_user: false, mes: '正文里提到 `<world_edit>` 只是行内代码。\n<world_edit>\n~ 角色｜沈砚｜当前动作:坐下\n</world_edit>\n中间还有一段正文。\n<world_edit>\n~ 角色｜林知夏｜当前动作:起身\n</world_edit>' });
+    fire(h, 'message_received');
+    check('P2 weExtract：多 <world_edit> 块合并应用，行内反引号里的 `<world_edit>` 被忽略',
+      itemOf(h, '角色', '沈砚').fields['当前动作'] === '坐下' && itemOf(h, '角色', '林知夏').fields['当前动作'] === '起身',
+      JSON.stringify({ a: itemOf(h, '角色', '沈砚').fields, b: itemOf(h, '角色', '林知夏').fields }));
+    h.ctx.chat.push({ is_user: false, mes: '正文。\n<world_edit>\n~ 角色｜沈砚｜当前动作:离开\n' });
+    fire(h, 'message_received');
+    check('P2 weExtract：未闭合尾兜底（只有开标签也生效）',
+      itemOf(h, '角色', '沈砚').fields['当前动作'] === '离开', JSON.stringify(itemOf(h, '角色', '沈砚').fields));
+    aiWrite(h, ['~ 角色｜沈砚｜出处:祖传']);
+    check('P2 weScanKV：未知中文键「出处」被切成独立段并挡下（不再静默拼进上一字段值）',
+      !('出处' in itemOf(h, '角色', '沈砚').fields) && fbItems(h).some((x) => x && x.state === 'open' && /字段「出处」不在/.test(String(x.problem || ''))),
+      JSON.stringify(fbItems(h).slice(-1)));
+  }
+
+  /* ---------- 33E. 关系禁自环与多目标原子校验 ---------- */
+  {
+    const h = makeHarness();
+    h.meta.sjda_base = v2Seed([
+      { name: '角色', items: [roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] }), roleSpec('林知夏', {}, { id: 'r2', trigger: ['林知夏'] })] },
+      { name: '历史', items: [{ id: 'h1', title: '旧事', fields: { '历史内容': '很久以前的事' }, trigger: ['旧事'] }] },
+    ]);
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开始' }];
+    const rels = () => ((catOf(h, '人物关系').items) || []).filter((x) => x && x.rel);
+    aiWrite(h, ['= 沈砚｜沈砚｜甲称:自己｜乙称:本尊']);
+    check('P2 关系禁自环：a===b 被挡且不建边',
+      rels().length === 0 && fbItems(h).some((x) => x && x.state === 'open' && /关系两端不能是同一条/.test(String(x.problem || ''))),
+      JSON.stringify({ rels: rels(), fb: fbItems(h).slice(-1) }));
+    aiWrite(h, ['= 旧事｜沈砚，不存在的人｜关联']);
+    check('P2 多目标原子预校验：含不存在目标时整条被挡、合法目标也不落边',
+      rels().length === 0 && fbItems(h).some((x) => x && x.state === 'open' && /找不到「不存在的人」/.test(String(x.problem || ''))),
+      JSON.stringify({ rels: rels(), fb: fbItems(h).slice(-1) }));
+    aiWrite(h, ['= 旧事｜沈砚，林知夏｜关联']);
+    check('P2 多目标关联：全部合法时一次建两条边',
+      rels().filter((x) => x.rel.kind === 'about').length === 2, JSON.stringify(rels()));
+  }
+
+  /* ---------- 33F. reparentPass 先于 relOps ---------- */
+  {
+    const h = makeHarness();
+    h.meta.sjda_base = v2Seed([
+      { name: '势力组织', items: [orgSpec('青龙会', '宗门帮派', { '介绍': '帮派' }, { id: 'o1', trigger: ['青龙会'] })] },
+    ]);
+    h.ctx.chat = [{ is_user: true, mes: '开始' }];
+    goalOn(h);
+    run(h);
+    aiWrite(h, [
+      '+ 地理环境｜鼓楼区｜介绍:老城区｜上级:南京',
+      '+ 地理环境｜南京｜介绍:古都',
+      '= 青龙会｜南京/鼓楼区｜位置｜甲称:鼓楼校区',
+    ]);
+    const geos = catOf(h, '地理环境').items || [];
+    const nj = geos.find((x) => x.title === '南京');
+    const gl = geos.find((x) => x.title === '鼓楼区');
+    const placeRel = ((catOf(h, '人物关系').items) || []).find((x) => x && x.rel && x.rel.kind === 'place');
+    check('P2 reparentPass 先于 relOps：同批先建子地理（上级后建）→ 补挂上级 + 默认触发词，随后路径关系命中新地理',
+      !!nj && !!gl && gl.parent === nj.id && JSON.stringify(gl.trigger) === JSON.stringify(['鼓楼区'])
+      && !!placeRel && placeRel.rel.a === 'o1' && placeRel.rel.b === gl.id && placeRel.rel.ab === '鼓楼校区',
+      JSON.stringify({ nj, gl, placeRel, fb: fbItems(h).slice(-2) }));
+  }
+
+  /* ---------- 33G. index.js：RULES_TOKEN_BUDGET + 双模式 isUnmodifiedManagedWorldbook ---------- */
+  {
+    const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const extMod = await import(pathToFileURL(path.join(ROOT, 'index.js')).href);
+    const rulesMod = await import(pathToFileURL(path.join(ROOT, 'ext', 'rules.js')).href);
+    const wbMain = extMod.buildRulesWorldbookObject({ enableWorldBase: true }, 'main');
+    const wbSub = extMod.buildRulesWorldbookObject({ enableWorldBase: true }, 'sub');
+    check('P2 index.js：RULES_TOKEN_BUDGET=7200 统一用于 tokenBudget / extensions.budget（主 + 副模式）',
+      rulesMod.RULES_TOKEN_BUDGET === 7200 && wbMain.tokenBudget === 7200 && wbMain.extensions.budget === 7200
+      && wbSub.tokenBudget === 7200 && wbSub.extensions.budget === 7200,
+      JSON.stringify({ bud: rulesMod.RULES_TOKEN_BUDGET, m: wbMain.tokenBudget, s: wbSub.tokenBudget }));
+    const badWb = JSON.parse(JSON.stringify(wbMain));
+    badWb.entries['2'].content = String(badWb.entries['2'].content || '') + '\n改动';
+    check('P2 双模式 isUnmodifiedManagedWorldbook：主模式 / 副 API 模式构建均判未改动；内容被改则判已改动',
+      extMod.isUnmodifiedManagedWorldbook(wbMain) === true
+      && extMod.isUnmodifiedManagedWorldbook(wbSub) === true
+      && extMod.isUnmodifiedManagedWorldbook(badWb) === false,
+      JSON.stringify({ main: extMod.isUnmodifiedManagedWorldbook(wbMain), sub: extMod.isUnmodifiedManagedWorldbook(wbSub), bad: extMod.isUnmodifiedManagedWorldbook(badWb) }));
   }
 }
 
