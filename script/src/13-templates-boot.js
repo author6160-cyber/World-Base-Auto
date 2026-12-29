@@ -1493,6 +1493,7 @@
         if (win && win.__sjdaPlotEventSave) win.__sjdaPlotEventSave = null;
         if (win && win.__sjdaPlotBrief) win.__sjdaPlotBrief = null;
         if (win && win.__sjdaPlotState) win.__sjdaPlotState = null;
+        if (win && win.__sjdaPlotSync) win.__sjdaPlotSync = null;
         if (win && win.__sjdaMaintPreview) win.__sjdaMaintPreview = null;
         if (win && win.__sjdaMaintApply) win.__sjdaMaintApply = null;
         if (win && win.__sjdaMaintUndo) win.__sjdaMaintUndo = null;
@@ -1569,6 +1570,7 @@
     };
     hostWin().__sjdaPlotBrief = () => plotBriefText();
     hostWin().__sjdaPlotState = () => readPlot();
+    hostWin().__sjdaPlotSync = (idx, opts) => plotSyncFloor(idx, Object.assign({ manual: true, force: true }, opts || {}));
   } catch (e) {}
   /* v6.0.0 P5 排查/测试入口：__sjdaMaintPreview(form) 生成维护预览；__sjdaMaintApply({del}) 应用预览；__sjdaMaintUndo() 撤销这次维护。 */
   try {

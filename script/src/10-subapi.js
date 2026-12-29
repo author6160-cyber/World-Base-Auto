@@ -946,27 +946,30 @@
    *   ③ 兜底：ChatCompletionService 不可用/非 chat 主 API → generateRaw（仍不带主预设/历史/角色卡）。
    * 消息顺序：整理规则(system) → 用户勾选的预设片段（破限等，role 照预设条目）→ 条目目录(user)。
    * 显式指定了 profile 或模型名时失败直接报错（不悄悄回退到主模型，免得用户以为在用轻量模型、实际烧了重模型）。 */
-  async function orgCallModel(sys, user) {
+  async function orgCallModel(sys, user, opts) {
+    opts = opts || {};
     const c = ctx();
     const cfg = orgCfg();
     const extras = orgPresetFragments();
     const msgs = [{ role: 'system', content: sys }]
       .concat(extras.map((e) => ({ role: (e.role === 'user' || e.role === 'assistant') ? e.role : 'system', content: e.content })))
       .concat([{ role: 'user', content: user }]);
-    const customModel = String(cfg.model || '').trim();
-    if (cfg.profile) {
+    const useProfile = (opts.profile != null && String(opts.profile).trim() !== '') ? String(opts.profile).trim() : String(cfg.profile || '').trim();
+    const customModel = (opts.model != null && String(opts.model).trim() !== '') ? String(opts.model).trim() : String(cfg.model || '').trim();
+    const maxTok = Number.isFinite(Number(opts.maxTokens)) ? Math.max(256, Math.floor(Number(opts.maxTokens))) : 4096;
+    if (useProfile) {
       const svc = c.ConnectionManagerRequestService;
       if (!svc || typeof svc.sendRequest !== 'function') throw new Error('当前酒馆没有连接配置服务（Connection Manager）');
       const override = customModel ? { model: customModel } : undefined;
       let res;
       try {
-        res = await svc.sendRequest(cfg.profile, msgs, 4096,
+        res = await svc.sendRequest(useProfile, msgs, maxTok,
           { stream: false, includePreset: false, includeInstruct: false }, override);
       } catch (e) {
-        throw new Error('连接配置「' + String(cfg.profile) + '」调用失败：' + String((e && e.message) || e).slice(0, 120));
+        throw new Error('连接配置「' + String(useProfile) + '」调用失败：' + String((e && e.message) || e).slice(0, 120));
       }
       const txt = orgExtractText(res);
-      if (!txt || !txt.trim()) throw new Error('连接配置「' + String(cfg.profile) + '」没有返回内容');
+      if (!txt || !txt.trim()) throw new Error('连接配置「' + String(useProfile) + '」没有返回内容');
       return txt;
     }
     const ccs = c.ChatCompletionService;
@@ -977,7 +980,9 @@
       const model = customModel || modelNow;
       if (model) {
         try {
-          const res = await ccs.processRequest(orgMainPayload(msgs, model), {}, true);
+          const payload = orgMainPayload(msgs, model);
+          if (payload && maxTok !== 4096) payload.max_tokens = maxTok;
+          const res = await ccs.processRequest(payload, {}, true);
           const txt = orgExtractText(res);
           if (txt && txt.trim()) return txt;
           throw new Error('没有返回内容');
@@ -992,7 +997,7 @@
     if (typeof c.generateRaw === 'function') {
       /* generateRaw 只有 systemPrompt + prompt 两个槽：勾选的预设片段按顺序并在 systemPrompt 末尾 */
       const rawSys = extras.length ? [sys].concat(extras.map((e) => e.content)).join('\n\n') : sys;
-      const r = await c.generateRaw({ systemPrompt: rawSys, prompt: user, responseLength: 4096 });
+      const r = await c.generateRaw({ systemPrompt: rawSys, prompt: user, responseLength: maxTok });
       return String(r == null ? '' : r);
     }
     throw new Error('当前酒馆没有可用的对话接口（ChatCompletionService / generateRaw 均不可用）');
@@ -1287,7 +1292,7 @@
   let mgrModeEpoch = 0;
 
   function mgrCfg() {
-    const def = { mode: 'main', rounds: MGR_DEFAULT_ROUNDS };
+    const def = { mode: 'main', rounds: MGR_DEFAULT_ROUNDS, plotSplit: true, plotProfile: '', plotModel: '' };
     try {
       const gs = globalStore();
       if (!gs) return def;
@@ -1298,6 +1303,9 @@
       return {
         mode: (o && o.mode === 'sub') ? 'sub' : 'main',
         rounds: (r >= 1 && r <= MGR_MAX_ROUNDS) ? r : MGR_DEFAULT_ROUNDS,
+        plotSplit: !(o && o.plotSplit === false),
+        plotProfile: String((o && o.plotProfile) || '').trim(),
+        plotModel: String((o && o.plotModel) || '').trim(),
       };
     } catch (e) { return def; }
   }
@@ -1308,6 +1316,9 @@
       rounds: (patch && Object.prototype.hasOwnProperty.call(patch, 'rounds'))
         ? (Math.min(MGR_MAX_ROUNDS, Math.max(1, Math.floor(Number(patch.rounds)) || MGR_DEFAULT_ROUNDS)))
         : cur.rounds,
+      plotSplit: (patch && Object.prototype.hasOwnProperty.call(patch, 'plotSplit')) ? (patch.plotSplit !== false) : cur.plotSplit,
+      plotProfile: (patch && Object.prototype.hasOwnProperty.call(patch, 'plotProfile')) ? String(patch.plotProfile || '').trim() : cur.plotProfile,
+      plotModel: (patch && Object.prototype.hasOwnProperty.call(patch, 'plotModel')) ? String(patch.plotModel || '').trim() : cur.plotModel,
     };
     try { const gs = globalStore(); if (gs) gs.set(MGR_CFG_KEY, JSON.stringify(next)); } catch (e) {}
     return next;
@@ -1380,6 +1391,7 @@
   }
   function mgrSystemPrompt(task) {
     const dirOnly = task === 'dir';
+    const splitPlot = !dirOnly && mgrCfg().plotSplit !== false;
     return [
       dirOnly
         ? '你是「世界基底」设定库的后台管理员；本次只负责**立即执行【设定方向 · 跟踪中】列出的方向**：按作者预先写好的方向把设定真的建出来 / 改到位。你只维护设定，不写剧情。'
@@ -1409,18 +1421,23 @@
       '$ 金钱｜账户｜±金额                 （改已有账户余额，例：$ 金钱｜现金｜-30元；余额不足会被挡下）',
       '$ 金钱｜+ 账户名｜币种｜余额:金额     （新建账户；币种照【玩家 · 金钱账户与币种】写；余额可省=0；若这笔钱来自已有账户，同批再写一行 $ 金钱｜原账户｜-金额 扣掉来源）',
       '$ 金钱｜~ 旧账户名｜改名:新账户名     （账户改名；余额与币种不变）',
-      '$ 金钱｜- 账户名｜转入:目标账户       （删除账户；余额不为 0 时必须写 转入:同币种另一已有账户，引擎把余额全额转入后删除；不写会被挡下，不能虚空删）',
+      '$ 金钱｜- 账户名｜转入:目标账户       （删除账户；余额不为 0 必须写 转入:同币种另一已有账户，引擎把余额全额转入后删除；不写会被挡下，不能虚空删）',
       '$ 负债｜债主｜±金额｜说明:…          （正数=借入/增加，负数=还款；只在正文明确发生借贷/还款时写）',
       '$ 物品｜+ 名称｜随身｜数量:1｜说明:…  （+ 加 / - 减 / ~ 改；位置写 位置:地点 或 随身；可选 器物:器物名；改位置另有 原位置:…）',
       '! 设定方向｜方向原文｜达成            （只有正文/设定确实达成该方向时才写）',
       '? 对象｜问题                         （拿不准要不要记时提问，不改设定）',
       '@ 场景｜时间:…｜地点:…｜在场:…｜备注:…（更新当前场景：只写有变化的字段，未写的字段保留；在场写 角色·人物 标题，、分隔）',
       '@ 事件｜时间｜地点｜事件内容          （记本轮正文已演、会影响后续的 1–2 条大事；没有就不写）',
-      '@ 剧情进展｜事件标题｜阶段:…｜状态:…｜下一步:…｜时机:…｜受阻:原因｜恢复:条件  （更新已有剧情事件；阶段只可选 起线/延展/成形/收束/淡出；状态=当前进展（只写正文已发生的新变化）；收束时机由你按正文自然程度决定；受阻=暂时不具备调查条件如某人外出/等时间，事件暂不注入不推进，解除写 受阻:无）',
-      '@ 主角小步｜事件标题｜主角做了什么       （仅推进权 world/co 的事件：玩家没参与且符合时机/冷却时，事件主角做的一小步：准备/打探/写信/赶路/托人/试探；须符合主角的性格、能力与身份，不能让笨拙/迟钝的角色突然做出精明的推断或打探成果；不结算关键结果、不替玩家回应；player 事件不能写）',
-      '@ 台前切口｜事件标题｜可见迹象…        （给主 AI 的本轮可见迹象/切口，1 条，绝不含后台真相）',
-      '@ 剧情收束｜事件标题｜收束/淡出/悬案｜原因:…  （事件结束；收束时机由你按正文自然程度决定，进入收束后主 AI 才会拿到真相并要求揭晓；**悬案**只在明确无法继续调查时用：证据被毁 / 关键人已死 / 线索全断 / 追诉期已过；暂态理由会被挡下）',
-      '（半自动模式：事件的「想法种子 / 线索清单 / 真相」由作者锁定——不要写 @ 线索 / @ 验证（会被挡下），也不能新增 / 改写 / 删除事件里的线索、种子或真相；线索只能随正文自然带出，写进 @ 台前切口 或 @ 主角小步。）',
+      ...(splitPlot ? [] : [
+        '@ 剧情进展｜事件标题｜阶段:…｜状态:…｜下一步:…｜时机:…｜倒计时:N｜受阻:原因｜恢复:条件  （更新已有剧情事件；阶段只可选 起线/延展/成形/收束/已完结/淡出；状态=当前进展（只写正文已发生的新变化）；收束时机由你按正文自然程度决定；受阻=暂时不具备调查条件如某人外出/等时间，事件暂不注入不推进，解除写 受阻:无）',
+        '@ 主角小步｜事件标题｜主角做了什么       （仅推进权 world/co 的事件：玩家没参与且符合时机/冷却时，事件主角做的一小步：准备/打探/写信/赶路/托人/试探；须符合主角的性格、能力与身份，不能让笨拙/迟钝的角色突然做出精明的推断或打探成果；不结算关键结果、不替玩家回应；player 事件不能写）',
+        '@ 本轮切口｜事件标题｜可见迹象…        （选定下一轮要注入的唯一主切口，旧切口自动归档为已用）',
+        '@ 台前切口｜事件标题｜可见迹象…        （追加备选可见迹象/切口，绝不含后台真相）',
+        '@ 线索露出｜事件标题｜线索文本关键词    （本轮正文已自然露出某条作者锁定线索时标记）',
+        '@ 本轮留白｜轮数(1-3)｜原因:…         （高潮或私密互动后让剧情引擎暂让戏）',
+        '@ 剧情收束｜事件标题｜完结/淡出/悬案｜原因:…  （事件结束；进入收束供主 AI 揭晓后，写 完结 落为终态；**悬案**只在明确无法继续调查时用：证据被毁 / 关键人已死 / 线索全断 / 追诉期已过；暂态理由会被挡下）',
+        '（半自动模式：事件的「想法种子 / 线索清单 / 真相」由作者锁定——不要写 @ 线索 / @ 验证（会被挡下），也不能新增 / 改写 / 删除事件里的线索、种子或真相；线索只能随正文自然带出，写进 @ 本轮切口 / @ 台前切口 或 @ 主角小步。）',
+      ]),
       '（除以上符号外不要写别的行，也不要写 # 行。）',
       '',
       '【分类与字段】（固定 8 类，不能增删改名；类别 / 类型 写在字段里）',
@@ -1491,17 +1508,18 @@
       '  - 只记「本轮正文已演出来、且会影响后续剧情」的大事（每轮 0–2 条）：重要相遇 / 约定 / 冲突、获得或失去关键物品 / 线索、离开或到达某地、目标或关系发生转折等；日常寒暄、琐事、复述不记，已记过的不重复记。',
       '  - 写法：@ 事件｜时间｜地点｜事件内容（一句话写清发生了什么；时间 / 地点照当前场景，不清楚可留空）。',
       '  - **事件 ≠「历史」条目**：「历史」只记正文没演出来的旧背景 / 旧事；事件记的是正文正在推进的剧情流水。',
-      '',
-      '【剧情驱动 · 每轮轻同步（副 API 短任务）】',
-      '  - 只依据本轮正文与既有事件证据更新剧情事件；无新依据就保持原状，不脑补、不把 Next 自动兑现、不复述没变化的事件（不写 @ 行即可）。',
-      '  - 事件主角小步（@ 主角小步）：只用于 推进权 world/co 且玩家本轮没参与的事件；只在符合时机/冷却（默认隔 2 轮）时做一步小步，不结算关键结果、不替玩家决定/回应、不凭空造新人物/超自然转折；小步必须符合主角的性格、能力与身份（笨拙 / 迟钝 / 缺乏相关知识的角色不能突然做出精明的推断或打探到关键信息）。',
-      '  - **半自动分工（硬规则）**：事件的思路种子 / 线索清单 / 真相由作者锁定——不要写 @ 线索 / @ 验证（会被挡下），也不能新增 / 改写 / 删除事件里的线索、种子或真相；线索只能随正文自然带出（写进 @ 台前切口 或 @ 主角小步）。',
-      '  - **线索与人设一致**：线索由谁发现 / 想通要符合该人物的性格、智力、知识与身份（笨拙 / 不擅推理 / 缺乏相关知识的角色不能无依据地想通关键线索）；线索有「建议经手」时优先按建议安排，**不得把发现默认安在事件主角头上**。',
-      '  - 后台真相（事件 Secret）绝不要写进 @ 台前切口 或任何给主 AI 的可见内容；@ 台前切口 只写正文可自然出现的迹象/消息/他人转述，不要写成「某角色已发现 / 已想通」，也不要点名让事件主角去发现。',
-      '  - **收束时机由你决定**：当正文自然发展到可以揭晓时，写 @ 剧情进展｜标题｜阶段:收束（或 @ 剧情收束｜标题｜收束｜原因:…）；进入收束后主 AI 才会拿到真相并要求写验证 / 揭晓。不要过早收束，也不要拖到毫无进展。',
-      '  - **暂时无法调查 ≠ 悬案**：某人外出 / 旅行 / 外出办事 / 等时间 / 暂时不在场等只写 @ 剧情进展｜标题｜受阻:原因｜恢复:条件（事件暂不注入、不推进，条件满足后写 受阻:无 解除）；不要因此写悬案。',
-      '  - **悬案**（@ 剧情收束｜标题｜悬案｜原因:…）只在明确无法继续调查时用：证据被毁且无替代、关键人已死、线索全断、追诉期已过。原因必须写清客观不可逆的事实，禁止出现「暂时 / 外出 / 旅行 / 没空 / 改天 / 等…」等暂态理由（会被挡下）。',
-      '  - 标了锁线（🔒）的事件不要写任何 @ 行；标了暂搁（⏸）/ 受阻的事件不要推进（可写 受阻:无 解除）；已记为悬案的事件是终态，AI 不再写任何 @ 行（只有作者能重开）。',
+      ...(splitPlot ? [] : [
+        '',
+        '【剧情驱动 · 每轮轻同步（合并模式）】',
+        '  - 只依据本轮正文与既有事件证据更新剧情事件；无新依据就保持原状，不脑补、不把 Next 自动兑现、不复述没变化的事件（不写 @ 行即可）。',
+        '  - 事件主角小步（@ 主角小步）：只用于 推进权 world/co 且玩家本轮没参与的事件；只在符合时机/冷却（默认隔 2 轮）时做一步小步，不结算关键结果、不替玩家决定/回应、不凭空造新人物/超自然转折；小步必须符合主角的性格、能力与身份。',
+        '  - **半自动分工（硬规则）**：事件的思路种子 / 线索清单 / 真相由作者锁定——不要写 @ 线索 / @ 验证（会被挡下），也不能新增 / 改写 / 删除事件里的线索、种子或真相；线索只能随正文自然带出（写进 @ 本轮切口 / @ 台前切口 或 @ 主角小步）。',
+        '  - **线索与人设一致**：线索由谁发现 / 想通要符合该人物的性格、智力、知识与身份；线索有「建议经手」时优先按建议安排，**不得把发现默认安在事件主角头上**。',
+        '  - 后台真相（事件 Secret）绝不要写进 @ 本轮切口 / @ 台前切口；不要写成「某角色已发现 / 已想通」。',
+        '  - **收束时机由你决定**：当正文自然发展到可以揭晓时，写 @ 剧情进展｜标题｜阶段:收束；揭晓完毕后写 @ 剧情收束｜标题｜完结｜原因:… 落为终态。',
+        '  - **暂时无法调查 ≠ 悬案**：某人外出 / 旅行 / 等时间只写 @ 剧情进展｜标题｜受阻:原因｜恢复:条件；**悬案**只在明确无法继续调查时用。',
+        '  - 标了锁线（🔒）的事件不要写任何 @ 行；标了暂搁（⏸）/ 受阻的事件不要推进（可写 受阻:无 解除）；已记为悬案的事件是终态。',
+      ]),
       '',
       '【例（只示范格式，不要照抄里面的名字）】',
       '<world_edit>',
@@ -1561,9 +1579,9 @@
         : '（尚未记录事件）';
       secs.push('【最近事件（已记录，不要重复记；@ 事件 行用）】\n' + evTxt);
     }
-    /* v6.2.0：活跃剧情事件（含后台真相；仅管理员可见） */
-    {
-      const plotCtx = plotAdminContextText();
+    /* v6.2.0：活跃剧情事件（含后台真相；合并模式下才随管理员一起发，拆分模式走独立 plotSyncFloor） */
+    if (dirOnly || mgrCfg().plotSplit === false) {
+      const plotCtx = !dirOnly ? plotAdminContextText() : '';
       if (plotCtx) secs.push(plotCtx);
     }
     /* v5.2.0 优化 3：把玩家币种与账户单独列清楚（新建 / 删除账户要照这里的币种名、账户名写） */
@@ -1604,7 +1622,10 @@
     if (dirOnly) {
       secs.push('【任务 · 立即执行设定方向】\n只处理【设定方向 · 跟踪中】列出的方向（不要处理最近对话里的其它新信息、不要顺手整理整库）：① 建设类用 + 新建 / ~ 补全，达到目标条数（原有条目不算进度）；② 修改类用 ~ 改写目标条目（只写要改的字段）；③ 自动判断类自己决定 + 新建或 ~ 改写；④ 达成后写 ! 设定方向｜方向原文｜达成。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；没有可做的就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     } else {
-      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…），剧情事件有变化 / 主角小步 / 台前切口 / 收束时机 写对应的 @ 剧情行（见【活跃剧情事件】；作者锁定的种子 / 线索清单 / 真相只读，不要写 @ 线索 或 @ 验证；没有变化不写）；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，未写保留）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写；④ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+      const plotTask = (mgrCfg().plotSplit === false)
+        ? '，剧情事件有变化 / 主角小步 / 台前切口 / 收束时机 写对应的 @ 剧情行（见【活跃剧情事件】；作者锁定的种子 / 线索清单 / 真相只读，不要写 @ 线索 或 @ 验证；没有变化不写）'
+        : '';
+      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）' + plotTask + '；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，未写保留）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写；④ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     }
     return secs.join('\n\n');
   }
@@ -1716,9 +1737,10 @@
         try { writeBase(baseNext); } finally { WE_AI_WRITING = false; }
         writeOps(o0);
       }
+      const splitPlot = mgrCfg().plotSplit !== false;
       if (opts.force) {
         try { storyDropFloorKeys([key]); } catch (e) {}
-        try { plotDropFloorKeys([key]); } catch (e) {}
+        if (!splitPlot) { try { plotDropFloorKeys([key]); } catch (e) {} }
       }
       if (o0.patches[key] && !opts.force) return { ok: true, skipped: true, why: 'already' };
       if (o0.basis && !forcedBase) weAdoptExternal(o0, id);
@@ -1745,7 +1767,7 @@
       /* v6.0.0 P4：同层重跑先把这层上次记的事件清掉，防叠加（场景是单例，按字段覆盖） */
       if (!opts.force) {
         try { storyDropFloorKeys([key]); } catch (e) {}
-        try { plotDropFloorKeys([key]); } catch (e) {}   // v6.2.0：剧情引擎同层重跑先恢复本层前快照（再重算，防叠加）
+        if (!splitPlot) { try { plotDropFloorKeys([key]); } catch (e) {} }   // v6.2.0：合并模式下同层重跑先恢复本层前快照
       }
       const ops = [];
       const atLines = [];
@@ -1774,9 +1796,15 @@
         for (const ln of atLines) {
           const pp = storyAtParse(ln);
           if (!pp) {
-            /* v6.2.0：不是 @ 场景/@ 事件 → 试剧情引擎 @ 行 */
+            if (splitPlot) {
+              const pl = plotAtParse(ln);
+              if (pl) { storySkips.push({ raw: ln, why: '已开启独立剧情导演轻量同步（plotSplit），此处忽略剧情 @ 行' }); continue; }
+              storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件）' });
+              continue;
+            }
+            /* v6.2.0：合并模式下不是 @ 场景/@ 事件 → 试剧情引擎 @ 行 */
             const pl = plotAtParse(ln);
-            if (!pl) { storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件 / @ 剧情进展 / @ 主角小步 / @ 台前切口 / @ 剧情收束）' }); continue; }
+            if (!pl) { storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件 / @ 剧情进展 / @ 主角小步 / @ 本轮切口 / @ 台前切口 / @ 线索露出 / @ 本轮留白 / @ 剧情收束）' }); continue; }
             let resP;
             try { resP = plotApplyAt(work, ln, { floor: String(id + 1), mkey: key }); } catch (e) { resP = { applied: false, why: String((e && e.message) || e) }; }
             if (!resP.applied) { storySkips.push({ raw: ln, why: resP.why || '未应用' }); continue; }
@@ -1803,9 +1831,18 @@
           for (const w of (res.warns || [])) storySkips.push({ raw: ln, why: w });
         }
       }
-      /* v6.2.0：本层有效回复轮数推进（只计活跃事件；先存快照可删楼回退） */
+      /* v6.2.0：合并模式下本层有效回复轮数推进（拆分模式由独立 plotSyncFloor 负责） */
       let plotTickN = 0;
-      try { plotTickN = plotTickRounds({ floor: String(id + 1), mkey: key }); } catch (e) {}
+      if (!splitPlot) {
+        try { plotTickN = plotTickRounds({ floor: String(id + 1), mkey: key }); } catch (e) {}
+        try {
+          const stP = readPlot();
+          if ((stP.events || []).length || plotN || storySkips.length) {
+            stP.lastSync = { floor: id + 1, at: Date.now(), n: plotN, skipN: 0, model: orgModelLabel(), err: '', split: false };
+            writePlot(stP);
+          }
+        } catch (e) {}
+      }
       const plotChanged = plotN > 0 || plotTickN > 0;
       for (const s of preSkip) r.skip.push(s);
       for (const s of storySkips) r.skip.push(s);
@@ -1842,7 +1879,25 @@
         if (manual) toast('info', '副 API 管理完成：没有需要改动的地方' + (nSkip ? ('（跳过 ' + nSkip + ' 条）') : '') + '。');
       }
       try { storyMaybeAutoSummary(); } catch (e) {}
-      return { ok: true, applied: !!(r.changed || storyN || plotChanged), done: nDone, skipped: nSkip, story: storyN, plot: plotN, lines };
+      let plotRes = null;
+      if (splitPlot) {
+        try {
+          const hasActivePlot = (readPlot().events || []).some((e) => e && e.stage !== '淡出' && e.stage !== '已完结' && e.outcome !== '悬案');
+          if (hasActivePlot) {
+            plotRes = await plotSyncFloor(id, { manual: false, force: !!opts.force, fromMgr: true });
+            if (plotRes && plotRes.ok && (plotRes.plot || plotRes.ticked)) {
+              const oAfter = readOps();
+              if (!oAfter.patches[key]) {
+                oAfter.patches[key] = { fp: weFp(msg, id), lines: [], idxs: [], at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel() };
+                writeOps(oAfter);
+              }
+            }
+          }
+        } catch (e) {
+          warn('[剧情导演] 联动同步失败：' + String((e && e.message) || e).slice(0, 120));
+        }
+      }
+      return { ok: true, applied: !!(r.changed || storyN || plotChanged || (plotRes && plotRes.ok && (plotRes.plot || plotRes.ticked))), done: nDone, skipped: nSkip, story: storyN, plot: plotN || (plotRes && plotRes.plot) || 0, lines };
     } catch (e) {
       const msgErr = String((e && e.message) || e).slice(0, 180);
       try {
@@ -2051,12 +2106,22 @@
       + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="main"' + (!sub ? ' checked' : '') + '><span><b>主 API 写入（现状）</b>：主 AI 在正文末尾写 &lt;world_edit&gt;；规则 01/02/03 为写入协议版。</span></label>'
       + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="sub"' + (sub ? ' checked' : '') + '><span><b>副 API 接管（每轮自动）</b>：主 AI 只写正文（不注入 &lt;world_edit_rule&gt; / 设定方向 / 玩家维护提示）；每轮 AI 回复落定后管理员自动记录并整理设定；删楼 / 编辑 / swipe 自动回退本层改动。</span></label>'
       + (sub
-        ? '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">'
-          + '<span class="sjda-formhint">最近对话轮数</span><input class="sjda-input" type="number" min="1" max="' + MGR_MAX_ROUNDS + '" data-sjda-mgrrounds="1" value="' + cfg.rounds + '" style="width:84px;flex:0 0 auto">'
-          + '<span class="sjda-formhint">（发给管理员：整库设定正文 + 条目目录 + 最近 N 轮对话）</span></div>'
-          + statusHtml
-          + '<div class="sjda-itemrelacts" style="margin-top:6px"><button class="sjda-btn" data-sjda-mgrnow="1">立即管理本层</button><button class="sjda-btn" data-sjda-mgrundo="1">撤销本层管理</button></div>'
-          + '<div class="sjda-formhint" style="margin-top:4px">切换模式会把当前设定定为新基线（之前的楼层补丁 / 整理批次不再回退）。删楼回退仍按楼层生效；删除条目进「最近删除」回收站。管理员请求 = 管理员规则 + 破限片段（如有）+ 上下文；输出 &lt;world_edit&gt; 行协议；单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；管理员在同一批里完成「记录本轮」+「整理整库（触发词 / 关系）」。</div>'
+        ? (() => {
+            const plotProfOpts = '<option value="">跟随副 API 管理员配置</option>'
+              + orgProfiles().map((p) => '<option value="' + esc(p.id) + '"' + (cfg.plotProfile === p.id ? ' selected' : '') + '>' + esc(p.name + (p.model ? '（' + p.model + '）' : '')) + '</option>').join('');
+            return '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">'
+              + '<span class="sjda-formhint">最近对话轮数</span><input class="sjda-input" type="number" min="1" max="' + MGR_MAX_ROUNDS + '" data-sjda-mgrrounds="1" value="' + cfg.rounds + '" style="width:84px;flex:0 0 auto">'
+              + '<span class="sjda-formhint">（发给管理员：整库设定正文 + 条目目录 + 最近 N 轮对话）</span></div>'
+              + '<label class="sjda-setrow" style="cursor:pointer;margin-top:8px"><span class="sjda-setmain">独立剧情导演轻量同步（默认开）<span class="sjda-setsub"> · 有活跃剧情事件时单独发轻量导演请求，不混在设定管理员 prompt 里；关闭则回到合并模式</span></span>'
+              + '<input type="checkbox" data-sjda-mgrplotsplit="1"' + (cfg.plotSplit !== false ? ' checked' : '') + ' style="flex:0 0 auto"></label>'
+              + '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
+              + '<span class="sjda-formhint">导演连接</span><select class="sjda-input" data-sjda-mgrplotprofile="1" style="flex:1 1 140px;min-width:120px">' + plotProfOpts + '</select>'
+              + '<span class="sjda-formhint">导演模型</span><input class="sjda-input" data-sjda-mgrplotmodel="1" style="flex:1 1 140px;min-width:120px" placeholder="可空（跟随管理员）" value="' + esc(cfg.plotModel || '') + '">'
+              + '</div>'
+              + statusHtml
+              + '<div class="sjda-itemrelacts" style="margin-top:6px"><button class="sjda-btn" data-sjda-mgrnow="1">立即管理本层</button><button class="sjda-btn" data-sjda-mgrundo="1">撤销本层管理</button></div>'
+              + '<div class="sjda-formhint" style="margin-top:4px">切换模式会把当前设定定为新基线（之前的楼层补丁 / 整理批次不再回退）。删楼回退仍按楼层生效；删除条目进「最近删除」回收站。管理员请求 = 管理员规则 + 破限片段（如有）+ 上下文；输出 &lt;world_edit&gt; 行协议；单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；管理员在同一批里完成「记录本轮」+「整理整库（触发词 / 关系）」。</div>';
+          })()
         : '')
       + '</div>'
       + '<div class="sjda-secthead" style="margin-top:12px"><span class="sjda-secttitle">' + (sub ? '副 API 管理员 · 模型 / 破限' : '整理模型 / 破限（旧版整理）') + '</span></div>'

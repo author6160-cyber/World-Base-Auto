@@ -1189,10 +1189,18 @@
     /* v6.1.1：剧情块（当前场景 / 大总结 / 未总结事件）不在条目里、也不进体量分布，单独标出来让作者看得到 */
     const storyInj = storyInjectText(readBase());
     const plotBriefInj = plotBriefText();
-    const plotInjBlock = plotBriefInj
+    const plotWakeList = (typeof plotLinkedWakeIds === 'function' ? plotLinkedWakeIds(readBase()) : [])
+      .map((wid) => { const loc = findItemById(readBase(), wid); return loc && loc.item ? String(loc.item.title || '') : ''; })
+      .filter(Boolean);
+    const plotWakeTip = plotWakeList.length
+      ? '<div class="sjda-injtip" data-sjda-injplotwake="1">剧情联动唤醒（不占 20 触发 / 7 跟随配额，上限 4）：' + esc(plotWakeList.join('、')) + '</div>'
+      : '';
+    const plotInjBlock = (plotBriefInj || plotWakeTip)
       ? '<div class="sjda-injblock" data-sjda-injplot="1"><div class="sjda-injhead">剧情驱动简报<span class="sjda-injmeta">' + plotBriefInj.length + ' 字 · 不占条目配额</span></div>'
-        + '<div class="sjda-injbody"><div class="sjda-injtip">来自「引擎」页的活跃事件（1 主切口 + 可选 1 微痕）；<b>不含后台真相</b>，位于 <b>&lt;world_auto&gt;</b> 之后、<b>下一步剧情</b>之后；<b>下一步剧情</b>优先级最高。</div>'
-        + '<pre class="sjda-injtext sjda-injstorytext">' + esc(plotBriefInj) + '</pre></div></div>'
+        + '<div class="sjda-injbody">'
+        + (plotBriefInj ? '<div class="sjda-injtip">来自「引擎」页的活跃事件（1 主切口 + 可选 1 微痕）；<b>不含后台真相</b>，位于 <b>&lt;world_auto&gt;</b> 之后、<b>下一步剧情</b>之后；<b>下一步剧情</b>优先级最高。</div><pre class="sjda-injtext sjda-injstorytext">' + esc(plotBriefInj) + '</pre>' : '')
+        + plotWakeTip
+        + '</div></div>'
       : '';
     const storyBlock = storyInj
       ? '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">场景 / 纪事 · ' + storyInj.length + ' 字</span></div>'

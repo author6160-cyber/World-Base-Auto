@@ -2987,7 +2987,7 @@ console.log('\n=== 27. v6.4.0 半自动剧情引擎（想法种子 / 线索清�
 {
   const mkPlotEnv = (chatInit) => {
     const h = makeHarness();
-    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4, plotSplit: false }));
     h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
     h.ctx.mainApi = 'openai';
     h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
@@ -3070,8 +3070,8 @@ console.log('\n=== 27. v6.4.0 半自动剧情引擎（想法种子 / 线索清�
     check('管理员上下文：Seed（只读）/ 线索清单（作者锁定 · 只读素材）/ 真相（主 AI 不可见）分开展示；线索带类型 + 待建立 + 建议经手',
       /【活跃剧情事件（含作者种子 \/ 线索清单 \/ 真相/.test(usrA) && /Seed（作者想法种子 · 只读）: 收到一块缺角的藏宝图/.test(usrA)
       && /线索清单（作者锁定 · 只读素材/.test(usrA)
-      && /\[物品·关键·待建立:藏宝图·建议经手:林知夏\] 旧图纸缺了一角（藏宝图）/.test(usrA)
-      && /\[言语\] 老管理员提过钟楼（老管理员）/.test(usrA)
+      && /\[未露出·物品·关键·待建立:藏宝图·建议经手:林知夏\] 旧图纸缺了一角（藏宝图）/.test(usrA)
+      && /\[未露出·言语\] 老管理员提过钟楼（老管理员）/.test(usrA)
       && /真相（作者锁定 · 主 AI 不可见/.test(usrA) && /钟楼地下的铜匣/.test(usrA)
       && !/揭晓门槛|验证者|发现者:/.test(usrA), usrA.slice(0, 1300));
 
@@ -3169,7 +3169,7 @@ console.log('\n=== 28. v6.2.2 悬案 / 受阻（明确无法调查 ≠ 暂时不
 {
   const mkEnv = () => {
     const h = makeHarness();
-    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4, plotSplit: false }));
     h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
     h.ctx.mainApi = 'openai';
     h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
@@ -3331,7 +3331,7 @@ console.log('\n=== 30. v6.4.0 线索清单：关联器物 / 待建立 / 建议�
 {
   const mkEnv = () => {
     const h = makeHarness();
-    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4, plotSplit: false }));
     h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
     h.ctx.mainApi = 'openai';
     h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
@@ -3375,9 +3375,9 @@ console.log('\n=== 30. v6.4.0 线索清单：关联器物 / 待建立 / 建议�
   await floor(h, '<world_edit>\n</world_edit>', cap1);
   const usr1 = usrOf(cap1);
   check('管理员上下文：关联器物实时显示条目名（器物:铜匣）；待建立显示 待建立:缺角图纸；言语无器物标记',
-    /\[物品·关键·器物:铜匣·建议经手:林知夏\] 钟楼里藏着铜匣/.test(usr1)
-    && /\[物品·待建立:缺角图纸·建议经手:沈砚\] 缺角处刻着星纹/.test(usr1)
-    && /\[言语\] 老管理员无意提到钟楼/.test(usr1), usr1.slice(0, 1300));
+    /\[未露出·物品·关键·器物:铜匣·建议经手:林知夏\] 钟楼里藏着铜匣/.test(usr1)
+    && /\[未露出·物品·待建立:缺角图纸·建议经手:沈砚\] 缺角处刻着星纹/.test(usr1)
+    && /\[未露出·言语\] 老管理员无意提到钟楼/.test(usr1), usr1.slice(0, 1300));
 
   /* 器物改名 → 上下文实时跟随（线索只存 itemId） */
   {
@@ -3390,7 +3390,7 @@ console.log('\n=== 30. v6.4.0 线索清单：关联器物 / 待建立 / 建议�
   await floor(h, '<world_edit>\n</world_edit>', cap2);
   const usr2 = usrOf(cap2);
   check('设定库器物改名 → 线索关联显示跟随（器物:青铜匣），无需改事件',
-    /\[物品·关键·器物:青铜匣·建议经手:林知夏\]/.test(usr2), usr2.slice(0, 900));
+    /\[未露出·物品·关键·器物:青铜匣·建议经手:林知夏\]/.test(usr2), usr2.slice(0, 900));
 
   /* 作者更新线索清单（clueRev > seenClueRev）→ 上下文出现提示；本轮同步后 seenClueRev 追平；下一轮提示消失 */
   {
@@ -3422,7 +3422,7 @@ console.log('\n=== 30. v6.4.0 线索清单：关联器物 / 待建立 / 建议�
   await floor(h, '<world_edit>\n</world_edit>', cap5);
   const usr5 = usrOf(cap5);
   check('关联器物被删：上下文标「关联器物已删除」（itemId 保留，建回 / 重选可恢复）',
-    /\[物品·关键·关联器物已删除·建议经手:林知夏\]/.test(usr5), usr5.slice(0, 900));
+    /\[未露出·物品·关键·关联器物已删除·建议经手:林知夏\]/.test(usr5), usr5.slice(0, 900));
 
   /* 总编剧过程策划系统提示：只策划过程，不碰三要素 */
   const cap6 = [];
@@ -3568,6 +3568,143 @@ console.log('\n=== 31. v6.5.0-P0 核心回归（CSS 括号 / 提问不冲掉 / �
     await new Promise((r) => setTimeout(r, 1700));
     h.ctx.chatMetadata = origMeta;
     check('P0 跨聊天防误落盘：待落盘期间切换聊天，旧定时不会对新 chatMetadata 调用 saveMetadata', saves === savesBefore, 'before=' + savesBefore + ' after=' + saves);
+  }
+}
+
+console.log('\n=== 32. v6.5.0-P1 剧情引擎重构（默认独立导演管线 / 切口核销 / 线索露出 / 留白让戏 / 倒计时 / 主推 / 三档侵入度 / 联动唤醒 / 实时主角名） ===');
+{
+  const mkSplitEnv = (extraMgr) => {
+    const h = makeHarness();
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify(Object.assign({ mode: 'sub', rounds: 4 }, extraMgr || {})));
+    h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+    h.ctx.mainApi = 'openai';
+    h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h.ctx.getChatCompletionModel = () => 'mgr-model';
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开场。' }, { is_user: false, mes: '沈砚在长街漫步。' }];
+    h.meta.sjda_base = v2Seed([
+      { name: '角色', items: [
+        roleSpec('沈砚', { '性格': '谨慎' }, { id: 'r1', trigger: ['沈砚'] }),
+        roleSpec('林知夏', { '性格': '机敏' }, { id: 'r2', trigger: ['林知夏'] }),
+        roleSpec('王五', { '性格': '憨直' }, { id: 'r3', trigger: ['王五'] }),
+      ] },
+      { name: '器物', items: [
+        { id: 'it1', title: '铜匣', fields: { '介绍': '旧铜匣' }, trigger: ['铜匣'] },
+        { id: 'it2', title: '密信', fields: { '介绍': '火漆封口' }, trigger: ['密信'] },
+      ] },
+    ]);
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    return h;
+  };
+  const ps = (h) => JSON.parse(h.meta.sjda_plot || '{}');
+  const evBy = (h, t) => (ps(h).events || []).find((e) => e.title === t);
+
+  /* A. 默认 plotSplit=true：0 活跃事件时只发 1 次管理员请求；有活跃事件时管理员不含剧情上下文，独立调用导演请求且支持 plotModel 覆盖 */
+  {
+    const h = mkSplitEnv({ plotModel: 'tiny-director' });
+    const reqs = [];
+    h.ctx.ChatCompletionService = { async processRequest(p) {
+      reqs.push({ model: p.model || '', sys: String(((p.messages || [])[0] || {}).content || ''), usr: String(((p.messages || [])[1] || {}).content || '') });
+      if (/剧情导演/.test(reqs[reqs.length - 1].sys)) {
+        return { content: '<plot_sync>\n@ 本轮切口｜暗巷密信｜茶馆掌柜压低声音提起一封火漆信\n@ 线索露出｜暗巷密信｜旧图纸缺了一角\n@ 剧情进展｜暗巷密信｜倒计时:2｜状态:刚起线\n</plot_sync>' };
+      }
+      return { content: '<world_edit>\n</world_edit>' };
+    } };
+    h.ctx.chat.push({ is_user: false, mes: '日常闲聊。' });
+    await h.win.__sjdaMgrNow();
+    check('P1 默认拆分（无活跃事件）：仅调 1 次设定管理员，跳过独立剧情导演',
+      reqs.length === 1 && !/【活跃剧情事件/.test(reqs[0].usr) && !/@ 剧情进展/.test(reqs[0].sys),
+      'reqs=' + reqs.length);
+
+    h.win.__sjdaPlotEventSave({
+      title: '暗巷密信', kind: '悬念', leadKind: '人物', leadId: 'r1', leadName: '旧名沈砚', agency: 'world', stage: '延展',
+      onstage: ['切口A', '切口B'], secret: '密信是王五伪造的',
+      clues: [
+        { id: 'c1', text: '旧图纸缺了一角', type: '物品', itemId: 'it1', hintWho: '林知夏' },
+        { id: 'c2', text: '火漆印有裂纹', type: '物品', itemId: 'it2', hintWho: '王五' },
+      ],
+      countdown: 3,
+    });
+    /* 验证 plotLeadLabel 实时查表 */
+    check('P1 事件主角实时查表：base 中 id=r1 叫「沈砚」时简报不用过期 leadName「旧名沈砚」',
+      /事件主角：沈砚/.test(h.win.__sjdaPlotBrief()) && !/旧名沈砚/.test(h.win.__sjdaPlotBrief()), h.win.__sjdaPlotBrief());
+
+    /* 验证剧情联动唤醒（主角 r1 + 未露出线索器物 it1/it2 + 建议经手 r2/r3，上限 4 条且不占 20 触发配额） */
+    const injWake = injBase(h);
+    check('P1 剧情联动唤醒：正文未提触发词时，仍唤醒活跃事件关联的铜匣与林知夏等实体（上限 4）',
+      /铜匣/.test(injWake) && /林知夏/.test(injWake), injWake.slice(0, 600));
+
+    reqs.length = 0;
+    h.ctx.chat.push({ is_user: false, mes: '掌柜递来一角残图。' });
+    await h.win.__sjdaMgrNow();
+    const ev = evBy(h, '暗巷密信');
+    check('P1 默认拆分（有活跃事件）：管理员 prompt 不含剧情，独立导演请求使用 plotModel 覆盖且返回 <plot_sync> 生效',
+      reqs.length === 2
+      && !/【活跃剧情事件/.test(reqs[0].usr)
+      && /剧情导演/.test(reqs[1].sys) && reqs[1].model === 'tiny-director'
+      && ev.activeCut === '茶馆掌柜压低声音提起一封火漆信'
+      && ev.clues[0].exposed === true && ev.clues[0].exposedFloor === 4
+      && ev.countdown === 1
+      && ps(h).lastSync && ps(h).lastSync.split === true && ps(h).lastSync.n === 3,
+      JSON.stringify({ reqN: reqs.length, m1: reqs[1] && reqs[1].model, ev, ls: ps(h).lastSync }));
+
+    /* 再写一次 @ 本轮切口 → 旧切口进入 usedCuts */
+    h.ctx.chat.push({ is_user: false, mes: '众人追查茶馆后院。' });
+    h.ctx.ChatCompletionService = { async processRequest() {
+      return { content: '<plot_sync>\n@ 本轮切口｜暗巷密信｜后院墙根发现烧焦火漆\n</plot_sync>' };
+    } };
+    await h.win.__sjdaPlotSync();
+    const evCut = evBy(h, '暗巷密信');
+    check('P1 切口核销：切换 @ 本轮切口后，旧切口自动归入 usedCuts',
+      evCut.activeCut === '后院墙根发现烧焦火漆' && evCut.usedCuts.includes('茶馆掌柜压低声音提起一封火漆信'),
+      JSON.stringify({ activeCut: evCut.activeCut, usedCuts: evCut.usedCuts }));
+
+    /* @ 本轮留白 → 暂停简报注入，删楼回退解除 */
+    h.ctx.chat.push({ is_user: false, mes: '两人相拥沉默良久。' });
+    h.ctx.ChatCompletionService = { async processRequest() {
+      return { content: '<plot_sync>\n@ 本轮留白｜2｜原因:高潮后缓冲\n</plot_sync>' };
+    } };
+    await h.win.__sjdaPlotSync();
+    check('P1 @ 本轮留白：暂让戏期间简报为空且联动唤醒暂停',
+      h.win.__sjdaPlotBrief() === '' && ps(h).director.pauseUntilAiDepth > 0 && ps(h).director.pauseReason === '高潮后缓冲',
+      JSON.stringify(ps(h).director));
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    check('P1 留白删楼回退：恢复 pauseUntilAiDepth=0 与简报注入',
+      ps(h).director.pauseUntilAiDepth === 0 && /暗巷密信/.test(h.win.__sjdaPlotBrief()),
+      JSON.stringify(ps(h).director));
+    const evRb = evBy(h, '暗巷密信');
+    check('P1 线索露出删楼回退：只保留删楼前状态且不会把前楼已露出误抹除',
+      evRb && evRb.clues[0].exposed === true, JSON.stringify(evRb && evRb.clues));
+  }
+
+  /* B. 三档侵入度（轻 / 中 / 强）+ 主推置顶 + 倒计时归零提权 + 下一步剧情协同降级 */
+  {
+    const h = mkSplitEnv();
+    const save = h.win.__sjdaPlotEventSave;
+    save({ title: '主线旧', kind: '主线', agency: 'world', stage: '延展', next: '继续等', onstage: ['旧主线切口'] });
+    save({ title: '支线急', kind: '支线', agency: 'world', stage: '延展', countdown: 0, onstage: ['倒计时切口'] });
+    save({ title: '支线推', kind: '支线', agency: 'world', stage: '延展', focus: true, next: '重点推进', onstage: ['主推切口'] });
+    save({ title: '第三线', kind: '支线', agency: 'world', stage: '延展', onstage: ['第三切口'] });
+    const bMid = h.win.__sjdaPlotBrief();
+    check('P1 排序权重：focus 主推（+200）> 倒计时归零（+60）> 普通主线（+30）',
+      /主事件「支线推」/.test(bMid) && /微痕「支线急」/.test(bMid) && !/第三线/.test(bMid), bMid);
+
+    const stL = ps(h); stL.director.injectLevel = '轻'; h.meta.sjda_plot = JSON.stringify(stL);
+    const bLight = h.win.__sjdaPlotBrief();
+    check('P1 轻档侵入度：只给 1 条紧凑主事件（无微痕、无下一步）',
+      /主事件「支线推」/.test(bLight) && !/微痕/.test(bLight) && !/下一步：/.test(bLight), bLight);
+
+    const stH = ps(h); stH.director.injectLevel = '强'; h.meta.sjda_plot = JSON.stringify(stH);
+    const bStrong = h.win.__sjdaPlotBrief();
+    check('P1 强档侵入度：含节奏强化提示 + 最多 2 条微痕',
+      /节奏强化/.test(bStrong) && /微痕「支线急」/.test(bStrong) && /微痕「主线旧」/.test(bStrong), bStrong);
+
+    /* 下一步剧情协同降级 */
+    h.meta.sjda_story = JSON.stringify({ scene: { time: '', place: '', present: [], note: '', at: Date.now() }, next: { text: '先写一场晚宴', at: Date.now() }, events: [], summaries: [] });
+    const bCoord = h.win.__sjdaPlotBrief();
+    check('P1 与【下一步剧情】协同：降级为 1 条背景事件，不抢戏且无微痕/节奏强化',
+      /背景事件「支线推」/.test(bCoord) && /优先执行上方【下一步剧情】/.test(bCoord) && !/微痕/.test(bCoord) && !/节奏强化/.test(bCoord), bCoord);
   }
 }
 

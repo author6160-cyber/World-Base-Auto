@@ -1775,12 +1775,33 @@
         mgrCfgSave({ rounds: Number(t.value) });
         return;
       }
-      /* v6.2.0：剧情引擎简报侵入度（轻/中/强） */
+      if (t.getAttribute('data-sjda-mgrplotsplit') != null) {
+        mgrCfgSave({ plotSplit: !!t.checked });
+        toast('info', t.checked ? '已开启独立剧情导演轻量同步。' : '已切换为合并模式（随副 API 管理员一起同步）。');
+        try { rerender(); } catch (e) {}
+        return;
+      }
+      if (t.getAttribute('data-sjda-mgrplotprofile') != null) {
+        mgrCfgSave({ plotProfile: String(t.value || '') });
+        return;
+      }
+      if (t.getAttribute('data-sjda-mgrplotmodel') != null) {
+        mgrCfgSave({ plotModel: String(t.value || '') });
+        return;
+      }
+      /* v6.2.0：剧情引擎简报侵入度（轻/中/强）+ 活跃上限 */
       if (t.getAttribute('data-sjda-drvlevel') != null) {
         const stP = readPlot();
         stP.director.injectLevel = PLOT_INJECT_LEVELS.indexOf(String(t.value)) >= 0 ? String(t.value) : '中';
         writePlot(stP);
         inject(); try { rerender({ top: true }); } catch (e) {}
+        return;
+      }
+      if (t.getAttribute('data-sjda-drvmax') != null) {
+        const stP = readPlot();
+        stP.director.maxActive = Math.min(8, Math.max(1, Math.floor(Number(t.value)) || 3));
+        writePlot(stP);
+        inject(); try { rerender(); } catch (e) {}
         return;
       }
       /* v6.4.0：事件表单——线索类型切「物品」时显示「关联器物 / 待建立名」那一行，其他类型隐藏 */
@@ -2162,6 +2183,11 @@
         'data-sjda-drvokplan':  (v) => plotSheetOk(v, { plan: true }),
         'data-sjda-drvplan':    (v) => { plotPlanGene(v).catch(() => {}); },
         'data-sjda-drvplanapply': () => plotPlanApply(),
+        'data-sjda-drvplanredo': () => plotPlanRedo(),
+        'data-sjda-drvfocus':   (v) => plotToggleFocus(v),
+        'data-sjda-drvsecret':  (v) => plotToggleSecret(v),
+        'data-sjda-clueexp':    (v) => { const parts = String(v || '').split('|'); if (parts.length >= 2) plotToggleClueExposed(parts[0], parts.slice(1).join('|')); },
+        'data-sjda-drvunpause': () => plotUnpause(),
         'data-sjda-drvstall':   (v) => plotToggleFlag(v, 'stall'),
         'data-sjda-drvpin':     (v) => plotToggleFlag(v, 'pin'),
         'data-sjda-drvclose':   (v) => plotAuthorClose(v, '已完结'),
@@ -2169,7 +2195,12 @@
         'data-sjda-drvreopen':  (v) => plotReopen(v),
         'data-sjda-drvdel':     (v) => plotDelete(v),
         'data-sjda-drvundo':    () => plotUndoHistory(),
-        'data-sjda-drvnow':     () => { try { mgrRunFloor(mgrLastAiIdx(), { manual: true, force: true }); } catch (e) {} },
+        'data-sjda-drvnow':     () => {
+          try {
+            if (mgrCfg().plotSplit !== false) plotSyncFloor(mgrLastAiIdx(), { manual: true, force: true }).catch(() => {});
+            else mgrRunFloor(mgrLastAiIdx(), { manual: true, force: true });
+          } catch (e) {}
+        },
         /* v6.4.0：事件表单线索行（加一行 / 移除一行） */
         'data-sjda-clueadd':    () => {
           const shC = sheetEl(); if (!shC) return;

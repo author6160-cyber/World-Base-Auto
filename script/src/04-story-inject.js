@@ -929,6 +929,21 @@
       }
     }
 
+    /* v6.5.0 剧情联动唤醒：活跃剧情事件的主角 / 未露出线索关联器物 / 建议经手人物，最多 4 条（不占 20 触发 / 7 跟随配额）。 */
+    const plotWakeIds = [];
+    try {
+      if (typeof plotLinkedWakeIds === 'function') {
+        for (const wid of plotLinkedWakeIds(base)) {
+          if (plotWakeIds.length >= 4) break;
+          if (!wid || keep[wid]) continue;
+          const loc = findItemById(base, wid);
+          if (!loc || !loc.item || loc.item.rel || loc.cat === REL_CAT_NAME || !isItemOn(loc.item)) continue;
+          addItem(loc.item);
+          plotWakeIds.push(wid);
+        }
+      }
+    } catch (e) {}
+
     return { v: 2, cats };
   }
 

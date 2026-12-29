@@ -1916,8 +1916,8 @@ console.log('\n=== 5u. 剧情页 · 当前场景 / 事件流水 / 大总结（�
   /* 编辑大总结 */
   click(P().querySelector('[data-sjda-sumedit]'));
   sh = P().querySelector('.sjda-sheet');
-  check('「编辑大总结」浮层回显正文', !!sh && sh.querySelector('[data-sjda-sumedit]').value === '两人在钟楼拿到地图，决定连夜出城。');
-  setInput(sh.querySelector('[data-sjda-sumedit]'), '手改版总结：两人拿到地图，连夜出城。');
+  check('「编辑大总结」浮层回显正文', !!sh && sh.querySelector('[data-sjda-sumedit-ta]').value === '两人在钟楼拿到地图，决定连夜出城。');
+  setInput(sh.querySelector('[data-sjda-sumedit-ta]'), '手改版总结：两人拿到地图，连夜出城。');
   click(sh.querySelector('[data-sjda-sumeditok]'));
   check('编辑保存：最新版正文更新（模型标注 作者手改）、注入跟着变', (() => {
     const s = JSON.parse(meta.sjda_story || '{}');
@@ -2339,6 +2339,93 @@ console.log('\n=== 5w. v6.4.0 引擎页（半自动模式）：新建 / 线索�
   check('删事件：事件列表清空并回到空态', !evCard() && !!P().querySelector('[data-sjda-engempty]'));
   click(P().querySelector('[data-sjda-drvundo]'));
   check('撤销删除：事件恢复', !!evCard() && /藏宝图疑云/.test(evCard().textContent));
+
+  /* v6.5.0-P1 UI：主 API 引导横幅 / maxActive 上限 / lastSync / 主推 / 内联真相切换 / 线索露出保持 / 倒计时 / 已结束折叠 / 策划微调与打回 / 配置页拆分开关 */
+  check('P1 非副 API 模式横幅：显示引导提示与跳转配置页按钮',
+    !!P().querySelector('[data-sjda-engnonsub]') && !!P().querySelector('[data-sjda-engnonsub] [data-sjda-tab="cfg"]'));
+  check('P1 活跃上限下拉（1–8）与最近导演同步状态行存在',
+    !!P().querySelector('[data-sjda-drvmax]') && !!P().querySelector('[data-sjda-drvsyncstat]'));
+  P().querySelector('[data-sjda-drvmax]').value = '5';
+  chg(P().querySelector('[data-sjda-drvmax]'));
+  check('P1 修改活跃上限 → 落库 director.maxActive=5', JSON.parse(meta.sjda_plot).director.maxActive === 5);
+
+  click(evCard().querySelector('[data-sjda-drvfocus]'));
+  check('P1 主推切换：focus=true、卡片显示 ⭐ 主推徽标与取消主推按钮',
+    JSON.parse(meta.sjda_plot).events[0].focus === true && /主推/.test(evCard().textContent) && /取消主推/.test(evCard().textContent));
+
+  click(evCard().querySelector('[data-sjda-drvsecret]'));
+  check('P1 真相内联切换：点击「查看真相」直接显示真相文本，按钮变「隐藏真相」',
+    /缺角藏在钟楼地下/.test(evCard().textContent) && /隐藏真相/.test(evCard().textContent));
+  click(evCard().querySelector('[data-sjda-drvsecret]'));
+  check('P1 真相再次隐藏：恢复不露原文', !/缺角藏在钟楼地下/.test(evCard().textContent));
+
+  const clueBtn0 = evCard().querySelector('[data-sjda-clueexp]');
+  click(clueBtn0);
+  check('P1 线索露出徽标可点击切换（未露出 → 已露出）',
+    JSON.parse(meta.sjda_plot).events[0].clues[0].exposed === true && /已露出/.test(evCard().querySelector('[data-sjda-clueexp]').textContent));
+  /* 编辑保存不丢 exposed 与 focus，同时写入 countdown */
+  click(evCard().querySelector('[data-sjda-drvedit]'));
+  sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-drv-countdown]').value = '3';
+  click(sh.querySelector('[data-sjda-drvok]'));
+  check('P1 编辑保存：保留 clue.exposed=true 与 focus=true，且保存倒计时 countdown=3',
+    (() => {
+      const e = JSON.parse(meta.sjda_plot).events[0];
+      return e.clues[0].exposed === true && e.focus === true && e.countdown === 3 && /倒计时 3 轮/.test(evCard().textContent);
+    })());
+
+  /* 可编辑策划预览 + 打回重策划（记录 rejected） */
+  const redoCalls = [];
+  ctx.ChatCompletionService = { async processRequest(p) {
+    redoCalls.push(JSON.parse(JSON.stringify(p.messages || [])));
+    return { content: '<plot_plan>\nStage: 成形\nWhen: 下一轮\nNext: 问老板\nOnstage: 切口甲 || 切口乙\n</plot_plan>' };
+  } };
+  click(evCard().querySelector('[data-sjda-drvplan]'));
+  await new Promise((r) => setTimeout(r, 40));
+  sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-plan-feedback]').value = '切口太直白，换旁人转述';
+  click(sh.querySelector('[data-sjda-drvplanredo]'));
+  await new Promise((r) => setTimeout(r, 40));
+  sh = P().querySelector('.sjda-sheet');
+  check('P1 打回并重策划：反馈写入 rejected 并作为新请求提示发给总编剧',
+    JSON.parse(meta.sjda_plot).events[0].rejected.includes('切口太直白，换旁人转述')
+    && redoCalls.length === 2 && /切口太直白，换旁人转述/.test(String((redoCalls[1][1] || {}).content || ''))
+    && !!sh && !!sh.querySelector('[data-sjda-plan-next]'));
+  sh.querySelector('[data-sjda-plan-next]').value = '作者微调后的下一步';
+  sh.querySelector('[data-sjda-plan-onstage]').value = '作者微调切口1\n作者微调切口2';
+  click(sh.querySelector('[data-sjda-drvplanapply]'));
+  check('P1 应用微调策划：采用编辑框里的 Next 与 Onstage',
+    (() => {
+      const e = JSON.parse(meta.sjda_plot).events[0];
+      return e.next === '作者微调后的下一步' && e.onstage[0] === '作者微调切口1' && e.onstage[1] === '作者微调切口2';
+    })());
+
+  /* 完结事件归入折叠区 */
+  click(evCard().querySelector('[data-sjda-drvclose]'));
+  check('P1 完结事件收入「已结束事件」折叠区',
+    !!P().querySelector('[data-sjda-engended]') && JSON.parse(meta.sjda_plot).events[0].stage === '已完结'
+    && !!P().querySelector('[data-sjda-engended] [data-sjda-drvev]'));
+
+  /* 配置页副 API 独立剧情导演控件 */
+  click(P().querySelector('[data-sjda-tab="cfg"]'));
+  click(P().querySelector('[data-sjda-mgrmode][value="sub"]'));
+  chg(P().querySelector('[data-sjda-mgrmode][value="sub"]'));
+  P().querySelector('[data-sjda-mgrmode][value="sub"]').checked = true;
+  chg(P().querySelector('[data-sjda-mgrmode][value="sub"]'));
+  check('P1 配置页（副 API 模式）：含独立导演开关（默认勾选）与连接/模型覆盖输入框',
+    !!P().querySelector('[data-sjda-mgrplotsplit]') && P().querySelector('[data-sjda-mgrplotsplit]').checked === true
+    && !!P().querySelector('[data-sjda-mgrplotprofile]') && !!P().querySelector('[data-sjda-mgrplotmodel]'));
+  P().querySelector('[data-sjda-mgrplotmodel]').value = 'fast-director';
+  chg(P().querySelector('[data-sjda-mgrplotmodel]'));
+  P().querySelector('[data-sjda-mgrplotsplit]').checked = false;
+  chg(P().querySelector('[data-sjda-mgrplotsplit]'));
+  check('P1 配置页修改 plotSplit=false / plotModel=fast-director 正确落库',
+    (() => {
+      const mc = JSON.parse(ctx.accountStorage.getItem('sjda_mgrcfg') || '{}');
+      return mc.plotSplit === false && mc.plotModel === 'fast-director';
+    })());
+  ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'main', rounds: 6, plotSplit: true, plotProfile: '', plotModel: '' }));
+
   closeP();
   delete ctx.ChatCompletionService; delete ctx.getChatCompletionModel; delete ctx.chatCompletionSettings; delete ctx.mainApi;
 }
@@ -2433,7 +2520,7 @@ console.log('\n=== 5aa. v6.5.0-P0 UI 回归：大总结编辑弹窗 / 二级切�
   click(P().querySelector('[data-sjda-tab="cur"]'));
   const roleCat = JSON.parse(meta.sjda_base).cats.find((c) => c.name === '角色');
   click(P().querySelector('[data-sjda-opencat="' + roleCat.id + '"]'));
-  click(P().querySelector('[data-sjda-edititem="' + roleCat.id + '|r1"]'));
+  click(P().querySelector('[data-sjda-edititem="r1"]'));
   const baseBeforeSub = meta.sjda_base;
   const subSel = P().querySelector('[data-sjda-f-sub]');
   subSel.value = '动物';

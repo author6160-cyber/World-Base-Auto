@@ -4,13 +4,14 @@
 
 - **活跃分支**：dev（`main` 已发布 `v6.1.1` 并保持禁推；新需求从 `dev` 继续）
 - **当前目标**：推进 **v6.5.0**（M0 模块化拆解 + Phase 0 P0 修复 + Phase 1 剧情引擎重构 + Phase 2 全插件 P1 治理 + Phase 3 性能/守卫/收尾）；上帝模式要求把 `<user>` 当普通角色对待
-- **当前状态**：**进行中 · M0 与 Phase 0（P0 修复）已完成（26 支测试 + `--check` 全过），准备进入 Phase 1（剧情引擎重构）**
+- **当前状态**：**进行中 · M0、Phase 0、Phase 1 全部完成并通过全量 26 支测试（含真实 jsdom 0 SKIP，test-v2 507/0、test-ui-v2 356/0），准备进入 Phase 2（全插件 P1 治理）**
 - **最近更新**：2026-12-29
 
 ## v6.5.0 进度（dev）
-- **M0 模块化拆解**（`3b093f7`）：`script/编辑器.src.js` 零字节差异拆为 `script/src/00-header.js`–`13-templates-boot.js`（含 `09-panel.css`）；`ext/build-ext.mjs` 多产物组装/`--check` + `RULES_TOKEN_BUDGET`；修复 `books/skeleton.json` 重复 `displayIndex`；`books/build.mjs` `--check`
-- **Phase 0 P0 修复**（已完成）：修复 `09-panel.css` `@media` 漏闭括号与作用域；大总结弹窗 `data-sjda-sumedit-ta` 冲突；`data-sjda-f-sub` 改走 `UI.formDraft` 不直写丢字段；`?` 提问增量去重防冲掉 `挡`；`weRebuild` 重放 `opts.replay` 不受实时开关干扰；单卡重新生成回滚与无区块/全失败回滚 commit；`mergeBase` 玩家单实例/引用重映射/对称关系去重/基数保护/模板排除玩家；剧情 `已完结` 终态 + 过程级快照（上限 30）+ 纯 `@` 撤销；`maintApply` `beforeRaw` 防并发覆盖与延迟快照；`orgRun` 防并发覆盖；移除后台 `openSettingsSheet` 强刷；`CHAT_CHANGED` 跨聊天取消旧定时与清浮层草稿；`openPanel` 监听/RO 释放；`teardown` 清 `mgrTimer`；补充 `test-v2 §31` 与 `test-ui-v2 5aa`
-- **待做**：M2 Phase 1（剧情引擎重构）→ M3 Phase 2（全插件 P1 治理）→ M4 Phase 3（性能/死代码/守卫/v6.5.0 文档与收尾）
+- **M0 模块化拆解**（`3b093f7`）：`script/编辑器.src.js` 零字节差异拆为 `script/src/00-header.js`–`13-templates-boot.js`（14 文件）；`ext/build-ext.mjs` 多产物组装/`--check` + `RULES_TOKEN_BUDGET`；修复 `books/skeleton.json` 重复 `displayIndex`；`books/build.mjs --check`
+- **Phase 0 P0 修复**（`6f009bd`）：CSS `@media` 闭合与作用域、大总结弹窗冲突、`UI.formDraft`、`?` 不冲 `挡`、`opts.replay`、单卡重生成回滚、`mergeBase` 玩家单实例/引用重映射/对称去重/基数保护、剧情 `已完结` + 过程快照（30）、`maintApply` `beforeRaw`、`orgRun` 并发检查、跨聊天定时器取消、`openPanel` 清理、`teardown` 清 `mgrTimer`
+- **Phase 1 剧情引擎重构**（本次 checkpoint）：独立轻量导演管线（默认 `plotSplit: true`，可配 `plotProfile`/`plotModel`，保留合并模式兼容）；最小 `exposed`/`exposedFloor` 标记（不恢复验证状态机）；`@ 本轮切口`/`usedCuts` 轮转核销、`@ 本轮留白`、`countdown` 递减提权、`focus` 主推置顶、真三档侵入度、`下一步剧情` 协同降级、剧情联动唤醒（≤4 不占配额）、实时 `plotLeadLabel`、可编辑总编剧预览 + 打回重策划（`rejected`）；引擎页非副 API 引导/`maxActive`/同步状态/留白条/内联真相切换/可点击露出徽标/已结束折叠；`plotSyncFloor` 去重护栏与轻量补丁；新增 `test-v2 §32` 与 `test-ui-v2 5w/5aa` 修复
+- **待做**：M3 Phase 2（全插件 P1 治理）→ M4 Phase 3（性能/死代码/守卫/v6.5.0 文档与收尾）
 
 ## 每阶段闸门
-`node ext/build-ext.mjs && node ext/build-ext.mjs --check` + 全量 `_test/test-*.mjs` + `node _test/audit-injection.mjs` 0 失败 → `relay.mjs checkpoint` → 推 `dev`。
+`node ext/build-ext.mjs && node ext/build-ext.mjs --check` + 全量 `_test/test-*.mjs`（含 `ST_JSDOM_URL` 0 SKIP）+ `node _test/audit-injection.mjs` 0 失败 → `relay.mjs checkpoint` → 推 `dev`。
