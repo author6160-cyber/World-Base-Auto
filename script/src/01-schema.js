@@ -15,7 +15,9 @@
         { k: '爱好', t: 'line' }, { k: '习惯', t: 'line' }, { k: '性癖', t: 'line' }, { k: '宠物', t: 'rel', rel: 'pet', agg: true },
         { k: '补充', t: 'text' },
         /* v6.0.0：状态页两格（下一步计划已取消 → 全局「下一步剧情」） */
-        { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' } ],
+        { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' },
+        /* v6.6.0：人物长期规划（作者锁定）+ 规划进展（副 API 只记已发生的事实；只对在场人物以软背景注入） */
+        { k: '长期规划', t: 'text' }, { k: '规划进展', t: 'text' } ],
       '动物': [
         { k: '性别', req: true, t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' },
         { k: '种族', req: true, t: 'line' }, { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' },
@@ -30,6 +32,7 @@
     { name: '力量体系', fields: [ { k: '体系内容', req: true, t: 'text' }, { k: '适用范围', req: true, t: 'line' } ] },
   ];
   const CAT_NAMES = CAT_DEFS.map((c) => c.name);
+  const PLAN_FIELD_KEYS = ['长期规划', '规划进展'];
   /* v6.0.0 分类提示词：默认提示词 = 03 写入协议里该类键行 + 归属写法行（与 ext/rules.js CAT_DEFAULT_PROMPTS 由 test-drift 守一致） */
   const CAT_DEFAULT_PROMPTS = {
     "世界规则": "世界规则（必填：适用范围、规则内容）",

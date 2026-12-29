@@ -516,6 +516,7 @@
       if (k === '正文') return { ok: false, why: '此分类没有自由正文；可用字段：' + weFieldListHint(cat, sub) };
       const fk = normFieldKey(cat, sub, k);
       if (!fk) return { ok: false, why: '字段「' + k + '」不在「' + cat + (def.subs ? '·' + sub : '') + '」的模板里；可用字段：' + weFieldListHint(cat, sub) };
+      if (fk === '长期规划') return { ok: false, why: '「长期规划」由作者填写，AI 不能改或在新建时写入' };
       const fd = fieldsOf(cat, sub).find((f) => f.k === fk);
       if (fd && fd.t === 'rel') return { ok: false, why: '「' + fk + '」是关系型字段，不写在 + 行：' + weRelSampleHint(cat, sub, fd) };
       fields[fk] = String(v == null ? '' : v);
@@ -667,6 +668,7 @@
       if (k === '正文') return { ok: false, why: '此分类没有自由正文；可用字段：' + weFieldListHint(cat, sub) };
       const fk = normFieldKey(cat, sub, k);
       if (!fk) return { ok: false, why: '字段「' + k + '」不在「' + cat + (def.subs ? '·' + sub : '') + '」的模板里；可用字段：' + weFieldListHint(cat, sub) };
+      if (fk === '长期规划') return { ok: false, why: '「长期规划」由作者填写，AI 不能改' };
       const fd = fieldsOf(cat, sub).find((f) => f.k === fk);
       if (fd && fd.t === 'rel') return { ok: false, why: '「' + fk + '」是关系型字段，不能手填：' + weRelSampleHint(cat, sub, fd) };
       if (v === '') {
@@ -809,6 +811,7 @@
       if (k === '当前状态' || k === '状态' || k === '当前状况' || k === '近况') k = '当前动作';
       const fkNorm = normFieldKey('角色', '人物', k);
       if (fkNorm) k = fkNorm;
+      if (k === '长期规划') return { ok: false, why: '「长期规划」由作者填写，AI 不能改' };
       if (k === '标题' || k === '名称') {
         if (!god) return { ok: false, why: '玩家名称由玩家自己维护，AI 不能改' };
         const nt = String(v || '').trim();

@@ -1867,7 +1867,7 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     const pl = itemOf(h, '角色', '<user>');
     const itm = ((pl && pl.playerExt && pl.playerExt.items) || []).find((x) => x.name === '铜钥匙');
     check('管理员规则含【玩家】专段 +【衣装（所有角色 · 玩家）】段：换装必须用通用写法更新衣装（示例含 莫莉·韦斯莱 / 玩家）/ 不写换衣过程 / 不把衣服写进外貌 / $ 金钱账户规则',
-      /【玩家（特殊条目/.test(sys) && /年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作；玩家没有「内心想法」/.test(sys)
+      /【玩家（特殊条目/.test(sys) && /年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作、规划进展；玩家没有「内心想法」/.test(sys)
       && /【衣装（所有角色 · 玩家）】/.test(sys) && /必须用 ~ 分类｜标题｜衣装:当前穿戴 更新/.test(sys)
       && /~ 角色｜莫莉·韦斯莱｜衣装:碎花家居长裙/.test(sys) && /不要把衣服写进 外貌/.test(sys)
       && /不要写「换了衣服」这种过程/.test(sys)
@@ -3484,6 +3484,146 @@ console.log('\n=== 33. v6.5.0-P2 全插件 P1 关键回归（orgParseJson / Open
   }
 }
 
+
+
+console.log('\n=== 35. v6.6.0 人物长期规划：字段 / 只注入在场 / 软背景与时间线护栏 / 副 API 只记已发生 / 作者锁定 ===');
+{
+  const mkPlanEnv = (opts) => {
+    const h = makeHarness();
+    h.ctx.name1 = '林知夏';
+    h.meta.sjda_base = v2Seed([
+      { name: '角色', items: [
+        { id: 'player', title: '<user>', sub: '人物', player: true,
+          fields: { '性别': '女', '年龄': '17', '性格': '沉静', '种族': '人类', '外貌': '短发', '长期规划': '查清母亲失踪的真相', '规划进展': '已找到一张旧车票' }, playerExt: {} },
+        roleSpec('沈砚', { '长期规划': '攒钱赎回被典当的祖宅', '规划进展': '已在当铺问清赎期' }, { id: 'r1', trigger: ['沈砚'] }),
+        roleSpec('顾青', { '长期规划': '考取书院甲等' }, { id: 'r2', trigger: ['顾青'] }),
+        animalSpec('旺财', { '习惯': '爱啃骨头' }, { id: 'a1', trigger: ['旺财'] }),
+      ] },
+    ]);
+    if (opts && opts.mode) h.meta.sjda_playmode = JSON.stringify(opts.mode);
+    if (opts && opts.present) h.meta.sjda_story = JSON.stringify({ scene: { time: '傍晚', place: '茶馆', present: opts.present, note: '', at: 1 }, next: { text: '', at: 0 }, events: [], summaries: [], autoSum: false, autoSumAt: 0 });
+    if (opts && opts.sub) {
+      h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+      h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+      h.ctx.mainApi = 'openai';
+      h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+      h.ctx.getChatCompletionModel = () => 'mgr-model';
+    }
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开场。' }, { is_user: false, mes: '沈砚在茶馆里翻看旧信。' }];
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    return h;
+  };
+  const plItem = (h) => (catOf(h, '角色').items || []).find((x) => x && x.player);
+
+  /* A. 字段 + 仅在场注入 + 软背景 / 护栏 */
+  {
+    const h = mkPlanEnv({ present: ['r1'] });
+    const v = injBase(h);
+    const auto = autoOnly(h);
+    const blk = (v.match(/【人物长期规划 · 背景】[\s\S]*?(?=\n\n【|$)/) || [''])[0];
+    check('v6.6.0 字段：人物与玩家保留「长期规划 / 规划进展」；动物没有这两个字段（AI 也写不进去）',
+      itemOf(h, '角色', '沈砚').fields['长期规划'] === '攒钱赎回被典当的祖宅'
+      && itemOf(h, '角色', '沈砚').fields['规划进展'] === '已在当铺问清赎期'
+      && plItem(h).fields['长期规划'] === '查清母亲失踪的真相'
+      && !('长期规划' in itemOf(h, '角色', '旺财').fields));
+    aiWrite(h, ['~ 角色｜旺财｜长期规划:成为神犬｜规划进展:已学会握手']);
+    check('v6.6.0 动物：写 长期规划 被挡为「字段不在模板里」', fbItems(h).some((x) => x.state === 'open' && /字段「长期规划」不在「角色·动物」的模板里/.test(String(x.problem || ''))));
+    check('v6.6.0 仅在场：在场沈砚 + 非上帝模式天然在场的玩家进入【人物长期规划 · 背景】；不在场顾青不注入',
+      blk.includes('- 沈砚｜长期规划：攒钱赎回被典当的祖宅｜已发生进展：已在当铺问清赎期')
+      && blk.includes('- 林知夏｜长期规划：查清母亲失踪的真相｜已发生进展：已找到一张旧车票')
+      && !v.includes('考取书院甲等'));
+    check('v6.6.0 不重复：长期规划 / 规划进展 不进普通 <world_auto> 条目正文，只出现在长期规划块一次',
+      !auto.includes('长期规划') && !auto.includes('规划进展')
+      && (v.match(/长期规划：攒钱赎回被典当的祖宅/g) || []).length === 1);
+    check('v6.6.0 软背景 + 时间线护栏：明示不是本轮任务 / 可忽略；禁止凭空出现、瞬移、切场、跳过时间、替玩家决定；没有「本轮请推进」',
+      /不是本轮任务，可完全忽略/.test(blk) && /不得让角色凭空出现、瞬移、切场或快进 \/ 跳过时间/.test(blk)
+      && /不得替玩家决定/.test(blk) && /时间只随玩家行动与场景自然流动/.test(blk)
+      && !/本轮请.{0,10}推进/.test(blk) && !/事件主角/.test(v) && !/【剧情驱动/.test(v));
+  }
+  {
+    const h = mkPlanEnv({ mode: 'god', present: [] });
+    const v = injBase(h);
+    check('v6.6.0 不在场不注入：上帝模式 present 为空 → 没有任何长期规划块（即使人物设置了规划 / 被触发词命中）',
+      !v.includes('【人物长期规划 · 背景】') && !v.includes('攒钱赎回被典当的祖宅') && !v.includes('考取书院甲等'), v.slice(-300));
+  }
+  {
+    const h = mkPlanEnv({ mode: 'god', present: ['r1'] });
+    const v = injBase(h);
+    check('v6.6.0 上帝模式仅在场：只注入在场沈砚；玩家不在 present 不注入、不在场顾青不注入',
+      v.includes('【人物长期规划 · 背景】') && v.includes('攒钱赎回被典当的祖宅')
+      && !v.includes('查清母亲失踪的真相') && !v.includes('考取书院甲等'));
+  }
+  {
+    const h = mkPlanEnv({ mode: 'god', present: [] });
+    h.meta.sjda_plot = JSON.stringify({ events: [{ id: 'e1', title: '旧事件', stage: '延展', seed: '旧种子' }], director: { injectLevel: '强', maxActive: 3 } });
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    const v = injBase(h);
+    check('v6.6.0 旧引擎数据不读取：meta 里残留 sjda_plot 时注入不含旧事件 / 剧情简报 / 台前切口',
+      !v.includes('旧事件') && !v.includes('【剧情驱动') && !v.includes('台前切口'), v.slice(-300));
+  }
+
+  /* B. 作者锁定：主 AI 不能改 长期规划；可写 规划进展 */
+  {
+    const h = mkPlanEnv({ present: ['r1'] });
+    aiWrite(h, ['~ 角色｜沈砚｜长期规划:去京城当官', '~ 角色｜沈砚｜规划进展:已把祖宅赎回一半']);
+    check('v6.6.0 主 AI 不能改 长期规划（挡下进反馈），可写 规划进展',
+      itemOf(h, '角色', '沈砚').fields['长期规划'] === '攒钱赎回被典当的祖宅'
+      && itemOf(h, '角色', '沈砚').fields['规划进展'] === '已把祖宅赎回一半'
+      && fbItems(h).some((x) => x.state === 'open' && /「长期规划」由作者填写，AI 不能改/.test(String(x.problem || ''))));
+    aiWrite(h, ['~ 角色｜林知夏｜长期规划:忘记母亲', '~ 角色｜林知夏｜规划进展:已问过邻居']);
+    check('v6.6.0 玩家非上帝模式：长期规划同样作者锁定，规划进展可写',
+      plItem(h).fields['长期规划'] === '查清母亲失踪的真相'
+      && plItem(h).fields['规划进展'] === '已问过邻居'
+      && fbItems(h).some((x) => x.state === 'open' && /「长期规划」由作者填写，AI 不能改/.test(String(x.problem || ''))));
+  }
+
+  /* C. 副 API 管理员：规则 / 上下文 / 只记已发生 / 不能改长期规划 / 删楼回退 */
+  {
+    const h = mkPlanEnv({ present: ['r1'], sub: true });
+    let cap = null;
+    h.ctx.ChatCompletionService = { async processRequest(p) {
+      cap = JSON.parse(JSON.stringify(p.messages || []));
+      return { content: '<world_edit>\n~ 角色｜沈砚｜规划进展:已凑齐第一笔赎金\n</world_edit>' };
+    } };
+    const r1 = await h.win.__sjdaMgrNow();
+    const sys = String((cap && cap[0] && cap[0].content) || '');
+    const usr = String((cap && cap[1] && cap[1].content) || '');
+    check('v6.6.0 副 API 规则：长期规划作者锁定；规划进展只记正文已发生、不写打算 / 下一步、不凭空加戏',
+      /长期规划：`长期规划` 由作者填写，不能改/.test(sys)
+      && /`规划进展` 只在最后一条 AI 正文明确写到该角色在长期规划上有实际推进时/.test(sys)
+      && /没有发生就不写，不写打算 \/ 下一步/.test(sys) && /不得让角色凭空出场/.test(sys));
+    const planSec = (usr.match(/【人物长期规划（作者锁定；只记录已发生的进展）】[\s\S]*?(?=\n\n【|$)/) || [''])[0];
+    check('v6.6.0 副 API 上下文：只列在场人物 / 玩家长期规划与当前进展（不在场顾青不列）；不进普通设定正文（不重复）',
+      /【人物长期规划（作者锁定；只记录已发生的进展）】/.test(usr)
+      && planSec.includes('- 沈砚｜长期规划：攒钱赎回被典当的祖宅｜当前规划进展：已在当铺问清赎期')
+      && planSec.includes('- 林知夏（玩家）｜长期规划：查清母亲失踪的真相｜当前规划进展：已找到一张旧车票')
+      && !planSec.includes('考取书院甲等') && !/\n  [^\n]*长期规划：/.test(usr), planSec.slice(0, 300));
+    check('v6.6.0 副 API 只更新 规划进展（已凑齐第一笔赎金），长期规划保持原样',
+      r1 && r1.ok && itemOf(h, '角色', '沈砚').fields['规划进展'] === '已凑齐第一笔赎金'
+      && itemOf(h, '角色', '沈砚').fields['长期规划'] === '攒钱赎回被典当的祖宅');
+
+    /* 副 API 整行改写 长期规划 → 整行挡下、规划进展也不动 */
+    h.ctx.chat.push({ is_user: false, mes: '沈砚在当铺门口徘徊。' });
+    h.ctx.ChatCompletionService = { async processRequest() { return { content: '<world_edit>\n~ 角色｜沈砚｜长期规划:放弃祖宅｜规划进展:已把祖宅买回\n</world_edit>' }; } };
+    const r2 = await h.win.__sjdaMgrNow();
+    check('v6.6.0 副 API 不能改 长期规划：含长期规划的整行被挡下、规划进展也不变',
+      r2 && r2.ok && itemOf(h, '角色', '沈砚').fields['长期规划'] === '攒钱赎回被典当的祖宅'
+      && itemOf(h, '角色', '沈砚').fields['规划进展'] === '已凑齐第一笔赎金'
+      && fbItems(h).some((x) => x.state === 'open' && /「长期规划」由作者填写，AI 不能改/.test(String(x.problem || ''))));
+
+    /* 正常更新 → 删掉该楼层回退 */
+    h.ctx.chat.push({ is_user: false, mes: '沈砚终于凑够了全部赎金。' });
+    h.ctx.ChatCompletionService = { async processRequest() { return { content: '<world_edit>\n~ 角色｜沈砚｜规划进展:已凑齐全部赎金\n</world_edit>' }; } };
+    const r3 = await h.win.__sjdaMgrNow();
+    const mid = itemOf(h, '角色', '沈砚').fields['规划进展'];
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    const back = itemOf(h, '角色', '沈砚').fields['规划进展'];
+    check('v6.6.0 删楼回退：副 API 写入的 规划进展 随本层补丁回退（已凑齐全部赎金 → 先前进度）',
+      r3 && r3.ok && mid === '已凑齐全部赎金' && back === '已凑齐第一笔赎金', JSON.stringify({ mid, back }));
+  }
+}
 
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');

@@ -261,7 +261,7 @@ console.log('\n=== 5. 角色二级与模板切换（人物 / 动物 / 势力组�
   const subOpts = Array.from(doc.querySelector('[data-d-f-sub]').options).map((o) => o.textContent);
   check('角色二级固定：人物 / 动物（默认人物）', subOpts.join('|') === '人物|动物' && doc.querySelector('[data-d-f-sub]').value === '人物', subOpts.join('|'));
   const keys = Array.from(doc.querySelectorAll('.sjda-field[data-d-field]')).map((x) => x.getAttribute('data-d-field'));
-  check('人物字段分区：直填在上（性别…外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法）→ 关系在下（所属势力组织、器物、宠物、常住地址、关系）', keys.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|爱好|习惯|性癖|补充|当前动作|内心想法|所属势力组织|器物|宠物|常住地址|关系', keys.join('|'));
+  check('人物字段分区：直填在上（性别…外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法、长期规划、规划进展）→ 关系在下（所属势力组织、器物、宠物、常住地址、关系）', keys.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|爱好|习惯|性癖|补充|当前动作|内心想法|长期规划|规划进展|所属势力组织|器物|宠物|常住地址|关系', keys.join('|'));
   check('「习惯 / 性癖」可空（无必填 *），排在「爱好」之后、「补充」之前（v6.1.0）',
     ['习惯', '性癖'].every((k, i) => !!doc.querySelector('.sjda-field[data-d-field="' + k + '"]') && !doc.querySelector('.sjda-field[data-d-field="' + k + '"] .sjda-freq')
       && keys.indexOf(k) === keys.indexOf('爱好') + 1 + i && keys.indexOf(k) < keys.indexOf('补充')));

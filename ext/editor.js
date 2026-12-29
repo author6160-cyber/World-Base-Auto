@@ -35,13 +35,13 @@
  * 安装：酒馆助手 → 脚本库 → 新建脚本 → 粘贴本文件 → 启用；
  *       并导入同目录《世界基底-自动-世界书.json》。
  * ============================================================ */
-export const EDITOR_VERSION = '6.5.1';
+export const EDITOR_VERSION = '6.6.0';
 export function bootEditor() {
   'use strict';
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION = '6.5.1';
+  const VERSION = '6.6.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -132,7 +132,9 @@ export function bootEditor() {
         { k: '爱好', t: 'line' }, { k: '习惯', t: 'line' }, { k: '性癖', t: 'line' }, { k: '宠物', t: 'rel', rel: 'pet', agg: true },
         { k: '补充', t: 'text' },
         /* v6.0.0：状态页两格（下一步计划已取消 → 全局「下一步剧情」） */
-        { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' } ],
+        { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' },
+        /* v6.6.0：人物长期规划（作者锁定）+ 规划进展（副 API 只记已发生的事实；只对在场人物以软背景注入） */
+        { k: '长期规划', t: 'text' }, { k: '规划进展', t: 'text' } ],
       '动物': [
         { k: '性别', req: true, t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' },
         { k: '种族', req: true, t: 'line' }, { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' },
@@ -147,6 +149,7 @@ export function bootEditor() {
     { name: '力量体系', fields: [ { k: '体系内容', req: true, t: 'text' }, { k: '适用范围', req: true, t: 'line' } ] },
   ];
   const CAT_NAMES = CAT_DEFS.map((c) => c.name);
+  const PLAN_FIELD_KEYS = ['长期规划', '规划进展'];
   /* v6.0.0 分类提示词：默认提示词 = 03 写入协议里该类键行 + 归属写法行（与 ext/rules.js CAT_DEFAULT_PROMPTS 由 test-drift 守一致） */
   const CAT_DEFAULT_PROMPTS = {
     "世界规则": "世界规则（必填：适用范围、规则内容）",
@@ -1530,6 +1533,7 @@ export function bootEditor() {
     const lines = [ind + head];
     const fs = fieldsOf(cat, sub);
     for (const f of fs) {
+      if (PLAN_FIELD_KEYS.indexOf(f.k) >= 0) continue;     // v6.6.0：长期规划 / 规划进展不进普通条目正文（只在【人物长期规划 · 背景】块里按在场注入）
       let val = f.t === 'rel' ? relFieldValue(it, f, { rel: R }) : String((it.fields || {})[f.k] == null ? '' : it.fields[f.k]);
       val = val.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
       if (!val) continue;                  // 空字段（可空）整行省略
@@ -1596,8 +1600,10 @@ export function bootEditor() {
     { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' }, { k: '爱好', t: 'line' }, { k: '习惯', t: 'line' }, { k: '性癖', t: 'line' }, { k: '补充', t: 'text' },
     /* v6.3.0：补 性格 / 内心想法；内心想法仅上帝模式（用户不扮演该角色时）可写、注入、显示 */
     { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' },
+    /* v6.6.0：长期规划（作者锁定）/ 规划进展（副 API 记已发生；只注入在场） */
+    { k: '长期规划', t: 'text' }, { k: '规划进展', t: 'text' },
   ];
-  const PLAYER_AI_FIELDS = ['年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作'];   // AI 可写；名称 / 性别 禁改（上帝模式放开，见 weUpdV2Player）
+  const PLAYER_AI_FIELDS = ['年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作', '规划进展'];   // AI 可写；名称 / 性别 / 长期规划 禁改（上帝模式放开常规字段，见 weUpdV2Player）
   const ROLE_STATE_FIELDS = ['当前动作', '内心想法'];
   const STATE_FIELD_LIMIT = { '当前动作': 30, '内心想法': 30 };
   const PLAYER_INJECT_KEY = 'sjda_pinject';                                  // 全局开关（默认开；'0' 关）
@@ -3087,6 +3093,42 @@ export function bootEditor() {
     return '\n【下一步剧情 · 本轮引导】\n' + t
       + '\n（以上是作者为下一轮正文填写的剧情走向引导：请朝这个方向展开正文，不要把这条指引本身写进正文，也不要因此改动设定。）';
   }
+  /* v6.6.0 人物长期规划：只注入「当前在场」角色（剧情页当前场景 · 在场；非上帝模式玩家天然在场）的
+   * 长期规划 + 已发生进展。软背景、可忽略；带时间线护栏，不要求本轮推进、不安排动作。 */
+  function planContextText(base) {
+    try {
+      if (isLegacyChat()) return '';
+      const st = readStory();
+      const ids = ((st.scene && st.scene.present) || []).slice();
+      if (readPlayMode() !== 'god') {
+        const plP = playerOf(base);
+        if (plP && plP.id && ids.indexOf(plP.id) < 0) ids.push(plP.id);
+      }
+      if (!ids.length) return '';
+      const lines = [];
+      const seen = {};
+      for (const id of ids) {
+        if (!id || seen[id]) continue;
+        seen[id] = 1;
+        const loc = findItemById(base, id);
+        const it = loc && loc.item;
+        if (!it || it.rel || loc.cat !== '角色' || String(it.sub || '') !== '人物' || !isItemOn(it)) continue;
+        const f = it.fields || {};
+        const plan = String(f['长期规划'] == null ? '' : f['长期规划']).replace(/\s+/g, ' ').trim();
+        const prog = String(f['规划进展'] == null ? '' : f['规划进展']).replace(/\s+/g, ' ').trim();
+        if (!plan && !prog) continue;
+        const name = String(it.title || '').trim() || (it.player ? PLAYER_DEFAULT_NAME : '（未命名人物）');
+        let line = '- ' + name;
+        if (plan) line += '｜长期规划：' + plan;
+        if (prog) line += '｜已发生进展：' + prog;
+        lines.push(line);
+      }
+      if (!lines.length) return '';
+      return '\n【人物长期规划 · 背景】\n（只是角色自己的长期意愿与已发生的进展，不是本轮任务，可完全忽略；场景没有自然机会就不提。不得让角色凭空出现、瞬移、切场或快进 / 跳过时间；不得替玩家决定；时间只随玩家行动与场景自然流动。）\n' + lines.join('\n');
+    } catch (e) { return ''; }
+  }
+  function planContextBlock(base) { return planContextText(base) || ''; }
+
   /* v6.3.0 叙事视角（玩法模式）提示词：附在注入最末（最靠近用户输入，权重最高）。
    * 玩家模式 / 观察模式 / 上帝模式 三选一，按聊天存（sjda_playmode，默认玩家模式）。 */
   const PLAY_MODE_PROMPT = {
@@ -3131,14 +3173,15 @@ export function bootEditor() {
     const base = (v && v.base) || emptyBase();
     const body = (bodyOverride != null) ? bodyOverride : injectBody(base);
     const nextBlk = nextStoryBlock();
-    const hasAnyWorldContent = !!(body || nextBlk);
+    const planBlk = planContextBlock(readBase());   // v6.6.0：在场判定用完整 base（不依赖触发词命中）
+    const hasAnyWorldContent = !!(body || nextBlk || planBlk);
     const playBlk = hasAnyWorldContent ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
-    if (mgrIsSub()) return body + nextBlk + playBlk;
+    if (mgrIsSub()) return body + nextBlk + planBlk + playBlk;
     /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
      * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
      * 设定方向就永远建不出来。 */
-    return body + nextBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
+    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
@@ -4564,6 +4607,7 @@ export function bootEditor() {
   function playerEditFields() {
     const list = ['性别', '年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作'];
     if (isGodMode()) list.push('内心想法');
+    list.push('长期规划', '规划进展');
     return list;
   }
   let playerDraft = null;   // { base: { title, f }, cur: { title, f } } 进入编辑时的基线快照 + 当前草稿
@@ -4655,6 +4699,8 @@ export function bootEditor() {
       + kv('性格')
       + '<div class="sjda-pfgrid">' + para('外貌') + para('衣装') + '</div>'
       + kv('爱好') + kv('习惯') + kv('性癖') + para('补充') + '</div>';
+    const planCard = '<div class="sjda-pfcard" data-sjda-pfplan="1"><div class="sjda-pfcard-h"><span class="sjda-pfcard-t">长期规划</span><span class="sjda-pftag">仅在场时作为背景注入</span></div>'
+      + kv('长期规划') + kv('规划进展') + '</div>';
     /* 关系（复用设定页组件；角色关系单独一组用于标注玩家） */
     const relBlk = (label, f, note) => '<div class="sjda-field" data-sjda-pfield="' + esc(label) + '"><label class="sjda-flabel">' + esc(label) + (note ? '<span class="sjda-formnote">' + esc(note) + '</span>' : '') + '</label>' + relFieldHtml(base, '角色', '人物', f, pl) + '</div>';
     const roleEdges = itemRelEdges(base, pl.id, 'role');
@@ -4729,7 +4775,7 @@ export function bootEditor() {
       + '</div>';
     return '<div class="sjda-profile sjda-formpage sjda-playerpage" data-sjda-player="1" data-sjda-pmode="view">'
       + playModeBarHtml()
-      + head + stateCard + lookCard
+      + head + stateCard + lookCard + planCard
       + relBlk('所属势力', { k: '所属势力组织', rel: 'affil' }, '身份 / 职位必填') + relBlk('宠物', { k: '宠物', rel: 'pet' }) + roleBlk + relBlk('常住地址', { k: '常住地址', rel: 'addr' })
       + moneySec + itemSec
       + '</div>';
@@ -4770,6 +4816,7 @@ export function bootEditor() {
       + aiNote
       + nameField + fld('性别') + fld('年龄') + fld('性格') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('习惯') + fld('性癖') + fld('补充') + fld('当前动作')
       + (isGodMode() ? fld('内心想法') : '')
+      + fld('长期规划') + fld('规划进展')
       + (isGodMode()
         ? '<div class="sjda-field" data-sjda-pfield="触发词"><label class="sjda-flabel">触发词<span class="sjda-formnote">逗号分隔；留空 = 常驻</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="触发词" value="' + esc(cur.trigger || '') + '"></div>'
           + '<div class="sjda-field" data-sjda-pfield="粘性"><label class="sjda-flabel">粘性<span class="sjda-formnote">触发后继续注入的轮数（0–9，可空）</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="粘性" value="' + esc(cur.sticky || '') + '"></div>'
@@ -6201,6 +6248,11 @@ export function bootEditor() {
 
     /* v6.1.1：剧情块（当前场景 / 大总结 / 未总结事件）不在条目里、也不进体量分布，单独标出来让作者看得到 */
     const storyInj = storyInjectText(readBase());
+    const planInj = planContextText(readBase());
+    const planInjBlock = '<div class="sjda-injblock" data-sjda-injplan="1"><div class="sjda-injhead">人物长期规划<span class="sjda-injmeta">' + (planInj ? (planInj.trim().length + ' 字 · 仅在场') : '无') + '</span></div>'
+      + '<div class="sjda-injbody">' + (planInj
+        ? '<div class="sjda-injtip">只取自「当前场景 · 在场」的人物 / 玩家：<b>不在场不注入，动物不加</b>；软背景（可忽略），不要求本轮推进，并附时间线护栏（不得让角色凭空出现、切场或跳过时间）。当前拼出来的内容：</div><pre class="sjda-injtext sjda-injstorytext">' + esc(planInj.trim()) + '</pre>'
+        : '<div class="sjda-injtip">当前在场人物没有填写「长期规划 / 规划进展」，本轮不注入。</div>') + '</div></div>';
     const storyBlock = storyInj
       ? '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">场景 / 纪事 · ' + storyInj.length + ' 字</span></div>'
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前场景 / 大总结 / 未总结事件会拼进注入原文 <b>&lt;world_auto&gt;</b> 顶部的 <b>【当前场景】</b> / <b>【剧情纪事】</b>（在【玩家】之后、分类条目之前）；<b>不占 20 触发 / 7 跟随配额，也不计入上方「N 条」的条目数</b>，字数计入总字数。当前拼出来的内容：</div>'
@@ -6209,7 +6261,7 @@ export function bootEditor() {
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';
     /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息）
      * v6.5.0：与 injectCore 同源 —— 没有任何可注入内容（空设定 / 无下一步剧情 / 无剧情简报）时不注入视角块 */
-    const hasAnyWorld = !!(abBody || nextStoryBlock());
+    const hasAnyWorld = !!(abBody || nextStoryBlock() || planInj);
     const playInj = hasAnyWorld ? playPerspectiveText() : '';
     const playInjBlock = '<div class="sjda-injblock" data-sjda-injplaymode="1"><div class="sjda-injhead">叙事视角<span class="sjda-injmeta">' + esc(PLAY_MODE_LABEL[readPlayMode()]) + ' · ' + playInj.length + ' 字</span></div>'
       + '<div class="sjda-injbody"><div class="sjda-injtip">由玩家页最顶上的「叙事视角」三选一决定（每局独立，默认玩家模式）；附在注入最末，靠近用户输入。与预设里旧的玩家主导权条目二选一，别同时开。</div>'
@@ -6236,6 +6288,7 @@ export function bootEditor() {
       </div>
 
       ${storyBlock}
+      ${planInjBlock}
       ${playInjBlock}
 
       <div class="sjda-injblock">
@@ -7987,7 +8040,7 @@ export function bootEditor() {
         const tr = Array.isArray(it.trigger) ? it.trigger.slice() : [];
         const fl = [];
         for (const fd of fieldsOf(c.name, it.sub)) {
-          if (fd.t === 'rel') continue;
+          if (fd.t === 'rel' || PLAN_FIELD_KEYS.indexOf(fd.k) >= 0) continue;   // v6.6.0：长期规划 / 规划进展 只在【人物长期规划】节列出，不在条目目录重复
           const v = (it.fields || {})[fd.k];
           if (v == null || String(v) === '') continue;
           fl.push(fd.k + ':' + orgClip(String(v), 48));
@@ -8995,13 +9048,13 @@ export function bootEditor() {
         for (const sub of (d.subs || [])) {
           const fs = d.subFields[sub] || [];
           const req = fs.filter((f) => f.req).map((f) => f.k);
-          const opt = fs.filter((f) => !f.req && f.t !== 'rel').map((f) => f.k);
+          const opt = fs.filter((f) => !f.req && f.t !== 'rel' && f.k !== '长期规划').map((f) => f.k);
           out.push('  ' + d.name + '（类别:' + sub + '）必填：' + (req.join('、') || '无') + (opt.length ? '；可写：' + opt.join('、') : ''));
         }
       } else {
         const fs = d.fields || [];
         const req = fs.filter((f) => f.req).map((f) => f.k);
-        const opt = fs.filter((f) => !f.req && f.t !== 'rel').map((f) => f.k);
+        const opt = fs.filter((f) => !f.req && f.t !== 'rel' && f.k !== '长期规划').map((f) => f.k);
         const bits = [];
         if (d.subs && d.subs.length) bits.push('类型:' + d.subs.join('/'));
         if (req.length) bits.push('必填：' + req.join('、'));
@@ -9030,6 +9083,7 @@ export function bootEditor() {
         : '3. 整理与记录合并成一批（原「整理」功能已并入）：先记录本轮正文的新事实；再顺手整理整库——① 触发词：补齐该有的叫法、把冗余收敛为彼此不重叠的最短叫法；② 关系：补齐设定里已经明确写出但还缺的关系边、修正写反或写错的称谓、去掉重复边。整理只依据【设定库现状】/【条目目录】里能明确找到的依据，拿不准就不动；不要借整理改写已有条目的内容字段（内容只按本轮正文的新事实改）。',
       '4. 改已有条目只用 ~，只写本轮有新信息的字段（或要整理的 触发 / 粘性 / 停用 / 标题 / 上级 等控制项）；+ 只用于新建；删除用 -；关系用 = 行；解除关系用 - = …；玩家金钱/物品/负债用 $ 行；设定方向达成用 ! 行；拿不准用 ? 行。',
       '5. 标了「锁定」或「禁整」的条目不能改、不能删、关系也不能动；标了「停用」的当它不在场（不要改）。玩家条目的触发词不动；玩家条目不能删；玩家的名称、性别不能改。',
+      '  长期规划：`长期规划` 由作者填写，不能改、不能删；`规划进展` 只在最后一条 AI 正文明确写到该角色在长期规划上有实际推进时，才用 ~ 分类｜标题｜规划进展:已发生的事实 更新（一句完整的事实，只写正文已经发生的事）；没有发生就不写，不写打算 / 下一步 / 计划要做；不得改 长期规划；不得让角色凭空出场或新增正文没有写的行动、地点、事件、结果；玩家没有做过的事不能写成进展。',
       dirOnly
         ? '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：优先把方向要求真的落地，拿不准的不要写。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有可执行的方向改动就输出 <world_edit></world_edit>。'
         : '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：先保证本轮正文，再顺手整理。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有值得记录的变化且无需整理就输出 <world_edit></world_edit>。',
@@ -9085,10 +9139,10 @@ export function bootEditor() {
       '',
       ...(god ? [
         '【主角条目（上帝模式：用户不扮演它，把它当普通角色；标题是 <user> 或角色名）】',
-        '  - 可改字段（用 ~ 角色｜名字｜字段:新值）：性别、年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法；名称可改但别随意动；触发词 / 控制项不要写。',
+        '  - 可改字段（用 ~ 角色｜名字｜字段:新值）：性别、年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法、规划进展；名称可改但别随意动；触发词 / 控制项不要写；长期规划由作者填写，不能改。',
       ] : [
         '【玩家（特殊条目：角色·人物；标题是 <user> 或玩家名，面板「玩家」页的隐藏条目）】',
-        '  - 可改字段（用 ~ 角色｜玩家名｜字段:新值；玩家名照【玩家】块标题或正文里的名字写）：年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作；玩家没有「内心想法」；玩家的名称、性别不可改；玩家条目的触发词不动。',
+        '  - 可改字段（用 ~ 角色｜玩家名｜字段:新值；玩家名照【玩家】块标题或正文里的名字写）：年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作、规划进展；玩家没有「内心想法」；玩家的名称、性别不可改；玩家条目的触发词不动；长期规划由作者填写，不能改。',
       ]),
       '  - 金钱（账户）：正文明确发生花钱 / 收钱 / 转账 / 付款时，用 $ 金钱｜账户名｜±金额 更新已有账户余额；账户名与金额单位必须照【玩家】块「金钱：账户 余额」或【玩家 · 金钱账户与币种】原样写（例：$ 金钱｜现金｜-30元）；余额不足会被挡下。',
       '  - 账户新建：正文明确开户 / 办银行卡 / 开新钱包时，用 $ 金钱｜+ 账户名｜币种｜余额:金额 新建（如 $ 金钱｜+ 银行卡｜人民币｜余额:0元；余额可省=0；币种必须是已有币种；若开户存入的钱来自某个已有账户，同批再写一行 $ 金钱｜原账户｜-金额 扣掉来源，引擎不会自动扣）。',
@@ -9154,6 +9208,40 @@ export function bootEditor() {
     }
     return out.join('\n\n');
   }
+  /* v6.6.0：管理员上下文里只列「当前在场」且写了长期规划的人物 / 玩家（与主 AI 注入同一在场口径；
+   * 只在正文明确发生推进时更新「规划进展」，不改「长期规划」）。 */
+  function mgrPlanContextText(base) {
+    const lines = [];
+    const st = readStory();
+    const ids = ((st.scene && st.scene.present) || []).slice();
+    const pl = playerOf(base);
+    if (readPlayMode() !== 'god' && pl && pl.id && ids.indexOf(pl.id) < 0) ids.push(pl.id);
+    const seen = {};
+    for (const id of ids) {
+      if (!id || seen[id]) continue;
+      seen[id] = 1;
+      const loc = findItemById(base, id);
+      const it = loc && loc.item;
+      if (!it || it.rel || loc.cat !== '角色' || String(it.sub || '') !== '人物' || !isItemOn(it)) continue;
+      const f = it.fields || {};
+      const plan = String(f['长期规划'] == null ? '' : f['长期规划']).replace(/\s+/g, ' ').trim();
+      const prog = String(f['规划进展'] == null ? '' : f['规划进展']).replace(/\s+/g, ' ').trim();
+      if (!plan && !prog) continue;
+      let nm = String(it.title || '').trim() || (it.player ? PLAYER_DEFAULT_NAME : '（未命名人物）');
+      if (it.player && (isUserMacroName(nm) || nm === PLAYER_LEGACY_NAME)) {
+        let pn = '';
+        try { const w = curPersona(); pn = String((w && w.name) || '').trim(); } catch (e) {}
+        if (!pn) { try { pn = String(ctx().name1 || '').trim(); } catch (e) {} }
+        if (pn) nm = pn;
+      }
+      const tag = it.player ? (isGodMode() ? '主角' : '玩家') : '';
+      lines.push('- ' + nm + (tag ? ('（' + tag + '）') : '') + '｜长期规划：' + (plan || '（未填）') + '｜当前规划进展：' + (prog || '（空）'));
+    }
+    if (!lines.length) return '';
+    return '【人物长期规划（作者锁定；只记录已发生的进展）】\n'
+      + '（只列当前在场人物。只有最后一条 AI 正文明确写到某个在场角色在长期规划上有实际推进 / 变化时，才写 ~ 分类｜标题｜规划进展:已发生的事实；没有发生就不写；不写「打算 / 下一步 / 准备去做」；不得改 长期规划；不得让角色凭空出场或新增正文没有写的行动、地点、事件、结果；玩家没有做过的事不能写成进展。）\n'
+      + lines.join('\n');
+  }
   function mgrUserPrompt(task) {
     const dirOnly = task === 'dir';
     const cfg = mgrCfg();
@@ -9179,6 +9267,10 @@ export function bootEditor() {
         ? evsM.map((e) => '- ' + (e.floor ? ('第' + e.floor + '楼 ') : '') + '[' + [e.time, e.place].filter(Boolean).join(' · ') + '] ' + String(e.text || '').replace(/\s+/g, ' ')).join('\n')
         : '（尚未记录事件）';
       secs.push('【最近事件（已记录，不要重复记；@ 事件 行用）】\n' + evTxt);
+    }
+    if (!dirOnly) {
+      const planCtx = mgrPlanContextText(base);
+      if (planCtx) secs.push(planCtx);
     }
     /* v5.2.0 优化 3：把玩家币种与账户单独列清楚（新建 / 删除账户要照这里的币种名、账户名写） */
     {
@@ -9218,7 +9310,7 @@ export function bootEditor() {
     if (dirOnly) {
       secs.push('【任务 · 立即执行设定方向】\n只处理【设定方向 · 跟踪中】列出的方向（不要处理最近对话里的其它新信息、不要顺手整理整库）：① 建设类用 + 新建 / ~ 补全，达到目标条数（原有条目不算进度）；② 修改类用 ~ 改写目标条目（只写要改的字段）；③ 自动判断类自己决定 + 新建或 ~ 改写；④ 达成后写 ! 设定方向｜方向原文｜达成。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；没有可做的就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     } else {
-      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，未写保留）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写；④ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）；角色的长期规划有实际推进写 ~ 分类｜标题｜规划进展:已发生的事实（只写正文已发生的事；没发生不写；不得改 长期规划）；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，未写保留）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写；④ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     }
     return secs.join('\n\n');
   }
@@ -9648,7 +9740,7 @@ export function bootEditor() {
     return '<div class="sjda-cfgpage" data-sjda-cfgpage="1">'
       + '<div class="sjda-sheetnote" style="margin-top:0">设定维护方式（全局设置，不随设定导出）。'
       + '<b>主 API 写入</b> = 沿用现状：主 AI 在正文末尾输出 &lt;world_edit&gt;。'
-      + '<b>副 API 接管</b> = 主 AI 只写正文，每轮回复落定后由副 API 管理员读取整库 + 最近 N 轮对话，自动输出设定变更（新建 / 修改 / 删除 / 关系 / 触发词 / 玩家 / 设定方向，全部走同一套校验与回收站），并在同一批顺手整理整库（触发词最短不重叠 + 补齐明确关系；单批最多 ' + MGR_MAX_OPS + ' 行）—— 原「主 API 记录」与「整理」合并为一次完成。</div>'
+      + '<b>副 API 接管</b> = 主 AI 只写正文，每轮回复落定后由副 API 管理员读取整库 + 最近 N 轮对话，自动输出设定变更（新建 / 修改 / 删除 / 关系 / 触发词 / 玩家 / 设定方向，全部走同一套校验与回收站），并在同一批顺手整理整库（触发词最短不重叠 + 补齐明确关系；单批最多 ' + MGR_MAX_OPS + ' 行）—— 原「主 API 记录」与「整理」合并为一次完成；人物的「长期规划」由你填写，管理员只在正文明确发生推进时更新「规划进展」（只记已发生，不改长期规划）。</div>'
       + '<div class="sjda-field" data-sjda-mgrbox="1" style="margin-top:8px"><label class="sjda-flabel">设定维护模式</label>'
       + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="main"' + (!sub ? ' checked' : '') + '><span><b>主 API 写入（现状）</b>：主 AI 在正文末尾写 &lt;world_edit&gt;；规则 01/02/03 为写入协议版。</span></label>'
       + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="sub"' + (sub ? ' checked' : '') + '><span><b>副 API 接管（每轮自动）</b>：主 AI 只写正文（不注入 &lt;world_edit_rule&gt; / 设定方向 / 玩家维护提示）；每轮 AI 回复落定后管理员自动记录并整理设定；删楼 / 编辑 / swipe 自动回退本层改动。</span></label>'
@@ -12593,6 +12685,7 @@ export function bootEditor() {
       if (k === '正文') return { ok: false, why: '此分类没有自由正文；可用字段：' + weFieldListHint(cat, sub) };
       const fk = normFieldKey(cat, sub, k);
       if (!fk) return { ok: false, why: '字段「' + k + '」不在「' + cat + (def.subs ? '·' + sub : '') + '」的模板里；可用字段：' + weFieldListHint(cat, sub) };
+      if (fk === '长期规划') return { ok: false, why: '「长期规划」由作者填写，AI 不能改或在新建时写入' };
       const fd = fieldsOf(cat, sub).find((f) => f.k === fk);
       if (fd && fd.t === 'rel') return { ok: false, why: '「' + fk + '」是关系型字段，不写在 + 行：' + weRelSampleHint(cat, sub, fd) };
       fields[fk] = String(v == null ? '' : v);
@@ -12744,6 +12837,7 @@ export function bootEditor() {
       if (k === '正文') return { ok: false, why: '此分类没有自由正文；可用字段：' + weFieldListHint(cat, sub) };
       const fk = normFieldKey(cat, sub, k);
       if (!fk) return { ok: false, why: '字段「' + k + '」不在「' + cat + (def.subs ? '·' + sub : '') + '」的模板里；可用字段：' + weFieldListHint(cat, sub) };
+      if (fk === '长期规划') return { ok: false, why: '「长期规划」由作者填写，AI 不能改' };
       const fd = fieldsOf(cat, sub).find((f) => f.k === fk);
       if (fd && fd.t === 'rel') return { ok: false, why: '「' + fk + '」是关系型字段，不能手填：' + weRelSampleHint(cat, sub, fd) };
       if (v === '') {
@@ -12886,6 +12980,7 @@ export function bootEditor() {
       if (k === '当前状态' || k === '状态' || k === '当前状况' || k === '近况') k = '当前动作';
       const fkNorm = normFieldKey('角色', '人物', k);
       if (fkNorm) k = fkNorm;
+      if (k === '长期规划') return { ok: false, why: '「长期规划」由作者填写，AI 不能改' };
       if (k === '标题' || k === '名称') {
         if (!god) return { ok: false, why: '玩家名称由玩家自己维护，AI 不能改' };
         const nt = String(v || '').trim();

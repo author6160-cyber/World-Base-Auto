@@ -1236,6 +1236,11 @@
 
     /* v6.1.1：剧情块（当前场景 / 大总结 / 未总结事件）不在条目里、也不进体量分布，单独标出来让作者看得到 */
     const storyInj = storyInjectText(readBase());
+    const planInj = planContextText(readBase());
+    const planInjBlock = '<div class="sjda-injblock" data-sjda-injplan="1"><div class="sjda-injhead">人物长期规划<span class="sjda-injmeta">' + (planInj ? (planInj.trim().length + ' 字 · 仅在场') : '无') + '</span></div>'
+      + '<div class="sjda-injbody">' + (planInj
+        ? '<div class="sjda-injtip">只取自「当前场景 · 在场」的人物 / 玩家：<b>不在场不注入，动物不加</b>；软背景（可忽略），不要求本轮推进，并附时间线护栏（不得让角色凭空出现、切场或跳过时间）。当前拼出来的内容：</div><pre class="sjda-injtext sjda-injstorytext">' + esc(planInj.trim()) + '</pre>'
+        : '<div class="sjda-injtip">当前在场人物没有填写「长期规划 / 规划进展」，本轮不注入。</div>') + '</div></div>';
     const storyBlock = storyInj
       ? '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">场景 / 纪事 · ' + storyInj.length + ' 字</span></div>'
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前场景 / 大总结 / 未总结事件会拼进注入原文 <b>&lt;world_auto&gt;</b> 顶部的 <b>【当前场景】</b> / <b>【剧情纪事】</b>（在【玩家】之后、分类条目之前）；<b>不占 20 触发 / 7 跟随配额，也不计入上方「N 条」的条目数</b>，字数计入总字数。当前拼出来的内容：</div>'
@@ -1244,7 +1249,7 @@
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';
     /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息）
      * v6.5.0：与 injectCore 同源 —— 没有任何可注入内容（空设定 / 无下一步剧情 / 无剧情简报）时不注入视角块 */
-    const hasAnyWorld = !!(abBody || nextStoryBlock());
+    const hasAnyWorld = !!(abBody || nextStoryBlock() || planInj);
     const playInj = hasAnyWorld ? playPerspectiveText() : '';
     const playInjBlock = '<div class="sjda-injblock" data-sjda-injplaymode="1"><div class="sjda-injhead">叙事视角<span class="sjda-injmeta">' + esc(PLAY_MODE_LABEL[readPlayMode()]) + ' · ' + playInj.length + ' 字</span></div>'
       + '<div class="sjda-injbody"><div class="sjda-injtip">由玩家页最顶上的「叙事视角」三选一决定（每局独立，默认玩家模式）；附在注入最末，靠近用户输入。与预设里旧的玩家主导权条目二选一，别同时开。</div>'
@@ -1271,6 +1276,7 @@
       </div>
 
       ${storyBlock}
+      ${planInjBlock}
       ${playInjBlock}
 
       <div class="sjda-injblock">

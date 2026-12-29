@@ -236,6 +236,7 @@
     const lines = [ind + head];
     const fs = fieldsOf(cat, sub);
     for (const f of fs) {
+      if (PLAN_FIELD_KEYS.indexOf(f.k) >= 0) continue;     // v6.6.0：长期规划 / 规划进展不进普通条目正文（只在【人物长期规划 · 背景】块里按在场注入）
       let val = f.t === 'rel' ? relFieldValue(it, f, { rel: R }) : String((it.fields || {})[f.k] == null ? '' : it.fields[f.k]);
       val = val.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
       if (!val) continue;                  // 空字段（可空）整行省略
@@ -302,8 +303,10 @@
     { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' }, { k: '爱好', t: 'line' }, { k: '习惯', t: 'line' }, { k: '性癖', t: 'line' }, { k: '补充', t: 'text' },
     /* v6.3.0：补 性格 / 内心想法；内心想法仅上帝模式（用户不扮演该角色时）可写、注入、显示 */
     { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' },
+    /* v6.6.0：长期规划（作者锁定）/ 规划进展（副 API 记已发生；只注入在场） */
+    { k: '长期规划', t: 'text' }, { k: '规划进展', t: 'text' },
   ];
-  const PLAYER_AI_FIELDS = ['年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作'];   // AI 可写；名称 / 性别 禁改（上帝模式放开，见 weUpdV2Player）
+  const PLAYER_AI_FIELDS = ['年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作', '规划进展'];   // AI 可写；名称 / 性别 / 长期规划 禁改（上帝模式放开常规字段，见 weUpdV2Player）
   const ROLE_STATE_FIELDS = ['当前动作', '内心想法'];
   const STATE_FIELD_LIMIT = { '当前动作': 30, '内心想法': 30 };
   const PLAYER_INJECT_KEY = 'sjda_pinject';                                  // 全局开关（默认开；'0' 关）

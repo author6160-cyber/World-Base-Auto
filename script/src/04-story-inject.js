@@ -1062,6 +1062,42 @@
     return '\n【下一步剧情 · 本轮引导】\n' + t
       + '\n（以上是作者为下一轮正文填写的剧情走向引导：请朝这个方向展开正文，不要把这条指引本身写进正文，也不要因此改动设定。）';
   }
+  /* v6.6.0 人物长期规划：只注入「当前在场」角色（剧情页当前场景 · 在场；非上帝模式玩家天然在场）的
+   * 长期规划 + 已发生进展。软背景、可忽略；带时间线护栏，不要求本轮推进、不安排动作。 */
+  function planContextText(base) {
+    try {
+      if (isLegacyChat()) return '';
+      const st = readStory();
+      const ids = ((st.scene && st.scene.present) || []).slice();
+      if (readPlayMode() !== 'god') {
+        const plP = playerOf(base);
+        if (plP && plP.id && ids.indexOf(plP.id) < 0) ids.push(plP.id);
+      }
+      if (!ids.length) return '';
+      const lines = [];
+      const seen = {};
+      for (const id of ids) {
+        if (!id || seen[id]) continue;
+        seen[id] = 1;
+        const loc = findItemById(base, id);
+        const it = loc && loc.item;
+        if (!it || it.rel || loc.cat !== '角色' || String(it.sub || '') !== '人物' || !isItemOn(it)) continue;
+        const f = it.fields || {};
+        const plan = String(f['长期规划'] == null ? '' : f['长期规划']).replace(/\s+/g, ' ').trim();
+        const prog = String(f['规划进展'] == null ? '' : f['规划进展']).replace(/\s+/g, ' ').trim();
+        if (!plan && !prog) continue;
+        const name = String(it.title || '').trim() || (it.player ? PLAYER_DEFAULT_NAME : '（未命名人物）');
+        let line = '- ' + name;
+        if (plan) line += '｜长期规划：' + plan;
+        if (prog) line += '｜已发生进展：' + prog;
+        lines.push(line);
+      }
+      if (!lines.length) return '';
+      return '\n【人物长期规划 · 背景】\n（只是角色自己的长期意愿与已发生的进展，不是本轮任务，可完全忽略；场景没有自然机会就不提。不得让角色凭空出现、瞬移、切场或快进 / 跳过时间；不得替玩家决定；时间只随玩家行动与场景自然流动。）\n' + lines.join('\n');
+    } catch (e) { return ''; }
+  }
+  function planContextBlock(base) { return planContextText(base) || ''; }
+
   /* v6.3.0 叙事视角（玩法模式）提示词：附在注入最末（最靠近用户输入，权重最高）。
    * 玩家模式 / 观察模式 / 上帝模式 三选一，按聊天存（sjda_playmode，默认玩家模式）。 */
   const PLAY_MODE_PROMPT = {
@@ -1106,14 +1142,15 @@
     const base = (v && v.base) || emptyBase();
     const body = (bodyOverride != null) ? bodyOverride : injectBody(base);
     const nextBlk = nextStoryBlock();
-    const hasAnyWorldContent = !!(body || nextBlk);
+    const planBlk = planContextBlock(readBase());   // v6.6.0：在场判定用完整 base（不依赖触发词命中）
+    const hasAnyWorldContent = !!(body || nextBlk || planBlk);
     const playBlk = hasAnyWorldContent ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
-    if (mgrIsSub()) return body + nextBlk + playBlk;
+    if (mgrIsSub()) return body + nextBlk + planBlk + playBlk;
     /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
      * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
      * 设定方向就永远建不出来。 */
-    return body + nextBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
+    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */

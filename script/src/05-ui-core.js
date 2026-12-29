@@ -1243,6 +1243,7 @@
   function playerEditFields() {
     const list = ['性别', '年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作'];
     if (isGodMode()) list.push('内心想法');
+    list.push('长期规划', '规划进展');
     return list;
   }
   let playerDraft = null;   // { base: { title, f }, cur: { title, f } } 进入编辑时的基线快照 + 当前草稿
@@ -1334,6 +1335,8 @@
       + kv('性格')
       + '<div class="sjda-pfgrid">' + para('外貌') + para('衣装') + '</div>'
       + kv('爱好') + kv('习惯') + kv('性癖') + para('补充') + '</div>';
+    const planCard = '<div class="sjda-pfcard" data-sjda-pfplan="1"><div class="sjda-pfcard-h"><span class="sjda-pfcard-t">长期规划</span><span class="sjda-pftag">仅在场时作为背景注入</span></div>'
+      + kv('长期规划') + kv('规划进展') + '</div>';
     /* 关系（复用设定页组件；角色关系单独一组用于标注玩家） */
     const relBlk = (label, f, note) => '<div class="sjda-field" data-sjda-pfield="' + esc(label) + '"><label class="sjda-flabel">' + esc(label) + (note ? '<span class="sjda-formnote">' + esc(note) + '</span>' : '') + '</label>' + relFieldHtml(base, '角色', '人物', f, pl) + '</div>';
     const roleEdges = itemRelEdges(base, pl.id, 'role');
@@ -1408,7 +1411,7 @@
       + '</div>';
     return '<div class="sjda-profile sjda-formpage sjda-playerpage" data-sjda-player="1" data-sjda-pmode="view">'
       + playModeBarHtml()
-      + head + stateCard + lookCard
+      + head + stateCard + lookCard + planCard
       + relBlk('所属势力', { k: '所属势力组织', rel: 'affil' }, '身份 / 职位必填') + relBlk('宠物', { k: '宠物', rel: 'pet' }) + roleBlk + relBlk('常住地址', { k: '常住地址', rel: 'addr' })
       + moneySec + itemSec
       + '</div>';
@@ -1449,6 +1452,7 @@
       + aiNote
       + nameField + fld('性别') + fld('年龄') + fld('性格') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('习惯') + fld('性癖') + fld('补充') + fld('当前动作')
       + (isGodMode() ? fld('内心想法') : '')
+      + fld('长期规划') + fld('规划进展')
       + (isGodMode()
         ? '<div class="sjda-field" data-sjda-pfield="触发词"><label class="sjda-flabel">触发词<span class="sjda-formnote">逗号分隔；留空 = 常驻</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="触发词" value="' + esc(cur.trigger || '') + '"></div>'
           + '<div class="sjda-field" data-sjda-pfield="粘性"><label class="sjda-flabel">粘性<span class="sjda-formnote">触发后继续注入的轮数（0–9，可空）</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="粘性" value="' + esc(cur.sticky || '') + '"></div>'

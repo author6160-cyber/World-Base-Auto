@@ -6,7 +6,7 @@
  *   · 每轮重复的固定成本（写入规则）是否还在预期量级。
  * 跑法： node _test/audit-injection.mjs
  * ============================================================ */
-import { makeHarness, run, fire, injBase, goalOn } from './_v2h.mjs';
+import { makeHarness, run, fire, injBase, autoOnly, goalOn } from './_v2h.mjs';
 import { v2Seed, roleSpec, orgSpec } from './_fixtures.mjs';
 
 function boot(seed, withGoal) {
@@ -137,3 +137,20 @@ console.log('\n=== F. story 字符账单（当前场景 / 事件流水 / 大总�
   console.log('  · 下一步剧情块 ≈ ' + nextTxt.length + ' 字符');
 }
 
+console.log('\n=== G. 人物长期规划字符账单（仅在场 · 软背景 · 含时间线护栏）===');
+{
+  const h = boot(v2Seed([
+    { name: '角色', items: [
+      roleSpec('沈砚', { '长期规划': '攒钱赎回被典当的祖宅', '规划进展': '已在当铺问清赎期' }, { id: 'r1', trigger: ['沈砚'] }),
+      roleSpec('顾青', { '长期规划': '考取书院甲等' }, { id: 'r2', trigger: ['顾青'] }),
+    ] },
+  ]), false);
+  h.ctx.chat = [{ is_user: true, mes: '开场。' }, { is_user: false, mes: '沈砚在茶馆里翻看旧信。' }];
+  h.meta.sjda_story = JSON.stringify({ scene: { time: '傍晚', place: '茶馆', present: ['r1'], note: '', at: Date.now() }, next: { text: '', at: 0 }, events: [], summaries: [], autoSum: false, autoSumAt: 0 });
+  fire(h, 'GENERATION_AFTER_COMMANDS');
+  const v = injBase(h) || '';
+  const m = v.match(/【人物长期规划 · 背景】[\s\S]*?(?=\n<world_edit_rule>|\n\n<world_edit_rule>|\n\n【叙事视角|$)/);
+  console.log('总注入 = ' + v.length + ' 字符');
+  console.log('  · 人物长期规划块 ≈ ' + (m ? m[0].length : 0) + ' 字符（在场沈砚；不在场顾青是否泄漏 = ' + (v.includes('考取书院甲等') ? '是（异常！）' : '否') + '）');
+  console.log('  · 普通设定正文是否夹带长期规划字段 = ' + (autoOnly(h).includes('长期规划') ? '是（异常！）' : '否'));
+}

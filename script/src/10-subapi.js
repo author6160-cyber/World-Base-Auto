@@ -496,7 +496,7 @@
         const tr = Array.isArray(it.trigger) ? it.trigger.slice() : [];
         const fl = [];
         for (const fd of fieldsOf(c.name, it.sub)) {
-          if (fd.t === 'rel') continue;
+          if (fd.t === 'rel' || PLAN_FIELD_KEYS.indexOf(fd.k) >= 0) continue;   // v6.6.0：长期规划 / 规划进展 只在【人物长期规划】节列出，不在条目目录重复
           const v = (it.fields || {})[fd.k];
           if (v == null || String(v) === '') continue;
           fl.push(fd.k + ':' + orgClip(String(v), 48));
@@ -1504,13 +1504,13 @@
         for (const sub of (d.subs || [])) {
           const fs = d.subFields[sub] || [];
           const req = fs.filter((f) => f.req).map((f) => f.k);
-          const opt = fs.filter((f) => !f.req && f.t !== 'rel').map((f) => f.k);
+          const opt = fs.filter((f) => !f.req && f.t !== 'rel' && f.k !== '长期规划').map((f) => f.k);
           out.push('  ' + d.name + '（类别:' + sub + '）必填：' + (req.join('、') || '无') + (opt.length ? '；可写：' + opt.join('、') : ''));
         }
       } else {
         const fs = d.fields || [];
         const req = fs.filter((f) => f.req).map((f) => f.k);
-        const opt = fs.filter((f) => !f.req && f.t !== 'rel').map((f) => f.k);
+        const opt = fs.filter((f) => !f.req && f.t !== 'rel' && f.k !== '长期规划').map((f) => f.k);
         const bits = [];
         if (d.subs && d.subs.length) bits.push('类型:' + d.subs.join('/'));
         if (req.length) bits.push('必填：' + req.join('、'));
@@ -1539,6 +1539,7 @@
         : '3. 整理与记录合并成一批（原「整理」功能已并入）：先记录本轮正文的新事实；再顺手整理整库——① 触发词：补齐该有的叫法、把冗余收敛为彼此不重叠的最短叫法；② 关系：补齐设定里已经明确写出但还缺的关系边、修正写反或写错的称谓、去掉重复边。整理只依据【设定库现状】/【条目目录】里能明确找到的依据，拿不准就不动；不要借整理改写已有条目的内容字段（内容只按本轮正文的新事实改）。',
       '4. 改已有条目只用 ~，只写本轮有新信息的字段（或要整理的 触发 / 粘性 / 停用 / 标题 / 上级 等控制项）；+ 只用于新建；删除用 -；关系用 = 行；解除关系用 - = …；玩家金钱/物品/负债用 $ 行；设定方向达成用 ! 行；拿不准用 ? 行。',
       '5. 标了「锁定」或「禁整」的条目不能改、不能删、关系也不能动；标了「停用」的当它不在场（不要改）。玩家条目的触发词不动；玩家条目不能删；玩家的名称、性别不能改。',
+      '  长期规划：`长期规划` 由作者填写，不能改、不能删；`规划进展` 只在最后一条 AI 正文明确写到该角色在长期规划上有实际推进时，才用 ~ 分类｜标题｜规划进展:已发生的事实 更新（一句完整的事实，只写正文已经发生的事）；没有发生就不写，不写打算 / 下一步 / 计划要做；不得改 长期规划；不得让角色凭空出场或新增正文没有写的行动、地点、事件、结果；玩家没有做过的事不能写成进展。',
       dirOnly
         ? '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：优先把方向要求真的落地，拿不准的不要写。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有可执行的方向改动就输出 <world_edit></world_edit>。'
         : '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：先保证本轮正文，再顺手整理。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有值得记录的变化且无需整理就输出 <world_edit></world_edit>。',
@@ -1594,10 +1595,10 @@
       '',
       ...(god ? [
         '【主角条目（上帝模式：用户不扮演它，把它当普通角色；标题是 <user> 或角色名）】',
-        '  - 可改字段（用 ~ 角色｜名字｜字段:新值）：性别、年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法；名称可改但别随意动；触发词 / 控制项不要写。',
+        '  - 可改字段（用 ~ 角色｜名字｜字段:新值）：性别、年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法、规划进展；名称可改但别随意动；触发词 / 控制项不要写；长期规划由作者填写，不能改。',
       ] : [
         '【玩家（特殊条目：角色·人物；标题是 <user> 或玩家名，面板「玩家」页的隐藏条目）】',
-        '  - 可改字段（用 ~ 角色｜玩家名｜字段:新值；玩家名照【玩家】块标题或正文里的名字写）：年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作；玩家没有「内心想法」；玩家的名称、性别不可改；玩家条目的触发词不动。',
+        '  - 可改字段（用 ~ 角色｜玩家名｜字段:新值；玩家名照【玩家】块标题或正文里的名字写）：年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作、规划进展；玩家没有「内心想法」；玩家的名称、性别不可改；玩家条目的触发词不动；长期规划由作者填写，不能改。',
       ]),
       '  - 金钱（账户）：正文明确发生花钱 / 收钱 / 转账 / 付款时，用 $ 金钱｜账户名｜±金额 更新已有账户余额；账户名与金额单位必须照【玩家】块「金钱：账户 余额」或【玩家 · 金钱账户与币种】原样写（例：$ 金钱｜现金｜-30元）；余额不足会被挡下。',
       '  - 账户新建：正文明确开户 / 办银行卡 / 开新钱包时，用 $ 金钱｜+ 账户名｜币种｜余额:金额 新建（如 $ 金钱｜+ 银行卡｜人民币｜余额:0元；余额可省=0；币种必须是已有币种；若开户存入的钱来自某个已有账户，同批再写一行 $ 金钱｜原账户｜-金额 扣掉来源，引擎不会自动扣）。',
@@ -1663,6 +1664,40 @@
     }
     return out.join('\n\n');
   }
+  /* v6.6.0：管理员上下文里只列「当前在场」且写了长期规划的人物 / 玩家（与主 AI 注入同一在场口径；
+   * 只在正文明确发生推进时更新「规划进展」，不改「长期规划」）。 */
+  function mgrPlanContextText(base) {
+    const lines = [];
+    const st = readStory();
+    const ids = ((st.scene && st.scene.present) || []).slice();
+    const pl = playerOf(base);
+    if (readPlayMode() !== 'god' && pl && pl.id && ids.indexOf(pl.id) < 0) ids.push(pl.id);
+    const seen = {};
+    for (const id of ids) {
+      if (!id || seen[id]) continue;
+      seen[id] = 1;
+      const loc = findItemById(base, id);
+      const it = loc && loc.item;
+      if (!it || it.rel || loc.cat !== '角色' || String(it.sub || '') !== '人物' || !isItemOn(it)) continue;
+      const f = it.fields || {};
+      const plan = String(f['长期规划'] == null ? '' : f['长期规划']).replace(/\s+/g, ' ').trim();
+      const prog = String(f['规划进展'] == null ? '' : f['规划进展']).replace(/\s+/g, ' ').trim();
+      if (!plan && !prog) continue;
+      let nm = String(it.title || '').trim() || (it.player ? PLAYER_DEFAULT_NAME : '（未命名人物）');
+      if (it.player && (isUserMacroName(nm) || nm === PLAYER_LEGACY_NAME)) {
+        let pn = '';
+        try { const w = curPersona(); pn = String((w && w.name) || '').trim(); } catch (e) {}
+        if (!pn) { try { pn = String(ctx().name1 || '').trim(); } catch (e) {} }
+        if (pn) nm = pn;
+      }
+      const tag = it.player ? (isGodMode() ? '主角' : '玩家') : '';
+      lines.push('- ' + nm + (tag ? ('（' + tag + '）') : '') + '｜长期规划：' + (plan || '（未填）') + '｜当前规划进展：' + (prog || '（空）'));
+    }
+    if (!lines.length) return '';
+    return '【人物长期规划（作者锁定；只记录已发生的进展）】\n'
+      + '（只列当前在场人物。只有最后一条 AI 正文明确写到某个在场角色在长期规划上有实际推进 / 变化时，才写 ~ 分类｜标题｜规划进展:已发生的事实；没有发生就不写；不写「打算 / 下一步 / 准备去做」；不得改 长期规划；不得让角色凭空出场或新增正文没有写的行动、地点、事件、结果；玩家没有做过的事不能写成进展。）\n'
+      + lines.join('\n');
+  }
   function mgrUserPrompt(task) {
     const dirOnly = task === 'dir';
     const cfg = mgrCfg();
@@ -1688,6 +1723,10 @@
         ? evsM.map((e) => '- ' + (e.floor ? ('第' + e.floor + '楼 ') : '') + '[' + [e.time, e.place].filter(Boolean).join(' · ') + '] ' + String(e.text || '').replace(/\s+/g, ' ')).join('\n')
         : '（尚未记录事件）';
       secs.push('【最近事件（已记录，不要重复记；@ 事件 行用）】\n' + evTxt);
+    }
+    if (!dirOnly) {
+      const planCtx = mgrPlanContextText(base);
+      if (planCtx) secs.push(planCtx);
     }
     /* v5.2.0 优化 3：把玩家币种与账户单独列清楚（新建 / 删除账户要照这里的币种名、账户名写） */
     {
@@ -1727,7 +1766,7 @@
     if (dirOnly) {
       secs.push('【任务 · 立即执行设定方向】\n只处理【设定方向 · 跟踪中】列出的方向（不要处理最近对话里的其它新信息、不要顺手整理整库）：① 建设类用 + 新建 / ~ 补全，达到目标条数（原有条目不算进度）；② 修改类用 ~ 改写目标条目（只写要改的字段）；③ 自动判断类自己决定 + 新建或 ~ 改写；④ 达成后写 ! 设定方向｜方向原文｜达成。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；没有可做的就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     } else {
-      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，未写保留）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写；④ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）；角色的长期规划有实际推进写 ~ 分类｜标题｜规划进展:已发生的事实（只写正文已发生的事；没发生不写；不得改 长期规划）；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，未写保留）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写；④ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     }
     return secs.join('\n\n');
   }
@@ -2157,7 +2196,7 @@
     return '<div class="sjda-cfgpage" data-sjda-cfgpage="1">'
       + '<div class="sjda-sheetnote" style="margin-top:0">设定维护方式（全局设置，不随设定导出）。'
       + '<b>主 API 写入</b> = 沿用现状：主 AI 在正文末尾输出 &lt;world_edit&gt;。'
-      + '<b>副 API 接管</b> = 主 AI 只写正文，每轮回复落定后由副 API 管理员读取整库 + 最近 N 轮对话，自动输出设定变更（新建 / 修改 / 删除 / 关系 / 触发词 / 玩家 / 设定方向，全部走同一套校验与回收站），并在同一批顺手整理整库（触发词最短不重叠 + 补齐明确关系；单批最多 ' + MGR_MAX_OPS + ' 行）—— 原「主 API 记录」与「整理」合并为一次完成。</div>'
+      + '<b>副 API 接管</b> = 主 AI 只写正文，每轮回复落定后由副 API 管理员读取整库 + 最近 N 轮对话，自动输出设定变更（新建 / 修改 / 删除 / 关系 / 触发词 / 玩家 / 设定方向，全部走同一套校验与回收站），并在同一批顺手整理整库（触发词最短不重叠 + 补齐明确关系；单批最多 ' + MGR_MAX_OPS + ' 行）—— 原「主 API 记录」与「整理」合并为一次完成；人物的「长期规划」由你填写，管理员只在正文明确发生推进时更新「规划进展」（只记已发生，不改长期规划）。</div>'
       + '<div class="sjda-field" data-sjda-mgrbox="1" style="margin-top:8px"><label class="sjda-flabel">设定维护模式</label>'
       + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="main"' + (!sub ? ' checked' : '') + '><span><b>主 API 写入（现状）</b>：主 AI 在正文末尾写 &lt;world_edit&gt;；规则 01/02/03 为写入协议版。</span></label>'
       + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="sub"' + (sub ? ' checked' : '') + '><span><b>副 API 接管（每轮自动）</b>：主 AI 只写正文（不注入 &lt;world_edit_rule&gt; / 设定方向 / 玩家维护提示）；每轮 AI 回复落定后管理员自动记录并整理设定；删楼 / 编辑 / swipe 自动回退本层改动。</span></label>'

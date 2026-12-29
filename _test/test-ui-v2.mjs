@@ -142,8 +142,8 @@ const inpGender = fGender.querySelector('[data-sjda-f="性别"]');
 check('输入框 placeholder 不含字段名', (inpGender.getAttribute('placeholder') || '') === '');
 check('必填字段带 * 标记', !!fGender.querySelector('.sjda-freq'));
 const fieldNames = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
-check('人物字段全渲染：直填字段在上（性别…外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法），关系字段在下（所属势力组织、器物、宠物、常住地址、关系）',
-  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|爱好|习惯|性癖|补充|当前动作|内心想法|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
+check('人物字段全渲染：直填字段在上（性别…外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法、长期规划、规划进展），关系字段在下（所属势力组织、器物、宠物、常住地址、关系）',
+  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|爱好|习惯|性癖|补充|当前动作|内心想法|长期规划|规划进展|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
 check('「习惯 / 性癖」可空（没带必填 *），紧跟「爱好」之后、补充之前（v6.1.0）',
   ['习惯', '性癖'].every((k, i) => !!P().querySelector('.sjda-field[data-sjda-field="' + k + '"] [data-sjda-f="' + k + '"]') && !P().querySelector('.sjda-field[data-sjda-field="' + k + '"] .sjda-freq')
     && fieldNames.indexOf(k) === fieldNames.indexOf('爱好') + 1 + i && fieldNames.indexOf(k) < fieldNames.indexOf('补充')));
@@ -2269,6 +2269,78 @@ console.log('\n=== 5aa. v6.5.0-P0 UI 回归：大总结编辑弹窗 / 二级切�
   closeP();
 }
 
+
+
+console.log('\n=== 5ac. v6.6.0 人物长期规划：人物表单 / 玩家资料与编辑 / 注入页展示 / 引擎页已移除 ===');
+{
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_cats; delete meta.sjda_force; delete meta.sjda_playmode;
+  ctx.name1 = '林知夏';
+  const planSeed = v2Seed([
+    { name: '角色', items: [
+      { id: 'player', title: '<user>', sub: '人物', player: true, fields: { '性别': '女', '年龄': '17', '性格': '沉静', '种族': '人类', '外貌': '短发', '长期规划': '查清母亲失踪的真相', '规划进展': '已找到一张旧车票' }, playerExt: {} },
+      roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] }),
+      roleSpec('顾青', {}, { id: 'r2', trigger: ['顾青'] }),
+    ] },
+  ]);
+  meta.sjda_base = planSeed;
+  meta.sjda_story = JSON.stringify({ scene: { time: '傍晚', place: '茶馆', present: ['r1'], note: '', at: 1 }, next: { text: '', at: 0 }, events: [], summaries: [], autoSum: false, autoSumAt: 0 });
+  openCur();
+  openCat('角色');
+  const cardR1 = P().querySelector('[data-sjda-itemcard="r1"]');
+  check('设定页人物卡：长期规划 / 规划进展 可展开查看（作者可见；不进入普通条目注入）', !!cardR1 && !!cardR1.querySelector('[data-sjda-itemexpand]'));
+  click(cardR1.querySelector('[data-sjda-edititem]'));
+  const taPlan = P().querySelector('[data-sjda-f="长期规划"]');
+  const taProg = P().querySelector('[data-sjda-f="规划进展"]');
+  check('人物编辑页：长期规划 / 规划进展 均为可空多行输入（无必填 *；排在关系字段之前）',
+    !!taPlan && !!taProg && taPlan.tagName === 'TEXTAREA' && taProg.tagName === 'TEXTAREA'
+    && !P().querySelector('.sjda-field[data-sjda-field="长期规划"] .sjda-freq')
+    && !P().querySelector('.sjda-field[data-sjda-field="规划进展"] .sjda-freq'));
+  setInput(taPlan, '攒钱赎回被典当的祖宅');
+  setInput(taProg, '已在当铺问清赎期');
+  click(P().querySelector('[data-sjda-saveitem]'));
+  check('人物编辑页保存：长期规划 / 规划进展 写回 base',
+    itemOf('角色', '沈砚').fields['长期规划'] === '攒钱赎回被典当的祖宅' && itemOf('角色', '沈砚').fields['规划进展'] === '已在当铺问清赎期',
+    JSON.stringify(itemOf('角色', '沈砚') && itemOf('角色', '沈砚').fields));
+  fire('G');
+  const inj1 = (injections['sjda_base'] || {}).value || '';
+  check('保存后注入：当前在场沈砚的规划与进展进入【人物长期规划 · 背景】（不在场顾青不注入）',
+    /【人物长期规划 · 背景】/.test(inj1) && /沈砚｜长期规划：攒钱赎回被典当的祖宅｜已发生进展：已在当铺问清赎期/.test(inj1) && !/考取/.test(inj1));
+
+  /* 注入页展示长期规划块 */
+  click(P().querySelector('[data-sjda-tab="inj"]'));
+  const planInjEl = P().querySelector('[data-sjda-injplan="1"]');
+  check('注入页：显示「人物长期规划」块（仅在场；含沈砚与玩家规划）',
+    !!planInjEl && /人物长期规划/.test(planInjEl.textContent) && /仅在场/.test(planInjEl.textContent)
+    && /攒钱赎回被典当的祖宅/.test(planInjEl.textContent) && /查清母亲失踪的真相/.test(planInjEl.textContent)
+    && /不是本轮任务/.test(planInjEl.textContent), planInjEl ? planInjEl.textContent.slice(0, 260) : 'no plan block');
+
+  /* 玩家资料页 + 编辑模式 */
+  click(P().querySelector('[data-sjda-tab="player"]'));
+  const prof = P().querySelector('[data-sjda-player]');
+  check('玩家资料页：新增「长期规划」卡（展示长期规划与规划进展）',
+    !!prof && prof.getAttribute('data-sjda-pmode') === 'view' && !!prof.querySelector('[data-sjda-pfplan="1"]')
+    && /查清母亲失踪的真相/.test(prof.querySelector('[data-sjda-pfplan="1"]').textContent)
+    && /已找到一张旧车票/.test(prof.querySelector('[data-sjda-pfplan="1"]').textContent));
+  click(P().querySelector('[data-sjda-pedit]'));
+  const pfPlan = P().querySelector('[data-sjda-player] [data-sjda-pf="长期规划"]');
+  const pfProg = P().querySelector('[data-sjda-player] [data-sjda-pf="规划进展"]');
+  check('玩家编辑资料：出现长期规划 / 规划进展 输入框（多行）', !!pfPlan && !!pfProg && pfPlan.tagName === 'TEXTAREA' && pfProg.tagName === 'TEXTAREA');
+  setInput(pfPlan, '成为出色的侦探');
+  setInput(pfProg, '已接到第一桩委托');
+  click(P().querySelector('[data-sjda-psave]'));
+  const plNow = (catOf('角色').items || []).find((x) => x && x.player);
+  check('玩家保存资料：长期规划 / 规划进展 写回 base（资料页同步显示）',
+    !!plNow && plNow.fields['长期规划'] === '成为出色的侦探' && plNow.fields['规划进展'] === '已接到第一桩委托'
+    && /成为出色的侦探/.test(P().querySelector('[data-sjda-pfplan="1"]').textContent),
+    JSON.stringify(plNow && plNow.fields));
+
+  /* 引擎页与旧入口彻底移除 */
+  check('剧情引擎 UI 已移除：无「引擎」页签、无新建事件 / 快速关联器物 / 线索行入口',
+    !P().querySelector('[data-sjda-tab="eng"]') && !P().querySelector('[data-sjda-drvnew]') && !P().querySelector('[data-sjda-cluequick]')
+    && !P().querySelector('[data-sjda-drvedit]') && !P().querySelector('[data-sjda-clueadd]'));
+  closeP();
+}
 
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
