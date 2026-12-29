@@ -8352,7 +8352,7 @@ export function bootEditor() {
         onProgress(cur, total, cat) {
           const sNow = sheetEl();
           const ld = sNow && sNow.querySelector ? sNow.querySelector('[data-sjda-maintloading]') : null;
-          if (ld) ld.textContent = '正在处理第 ' + cur + ' / ' + total + ' 批：' + cat + '（' + mode + '）…';
+          if (ld) ld.textContent = '正在按分类调用副 API 模型（' + mode + '，' + (cats.length ? cats.join('、') : '全库') + '）… 正在处理第 ' + cur + ' / ' + total + ' 批：' + cat;
         },
       });
       maintBusy = false;
