@@ -39,7 +39,7 @@
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '6.3.1';
+  const VERSION    = '6.4.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -4630,12 +4630,12 @@
   const PLOT_AGENCIES = ['player', 'world', 'co'];
   const PLOT_STAGES = ['起线', '延展', '成形', '收束', '淡出'];
   const PLOT_ACTIVE_STAGES = ['起线', '延展', '成形', '收束'];
-  const PLOT_CLUE_STATUS = ['未投放', '已投放', '已发现', '已理解', '已验证', '已失效'];
-  const PLOT_CLUE_OPEN = ['未投放', '已投放', '已发现', '已理解'];   // v6.2.2：还能继续查的线索状态（已失效 / 已验证不算）
+  /* v6.4.0 半自动模式：线索 = 作者锁定的素材清单（类型 / 关联器物 / 待建立 / 建议经手 / 关键仅作提示），
+   * 不再有「状态 / 验证 / 门槛」；副 API 只能写过程（阶段 / 现状 / 下一步 / 切口 / 小步 / 收束时机）。 */
+  const PLOT_CLUE_TYPES = ['物品', '言语', '其他'];
   /* v6.2.2：悬案「原因」里出现这些词 = 只是暂时不具备条件 → 应记「受阻」而非「悬案」 */
   const PLOT_UNSOLVED_WORDS = /暂|暂时|外出|旅行|出差|离开|没空|改天|以后|稍后|等.{0,6}回来|时机未到|时间未到|抽空|请假|失联|忙/;
   const PLOT_INJECT_LEVELS = ['轻', '中', '强'];
-  const PLOT_DEFAULT_REVEAL = { minRounds: 3, needKeyClues: 2, needVerify: true };
   const PLOT_KIND_WEIGHT = { '主线': 40, '悬念': 30, '支线': 20, '倒计时': 10 };
   function plotNewId() { return 'pl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
   function plotClueNewId() { return 'cl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
@@ -4643,16 +4643,17 @@
   function plotBool(v) { return v === true || /^(?:true|1|yes|是|对|关键|通过)$/i.test(String(v == null ? '' : v).trim()); }
   function plotClueNorm(c) {
     const o = (c && typeof c === 'object') ? c : {};
-    const st = String(o.status || '').trim();
+    const ty = String(o.type || '').trim();
     return {
       id: String(o.id || '').trim() || plotClueNewId(),
       text: String(o.text == null ? '' : o.text).replace(/\s+/g, ' ').trim().slice(0, 160),
-      source: String(o.source == null ? '' : o.source).trim().slice(0, 60),
+      type: PLOT_CLUE_TYPES.indexOf(ty) >= 0 ? ty : '其他',
       key: o.key === true || /^(?:关键|核心|key|true|是)$/i.test(String(o.key == null ? '' : o.key).trim()),
-      status: PLOT_CLUE_STATUS.indexOf(st) >= 0 ? st : '未投放',
-      by: String(o.by == null ? '' : o.by).trim().slice(0, 30),
+      itemId: String(o.itemId || '').trim().slice(0, 80),
+      itemName: String(o.itemName == null ? '' : o.itemName).trim().slice(0, 30),
+      hintWho: String(o.hintWho == null ? (o.by == null ? '' : o.by) : o.hintWho).trim().slice(0, 30),
+      source: String(o.source == null ? '' : o.source).trim().slice(0, 60),
       note: String(o.note == null ? '' : o.note).trim().slice(0, 120),
-      redHerring: o.redHerring === true,
     };
   }
   function plotEventNorm(e) {
@@ -4662,11 +4663,11 @@
     const agency = PLOT_AGENCIES.indexOf(agencyRaw) >= 0 ? agencyRaw : (o.agency === '玩家' ? 'player' : (o.agency === '世界' ? 'world' : 'world'));
     const stage = PLOT_STAGES.indexOf(String(o.stage || '')) >= 0 ? String(o.stage) : '起线';
     const leadKind = ['人物', '玩家', '势力', '环境'].indexOf(String(o.leadKind || '')) >= 0 ? String(o.leadKind) : (String(o.leadId || '') === 'player' ? '玩家' : (String(o.leadId || '') ? '人物' : '环境'));
-    const rv = (o.reveal && typeof o.reveal === 'object') ? o.reveal : {};
     const pr = (o.progress && typeof o.progress === 'object') ? o.progress : {};
     const on = Array.isArray(o.onstage) ? o.onstage.map((x) => String(x == null ? '' : x).trim()).filter(Boolean) : [];
     const clues = Array.isArray(o.clues) ? o.clues.map(plotClueNorm).filter((c) => c.text).slice(0, 30) : [];
-    const st = String(pr.verify || '');
+    /* v6.4.0：旧数据没有 seed → 用旧 desc 充当想法种子；新数据 seed 可独立为空（不回落 desc） */
+    const seedRaw = (o.seed === undefined && o.desc != null) ? o.desc : o.seed;
     return {
       id: String(o.id || '').trim() || plotNewId(),
       title: String(o.title == null ? '' : o.title).trim().slice(0, 30),
@@ -4678,26 +4679,20 @@
       agency: agency,
       stage: stage,
       when: String(o.when || '').trim().slice(0, 80),
+      seed: String(seedRaw == null ? '' : seedRaw).trim().slice(0, 400),
       desc: String(o.desc == null ? '' : o.desc).trim().slice(0, 400),
       next: String(o.next == null ? '' : o.next).trim().slice(0, 240),
       onstage: Array.from(new Set(on)).slice(0, 3),
       secret: String(o.secret == null ? '' : o.secret).trim().slice(0, 600),
       clues: clues,
-      reveal: {
-        minRounds: plotNum(rv.minRounds, PLOT_DEFAULT_REVEAL.minRounds, 0, 50),
-        needKeyClues: plotNum(rv.needKeyClues, PLOT_DEFAULT_REVEAL.needKeyClues, 0, 20),
-        needVerify: rv.needVerify === undefined ? true : plotBool(rv.needVerify),
-      },
+      clueRev: plotNum(o.clueRev, 0, 0, 9999),
       progress: {
         rounds: plotNum(pr.rounds, 0, 0, 99999),
         steps: plotNum(pr.steps, 0, 0, 99999),
         cooldown: plotNum(pr.cooldown, 2, 0, 20),
         lastStepFloor: (pr.lastStepFloor == null || pr.lastStepFloor === '') ? 0 : Math.floor(Number(pr.lastStepFloor) || 0),
         lastStep: String(pr.lastStep || '').trim().slice(0, 200),
-        verify: (st === 'passed' || st === 'failed') ? st : 'none',
-        verifyBy: String(pr.verifyBy == null ? '' : pr.verifyBy).trim().slice(0, 30),
-        verifyNote: String(pr.verifyNote || '').trim().slice(0, 200),
-        verifyFailed: plotNum(pr.verifyFailed, 0, 0, 9999),
+        seenClueRev: plotNum(pr.seenClueRev, 0, 0, 9999),
       },
       stall: o.stall === true,
       blockWhy: String(o.blockWhy == null ? '' : o.blockWhy).trim().slice(0, 80),
@@ -4746,30 +4741,36 @@
     return kd === '环境' ? '环境 / 制度' : kd;
   }
   function plotAgencyLabel(a) { return a === 'player' ? '等玩家行动' : (a === 'co' ? '共同推进' : '世界自推'); }
-  function plotEventNeedsGate(ev) { return !!(ev && ev.kind === '悬念'); }
-  function plotGate(ev) {
-    const rv = (ev && ev.reveal) || PLOT_DEFAULT_REVEAL;
-    const pr = (ev && ev.progress) || {};
-    const rounds = Number(pr.rounds) || 0;
-    const clues = (ev && ev.clues) || [];
-    const keyOk = clues.filter((c) => c && c.key && (c.status === '已理解' || c.status === '已验证')).length;
-    const anyVerified = clues.some((c) => c && c.status === '已验证') || pr.verify === 'passed';
-    const why = [];
-    if (rounds < Number(rv.minRounds)) why.push('有效回复轮数 ' + rounds + '/' + Number(rv.minRounds));
-    if (keyOk < Number(rv.needKeyClues)) why.push('关键线索已理解 ' + keyOk + '/' + Number(rv.needKeyClues));
-    if (rv.needVerify !== false && !anyVerified) why.push('尚未完成验证');
-    return { ok: !why.length, why: why.join('；'), rounds: rounds, keyOk: keyOk, verified: anyVerified };
+  /* v6.4.0：线索关联器物 —— 有 itemId 时实时读设定库「器物」条目标题；条目被删 / 找不到返回提示 */
+  function plotItemLabel(base, c) {
+    if (c && c.itemId) {
+      const loc = findItemById(base, c.itemId);
+      if (loc && loc.item) return String(loc.item.title || '（未命名器物）');
+      return '（关联器物已删除）';
+    }
+    return String((c && c.itemName) || '').trim();
   }
-  /* v6.2.2：悬案资格（明确无法继续调查）—— 必须写原因、不得是暂态理由、板上不能再有可查 / 已验证线索 */
+  function plotClueLinked(base, c) {
+    return !!(c && c.itemId && findItemById(base, c.itemId));
+  }
+  /* 线索标签：类型[·关键][·器物/待建立/关联已失效][·建议经手] */
+  function plotClueTag(c, base) {
+    const ty = PLOT_CLUE_TYPES.indexOf(String(c && c.type)) >= 0 ? String(c.type) : '其他';
+    const bits = [ty];
+    if (c && c.key) bits.push('关键');
+    if (ty === '物品' && c) {
+      if (c.itemId) bits.push(plotClueLinked(base, c) ? ('器物:' + plotItemLabel(base, c)) : '关联器物已删除');
+      else if (c.itemName) bits.push('待建立:' + c.itemName);
+    }
+    if (c && c.hintWho) bits.push('建议经手:' + c.hintWho);
+    return bits.join('·');
+  }
+  /* v6.4.0：悬案资格 —— 必须写原因、不得是暂态理由（不再检查线索状态；线索/真相由作者锁定） */
   function plotUnsolvedCheck(ev, reason) {
     const why = String(reason == null ? '' : reason).trim();
     if (!why) return { ok: false, why: '悬案必须写原因（明确无法继续调查：证据被毁 / 关键人已死 / 线索全断 / 追溯期已过）' };
     const m = why.match(PLOT_UNSOLVED_WORDS);
     if (m) return { ok: false, why: '「' + m[0] + '」只是暂时不具备条件 → 请用「受阻」：@ 剧情进展｜' + String((ev && ev.title) || '事件') + '｜受阻:原因｜恢复:条件；不要收悬案' };
-    const clues = (ev && ev.clues) || [];
-    const open = clues.filter((c) => c && PLOT_CLUE_OPEN.indexOf(c.status) >= 0);
-    if (open.length) return { ok: false, why: '还有可查线索（' + open.slice(0, 3).map((c) => c.text).join('；') + '）；先继续调查，或先把它们标「已失效」后再收悬案' };
-    if (clues.some((c) => c && c.status === '已验证')) return { ok: false, why: '已有已验证线索，应按「收束」揭晓而不是悬案' };
     return { ok: true };
   }
   function plotIsActive(ev) {
@@ -4783,7 +4784,7 @@
       return (b.updatedAt || 0) - (a.updatedAt || 0);
     });
   }
-  /* 主 AI 简报：只含台前；secret 只在「悬念已达门槛、进入收束（揭晓）阶段」才出现。 */
+  /* 主 AI 简报：只含台前；secret 只在进入「收束（揭晓）」阶段才出现（收束时机由副 API 决定）。 */
   function plotBriefText() {
     try {
       if (isLegacyChat()) return '';
@@ -4856,14 +4857,8 @@
       return { kind: 'prog', title, fields, raw: line };
     }
     if (head === '线索' || head === '新线索') {
-      const title = parts.shift() || '';
-      const fields = {}, rest = [];
-      for (const p of parts) {
-        const q = weKV(p);
-        if (q && /^(状态|关键|来源|内容|线索|原因|备注|发现者|发现人|发现)$/.test(q.k)) fields[q.k] = q.v;
-        else if (p) rest.push(p);
-      }
-      return { kind: 'clue', title, text: String(fields['内容'] || fields['线索'] || rest.join('｜')).trim(), status: String(fields['状态'] || '').trim(), keyRaw: fields['关键'], source: String(fields['来源'] || '').trim(), by: String(fields['发现者'] || fields['发现人'] || fields['发现'] || '').trim(), note: String(fields['原因'] || fields['备注'] || '').trim(), raw: line };
+      /* v6.4.0：半自动模式下线索由作者锁定；仍识别此行，好让 plotApplyAt 给出明确拒绝理由（而不是「不认识的 @ 行」） */
+      return { kind: 'clue', title: parts.shift() || '', raw: line };
     }
     if (head === '主角小步' || head === '主角动向') {
       const title = parts.shift() || '';
@@ -4877,23 +4872,8 @@
       return { kind: 'cut', title, text, raw: line };
     }
     if (head === '验证') {
-      const title = parts.shift() || '';
-      let result = '', note = '', by = '';
-      const rest = [];
-      for (const p of parts) {
-        const q = weKV(p);
-        if (q && /^(验证者|验证人|谁验证)$/.test(q.k)) by = q.v;
-        else if (q && /^(说明|原因|备注|结果)$/.test(q.k)) { if (q.k === '结果') result = q.v; else note = q.v; }
-        else rest.push(p);
-      }
-      if (!result) {
-        const r0 = rest.shift() || '';
-        if (/失败|不成立|推翻|有误|错误|fail/i.test(r0)) result = 'failed';
-        else if (/通过|成立|成功|已验证|属实|pass/i.test(r0)) result = 'passed';
-        else if (r0) note = [r0].concat(rest).join('｜');
-      }
-      if (rest.length && !note) note = rest.join('｜');
-      return { kind: 'verify', title, result: result === 'failed' ? 'failed' : (result === 'passed' ? 'passed' : ''), by: String(by || '').trim(), note, raw: line };
+      /* v6.4.0：同上——半自动模式不再有验证状态机 */
+      return { kind: 'verify', title: parts.shift() || '', raw: line };
     }
     if (head === '剧情收束' || head === '收束' || head === '淡出' || head === '悬案') {
       const title = parts.shift() || '';
@@ -4918,7 +4898,10 @@
   }
   function plotApplyAt(base, raw, layer) {
     const p = plotAtParse(raw);
-    if (!p) return { applied: false, why: '不认识的 @ 行（只认 @ 场景 / @ 事件 / @ 剧情进展 / @ 线索 / @ 主角小步 / @ 台前切口 / @ 验证 / @ 剧情收束）' };
+    if (!p) return { applied: false, why: '不认识的 @ 行（只认 @ 场景 / @ 事件 / @ 剧情进展 / @ 主角小步 / @ 台前切口 / @ 剧情收束）' };
+    if (p.kind === 'clue' || p.kind === 'verify') {
+      return { applied: false, why: '半自动模式：思路种子 / 线索清单 / 真相由作者锁定，AI 不能写 @ 线索 或 @ 验证；请用 @ 台前切口 / @ 主角小步 安排投放与推进' };
+    }
     const state = readPlot();
     const ev = plotFindEvent(state, p.title);
     if (!ev) return { applied: false, why: '找不到剧情事件「' + String(p.title || '').slice(0, 30) + '」（先在「引擎」页新建）' };
@@ -4932,10 +4915,7 @@
       const nextStage = fs['阶段'] ? String(fs['阶段']).trim() : '';
       if (nextStage) {
         if (PLOT_STAGES.indexOf(nextStage) < 0) return { applied: false, why: '阶段「' + nextStage + '」无效（可用：' + PLOT_STAGES.join('/') + '）' };
-        if (nextStage === '收束' && plotEventNeedsGate(ev)) {
-          const g = plotGate(ev);
-          if (!g.ok) return { applied: false, why: '悬念「' + ev.title + '」未达揭晓门槛：' + g.why };
-        }
+        /* v6.4.0：收束时机由副 API 按正文自然程度决定（不再有线索 / 轮数 / 验证门槛） */
         if (ev.stage !== nextStage) { ev.stage = nextStage; mutated = true; if (nextStage === '收束' || nextStage === '淡出') ev.closedAt = Date.now(); }
       }
       if (fs['状态'] != null && String(fs['状态']).trim()) { ev.desc = String(fs['状态']).trim().slice(0, 400); mutated = true; }
@@ -4954,23 +4934,6 @@
         mutated = true;
       }
       if (!mutated) return { applied: false, why: '@ 剧情进展 行没有可应用的字段（状态 / 下一步 / 阶段 / 时机 / 受阻 / 恢复）' };
-    } else if (p.kind === 'clue') {
-      if (!p.text) return { applied: false, why: '@ 线索 行缺少线索内容' };
-      const st = p.status && PLOT_CLUE_STATUS.indexOf(p.status) >= 0 ? p.status : '已发现';
-      let cl = (ev.clues || []).find((c) => c && (c.text === p.text || c.text.indexOf(p.text) >= 0 || p.text.indexOf(c.text) >= 0));
-      if (p.keyRaw != null) { /* key given */ }
-      if (cl) {
-        cl.status = st;
-        if (p.source) cl.source = p.source.slice(0, 60);
-        if (p.keyRaw != null) cl.key = plotBool(p.keyRaw);
-        if (p.by) cl.by = String(p.by).slice(0, 30);
-        if (p.note) cl.note = String(p.note).slice(0, 120);
-      } else {
-        cl = plotClueNorm({ id: plotClueNewId(), text: p.text, status: st, key: p.keyRaw != null ? plotBool(p.keyRaw) : false, source: p.source, by: p.by, note: p.note });
-        ev.clues = (ev.clues || []).concat([cl]);
-      }
-      if (st === '已验证') ev.progress.verify = 'passed';
-      mutated = true;
     } else if (p.kind === 'step') {
       if (ev.agency === 'player') return { applied: false, why: '事件「' + ev.title + '」推进权是 player（等玩家行动），不能写 @ 主角小步' };
       if (!p.text) return { applied: false, why: '@ 主角小步 行缺少内容' };
@@ -4988,21 +4951,6 @@
       const t = p.text.slice(0, 90);
       if ((ev.onstage || []).indexOf(t) < 0) ev.onstage = (ev.onstage || []).concat([t]).slice(-3);
       mutated = true;
-    } else if (p.kind === 'verify') {
-      if (!p.result) return { applied: false, why: '@ 验证 行缺少结果（通过 / 失败）' };
-      if (p.by) ev.progress.verifyBy = String(p.by).slice(0, 30);
-      if (p.result === 'failed') {
-        ev.progress.verify = 'failed';
-        ev.progress.verifyFailed = (Number(ev.progress.verifyFailed) || 0) + 1;
-        ev.progress.verifyNote = p.note.slice(0, 200) || '验证失败，需要重新调查';
-        ev.clues = (ev.clues || []).map((c) => (c && c.status === '已验证') ? Object.assign({}, c, { status: '已理解' }) : c);
-        if (ev.stage === '收束') ev.stage = '成形';
-        if (!ev.next) ev.next = '重新调查：验证失败，换线索或补证后再验证';
-      } else {
-        ev.progress.verify = 'passed';
-        ev.progress.verifyNote = p.note.slice(0, 200) || '验证通过';
-      }
-      mutated = true;
     } else if (p.kind === 'close') {
       if (p.stage === '悬案') {
         const chk = plotUnsolvedCheck(ev, p.reason);
@@ -5014,10 +4962,6 @@
         ev.stall = false; ev.blockWhy = ''; ev.resumeWhen = '';
         mutated = true;
       } else {
-        if (p.stage === '收束' && plotEventNeedsGate(ev)) {
-          const g = plotGate(ev);
-          if (!g.ok) return { applied: false, why: '悬念「' + ev.title + '」未达揭晓门槛，不能收束：' + g.why };
-        }
         ev.outcome = '';
         ev.stage = p.stage === '淡出' ? '淡出' : '收束';
         ev.closedAt = Date.now();
@@ -5036,7 +4980,10 @@
     const evs = (state.events || []).filter((e) => e && !e.pin && !e.stall && PLOT_ACTIVE_STAGES.indexOf(e.stage) >= 0);
     if (!evs.length) return 0;
     plotEnsureSnap(state, layer);
-    for (const e of evs) e.progress.rounds = (Number(e.progress.rounds) || 0) + 1;
+    for (const e of evs) {
+      e.progress.rounds = (Number(e.progress.rounds) || 0) + 1;
+      e.progress.seenClueRev = Number(e.clueRev) || 0;   // v6.4.0：副 API 本轮已看到最新线索清单（清「作者刚更新线索」提示）
+    }
     writePlot(state);
     return evs.length;
   }
@@ -5090,11 +5037,11 @@
     const state = readPlot();
     const evs = (state.events || []).filter((e) => e && e.stage !== '淡出');
     if (!evs.length) return '';
+    const base = readBase();
     const lines = [];
     for (const e of evs) {
       const pr = e.progress || {};
-      const rv = e.reveal || PLOT_DEFAULT_REVEAL;
-      const g = plotEventNeedsGate(e) ? plotGate(e) : { ok: true, why: '' };
+      const clueDirty = (Number(e.clueRev) || 0) > (Number(pr.seenClueRev) || 0) && !e.pin && !e.stall && e.outcome !== '悬案';
       const bits = [
         '[事件] ' + e.title + '｜类型:' + e.kind + '｜事件主角:' + plotLeadLabel(e) + '(' + e.leadId + ')'
           + (e.assist ? '｜协助:' + e.assist : '')
@@ -5102,55 +5049,53 @@
           + '｜阶段:' + e.stage + (e.when ? '｜时机:' + e.when : '')
           + '｜已同步轮数:' + (Number(pr.rounds) || 0) + '｜主角小步:' + (Number(pr.steps) || 0) + '｜冷却:' + (pr.cooldown == null ? 2 : pr.cooldown)
           + (pr.lastStepFloor ? '｜上次小步楼层:' + pr.lastStepFloor : '')
-          + '｜验证:' + (pr.verify === 'passed' ? '通过' : (pr.verify === 'failed' ? '失败（可重新调查）' : '未验证'))
-          + (pr.verifyBy ? '（验证者:' + pr.verifyBy + '）' : '')
           + (e.pin ? '｜🔒已锁线(不可改)' : '')
           + (e.outcome === '悬案' ? '｜结局:悬案（终态，不要写 @ 行；只有作者可重开）' : '')
           + (e.stall ? ('｜⏸受阻:' + (e.blockWhy || '未写原因') + (e.resumeWhen ? '（恢复:' + e.resumeWhen + '）' : '')) : ''),
-        '  Desc: ' + (e.desc || '（空）'),
+        '  Seed（作者想法种子 · 只读）: ' + (e.seed || '（空）'),
+        '  线索清单（作者锁定 · 只读素材；只能安排在正文投放，不能增删改）: '
+          + ((e.clues || []).length
+            ? e.clues.map((c) => '[' + plotClueTag(c, base) + '] ' + c.text + (c.source ? '（' + c.source + '）' : '') + (c.note ? '（' + c.note + '）' : '')).join(' ｜ ')
+            : '（作者未填线索）'),
+        '  真相（作者锁定 · 主 AI 不可见；只在阶段进入 收束 后主 AI 才会拿到并要求揭晓）: ' + (e.secret || '（空）'),
+        '  Desc（当前进展 · 可更新）: ' + (e.desc || '（空）'),
         '  Next: ' + (e.next || '（空）'),
         '  台前切口: ' + ((e.onstage || []).join(' ／ ') || '（空）'),
-        '  后台真相（主 AI 不可见）: ' + (e.secret || '（空）'),
-        '  线索板: ' + ((e.clues || []).map((c) => '[' + c.status + (c.key ? '·关键' : '') + (c.by ? '·发现:' + c.by : '') + '] ' + c.text + (c.source ? '（' + c.source + '）' : '') + (c.note ? '（' + c.note + '）' : '')).join(' ｜ ') || '（暂无）'),
-        '  揭晓门槛: 最少轮数=' + rv.minRounds + '；关键线索=' + rv.needKeyClues + '；需验证=' + (rv.needVerify ? '是' : '否')
-          + (plotEventNeedsGate(e) ? ('（当前：' + (g.ok ? '已满足，可进入收束/揭晓' : '未满足：' + g.why) + '）') : ''),
       ];
+      if (clueDirty) bits.push('  ⚠ 作者在上次同步后更新了线索清单：请检查台前切口是否仍适用；必要时用 @ 台前切口 / @ 主角小步 安排新线索的投放（线索文本 / 种子 / 真相不可改）。');
       if (pr.lastStep) bits.push('  主角近期小步: ' + pr.lastStep);
-      if (pr.verifyNote) bits.push('  验证说明: ' + pr.verifyNote);
       if (e.reason) bits.push('  收束/淡出原因: ' + e.reason);
       lines.push(bits.join('\n'));
     }
-    return '【活跃剧情事件（含后台真相；仅你与作者可见，主 AI 永远看不到 secret）】\n' + lines.join('\n')
-      + '\n（轻同步规则：只根据本轮正文与事件既有 Desc/Next 证据写 @ 行；无变化不要写。'
-      + ' @ 剧情进展｜事件标题｜阶段:…｜状态:…｜下一步:…｜受阻:原因｜恢复:条件；@ 线索｜事件标题｜内容｜状态:已发现/已理解/已验证/已失效｜关键:是/否｜来源:…｜发现者:角色名｜原因:…；'
-      + ' @ 主角小步｜事件标题｜…（仅 world/co 事件，玩家没参与且符合时机/冷却时，主角做的一小步：准备/打探/写信/赶路/托人/试探；须符合主角性格、能力与身份；不结算关键结果、不替玩家回应、不跳过验证）；'
-      + ' @ 台前切口｜事件标题｜…（给主 AI 的可见迹象，不含真相）；@ 验证｜事件标题｜通过/失败｜验证者:角色名｜说明:…；@ 剧情收束｜事件标题｜收束/淡出/悬案｜原因:…。'
-      + ' **线索与人设一致**：@ 线索 的 已发现/已理解/已验证 与 @ 验证 必须对应正文实际写出的人（写 发现者:角色名 / 验证者:角色名）；正文没写谁发现就停在 已投放 或保持原状，不得默认安在事件主角头上，且须符合该人物性格、能力与知识范围（笨拙 / 不擅推理者不能无依据地想通关键线索）。'
-      + ' 悬念未达门槛时 @ 剧情进展 阶段:收束 会被挡下；验证失败会退回成形并允许重新调查，此时可补线索/改下一步。'
-      + ' 暂时不具备调查条件（人物外出 / 等时间 / 不在场）写 @ 剧情进展｜标题｜受阻:原因｜恢复:条件，不要当悬案；悬案只在明确无法继续调查（证据被毁 / 关键人已死 / 线索全断）时写 @ 剧情收束｜标题｜悬案｜原因:…，须先把可查线索标 已失效。锁线事件一律不要写。）';
+    return '【活跃剧情事件（含作者种子 / 线索清单 / 真相；仅你与作者可见，主 AI 永远看不到真相）】\n' + lines.join('\n')
+      + '\n（轻同步规则：只根据本轮正文与事件既有 Seed / Next / 线索清单证据写 @ 行；无变化不要写。'
+      + ' @ 剧情进展｜事件标题｜阶段:…｜状态:…｜下一步:…｜时机:…｜受阻:原因｜恢复:条件（状态=当前进展，只写正文已发生的新变化）；'
+      + ' @ 主角小步｜事件标题｜…（仅 world/co 事件，玩家没参与且符合时机/冷却时，主角做的一小步：准备/打探/写信/赶路/托人/试探；须符合主角性格、能力与身份；不结算关键结果、不替玩家回应）；'
+      + ' @ 台前切口｜事件标题｜…（给主 AI 的可见迹象 / 线索苗头，不含真相）；'
+      + ' @ 剧情收束｜事件标题｜收束/淡出/悬案｜原因:…（收束时机由你按正文自然程度决定；进入收束后主 AI 才会拿到真相并写验证/揭晓）。'
+      + ' **半自动分工（硬规则）**：思路种子 / 线索清单 / 真相由作者锁定——不要写 @ 线索 / @ 验证（会被挡下），也不能新增 / 改写 / 删除事件里的线索、种子或真相；线索只能随正文自然带出（写进 @ 台前切口 或 @ 主角小步）。'
+      + ' 线索由谁发现 / 想通要符合该人物的性格、智力、知识与身份（笨拙 / 不擅推理者不能无依据地想通关键线索；线索有「建议经手」时优先按建议安排，别默认安在事件主角头上）。'
+      + ' 暂时不具备调查条件（人物外出 / 等时间 / 不在场）写 @ 剧情进展｜标题｜受阻:原因｜恢复:条件，不要当悬案；悬案只在明确无法继续调查（证据被毁 / 关键人已死 / 线索全断）时写 @ 剧情收束｜标题｜悬案｜原因:…。锁线事件一律不要写。）';
   }
   function plotPlanSystemPrompt() {
     return [
-      '你是「世界基底」的剧情总编剧（策划），负责把作者给的事件种子完善成可执行的剧情事件台账。只输出一个 <plot_plan>…</plot_plan> 区块，不要解释、不要区块外文字。',
+      '你是「世界基底」的剧情总编剧（过程策划），负责为作者已定好的事件完善「过程」：阶段建议、时机、下一步、台前切口。只输出一个 <plot_plan>…</plot_plan> 区块，不要解释、不要区块外文字。',
       '',
       '输出格式（只策划目标事件一个块）：',
       '<plot_plan>',
-      'Event: 标题|类型(主线/悬念/支线/倒计时)|主角|推进权(player/world/co)|阶段(起线/延展/成形)|时机',
-      'Desc: 当前状态：已发生的事实、各方位置（≤200 字；作者的原想法可整理成事实前提，不要写成计划口吻）',
-      'Next: 下一步有依据的变化或恢复条件（≤120 字；未揭晓悬念要指向可探索线索，不要写成答案）',
-      'Onstage: 台前切口 1 || 台前切口 2（1–3 条，每条 ≤60 字：主 AI 可见的迹象/线索苗头，绝不能包含后台真相）',
-      'Secret: 后台真相 / 幕后后果（仅副 API 与作者可见；主线/支线可空；悬念应写清真相）',
-      'Clue: 关键/普通|状态(未投放/已投放/已发现/已理解)|线索内容|可能来源（0–6 条；未投放线索供后续投放）',
-      'Reveal: 最少轮数|关键线索数|需验证(是/否)  （悬念默认 3|2|是）',
+      'Stage: 起线/延展/成形（建议当前阶段；不要写 收束 / 淡出）',
+      'When: 时机 / 触发条件（可选，如 每 2 轮 / 收到回信时）',
+      'Next: 下一步有依据的变化或恢复条件（≤120 字；指向可探索的线索方向，不要写成答案）',
+      'Onstage: 台前切口 1 || 台前切口 2（1–3 条，每条 ≤60 字：主 AI 可见的迹象 / 线索苗头，绝不能包含真相）',
       '</plot_plan>',
       '',
       '规则：',
-      '1. 保留目标事件给定的「事件主角 / 推进权 / 类型」不随意更改；把作者的想法具体化为可探索的线索、阶段门槛与小步，不许一步揭晓，不要每轮都同一种套路。',
-      '2. 台前切口与后台真相必须严格分离：Onstage 里不能出现 Secret 的内容或「真相是…」的暗示句；Secret 写给后台看。',
-      '3. 主角应能主动推进（准备、打探、联系、赶路等小步），但不得替玩家做决定/回应、不得直接结算关键结果；悬念必须靠线索汇聚 + 验证才可揭晓。',
-      '4. 线索要分散在物件、环境、他人言行、矛盾点等不同来源，允许误导但不要编造新人物/超自然转折；需要至少一条可供验证的关键线索；线索要设计成可由合理的人物发现（不要都设成只能靠事件主角或明显不擅推理的人发现）。',
-      '5. 设计成可失手的路线而非固定流程：关键线索可被销毁/丢失（失效），要预留可替代的来源或替代验证；不要设计「必须拿到唯一某个物品才能推进、丢了就无解」的线性流程。',
-      '6. 未知字段保持简短；宁缺勿滥；不要输出 <world_edit> 或设定条目改动。',
+      '1. 事件的「想法种子 / 线索清单 / 真相」由作者锁定：你不得改写、新增、删除或替换它们，输出里也不要直接写真相答案。',
+      '2. 台前切口与真相严格分离：Onstage 只写正文可自然出现的迹象 / 消息 / 他人转述，不含真相，也不要写成「某角色已发现 / 已想通」。',
+      '3. 围绕作者给的线索清单安排过程：优先把尚未呈现的线索写进台前切口或下一步；线索由谁发现 / 想通要符合该人物性格与能力（线索有「建议经手」时按它安排，别默认交给事件主角或明显不擅推理的人）。',
+      '4. 事件主角应能主动推进（准备、打探、联系、赶路等小步），但不得替玩家做决定 / 回应、不得直接结算关键结果。',
+      '5. 设计成可失手的路线而非固定流程：线索可能被毁 / 丢失或需要替代来源时留出空间；不要设计「必须拿到唯一某个物品才能推进、丢了就无解」的线性流程。',
+      '6. 字段保持简短；宁缺勿滥；不要输出 <world_edit> 或设定条目改动。',
     ].join('\n');
   }
   function plotPlanUserPrompt(eventId) {
@@ -5168,17 +5113,17 @@
       '',
       '【当前场景】' + scene,
       '',
-      '【本次要策划的目标事件（保留标题/类型/主角/推进权，按作者种子完善其余字段）】',
+      '【本次要策划的目标事件（种子 / 线索清单 / 真相由作者锁定；你只完善过程）】',
       JSON.stringify({
         title: ev.title, kind: ev.kind, lead: plotLeadLabel(ev), agency: ev.agency, stage: ev.stage,
-        when: ev.when, idea_or_desc: ev.desc, next: ev.next, onstage: ev.onstage, secret: ev.secret,
-        clues: ev.clues.map((c) => ({ key: c.key, status: c.status, text: c.text, source: c.source, note: c.note || undefined })),
-        reveal: ev.reveal,
+        when: ev.when, seed: ev.seed, desc_now: ev.desc, next: ev.next, onstage: ev.onstage,
+        clues: ev.clues.map((c) => ({ tag: plotClueTag(c, base), text: c.text, source: c.source || undefined, note: c.note || undefined })),
+        secret_for_reference_only_never_put_in_onstage: ev.secret || undefined,
       }, null, 2),
       '',
       '【其他活跃事件（避免撞车 / 抢同一个线索）】\n' + others,
       '',
-      '【任务】请为「' + ev.title + '」输出一个完整的 <plot_plan> 策划块（如作者已填线索/切口可保留并完善）。',
+      '【任务】请为「' + ev.title + '」输出 <plot_plan>（只含 Stage / When / Next / Onstage）；不要改种子 / 线索 / 真相。',
     ].join('\n');
   }
   let plotPlanDraft = null;
@@ -5188,47 +5133,18 @@
     const fence = String.fromCharCode(96, 96, 96);
     const block = (m ? m[1] : txt).split(fence).join('\n');
     const lines = block.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const out = { title: '', kind: '', leadName: '', agency: '', stage: '', when: '', desc: '', next: '', onstage: [], secret: '', clues: [], reveal: null };
+    const out = { stage: '', when: '', next: '', onstage: [] };
     let seen = false;
     for (const ln of lines) {
-      const mm = ln.match(/^(Event|Desc|Next|Onstage|Secret|Clue|Reveal)\s*[:：]\s*(.*)$/i);
+      const mm = ln.match(/^(Stage|When|Next|Onstage)\s*[:：]\s*(.*)$/i);
       if (!mm) continue;
       const key = mm[1].toLowerCase(), val = String(mm[2] || '').trim();
-      if (key === 'event') {
-        const parts = val.split(/\s*[|｜]\s*/).map((x) => x.trim());
-        out.title = parts[0] || '';
-        out.kind = PLOT_KINDS.indexOf(parts[1]) >= 0 ? parts[1] : '';
-        out.leadName = parts[2] || '';
-        const ag = parts[3] || '';
-        out.agency = PLOT_AGENCIES.indexOf(ag.toLowerCase()) >= 0 ? ag.toLowerCase() : (ag === '玩家' ? 'player' : (ag === '世界' ? 'world' : ''));
-        out.stage = ['起线', '延展', '成形'].indexOf(parts[4]) >= 0 ? parts[4] : '';
-        out.when = parts[5] || '';
-        seen = true;
-      } else if (key === 'desc') out.desc = val;
-      else if (key === 'next') out.next = val;
-      else if (key === 'secret') out.secret = val;
-      else if (key === 'onstage') out.onstage = val.split(/\s*(?:\|\||／)\s*/).map((x) => x.trim()).filter(Boolean).slice(0, 3);
-      else if (key === 'clue') {
-        const parts = val.split(/\s*[|｜]\s*/).map((x) => x.trim());
-        if (!parts.length) continue;
-        let keyFlag = false, status = '未投放', idx = 0;
-        if (/^(关键|核心|key)$/i.test(parts[0])) { keyFlag = true; idx = 1; }
-        else if (/^(普通|次要|normal)$/i.test(parts[0])) { idx = 1; }
-        else if (parts.length >= 2 && PLOT_CLUE_STATUS.indexOf(parts[0]) >= 0) { idx = 0; }
-        if (PLOT_CLUE_STATUS.indexOf(parts[idx] || '') >= 0) { status = parts[idx]; idx++; }
-        const text = String(parts[idx] || '').trim();
-        const source = String(parts[idx + 1] || '').trim();
-        if (text) out.clues.push({ key: keyFlag, status, text: text.slice(0, 160), source: source.slice(0, 60) });
-      } else if (key === 'reveal') {
-        const parts = val.split(/\s*[|｜]\s*/).map((x) => x.trim());
-        out.reveal = {
-          minRounds: plotNum(parts[0], 3, 0, 50),
-          needKeyClues: plotNum(parts[1], 2, 0, 20),
-          needVerify: parts[2] === undefined ? true : !/^(?:否|no|false|0|不需要)$/i.test(parts[2]),
-        };
-      }
+      if (key === 'stage') { out.stage = ['起线', '延展', '成形'].indexOf(val) >= 0 ? val : ''; seen = true; }
+      else if (key === 'when') { out.when = val; seen = true; }
+      else if (key === 'next') { out.next = val; seen = true; }
+      else if (key === 'onstage') { out.onstage = val.split(/\s*(?:\|\||／)\s*/).map((x) => x.trim()).filter(Boolean).slice(0, 3); seen = true; }
     }
-    return seen || out.desc || out.next ? out : null;
+    return seen ? out : null;
   }
   let plotBusy = false;
   async function plotPlanGene(eventId) {
@@ -5257,16 +5173,13 @@
     const ev = (st.events || []).find((e) => e.id === plotPlanDraft.id);
     if (!ev) { toast('warning', '目标事件已不存在。'); return; }
     const d = plotPlanDraft.draft;
-    const body = '<div class="sjda-sheetnote" style="margin-top:0">总编剧策划预览（<b>尚未应用</b>）；事件主角 / 推进权 / 类型保留你原来的选择。应用后会覆盖该事件的 Desc / Next / 台前切口 / 后台真相 / 线索板 / 揭晓门槛（旧值会自动记入历史，可撤销）。</div>'
+    const body = '<div class="sjda-sheetnote" style="margin-top:0">总编剧策划预览（<b>尚未应用</b>）；只完善<b>过程</b>（阶段 / 时机 / 下一步 / 台前切口）。<b>想法种子 / 线索清单 / 真相保持不变</b>（旧过程值会自动记入历史，可撤销）。</div>'
       + '<div class="sjda-formhint">目标事件：<b>' + esc(ev.title) + '</b>（' + esc(ev.kind) + ' · 主角 ' + esc(plotLeadLabel(ev)) + ' · ' + esc(plotAgencyLabel(ev.agency)) + '）</div>'
       + '<pre class="sjda-injtext" data-sjda-drvplanpreview="1">' + esc([
-        'Event: ' + ev.title + '|' + ev.kind + '|' + plotLeadLabel(ev) + '|' + ev.agency + '|' + (d.stage || ev.stage) + (d.when || ev.when ? '|' + (d.when || ev.when) : ''),
-        'Desc: ' + (d.desc || ''),
-        'Next: ' + (d.next || ''),
-        'Onstage: ' + (d.onstage.join(' || ') || ''),
-        'Secret: ' + (d.secret || ''),
-        ...d.clues.map((c) => 'Clue: ' + (c.key ? '关键' : '普通') + '|' + c.status + '|' + c.text + '|' + (c.source || '')),
-        'Reveal: ' + (d.reveal ? [d.reveal.minRounds, d.reveal.needKeyClues, d.reveal.needVerify ? '是' : '否'].join('|') : '（保持原值）'),
+        'Stage: ' + (d.stage || (ev.stage + '（不变）')),
+        'When: ' + (d.when || (ev.when || '（空）')),
+        'Next: ' + (d.next || '（空）'),
+        'Onstage: ' + (d.onstage.join(' || ') || '（空）'),
       ].join('\n')) + '</pre>'
       + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>';
     openSheet({
@@ -5283,12 +5196,8 @@
     const d = plotPlanDraft.draft;
     plotHistoryPush(state);
     if (d.when) ev.when = d.when.slice(0, 80);
-    if (d.desc) ev.desc = d.desc.slice(0, 400);
     if (d.next) ev.next = d.next.slice(0, 240);
     if (d.onstage && d.onstage.length) ev.onstage = d.onstage.slice(0, 3).map((x) => x.slice(0, 90));
-    if (d.secret) ev.secret = d.secret.slice(0, 600);
-    if (d.clues && d.clues.length) ev.clues = d.clues.map((c) => plotClueNorm(c));
-    if (d.reveal) ev.reveal = { minRounds: d.reveal.minRounds, needKeyClues: d.reveal.needKeyClues, needVerify: d.reveal.needVerify };
     if (d.stage && ['起线', '延展', '成形'].indexOf(d.stage) >= 0) ev.stage = d.stage;
     ev.updatedAt = Date.now();
     writePlot(state);
@@ -5330,29 +5239,64 @@
     const nm = loc && loc.item ? String(loc.item.title || '') : '';
     return { leadKind: typ === 'org' ? '势力' : '人物', leadId: id, leadName: nm };
   }
-  function plotClueLines(clues) {
-    return (clues || []).map((c) => {
-      const head = [c.status, c.key ? '关键' : '普通', c.text, c.source].join('|');
-      if (!c.by) return head + (c.note ? ('|' + c.note) : '');
-      return head + '|' + (c.note || '') + '|' + c.by;
-    }).join('\n');
-  }
-  function plotParseClueLines(txt) {
-    const out = [];
-    for (const raw of String(txt || '').split(/\r?\n/)) {
-      const line = raw.trim(); if (!line) continue;
-      const parts = line.split(/\s*[|｜]\s*/).map((x) => x.trim());
-      let status = '未投放', key = false, idx = 0;
-      if (PLOT_CLUE_STATUS.indexOf(parts[0]) >= 0) { status = parts[0]; idx = 1; }
-      if (/^(关键|核心|是|true)$/i.test(parts[idx] || '')) { key = true; idx++; }
-      else if (/^(普通|否|false)$/i.test(parts[idx] || '')) { idx++; }
-      const text = String(parts[idx] || '').trim();
-      const source = String(parts[idx + 1] || '').trim();
-      const note = String(parts[idx + 2] || '').trim();
-      const by = String(parts[idx + 3] || '').trim();
-      if (!text) continue;
-      out.push(plotClueNorm({ id: plotClueNewId(), status, key, text, source, note, by }));
+  /* v6.4.0：线索行编辑器 —— 物品关联下拉（读设定库「器物」条目，id 存 itemId）+ 待建立名 + 建议经手 */
+  function plotItemOptionsHtml(base, curSel) {
+    const opt = (v, label) => '<option value="' + esc(v) + '"' + (curSel === v ? ' selected' : '') + '>' + esc(label) + '</option>';
+    let out = opt('', '不关联器物') + opt('__pending', '待建立（还没写进设定库）');
+    const c = (base.cats || []).find((x) => x.name === '器物');
+    let hit = false;
+    for (const it of ((c && c.items) || [])) {
+      if (!it || it.rel) continue;
+      if (curSel === 'item:' + it.id) hit = true;
+      out += opt('item:' + it.id, '器物 · ' + String(it.title || '（无标题）'));
     }
+    /* 关联的器物条目已被删：保留原 itemId 作为选项，避免编辑保存时静默丢失关联 */
+    if (!hit && /^item:/.test(String(curSel || ''))) out += opt(curSel, '器物 · （条目已删除）');
+    return out;
+  }
+  function plotClueRowHtml(base, c) {
+    const o = c || {};
+    const type = PLOT_CLUE_TYPES.indexOf(String(o.type || '')) >= 0 ? String(o.type) : '其他';
+    const isItem = type === '物品';
+    const sel = o.itemId ? ('item:' + o.itemId) : (o.itemName ? '__pending' : '');
+    const pendName = o.itemId ? '' : (o.itemName || '');
+    return '<div class="sjda-cluerow" data-sjda-cluerow="1" data-sjda-cid="' + esc(o.id || '') + '" style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:8px">'
+      + '<select class="sjda-input sjda-pinput" style="width:78px" data-sjda-cluetype="1">' + PLOT_CLUE_TYPES.map((x) => '<option value="' + x + '"' + (type === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>'
+      + '<input class="sjda-input" style="flex:1;min-width:140px" data-sjda-cluetext="1" value="' + esc(o.text || '') + '" placeholder="线索内容（物品 / 他人无意中的言语 / 其他）">'
+      + '<label style="white-space:nowrap"><input type="checkbox" data-sjda-cluekey="1"' + (o.key ? ' checked' : '') + '> 关键</label>'
+      + '<input class="sjda-input" style="width:100px" data-sjda-cluesrc="1" value="' + esc(o.source || '') + '" placeholder="来源（可选）">'
+      + '<input class="sjda-input" style="width:120px" data-sjda-cluehint="1" value="' + esc(o.hintWho || '') + '" placeholder="建议经手人（可选）">'
+      + '<span data-sjda-clueitembox="1" style="display:' + (isItem ? 'flex' : 'none') + ';flex-wrap:wrap;gap:4px;align-items:center;width:100%">'
+      + '<select class="sjda-input sjda-pinput" style="flex:1;min-width:150px" data-sjda-clueitem="1">' + plotItemOptionsHtml(base, sel) + '</select>'
+      + '<input class="sjda-input" style="width:150px" data-sjda-clueitemname="1" value="' + esc(pendName) + '" placeholder="待建立器物名">'
+      + '</span>'
+      + '<button class="sjda-mini sjda-mini-danger" data-sjda-cluedel="1" title="移除这条线索">移除</button>'
+      + '</div>';
+  }
+  function plotCollectClues(sh) {
+    const out = [];
+    Array.from(sh.querySelectorAll('[data-sjda-cluerow]')).forEach((row) => {
+      const q = (a) => row.querySelector('[' + a + ']');
+      const val = (a) => { const el = q(a); return el ? String(el.value == null ? '' : el.value).trim() : ''; };
+      const text = val('data-sjda-cluetext');
+      if (!text) return;
+      const type = PLOT_CLUE_TYPES.indexOf(val('data-sjda-cluetype')) >= 0 ? val('data-sjda-cluetype') : '其他';
+      const itemSel = val('data-sjda-clueitem');
+      let itemId = '', itemName = '';
+      if (type === '物品') {
+        if (itemSel.indexOf('item:') === 0) itemId = itemSel.slice(5);
+        else if (itemSel === '__pending') itemName = val('data-sjda-clueitemname');
+      }
+      out.push(plotClueNorm({
+        id: row.getAttribute('data-sjda-cid') || '',
+        text, type,
+        key: !!((q('data-sjda-cluekey') || {}).checked),
+        itemId, itemName,
+        hintWho: val('data-sjda-cluehint'),
+        source: val('data-sjda-cluesrc'),
+        note: '',
+      }));
+    });
     return out.slice(0, 30);
   }
   function openPlotSheet(id) {
@@ -5364,36 +5308,37 @@
     const sel = (attr, vals, cur) => '<select class="sjda-input sjda-pinput" ' + attr + '="1">'
       + vals.map((v) => '<option value="' + esc(v[0]) + '"' + (String(cur) === String(v[0]) ? ' selected' : '') + '>' + esc(v[1]) + '</option>').join('') + '</select>';
     const moreOpen = e.kind === '悬念';
+    const clueRows = (e.clues || []).map((c) => plotClueRowHtml(base, c)).join('');
     const body = '<div class="sjda-sheetnote" style="margin-top:0">'
-      + '只有<b>标题</b>必填；其余都能用默认值，或保存后在事件卡片上点「AI 策划」补全。<b>事件主角</b>与<b>推进权</b>决定“玩家不推时谁来推”：<b>world/co</b> 由主角按冷却小步推进；<b>player</b> 必须等玩家行动。<b>后台真相</b>只给副 API 与作者，永不注入主 AI。'
+      + '<b>半自动模式</b>：<b>想法种子 / 线索清单 / 真相</b>由你锁定，副 API 只能写过程（阶段 / 下一步 / 台前切口 / 收束时机）；只有<b>标题</b>必填。线索「物品」可直接关联设定库「器物」条目（改名自动跟随）；还没建的器物选「待建立」先记名字，建好后再回来关联。'
       + '</div>'
       + '<div class="sjda-field"><label class="sjda-flabel">标题<span class="sjda-freq">*</span></label><input class="sjda-input" data-sjda-drv-title="1" value="' + esc(e.title) + '" placeholder="如 藏宝图疑云"></div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">类型</label>' + sel('data-sjda-drv-kind', [['主线', '主线'], ['悬念', '悬念'], ['支线', '支线'], ['倒计时', '倒计时']], e.kind) + '<div class="sjda-formnote">选「悬念」会自动展开线索板与揭晓门槛；其它类型不用填。</div></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">类型</label>' + sel('data-sjda-drv-kind', [['主线', '主线'], ['悬念', '悬念'], ['支线', '支线'], ['倒计时', '倒计时']], e.kind) + '</div>'
       + '<div class="sjda-field"><label class="sjda-flabel">事件主角（主动推动者）</label><select class="sjda-input sjda-pinput" data-sjda-drv-lead="1">' + plotLeadOptionsHtml(base, plotLeadToVal(e)) + '</select><div class="sjda-formnote">选「无（环境 / 制度）」= 没有具体人物，按世界自身推进。</div></div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">当前状态 / 想法种子<span class="sjda-formnote">写「现在已发生了什么 + 你大概想往哪走」（写现状 / 想法，不写会怎么发生）；没想好可空，保存后点「AI 策划」展开</span></label><textarea class="sjda-textarea" data-sjda-drv-desc="1" rows="3" placeholder="例：主角在客栈收到一张缺角藏宝图，谁寄的、缺角在哪都不知道；想查清缺角下落（不要写「接下来他去钟楼发现铜匣」这种经过）">' + esc(e.desc) + '</textarea></div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">后台真相 / 幕后后果<span class="sjda-formnote">仅副 API 与作者可见，永不注入主 AI；悬念建议填，非悬念可空</span></label><textarea class="sjda-textarea" data-sjda-drv-secret="1" rows="3" placeholder="例如：缺角其实藏在钟楼地下的铜匣里">' + esc(e.secret) + '</textarea></div>'
-      + '<details class="sjda-fold" data-sjda-drv-more="1"' + (moreOpen ? ' open' : '') + '><summary>更多设置（可选）：协助方 / 推进权 / 阶段 / 时机 / 下一步 / 台前切口 / 线索板 / 揭晓门槛</summary>'
+      + '<div class="sjda-field"><label class="sjda-flabel">想法种子<span class="sjda-formnote">作者锁定（AI 只读）；写这件事的起点 / 你大概想往哪走（不写经过、不写怎么发生）</span></label><textarea class="sjda-textarea" data-sjda-drv-seed="1" rows="3" placeholder="例：主角在客栈收到一张缺角藏宝图，谁寄的、缺角在哪都不知道；想查清缺角下落">' + esc(e.seed || '') + '</textarea></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">线索清单<span class="sjda-formnote">作者锁定，AI 只读素材（副 API 只安排投放，不改内容）；「物品」可关联设定库「器物」或先写待建立名；「关键」仅作提示（不参与校验）；「建议经手人」可选（让副 API 优先按此人安排发现 / 想通）</span></label>'
+      + '<div data-sjda-drv-clues="1">' + (clueRows || '') + '</div>'
+      + '<button class="sjda-mini" data-sjda-clueadd="1">＋ 添加线索</button></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">真相<span class="sjda-formnote">作者锁定；仅副 API 与作者可见，永不提前注入主 AI —— 只有副 API 把阶段推进到「收束」后，简报才会带上它并要求揭晓</span></label><textarea class="sjda-textarea" data-sjda-drv-secret="1" rows="3" placeholder="例如：缺角其实藏在钟楼地下的铜匣里">' + esc(e.secret) + '</textarea></div>'
+      + '<details class="sjda-fold" data-sjda-drv-more="1"' + (moreOpen ? ' open' : '') + '><summary>更多设置（可选）：协助方 / 推进权 / 阶段 / 时机 / 当前进展 / 下一步 / 台前切口 / 悬案</summary>'
       + '<div class="sjda-field"><label class="sjda-flabel">协助方<span class="sjda-formnote">可选，如 势力 / 同伴名字</span></label><input class="sjda-input" data-sjda-drv-assist="1" value="' + esc(e.assist) + '"></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">推进权</label>' + sel('data-sjda-drv-agency', [['world', 'world：玩家不推主角也按规则小步推进'], ['co', 'co：玩家/主角都可推'], ['player', 'player：必须等玩家行动']], e.agency) + '</div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">阶段</label>' + sel('data-sjda-drv-stage', PLOT_STAGES.map((x) => [x, x]), e.stage) + '<div class="sjda-formnote">悬念进入「收束 / 揭晓」默认受门槛限制（AI 输出会被挡下；作者手动可越过，但请谨慎）。</div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">阶段</label>' + sel('data-sjda-drv-stage', PLOT_STAGES.map((x) => [x, x]), e.stage) + '<div class="sjda-formnote">收束 / 揭晓时机默认由副 API 按正文自然程度决定（无轮数 / 线索数 / 验证门槛）；作者可随时手改或锁线。</div>'
       + '<label class="sjda-secrow" style="margin-top:6px"><input type="checkbox" data-sjda-drv-unsolved="1"' + (e.outcome === '悬案' ? ' checked' : '') + '> 悬案（明确无法继续调查）'
-      + '<span>只有<b>明确无法继续</b>（证据已毁 / 关键人已死 / 线索全断）才勾；勾上后按「收束」结束且不要求门槛。<b>暂时</b>不具备条件（外出 / 旅行 / 没空）请用「暂搁」或让管理员记<b>受阻</b>。</span></label>'
+      + '<span>只有<b>明确无法继续</b>（证据已毁 / 关键人已死 / 线索全断）才勾；勾上后按「收束」结束，原因必填且不得是暂态理由。<b>暂时</b>不具备条件（外出 / 旅行 / 没空）请用「暂搁」或让管理员记<b>受阻</b>。</span></label>'
       + '<input class="sjda-input" style="margin-top:4px" data-sjda-drv-reason="1" value="' + esc(e.reason) + '" placeholder="悬案 / 淡出的原因（勾悬案时必填）">'
       + '</div>'
       + '<div class="sjda-field"><label class="sjda-flabel">时机 / 触发条件<span class="sjda-formnote">可选，如 每 2 轮 / 玩家到钟楼后 / 收到回信时</span></label><input class="sjda-input" data-sjda-drv-when="1" value="' + esc(e.when) + '"></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">当前进展<span class="sjda-formnote">通常由副 API 自动维护（@ 剧情进展 状态:…）；也可手改（与想法种子分开）</span></label><textarea class="sjda-textarea" data-sjda-drv-desc="1" rows="2">' + esc(e.desc || '') + '</textarea></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">下一步 Next<span class="sjda-formnote">有依据的下一步 / 恢复条件；不要写成计划结局</span></label><textarea class="sjda-textarea" data-sjda-drv-next="1" rows="2">' + esc(e.next) + '</textarea></div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">台前切口<span class="sjda-formnote">每行一条（最多 3 条）；给主 AI 的可见迹象 / 线索苗头，<b>绝不能写后台真相</b></span></label><textarea class="sjda-textarea" data-sjda-drv-onstage="1" rows="3">' + esc((e.onstage || []).join('\n')) + '</textarea></div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">线索板<span class="sjda-formnote">每行：状态|关键/普通|线索内容|来源|原因（可空）|发现者（可空，自动记录谁发现的）；状态：未投放/已投放/已发现/已理解/已验证/已失效</span></label><textarea class="sjda-textarea" data-sjda-drv-clues="1" rows="4" placeholder="已发现|关键|钟楼图纸缺了一角|老管理员||林知夏">' + esc(plotClueLines(e.clues)) + '</textarea></div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">揭晓门槛<span class="sjda-formnote">悬念默认：最少 3 个有效回复、2 条关键线索已理解、需 1 次验证；验证失败可重新调查</span></label>'
-      + '<div class="sjda-itemrelacts" style="flex-wrap:wrap">最少轮数 <input class="sjda-input" style="width:64px" type="number" min="0" max="50" data-sjda-drv-minr="1" value="' + e.reveal.minRounds + '"> 关键线索 <input class="sjda-input" style="width:64px" type="number" min="0" max="20" data-sjda-drv-keys="1" value="' + e.reveal.needKeyClues + '">'
-      + '<label><input type="checkbox" data-sjda-drv-needv="1"' + (e.reveal.needVerify ? ' checked' : '') + '> 需验证</label></div></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">台前切口<span class="sjda-formnote">每行一条（最多 3 条）；给主 AI 的可见迹象 / 线索苗头，<b>绝不能写真相</b>。副 API 每轮会按线索清单追加新切口（旧的保留到被挤掉）；想立刻换掉旧切口可在这里手动清空 / 改写</span></label><textarea class="sjda-textarea" data-sjda-drv-onstage="1" rows="3">' + esc((e.onstage || []).join('\n')) + '</textarea></div>'
       + '</details>'
       + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>';
     openSheet({
       title: ev ? '编辑事件' : '新建事件',
       body: body,
       foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>'
-        + '<button class="sjda-btn" data-sjda-drvokplan="' + esc(ev ? ev.id : '') + '" title="先保存，再让副 API 总编剧按种子起草 Desc / Next / 台前切口 / 线索板（先出预览再应用）">保存并让 AI 策划</button>'
+        + '<button class="sjda-btn" data-sjda-drvokplan="' + esc(ev ? ev.id : '') + '" title="先保存，再让副 API 总编剧完善过程（阶段 / 时机 / 下一步 / 台前切口），不改种子 / 线索 / 真相（先出预览再应用）">保存并让 AI 策划</button>'
         + '<button class="sjda-btn sjda-btn-primary" data-sjda-drvok="' + esc(ev ? ev.id : '') + '">保存</button>',
     });
   }
@@ -5411,6 +5356,10 @@
     const reason = get('data-sjda-drv-reason').trim().slice(0, 200);
     if (unsolved && !reason) { relLabelErr('勾选悬案时请填写原因（明确无法继续调查：证据被毁 / 关键人已死 / 线索全断）。'); return; }
     const lead = plotLeadFromVal(base, get('data-sjda-drv-lead'));
+    const newClues = plotCollectClues(sh);
+    const oldCluesJson = JSON.stringify((ev0 && ev0.clues) || []);
+    const cluesChanged = !!ev0 && JSON.stringify(newClues) !== oldCluesJson;
+    const wasUnsolved = !!(ev0 && ev0.outcome === '悬案');
     const ev = plotEventNorm(Object.assign({}, ev0 || {}, {
       id: ev0 ? ev0.id : plotNewId(),
       title,
@@ -5422,16 +5371,13 @@
       outcome: unsolved ? '悬案' : '',
       reason: reason,
       when: get('data-sjda-drv-when'),
+      seed: get('data-sjda-drv-seed').trim().slice(0, 400),
       desc: get('data-sjda-drv-desc'),
       next: get('data-sjda-drv-next'),
       onstage: get('data-sjda-drv-onstage').split(/\r?\n/).map((x) => x.trim()).filter(Boolean),
       secret: get('data-sjda-drv-secret'),
-      clues: plotParseClueLines(get('data-sjda-drv-clues')),
-      reveal: {
-        minRounds: plotNum(get('data-sjda-drv-minr'), 3, 0, 50),
-        needKeyClues: plotNum(get('data-sjda-drv-keys'), 2, 0, 20),
-        needVerify: !!(sh.querySelector('[data-sjda-drv-needv]') || {}).checked,
-      },
+      clues: newClues,
+      clueRev: ev0 ? ((Number(ev0.clueRev) || 0) + (cluesChanged ? 1 : 0)) : 0,
       createdAt: ev0 ? ev0.createdAt : Date.now(),
       updatedAt: Date.now(),
       closedAt: (unsolved || (ev0 && ev0.closedAt)) ? (ev0 && ev0.closedAt ? ev0.closedAt : Date.now()) : 0,
@@ -5443,10 +5389,6 @@
       const chk = plotUnsolvedCheck(ev0, reason);
       if (!chk.ok) toast('info', '提示：' + chk.why + '（你已手动标记悬案，AI 侧仍按规则校验。）');
     }
-    if (!unsolved && ev0 && ev0.stage !== '收束' && ev.stage === '收束' && plotEventNeedsGate(ev0)) {
-      const g = plotGate(ev0);
-      if (!g.ok) toast('info', '提示：该悬念尚未满足揭晓门槛（' + g.why + '）；你已手动越过，AI 侧仍按门槛校验。');
-    }
     plotHistoryPush(state);
     if (ev0) state.events = state.events.map((x) => x.id === ev0.id ? ev : x);
     else state.events = (state.events || []).concat([ev]);
@@ -5454,7 +5396,10 @@
     closeSheet();
     inject(); rerender({ top: true });
     toast('success', ev0 ? '事件已更新。' : '事件已创建。');
-    /* v6.2.1：「保存并让 AI 策划」——保存成功后直接进入总编剧策划（先出预览，不自动应用） */
+    if (wasUnsolved && unsolved && cluesChanged) {
+      toast('info', '线索已更新；事件仍是「悬案」（AI 不会动悬案）—— 要恢复推进请点卡片上的「重开」。');
+    }
+    /* v6.2.1：「保存并让 AI 策划」——保存成功后直接进入总编剧过程策划（先出预览，不自动应用） */
     if (opts && opts.plan) { plotPlanGene(ev.id).catch(() => {}); }
   }
   function plotToggleFlag(id, key) {
@@ -5534,29 +5479,26 @@
         e.outcome === '悬案' ? '<span class="sjda-kind" title="悬案：明确无法继续调查（作者可重开）">悬案</span>' : '',
         e.stall ? '<span class="sjda-offbadge"' + (e.blockWhy ? ' title="' + esc('受阻：' + e.blockWhy) + '"' : '') + '>' + (e.blockWhy ? '受阻' : '暂搁') + '</span>' : '',
         e.pin ? '<span class="sjda-lockbadge" title="作者锁线：AI 不改">🔒</span>' : ''].join(' ');
-      const g = plotEventNeedsGate(e) ? plotGate(e) : null;
-      const clueStats = (e.clues || []).length
-        ? '线索 ' + (e.clues || []).map((c) => c.status).join('/') + '（关键 ' + (e.clues || []).filter((c) => c.key && (c.status === '已理解' || c.status === '已验证')).length + '/' + e.reveal.needKeyClues + '）'
-        : '无线索';
+      const clueLines = (e.clues || []).map((c) => '[' + plotClueTag(c, base) + '] ' + c.text + (c.source ? '（' + c.source + '）' : '')).join(' ／ ');
       const stallKey = (e.stall && (e.blockWhy || e.resumeWhen))
         ? ['受阻', (e.blockWhy || '未写原因') + (e.resumeWhen ? '（恢复条件：' + e.resumeWhen + '）' : '')]
         : null;
       const rows = [
         ['事件主角', plotLeadLabel(e) + '（' + plotAgencyLabel(e.agency) + '）' + (e.assist ? ' · 协助：' + e.assist : '')],
         ['时机 / 轮数', (e.when || '未设定') + ' · 已同步 ' + (e.progress.rounds || 0) + ' 轮 · 主角小步 ' + (e.progress.steps || 0) + ' 次' + (e.progress.lastStepFloor ? '（上次 F' + e.progress.lastStepFloor + '）' : '')],
-        ['当前状态', e.desc || '（未填）'],
+        ['想法种子', e.seed || '（未填）'],
+        ['当前进展', e.desc || '（未填）'],
         ['下一步', e.next || '（未填）'],
         ...(stallKey ? [stallKey] : []),
         ...(e.outcome === '悬案' ? [['结局', '悬案' + (e.reason ? '：' + e.reason : '（未写原因）')]] : []),
         ['台前切口', (e.onstage || []).join(' ／ ') || '（未填）'],
-        ['后台真相', e.secret ? '已填写（仅副 API 与你可见；点「改」查看）' : '（未填）'],
-        ['线索 / 门槛', clueStats + (g ? (' · 揭晓门槛：' + (g.ok ? '已满足' : '未满足（' + g.why + '）')) : '')],
-        ['验证', e.progress.verify === 'passed' ? ('通过' + (e.progress.verifyNote ? '：' + e.progress.verifyNote : '')) : (e.progress.verify === 'failed' ? ('失败（可重新调查）' + (e.progress.verifyNote ? '：' + e.progress.verifyNote : '')) : '未验证')],
+        ['真相', e.secret ? '已填写（仅副 API 与你可见；点「改」查看）' : '（未填）'],
+        ['线索清单', clueLines || '（未填）'],
       ];
       return '<div class="sjda-pfcard" data-sjda-drvev="' + esc(e.id) + '">'
         + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">' + esc(e.title) + '</span> ' + badges + '<span class="sjda-grow"></span>'
         + '<button class="sjda-mini" data-sjda-drvedit="' + esc(e.id) + '">改</button>'
-        + '<button class="sjda-mini sjda-mini-ai" data-sjda-drvplan="' + esc(e.id) + '" title="让副 API 总编剧按事件种子完善 Desc/Next/台前切口/后台真相/线索板（先预览再应用）">AI 策划</button>'
+        + '<button class="sjda-mini sjda-mini-ai" data-sjda-drvplan="' + esc(e.id) + '" title="让副 API 总编剧完善过程（阶段 / 时机 / 下一步 / 台前切口），不改种子 / 线索 / 真相（先预览再应用）">AI 策划</button>'
         + '</div>'
         + rows.map(([k, v]) => '<div class="sjda-pfkv"><span class="sjda-pfkv-k">' + esc(k) + '</span><span class="sjda-pfkv-v">' + esc(v) + '</span></div>').join('')
         + '<div class="sjda-itemrelacts">'
@@ -5574,14 +5516,14 @@
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">剧情引擎</span><span class="sjda-pftag">副 API 每轮轻同步 · 因果由你手控</span><span class="sjda-grow"></span>'
       + (state.history && state.history.length ? '<button class="sjda-mini" data-sjda-drvundo="1" title="撤销上一次引擎改动（编辑 / 删 / 策划应用）">撤销改动</button>' : '')
       + '<button class="sjda-mini sjda-mini-ai" data-sjda-drvnew="1">＋ 新建事件</button></div>'
-      + '<div class="sjda-formhint">每条事件可设<b>事件主角</b>与<b>推进权</b>：<b>world / co</b> 在玩家不推时由主角按冷却小步推进（只进台账/台前迹象，不写别处完整场景）；<b>player</b> 须等玩家行动。后台真相只给副 API 与你，永不注入主 AI；主 AI 只拿下方简报（1 主切口 + 可选 1 微痕）。活跃事件 ' + activeN + ' 条（上限 ' + state.director.maxActive + '）。</div>'
+      + '<div class="sjda-formhint">半自动模式：每条事件的<b>想法种子 / 线索清单 / 真相</b>由你锁定；副 API 每轮轻同步只写<b>过程</b>（阶段 / 当前进展 / 下一步 / 台前切口 / 主角小步 / 何时收束），不改三要素。线索「物品」可关联设定库「器物」条目（待建立的建好后回事件里关联）；真相只给副 API 与你，永不提前注入主 AI（进入「收束」阶段后才会随简报给出）。<b>事件主角</b>与<b>推进权</b>：<b>world / co</b> 在玩家不推时由主角按冷却小步推进（只进台账/台前迹象，不写别处完整场景）；<b>player</b> 须等玩家行动。主 AI 只拿下方简报（1 主切口 + 可选 1 微痕）。活跃事件 ' + activeN + ' 条（上限 ' + state.director.maxActive + '）。</div>'
       + '<div class="sjda-formhint">简报侵入度：' + levelSel + '　<button class="sjda-mini" data-sjda-drvnow="1" title="立即让副 API 轻同步最后一条 AI 回复（通常每轮自动跑，这里手动触发）">立即轻同步</button></div>'
       + '</div>'
       + '<div class="sjda-pfcard" data-sjda-engbrief="1">'
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">本轮简报预览</span><span class="sjda-pftag">注入给主 AI 的原文（不含真相）</span></div>'
       + (brief ? '<pre class="sjda-injtext" data-sjda-drvbrief="1">' + esc(brief) + '</pre>' : '<div class="sjda-formhint" data-sjda-drvbrief="1">还没有活跃事件；新建事件并填上「台前切口」后，这里会出现本轮给主 AI 的简报。</div>')
       + '</div>'
-      + ((evs.length ? evs.map(card).join('') : '<div class="sjda-pfcard"><div class="sjda-formhint" data-sjda-engempty="1">还没有剧情事件。点「＋ 新建事件」写下事件标题、事件主角、推进权与想法种子，再点卡片上的「AI 策划」让总编剧补全线索与台前切口。</div></div>'))
+      + ((evs.length ? evs.map(card).join('') : '<div class="sjda-pfcard"><div class="sjda-formhint" data-sjda-engempty="1">还没有剧情事件。点「＋ 新建事件」写下标题、想法种子、线索清单与真相；过程（阶段 / 下一步 / 台前切口 / 何时收束）交给副 API。</div></div>'))
       + '</div>';
   }
 
@@ -9476,12 +9418,11 @@
       '? 对象｜问题                         （拿不准要不要记时提问，不改设定）',
       '@ 场景｜时间:…｜地点:…｜在场:…｜备注:…（更新当前场景：只写有变化的字段，未写的字段保留；在场写 角色·人物 标题，、分隔）',
       '@ 事件｜时间｜地点｜事件内容          （记本轮正文已演、会影响后续的 1–2 条大事；没有就不写）',
-      '@ 剧情进展｜事件标题｜阶段:…｜状态:…｜下一步:…｜时机:…｜受阻:原因｜恢复:条件  （更新已有剧情事件；阶段只可选 起线/延展/成形/收束/淡出；悬念未达揭晓门槛写 收束 会被挡下；受阻=暂时不具备调查条件如某人外出/等时间，事件暂不注入不推进，解除写 受阻:无）',
-      '@ 线索｜事件标题｜线索内容｜状态:已发现｜关键:是/否｜来源:…｜发现者:角色名｜原因:… （记录线索被发现/理解/验证/已失效；新线索也这样写；状态：未投放/已投放/已发现/已理解/已验证/已失效；发现者写正文里实际发现它的人，正文没写谁发现时状态停在 已投放 或保持原状（未投放/已投放 不用写发现者）；不得把发现默认安在事件主角头上；证据被毁/丢失等写 状态:已失效 并写 原因:…，已失效线索不计入门槛）',
+      '@ 剧情进展｜事件标题｜阶段:…｜状态:…｜下一步:…｜时机:…｜受阻:原因｜恢复:条件  （更新已有剧情事件；阶段只可选 起线/延展/成形/收束/淡出；状态=当前进展（只写正文已发生的新变化）；收束时机由你按正文自然程度决定；受阻=暂时不具备调查条件如某人外出/等时间，事件暂不注入不推进，解除写 受阻:无）',
       '@ 主角小步｜事件标题｜主角做了什么       （仅推进权 world/co 的事件：玩家没参与且符合时机/冷却时，事件主角做的一小步：准备/打探/写信/赶路/托人/试探；须符合主角的性格、能力与身份，不能让笨拙/迟钝的角色突然做出精明的推断或打探成果；不结算关键结果、不替玩家回应；player 事件不能写）',
       '@ 台前切口｜事件标题｜可见迹象…        （给主 AI 的本轮可见迹象/切口，1 条，绝不含后台真相）',
-      '@ 验证｜事件标题｜通过/失败｜验证者:角色名｜说明:…     （悬念验证结果；验证者写正文里实际完成验证的人，说明写依据；不得让不擅推理/缺乏相关知识的角色凭空想通；失败会退回成形、允许重新调查，此时可补线索/改下一步）',
-      '@ 剧情收束｜事件标题｜收束/淡出/悬案｜原因:…  （事件结束；悬念进入 收束/揭晓 仍需满足门槛；**悬案**只在明确无法继续调查时用：证据被毁 / 关键人已死 / 所有线索已失效 / 追诉期已过，且须先把可查线索标 已失效；暂态理由与还有可查线索时会被挡下）',
+      '@ 剧情收束｜事件标题｜收束/淡出/悬案｜原因:…  （事件结束；收束时机由你按正文自然程度决定，进入收束后主 AI 才会拿到真相并要求揭晓；**悬案**只在明确无法继续调查时用：证据被毁 / 关键人已死 / 线索全断 / 追诉期已过；暂态理由会被挡下）',
+      '（半自动模式：事件的「想法种子 / 线索清单 / 真相」由作者锁定——不要写 @ 线索 / @ 验证（会被挡下），也不能新增 / 改写 / 删除事件里的线索、种子或真相；线索只能随正文自然带出，写进 @ 台前切口 或 @ 主角小步。）',
       '（除以上符号外不要写别的行，也不要写 # 行。）',
       '',
       '【分类与字段】（固定 8 类，不能增删改名；类别 / 类型 写在字段里）',
@@ -9555,14 +9496,14 @@
       '',
       '【剧情驱动 · 每轮轻同步（副 API 短任务）】',
       '  - 只依据本轮正文与既有事件证据更新剧情事件；无新依据就保持原状，不脑补、不把 Next 自动兑现、不复述没变化的事件（不写 @ 行即可）。',
-      '  - 事件主角小步（@ 主角小步）：只用于 推进权 world/co 且玩家本轮没参与的事件；只在符合时机/冷却（默认隔 2 轮）时做一步小步，不结算关键结果、不替玩家决定/回应、不跳过验证、不凭空造新人物/超自然转折；小步必须符合主角的性格、能力与身份（笨拙 / 迟钝 / 缺乏相关知识的角色不能突然做出精明的推断或打探到关键信息）。',
-      '  - **线索与人设一致（硬规则）**：@ 线索 的 已发现 / 已理解 / 已验证 与 @ 验证 必须对应本轮正文**实际写出**的发现者 / 验证者（写 发现者:角色名 / 验证者:角色名，并写入线索板与验证记录）；正文没写谁发现，就停在 已投放 或保持原状，不要凭空升级；**不得把发现默认安在事件主角头上**；发现、推断、验证必须符合该人物的性格、智力、知识与身份——笨拙 / 不擅推理 / 缺乏相关知识的角色不能无依据地想通关键线索，改由正文里更合理的人或偶然的外部条件完成。',
+      '  - 事件主角小步（@ 主角小步）：只用于 推进权 world/co 且玩家本轮没参与的事件；只在符合时机/冷却（默认隔 2 轮）时做一步小步，不结算关键结果、不替玩家决定/回应、不凭空造新人物/超自然转折；小步必须符合主角的性格、能力与身份（笨拙 / 迟钝 / 缺乏相关知识的角色不能突然做出精明的推断或打探到关键信息）。',
+      '  - **半自动分工（硬规则）**：事件的思路种子 / 线索清单 / 真相由作者锁定——不要写 @ 线索 / @ 验证（会被挡下），也不能新增 / 改写 / 删除事件里的线索、种子或真相；线索只能随正文自然带出（写进 @ 台前切口 或 @ 主角小步）。',
+      '  - **线索与人设一致**：线索由谁发现 / 想通要符合该人物的性格、智力、知识与身份（笨拙 / 不擅推理 / 缺乏相关知识的角色不能无依据地想通关键线索）；线索有「建议经手」时优先按建议安排，**不得把发现默认安在事件主角头上**。',
       '  - 后台真相（事件 Secret）绝不要写进 @ 台前切口 或任何给主 AI 的可见内容；@ 台前切口 只写正文可自然出现的迹象/消息/他人转述，不要写成「某角色已发现 / 已想通」，也不要点名让事件主角去发现。',
-      '  - 悬念揭晓门槛：有效回复轮数 / 关键线索已理解数 / 验证至少满足要求后，才能把阶段推进到 收束 或写 @ 剧情收束；未满足时不要硬收束，继续探索或给线索。验证失败后用 @ 验证｜标题｜失败 记录并允许重新调查，再补新线索/改下一步。',
-      '  - 线索失效：证据被毁 / 丢失 / 被改 / 作伪 → @ 线索｜标题｜内容｜状态:已失效｜原因:…；已失效线索不计入门槛。若关键线索失效导致门槛达不到：补替代线索（@ 线索 新线索）或把剩余可查线索也标 已失效 后按悬案收尾，不要硬收束。',
+      '  - **收束时机由你决定**：当正文自然发展到可以揭晓时，写 @ 剧情进展｜标题｜阶段:收束（或 @ 剧情收束｜标题｜收束｜原因:…）；进入收束后主 AI 才会拿到真相并要求写验证 / 揭晓。不要过早收束，也不要拖到毫无进展。',
       '  - **暂时无法调查 ≠ 悬案**：某人外出 / 旅行 / 外出办事 / 等时间 / 暂时不在场等只写 @ 剧情进展｜标题｜受阻:原因｜恢复:条件（事件暂不注入、不推进，条件满足后写 受阻:无 解除）；不要因此写悬案。',
-      '  - **悬案**（@ 剧情收束｜标题｜悬案｜原因:…）只在明确无法继续调查时用：证据被毁且无替代、关键人已死、所有可查线索都已失效、追诉期已过。原因必须写清客观不可逆的事实，禁止出现「暂时 / 外出 / 旅行 / 没空 / 改天 / 等…」等暂态理由（会被挡下）；还有可查线索或已有已验证线索时也会被挡下。',
-      '  - 标了锁线（🔒）的事件不要写任何 @ 行；标了暂搁（⏸）/ 受阻的事件不要推进（可留线索证据 / 写 受阻:无 解除）；已记为悬案的事件是终态，AI 不再写任何 @ 行（只有作者能重开）。',
+      '  - **悬案**（@ 剧情收束｜标题｜悬案｜原因:…）只在明确无法继续调查时用：证据被毁且无替代、关键人已死、线索全断、追诉期已过。原因必须写清客观不可逆的事实，禁止出现「暂时 / 外出 / 旅行 / 没空 / 改天 / 等…」等暂态理由（会被挡下）。',
+      '  - 标了锁线（🔒）的事件不要写任何 @ 行；标了暂搁（⏸）/ 受阻的事件不要推进（可写 受阻:无 解除）；已记为悬案的事件是终态，AI 不再写任何 @ 行（只有作者能重开）。',
       '',
       '【例（只示范格式，不要照抄里面的名字）】',
       '<world_edit>',
@@ -9831,7 +9772,7 @@
           if (!pp) {
             /* v6.2.0：不是 @ 场景/@ 事件 → 试剧情引擎 @ 行 */
             const pl = plotAtParse(ln);
-            if (!pl) { storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件 / @ 剧情进展 / @ 线索 / @ 主角小步 / @ 台前切口 / @ 验证 / @ 剧情收束）' }); continue; }
+            if (!pl) { storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件 / @ 剧情进展 / @ 主角小步 / @ 台前切口 / @ 剧情收束）' }); continue; }
             let resP;
             try { resP = plotApplyAt(work, ln, { floor: String(id + 1), mkey: key }); } catch (e) { resP = { applied: false, why: String((e && e.message) || e) }; }
             if (!resP.applied) { storySkips.push({ raw: ln, why: resP.why || '未应用' }); continue; }
@@ -11881,11 +11822,11 @@
         inject(); try { rerender({ top: true }); } catch (e) {}
         return;
       }
-      /* v6.2.1：事件表单——类型改「悬念」时自动展开「更多设置」（线索板 / 揭晓门槛） */
-      if (t.getAttribute('data-sjda-drv-kind') != null) {
-        const sheetElX = t.closest ? t.closest('.sjda-sheet') : null;
-        const moreEl = sheetElX ? sheetElX.querySelector('[data-sjda-drv-more]') : null;
-        if (moreEl && String(t.value || '') === '悬念') moreEl.open = true;
+      /* v6.4.0：事件表单——线索类型切「物品」时显示「关联器物 / 待建立名」那一行，其他类型隐藏 */
+      if (t.getAttribute('data-sjda-cluetype') != null) {
+        const rowX = t.closest ? t.closest('[data-sjda-cluerow]') : null;
+        const boxX = rowX ? rowX.querySelector('[data-sjda-clueitembox]') : null;
+        if (boxX) boxX.style.display = (String(t.value || '') === '物品') ? 'flex' : 'none';
         return;
       }
       /* v6.0.0 P4：自动大总结开关（按聊天存 sjda_story.autoSum；默认关；开启后每 20 轮在管理员完成后触发） */
@@ -12240,6 +12181,16 @@
         'data-sjda-drvdel':     (v) => plotDelete(v),
         'data-sjda-drvundo':    () => plotUndoHistory(),
         'data-sjda-drvnow':     () => { try { mgrRunFloor(mgrLastAiIdx(), { manual: true }); } catch (e) {} },
+        /* v6.4.0：事件表单线索行（加一行 / 移除一行） */
+        'data-sjda-clueadd':    () => {
+          const shC = sheetEl(); if (!shC) return;
+          const boxC = shC.querySelector('[data-sjda-drv-clues]'); if (!boxC) return;
+          boxC.insertAdjacentHTML('beforeend', plotClueRowHtml(readBase(), {}));
+        },
+        'data-sjda-cluedel':    () => {
+          const rowC = t.closest ? t.closest('[data-sjda-cluerow]') : null;
+          if (rowC && rowC.parentNode) rowC.parentNode.removeChild(rowC);
+        },
         /* ---- v6.0.0 P4 剧情页：场景 / 事件 / 大总结 ---- */
         'data-sjda-sceneedit':  () => openSceneSheet(),
         'data-sjda-sceneok':    () => sceneSheetOk(),

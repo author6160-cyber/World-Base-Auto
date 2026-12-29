@@ -2131,51 +2131,99 @@ console.log('\n=== 5v. 整库维护：整理全流程（预览→应用→撤销
   delete ctx.ChatCompletionService; delete ctx.getChatCompletionModel; delete ctx.chatCompletionSettings; delete ctx.mainApi;
 }
 
-console.log('\n=== 5w. v6.2.0 引擎页：新建/编辑 / 事件主角 / 推进权 / 线索板 / AI 策划预览 / 锁线暂搁 / 撤销 ===');
+console.log('\n=== 5w. v6.4.0 引擎页（半自动模式）：新建 / 线索清单（关联器物 · 待建立 · 建议经手）/ AI 策划只改过程 / 锁线暂搁 / 悬案重开 / 撤销 ===');
 {
   ctx.chat = [{ is_user: true, mes: '开始' }];
   delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_cats; delete meta.sjda_story; delete meta.sjda_plot;
-  meta.sjda_base = v2Seed([{ name: '角色', items: [
-    roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] }),
-    roleSpec('沈砚', {}, { id: 'r2', trigger: ['沈砚'] }),
-  ] }]);
+  meta.sjda_base = v2Seed([
+    { name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] }), roleSpec('沈砚', {}, { id: 'r2', trigger: ['沈砚'] })] },
+    { name: '器物', items: [{ id: 'it1', title: '铜匣', fields: { '介绍': '旧铜匣' } }] },
+  ]);
   openCur();
   click(P().querySelector('[data-sjda-tab="eng"]'));
   const evCard = () => P().querySelector('[data-sjda-drvev]');
-  check('引擎页空态：顶栏页签存在 + 新建事件按钮 + 简报空态 + 空事件提示',
+  const chg = (el) => { el.dispatchEvent(new parentWin.Event('change', { bubbles: true })); };
+  check('引擎页空态：顶栏页签 + 新建事件按钮 + 简报空态 + 空事件提示（提到想法种子 / 线索清单 / 真相）',
     !!P().querySelector('[data-sjda-engpage]') && !!P().querySelector('[data-sjda-drvnew]')
-    && !!P().querySelector('[data-sjda-engempty]') && /还没有活跃事件/.test(P().querySelector('[data-sjda-drvbrief]').textContent));
+    && !!P().querySelector('[data-sjda-engempty]') && /想法种子、线索清单与真相/.test(P().querySelector('[data-sjda-engempty]').textContent)
+    && /还没有活跃事件/.test(P().querySelector('[data-sjda-drvbrief]').textContent));
   click(P().querySelector('[data-sjda-drvnew]'));
   let sh = P().querySelector('.sjda-sheet');
-  check('新建事件浮层：标题/类型/事件主角/推进权/阶段/Desc/Next/台前切口/后台真相/线索板/门槛字段齐全',
-    !!sh && ['data-sjda-drv-title', 'data-sjda-drv-kind', 'data-sjda-drv-lead', 'data-sjda-drv-agency', 'data-sjda-drv-stage',
-      'data-sjda-drv-when', 'data-sjda-drv-desc', 'data-sjda-drv-next', 'data-sjda-drv-onstage', 'data-sjda-drv-secret',
-      'data-sjda-drv-clues', 'data-sjda-drv-minr', 'data-sjda-drv-keys', 'data-sjda-drv-needv'].every((a) => !!sh.querySelector('[' + a + ']')));
+  check('新建事件浮层（v6.4.0）：首屏含 标题 / 类型 / 事件主角 / 想法种子 / 线索清单 / 真相；无旧线索板文本域与揭晓门槛字段',
+    !!sh && ['data-sjda-drv-title', 'data-sjda-drv-kind', 'data-sjda-drv-lead', 'data-sjda-drv-seed', 'data-sjda-drv-secret', 'data-sjda-drv-clues']
+      .every((a) => { const el = sh.querySelector('[' + a + ']'); return el && !el.closest('[data-sjda-drv-more]'); })
+    && !sh.querySelector('[data-sjda-drv-minr]') && !sh.querySelector('[data-sjda-drv-keys]') && !sh.querySelector('[data-sjda-drv-needv]'));
+  check('更多设置折叠：默认收起，含 协助方 / 推进权 / 阶段 / 时机 / 当前进展 / 下一步 / 台前切口；只有标题带必填 *',
+    (() => {
+      const moreEl = sh.querySelector('[data-sjda-drv-more]');
+      return !!moreEl && moreEl.open === false
+        && ['data-sjda-drv-assist', 'data-sjda-drv-agency', 'data-sjda-drv-stage', 'data-sjda-drv-when',
+          'data-sjda-drv-desc', 'data-sjda-drv-next', 'data-sjda-drv-onstage']
+          .every((a) => { const el = sh.querySelector('[' + a + ']'); return el && !!el.closest('[data-sjda-drv-more]'); })
+        && sh.querySelectorAll('.sjda-freq').length === 1;
+    })());
   sh.querySelector('[data-sjda-drv-title]').value = '藏宝图疑云';
   sh.querySelector('[data-sjda-drv-kind]').value = '悬念';
   sh.querySelector('[data-sjda-drv-lead]').value = 'char:r2';
   sh.querySelector('[data-sjda-drv-agency]').value = 'world';
-  setInput(sh.querySelector('[data-sjda-drv-desc]'), '收到缺角藏宝图');
+  setInput(sh.querySelector('[data-sjda-drv-seed]'), '收到缺角藏宝图，想查清缺角下落');
+  setInput(sh.querySelector('[data-sjda-drv-secret]'), '缺角藏在钟楼地下');
   setInput(sh.querySelector('[data-sjda-drv-next]'), '查档案室');
   setInput(sh.querySelector('[data-sjda-drv-onstage]'), '沈砚翻查旧卷宗\n老管理员眼神闪躲');
-  setInput(sh.querySelector('[data-sjda-drv-secret]'), '缺角藏在钟楼地下');
-  setInput(sh.querySelector('[data-sjda-drv-clues]'), '未投放|关键|旧图纸缺角|藏宝图\n未投放|普通|酒馆流言|路人');
+
+  /* 线索行编辑器：添加 3 行（物品关联铜匣 / 言语 / 物品待建立） */
+  click(sh.querySelector('[data-sjda-clueadd]'));
+  click(sh.querySelector('[data-sjda-clueadd]'));
+  click(sh.querySelector('[data-sjda-clueadd]'));
+  let rows = Array.from(sh.querySelectorAll('[data-sjda-cluerow]'));
+  check('线索行编辑器：点「＋ 添加线索」生成 3 行；默认类型 其他、「关联器物」区隐藏',
+    rows.length === 3 && rows[0].querySelector('[data-sjda-cluetype]').value === '其他'
+    && rows[0].querySelector('[data-sjda-clueitembox]').style.display === 'none', 'rows=' + rows.length);
+  rows[0].querySelector('[data-sjda-cluetype]').value = '物品';
+  chg(rows[0].querySelector('[data-sjda-cluetype]'));
+  check('线索类型切「物品」→ 显示「关联器物」下拉（含 待建立 + 设定库器物选项：铜匣 item:it1）',
+    rows[0].querySelector('[data-sjda-clueitembox]').style.display === 'flex'
+    && Array.from(rows[0].querySelector('[data-sjda-clueitem]').options).some((o) => o.value === 'item:it1' && /铜匣/.test(o.textContent))
+    && Array.from(rows[0].querySelector('[data-sjda-clueitem]').options).some((o) => o.value === '__pending'));
+  rows[0].querySelector('[data-sjda-clueitem]').value = 'item:it1';
+  rows[0].querySelector('[data-sjda-cluetext]').value = '钟楼里藏着铜匣';
+  rows[0].querySelector('[data-sjda-cluekey]').checked = true;
+  rows[0].querySelector('[data-sjda-cluehint]').value = '林知夏';
+  rows[1].querySelector('[data-sjda-cluetype]').value = '言语';
+  rows[1].querySelector('[data-sjda-cluetext]').value = '老管理员无意提到钟楼';
+  rows[1].querySelector('[data-sjda-cluesrc]').value = '老管理员';
+  rows[2].querySelector('[data-sjda-cluetype]').value = '物品';
+  chg(rows[2].querySelector('[data-sjda-cluetype]'));
+  rows[2].querySelector('[data-sjda-clueitem]').value = '__pending';
+  rows[2].querySelector('[data-sjda-clueitemname]').value = '缺角图纸';
+  rows[2].querySelector('[data-sjda-cluetext]').value = '缺角处刻着星纹';
+  rows[2].querySelector('[data-sjda-cluehint]').value = '沈砚';
+  /* 加一行再移除 → 剩 3 行 */
+  click(sh.querySelector('[data-sjda-clueadd]'));
+  rows = Array.from(sh.querySelectorAll('[data-sjda-cluerow]'));
+  click(rows[3].querySelector('[data-sjda-cluedel]'));
+  rows = Array.from(sh.querySelectorAll('[data-sjda-cluerow]'));
+  check('线索行可移除（第 4 行点「移除」后剩 3 行）', rows.length === 3);
+
   click(sh.querySelector('[data-sjda-drvok]'));
   {
     const pj = JSON.parse(meta.sjda_plot || '{}');
     const ev = (pj.events || [])[0];
-    check('保存事件：落库 事件主角沈砚 / 推进权 world / 2 条线索 / 默认门槛 3·2·需验证 / 浮层关闭',
-      !!ev && ev.title === '藏宝图疑云' && ev.kind === '悬念' && ev.leadName === '沈砚' && ev.leadKind === '人物'
-      && ev.agency === 'world' && ev.clues.length === 2 && ev.clues[0].key === true && ev.clues[1].key === false
-      && ev.reveal.minRounds === 3 && ev.reveal.needKeyClues === 2 && ev.reveal.needVerify === true && !P().querySelector('.sjda-sheet'),
-      JSON.stringify(ev));
+    check('保存事件：seed / secret 分开；线索 3 条（物品关联 itemId=it1 / 言语 / 物品待建立 itemName=缺角图纸）+ 建议经手；无 reveal 字段；浮层关闭',
+      !!ev && ev.seed === '收到缺角藏宝图，想查清缺角下落' && ev.secret === '缺角藏在钟楼地下'
+      && ev.clues.length === 3 && ev.clues[0].type === '物品' && ev.clues[0].itemId === 'it1' && ev.clues[0].key === true && ev.clues[0].hintWho === '林知夏'
+      && ev.clues[1].type === '言语' && ev.clues[1].source === '老管理员'
+      && ev.clues[2].type === '物品' && ev.clues[2].itemName === '缺角图纸' && ev.clues[2].itemId === '' && ev.clues[2].hintWho === '沈砚'
+      && ev.reveal === undefined && ev.leadName === '沈砚' && ev.agency === 'world' && !P().querySelector('.sjda-sheet'), JSON.stringify(ev));
   }
-  check('事件卡片：标题 + 类型/阶段/推进权徽标 + 主角 + Desc/台前 + 后台真相只显示「已填写」不显示原文',
-    !!evCard() && /藏宝图疑云/.test(evCard().textContent) && /悬念/.test(evCard().textContent) && /世界自推/.test(evCard().textContent)
-    && /沈砚/.test(evCard().textContent) && /收到缺角藏宝图/.test(evCard().textContent) && /沈砚翻查旧卷宗/.test(evCard().textContent)
-    && /后台真相.*已填写/.test(evCard().textContent) && !/钟楼地下/.test(evCard().textContent), evCard() && evCard().textContent.slice(0, 260));
-  check('本轮简报预览：含事件标题 / 事件主角沈砚 / 台前切口；不含后台真相',
+  check('事件卡片：想法种子 / 真相（已填写不露原文）/ 线索清单（器物:铜匣 · 待建立:缺角图纸 · 建议经手:林知夏）；不含「揭晓门槛」',
+    !!evCard() && /藏宝图疑云/.test(evCard().textContent) && /收到缺角藏宝图，想查清缺角下落/.test(evCard().textContent)
+    && /真相.*已填写/.test(evCard().textContent) && !/钟楼地下/.test(evCard().textContent)
+    && /器物:铜匣/.test(evCard().textContent) && /待建立:缺角图纸/.test(evCard().textContent) && /建议经手:林知夏/.test(evCard().textContent)
+    && !/揭晓门槛/.test(evCard().textContent), evCard() && evCard().textContent.slice(0, 420));
+  check('本轮简报预览：含事件标题 / 事件主角沈砚 / 台前切口；不含真相',
     (() => { const el = P().querySelector('[data-sjda-drvbrief]'); const t = el ? el.textContent : ''; return /【剧情驱动 · 本轮简报】/.test(t) && /事件主角：沈砚/.test(t) && /翻查旧卷宗/.test(t) && !/钟楼地下/.test(t); })());
+
   /* 锁线 / 暂搁切换 */
   click(evCard().querySelector('[data-sjda-drvpin]'));
   check('点「锁线」：事件 pin=true、显示 🔒 徽标、按钮变「解锁」',
@@ -2185,42 +2233,107 @@ console.log('\n=== 5w. v6.2.0 引擎页：新建/编辑 / 事件主角 / 推进�
   check('点「暂搁」：事件 stall=true、简报变空态',
     JSON.parse(meta.sjda_plot).events[0].stall === true && /还没有活跃事件/.test(P().querySelector('[data-sjda-drvbrief]').textContent));
   click(evCard().querySelector('[data-sjda-drvstall]'));
-  /* AI 策划：mock 副 API 返回 <plot_plan> → 预览（未应用）→ 应用 */
+
+  /* AI 策划（过程策划）：只改 阶段 / 时机 / Next / 台前切口；种子 / 线索 / 真相保持不变 */
   const planCalls = [];
   ctx.getChatCompletionModel = () => 'plan-model';
   ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
   ctx.ChatCompletionService = { async processRequest(p) {
     planCalls.push(JSON.parse(JSON.stringify(p.messages || [])));
-    return { content: '<plot_plan>\nEvent: 藏宝图疑云|悬念|沈砚|world|延展|每 2 轮\nDesc: 藏宝图缺角，沈砚查到档案室\nNext: 找老管理员核对图纸\nOnstage: 档案室有人翻旧卷宗 || 老管理员神色闪躲\nSecret: 缺角藏在钟楼地下铜匣\nClue: 关键|已理解|旧图纸缺角|藏宝图\nClue: 关键|未投放|钟楼底座图纸|老管理员\nReveal: 3|2|是\n</plot_plan>' };
+    return { content: '<plot_plan>\nStage: 成形\nWhen: 每 2 轮\nNext: 找老管理员核对图纸\nOnstage: 档案室有人翻旧卷宗 || 老管理员神色闪躲\n</plot_plan>' };
   } };
   click(evCard().querySelector('[data-sjda-drvplan]'));
   await new Promise((r) => setTimeout(r, 40));
   sh = P().querySelector('.sjda-sheet');
-  check('AI 策划：调用副 API（含总编剧/目标事件/后台真相）；弹出预览且尚未应用',
-    planCalls.length === 1 && /总编剧/.test(String((planCalls[0][0] || {}).content || '')) && /藏宝图疑云/.test(String((planCalls[0][1] || {}).content || ''))
-    && !!sh && /策划预览/.test(sh.textContent) && !!sh.querySelector('[data-sjda-drvplanpreview]') && /钟楼地下铜匣/.test(sh.querySelector('[data-sjda-drvplanpreview]').textContent)
-    && JSON.parse(meta.sjda_plot).events[0].next === '查档案室', sh ? sh.textContent.slice(0, 120) : 'no sheet');
+  check('AI 策划（过程）：调用副 API（过程策划提示词写明三要素由作者锁定、不改）；预览只列 Stage/When/Next/Onstage 且声明三要素保持不变，尚未应用',
+    planCalls.length === 1 && /过程策划/.test(String((planCalls[0][0] || {}).content || ''))
+    && /不得改写、新增、删除或替换/.test(String((planCalls[0][0] || {}).content || ''))
+    && /种子 \/ 线索清单 \/ 真相由作者锁定；你只完善过程/.test(String((planCalls[0][1] || {}).content || ''))
+    && !!sh && /策划预览/.test(sh.textContent) && /保持不变/.test(sh.textContent)
+    && !!sh.querySelector('[data-sjda-drvplanpreview]') && /Stage: 成形/.test(sh.querySelector('[data-sjda-drvplanpreview]').textContent)
+    && !/Secret/.test(sh.querySelector('[data-sjda-drvplanpreview]').textContent)
+    && JSON.parse(meta.sjda_plot).events[0].next === '查档案室', sh ? sh.textContent.slice(0, 160) : 'no sheet');
   click(sh.querySelector('[data-sjda-drvplanapply]'));
   {
     const ev2 = JSON.parse(meta.sjda_plot).events[0];
-    check('应用策划：Desc/Next/台前/后台真相/线索板/门槛更新；事件主角/推进权保留作者设定',
-      ev2.desc === '藏宝图缺角，沈砚查到档案室' && ev2.next === '找老管理员核对图纸' && ev2.onstage.length === 2
-      && ev2.secret === '缺角藏在钟楼地下铜匣' && ev2.clues.length === 2 && ev2.clues[0].status === '已理解'
-      && ev2.stage === '延展' && ev2.leadName === '沈砚' && ev2.agency === 'world' && ev2.reveal.minRounds === 3, JSON.stringify(ev2));
+    check('应用过程策划：Stage/When/Next/台前切口 更新；seed / clues / secret / 主角 / 推进权 原样保留',
+      ev2.stage === '成形' && ev2.when === '每 2 轮' && ev2.next === '找老管理员核对图纸' && ev2.onstage.length === 2
+      && ev2.seed === '收到缺角藏宝图，想查清缺角下落' && ev2.secret === '缺角藏在钟楼地下'
+      && ev2.clues.length === 3 && ev2.clues[0].itemId === 'it1' && ev2.clues[2].itemName === '缺角图纸'
+      && ev2.leadName === '沈砚' && ev2.agency === 'world', JSON.stringify(ev2));
   }
-  /* 撤销改动：恢复到策划应用前 */
+  /* 撤销改动 */
   click(P().querySelector('[data-sjda-drvundo]'));
-  check('「撤销改动」恢复上一次事件快照（Desc/Next 回到策划前）',
-    JSON.parse(meta.sjda_plot).events[0].desc === '收到缺角藏宝图' && JSON.parse(meta.sjda_plot).events[0].next === '查档案室');
-  /* 编辑：回显 + 改推进权 */
+  check('「撤销改动」恢复上一次事件快照（Stage/Next 回到策划前；种子 / 线索不变）',
+    (() => { const ev3 = JSON.parse(meta.sjda_plot).events[0]; return ev3.stage === '起线' && ev3.next === '查档案室' && ev3.seed === '收到缺角藏宝图，想查清缺角下落' && ev3.clues.length === 3; })());
+
+  /* 编辑回显：线索行（关联 item:it1 / 待建立 __pending）+ 改推进权 → 线索未改 clueRev 不变 */
   click(evCard().querySelector('[data-sjda-drvedit]'));
   sh = P().querySelector('.sjda-sheet');
-  check('编辑浮层回显：标题 / 事件主角下拉（char:r2）/ 后台真相 / 线索板文本',
-    !!sh && sh.querySelector('[data-sjda-drv-title]').value === '藏宝图疑云' && sh.querySelector('[data-sjda-drv-lead]').value === 'char:r2'
-    && sh.querySelector('[data-sjda-drv-secret]').value === '缺角藏在钟楼地下' && /未投放\|关键\|旧图纸缺角\|藏宝图/.test(sh.querySelector('[data-sjda-drv-clues]').value));
+  check('编辑浮层回显：标题 / 想法种子 / 真相 / 3 行线索（第 1 行关联 item:it1；第 3 行 __pending + 缺角图纸）',
+    !!sh && sh.querySelector('[data-sjda-drv-title]').value === '藏宝图疑云'
+    && sh.querySelector('[data-sjda-drv-seed]').value === '收到缺角藏宝图，想查清缺角下落'
+    && sh.querySelector('[data-sjda-drv-secret]').value === '缺角藏在钟楼地下'
+    && sh.querySelectorAll('[data-sjda-cluerow]').length === 3
+    && sh.querySelectorAll('[data-sjda-cluerow]')[0].querySelector('[data-sjda-clueitem]').value === 'item:it1'
+    && sh.querySelectorAll('[data-sjda-cluerow]')[2].querySelector('[data-sjda-clueitem]').value === '__pending'
+    && sh.querySelectorAll('[data-sjda-cluerow]')[2].querySelector('[data-sjda-clueitemname]').value === '缺角图纸');
   sh.querySelector('[data-sjda-drv-agency]').value = 'player';
   click(sh.querySelector('[data-sjda-drvok]'));
-  check('编辑保存：推进权改为 player 落库', JSON.parse(meta.sjda_plot).events[0].agency === 'player');
+  check('编辑保存：推进权改为 player 落库；线索未改 → clueRev 不变（0）',
+    (() => { const ev3 = JSON.parse(meta.sjda_plot).events[0]; return ev3.agency === 'player' && ev3.clueRev === 0; })());
+
+  /* 作者中途加线索 → clueRev=1（副 API 下一轮上下文提示「作者在上次同步后更新了线索清单」） */
+  click(evCard().querySelector('[data-sjda-drvedit]'));
+  sh = P().querySelector('.sjda-sheet');
+  click(sh.querySelector('[data-sjda-clueadd]'));
+  rows = Array.from(sh.querySelectorAll('[data-sjda-cluerow]'));
+  rows[3].querySelector('[data-sjda-cluetype]').value = '言语';
+  rows[3].querySelector('[data-sjda-cluetext]').value = '酒馆老板说起钟楼的灯';
+  click(sh.querySelector('[data-sjda-drvok]'));
+  check('作者中途加线索 → clueRev 递增为 1（clues 4 条；副 API 下一轮会看到「作者更新线索清单」提示并检查台前切口）',
+    (() => { const ev4 = JSON.parse(meta.sjda_plot).events[0]; return ev4.clueRev === 1 && ev4.clues.length === 4; })());
+
+  /* 悬案：原因必填 → 保存悬案 → 卡片徽标 / 重开 → 重开后加线索不冲突 */
+  click(evCard().querySelector('[data-sjda-drvedit]'));
+  sh = P().querySelector('.sjda-sheet');
+  sh.querySelector('[data-sjda-drv-unsolved]').checked = true;
+  click(sh.querySelector('[data-sjda-drvok]'));
+  check('勾选悬案但原因空 → 拦下（错误提示、不写盘、浮层不关）',
+    /勾选悬案时请填写原因/.test((sh.querySelector('[data-sjda-rlerr]') || {}).textContent || '')
+    && JSON.parse(meta.sjda_plot).events[0].outcome === '' && !!P().querySelector('.sjda-sheet'),
+    (sh.querySelector('[data-sjda-rlerr]') || {}).textContent || 'no err');
+  sh.querySelector('[data-sjda-drv-reason]').value = '关键证据被毁，线索全断';
+  click(sh.querySelector('[data-sjda-drvok]'));
+  check('保存悬案：outcome=悬案 / stage=收束 / reason 写入；卡片显示「悬案」徽标与「重开」按钮；简报空态（不注入）',
+    (() => {
+      const e = JSON.parse(meta.sjda_plot).events[0];
+      return e.outcome === '悬案' && e.stage === '收束' && /关键证据被毁/.test(e.reason)
+        && !!evCard() && /悬案/.test(evCard().querySelector('.sjda-pfcard-h').textContent) && /重开/.test(evCard().textContent)
+        && /还没有活跃事件/.test(P().querySelector('[data-sjda-drvbrief]').textContent);
+    })());
+  /* 悬案后作者再加线索：仍为悬案（AI 不动）+ 提示需点重开 */
+  click(evCard().querySelector('[data-sjda-drvedit]'));
+  sh = P().querySelector('.sjda-sheet');
+  click(sh.querySelector('[data-sjda-clueadd]'));
+  rows = Array.from(sh.querySelectorAll('[data-sjda-cluerow]'));
+  rows[4].querySelector('[data-sjda-cluetype]').value = '言语';
+  rows[4].querySelector('[data-sjda-cluetext]').value = '新证人出现，说见过钥匙';
+  click(sh.querySelector('[data-sjda-drvok]'));
+  check('悬案事件编辑加线索：线索落库、仍保持悬案终态；toast 提示要恢复推进请点「重开」',
+    (() => {
+      const e = JSON.parse(meta.sjda_plot).events[0];
+      return e.clues.length === 5 && e.outcome === '悬案' && e.clueRev === 2
+        && toastLog.some((t) => /事件仍是「悬案」/.test(t[1]) && /重开/.test(t[1]));
+    })());
+  click(evCard().querySelector('[data-sjda-drvreopen]'));
+  check('「重开」：stage=成形 / outcome 清空 / reason 清空 / closedAt=0；简报重新出现',
+    (() => {
+      const e = JSON.parse(meta.sjda_plot).events[0];
+      return e.stage === '成形' && e.outcome === '' && e.reason === '' && e.closedAt === 0
+        && /藏宝图疑云/.test(P().querySelector('[data-sjda-drvbrief]').textContent);
+    })());
+
   /* 删除 + 撤销 */
   click(evCard().querySelector('[data-sjda-drvdel]'));
   check('删事件：事件列表清空并回到空态', !evCard() && !!P().querySelector('[data-sjda-engempty]'));
@@ -2228,154 +2341,6 @@ console.log('\n=== 5w. v6.2.0 引擎页：新建/编辑 / 事件主角 / 推进�
   check('撤销删除：事件恢复', !!evCard() && /藏宝图疑云/.test(evCard().textContent));
   closeP();
   delete ctx.ChatCompletionService; delete ctx.getChatCompletionModel; delete ctx.chatCompletionSettings; delete ctx.mainApi;
-}
-
-console.log('\n=== 5x. v6.2.1 精简新建事件表单：首屏 5 项 + 更多设置折叠 + 悬念联动 + 保存并 AI 策划 ===');
-{
-  ctx.chat = [{ is_user: true, mes: '开始' }];
-  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_cats; delete meta.sjda_story; delete meta.sjda_plot;
-  meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] })] }]);
-  openCur();
-  click(P().querySelector('[data-sjda-tab="eng"]'));
-  click(P().querySelector('[data-sjda-drvnew]'));
-  let sh = P().querySelector('.sjda-sheet');
-  const more = sh.querySelector('[data-sjda-drv-more]');
-  check('新建事件：首屏只有 标题 / 类型 / 事件主角 / 当前状态种子 / 后台真相（均不在折叠区）',
-    ['data-sjda-drv-title', 'data-sjda-drv-kind', 'data-sjda-drv-lead', 'data-sjda-drv-desc', 'data-sjda-drv-secret'].every((a) => {
-      const el = sh.querySelector('[' + a + ']');
-      return el && !el.closest('[data-sjda-drv-more]');
-    }));
-  check('其余字段（协助方/推进权/阶段/时机/Next/台前/线索板/门槛）在「更多设置」折叠区、默认收起；只有标题带必填 *',
-    !!more && more.open === false
-    && ['data-sjda-drv-assist', 'data-sjda-drv-agency', 'data-sjda-drv-stage', 'data-sjda-drv-when', 'data-sjda-drv-next',
-      'data-sjda-drv-onstage', 'data-sjda-drv-clues', 'data-sjda-drv-minr', 'data-sjda-drv-keys', 'data-sjda-drv-needv']
-      .every((a) => { const el = sh.querySelector('[' + a + ']'); return el && !!el.closest('[data-sjda-drv-more]'); })
-    && sh.querySelectorAll('.sjda-freq').length === 1);
-  sh.querySelector('[data-sjda-drv-kind]').value = '悬念';
-  sh.querySelector('[data-sjda-drv-kind]').dispatchEvent(new parentWin.Event('change', { bubbles: true }));
-  check('类型改「悬念」：自动展开「更多设置」（线索板 / 揭晓门槛可达）', more.open === true);
-  check('表单底部两个保存按钮：保存 + 保存并让 AI 策划', !!sh.querySelector('[data-sjda-drvok]') && !!sh.querySelector('[data-sjda-drvokplan]'));
-  /* 只填标题点「保存」→ 默认值建库 */
-  sh.querySelector('[data-sjda-drv-title]').value = '风声';
-  click(sh.querySelector('[data-sjda-drvok]'));
-  {
-    const e1 = (JSON.parse(meta.sjda_plot || '{}').events || [])[0];
-    check('只填标题就能保存：类型 悬念 / 默认 推进权 world / 阶段 起线 / 门槛 3·2·需验证 / Desc 空',
-      !!e1 && e1.title === '风声' && e1.kind === '悬念' && e1.agency === 'world' && e1.stage === '起线'
-      && e1.reveal.minRounds === 3 && e1.reveal.needKeyClues === 2 && e1.reveal.needVerify === true && e1.desc === '',
-      JSON.stringify(e1));
-  }
-  /* 新建 + 保存并让 AI 策划：先保存，再调副 API，弹出预览（未应用） */
-  const planCalls = [];
-  ctx.getChatCompletionModel = () => 'plan-model';
-  ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
-  ctx.ChatCompletionService = { async processRequest(p) {
-    planCalls.push(JSON.parse(JSON.stringify(p.messages || [])));
-    return { content: '<plot_plan>\nEvent: 藏宝图疑云|主线|沈砚|world|延展|每 2 轮\nDesc: 藏宝图缺角，沈砚查到档案室\nNext: 找老管理员核对图纸\nOnstage: 档案室有人翻旧卷宗\nSecret: 缺角藏在钟楼地下铜匣\nClue: 关键|已理解|旧图纸缺角|藏宝图\nReveal: 3|2|是\n</plot_plan>' };
-  } };
-  click(P().querySelector('[data-sjda-drvnew]'));
-  sh = P().querySelector('.sjda-sheet');
-  sh.querySelector('[data-sjda-drv-title]').value = '藏宝图疑云';
-  setInput(sh.querySelector('[data-sjda-drv-desc]'), '收到缺角藏宝图');
-  click(sh.querySelector('[data-sjda-drvokplan]'));
-  await new Promise((r) => setTimeout(r, 80));
-  {
-    const ev = (JSON.parse(meta.sjda_plot || '{}').events || []).find((x) => x.title === '藏宝图疑云');
-    sh = P().querySelector('.sjda-sheet');
-    check('「保存并让 AI 策划」：事件已建（Desc 仍是作者种子、未应用策划）+ 已调副 API（总编剧）+ 弹出策划预览',
-      !!ev && ev.desc === '收到缺角藏宝图' && ev.kind === '主线' && ev.leadKind === '环境'
-      && planCalls.length === 1 && /总编剧/.test(String((planCalls[0][0] || {}).content || ''))
-      && !!sh && /策划预览/.test(sh.textContent) && !!sh.querySelector('[data-sjda-drvplanpreview]'),
-      JSON.stringify({ ev, calls: planCalls.length, sheet: sh ? sh.textContent.slice(0, 60) : '' }));
-    if (sh && sh.querySelector('[data-sjda-sheetclose]')) click(sh.querySelector('[data-sjda-sheetclose]'));
-  }
-  /* 编辑悬念事件：折叠区默认展开（线索板 / 门槛直接可见） */
-  click(P().querySelector('[data-sjda-drvedit]'));
-  sh = P().querySelector('.sjda-sheet');
-  check('编辑已有「悬念」事件：更多设置默认展开（线索板 / 门槛直接可见）',
-    !!sh && !!sh.querySelector('[data-sjda-drv-more]') && sh.querySelector('[data-sjda-drv-more]').open === true);
-  if (sh && sh.querySelector('[data-sjda-sheetclose]')) click(sh.querySelector('[data-sjda-sheetclose]'));
-  closeP();
-  delete ctx.ChatCompletionService; delete ctx.getChatCompletionModel; delete ctx.chatCompletionSettings;
-}
-
-console.log('\n=== 5y. v6.2.2 悬案 / 受阻 / 线索失效（引擎页） ===');
-{
-  ctx.chat = [{ is_user: true, mes: '开始' }];
-  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_cats; delete meta.sjda_story; delete meta.sjda_plot;
-  meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] })] }]);
-  meta.sjda_plot = JSON.stringify({
-    events: [{
-      id: 'p1', title: '钟楼图纸', kind: '悬念', leadKind: '环境', agency: 'world', stage: '延展',
-      desc: '缺角图纸', next: '查钟楼', onstage: ['翻旧档案'], secret: '缺角在钟楼地下',
-      clues: [
-        { id: 'c1', text: '旧图纸缺了一角', key: true, status: '已发现', source: '藏宝图' },
-        { id: 'c2', text: '老管理员提过钟楼', key: true, status: '已失效', source: '传闻', note: '老管理员已失忆' },
-      ],
-      reveal: { minRounds: 3, needKeyClues: 2, needVerify: true },
-      progress: { rounds: 1, steps: 0, cooldown: 2, lastStepFloor: 0, lastStep: '', verify: 'none', verifyNote: '', verifyFailed: 0 },
-      stall: true, blockWhy: '林知夏外出旅行', resumeWhen: '等林知夏回来', outcome: '', pin: false,
-      createdAt: Date.now(), updatedAt: Date.now(), closedAt: 0, reason: '',
-    }],
-    director: { injectLevel: '中', maxActive: 3 }, lastBrief: '', history: [], snaps: {},
-  });
-  openCur();
-  click(P().querySelector('[data-sjda-tab="eng"]'));
-  const cardY = () => P().querySelector('[data-sjda-drvev="p1"]');
-  check('受阻事件卡片：徽标「受阻」+ 行「受阻：林知夏外出旅行（恢复条件：等林知夏回来）」+ 线索状态显示 已失效；不进简报',
-    !!cardY() && /受阻/.test(cardY().textContent) && /林知夏外出旅行/.test(cardY().textContent)
-    && /恢复条件：等林知夏回来/.test(cardY().textContent) && /已发现\/已失效/.test(cardY().textContent)
-    && /还没有活跃事件/.test(P().querySelector('[data-sjda-drvbrief]').textContent),
-    cardY() ? cardY().textContent.slice(0, 320) : 'no card');
-  /* 编辑：线索板 5 列（原因）回显 + 悬案必填原因校验 */
-  click(cardY().querySelector('[data-sjda-drvedit]'));
-  let shY = P().querySelector('.sjda-sheet');
-  check('编辑表单：线索板回显第 5 列原因（已失效|关键|…|传闻|老管理员已失忆）+ 悬案复选框 / 原因输入框',
-    !!shY && /已失效\|关键\|老管理员提过钟楼\|传闻\|老管理员已失忆/.test(shY.querySelector('[data-sjda-drv-clues]').value)
-    && !!shY.querySelector('[data-sjda-drv-unsolved]') && !!shY.querySelector('[data-sjda-drv-reason]')
-    && shY.querySelector('[data-sjda-drv-unsolved]').checked === false);
-  shY.querySelector('[data-sjda-drv-unsolved]').checked = true;
-  click(shY.querySelector('[data-sjda-drvok]'));
-  check('勾选悬案但原因空 → 拦下（错误提示、不写盘、浮层不关）',
-    /勾选悬案时请填写原因/.test((shY.querySelector('[data-sjda-rlerr]') || {}).textContent || '')
-    && JSON.parse(meta.sjda_plot).events[0].outcome === '' && !!P().querySelector('.sjda-sheet'),
-    (shY.querySelector('[data-sjda-rlerr]') || {}).textContent || 'no err');
-  /* 把另一条线索也标已失效（作者手动清可查线索），填原因保存 */
-  shY.querySelector('[data-sjda-drv-clues]').value = '已失效|关键|旧图纸缺了一角|藏宝图|图纸被烧毁\n已失效|关键|老管理员提过钟楼|传闻|老管理员已失忆';
-  shY.querySelector('[data-sjda-drv-reason]').value = '关键证据被毁，线索全断';
-  click(shY.querySelector('[data-sjda-drvok]'));
-  {
-    const e = JSON.parse(meta.sjda_plot).events[0];
-    check('保存悬案：outcome=悬案 / stage=收束 / reason 写入 / 线索 note 保留（第 5 列）',
-      e.outcome === '悬案' && e.stage === '收束' && e.reason === '关键证据被毁，线索全断'
-      && e.clues[0].status === '已失效' && e.clues[0].note === '图纸被烧毁' && e.clues[0].key === true, JSON.stringify(e));
-  }
-  check('悬案卡片：徽标「悬案」+ 行「结局：悬案：关键证据被毁，线索全断」+ 「重开」按钮；简报空态（不注入）',
-    !!cardY() && /悬案/.test(cardY().querySelector('.sjda-pfcard-h').textContent)
-    && /结局/.test(cardY().textContent) && /关键证据被毁，线索全断/.test(cardY().textContent)
-    && !!cardY().querySelector('[data-sjda-drvreopen]')
-    && /还没有活跃事件/.test(P().querySelector('[data-sjda-drvbrief]').textContent),
-    cardY() ? cardY().textContent.slice(0, 320) : 'no card');
-  /* 悬案是终态：AI 策划被挡（不调模型） */
-  const planCallsY = [];
-  ctx.getChatCompletionModel = () => 'plan-model';
-  ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
-  ctx.ChatCompletionService = { async processRequest(p) { planCallsY.push(1); return { content: '<plot_plan>\nEvent: 钟楼图纸|悬念|环境|world|延展\nDesc: x\n</plot_plan>' }; } };
-  click(cardY().querySelector('[data-sjda-drvplan]'));
-  await new Promise((r) => setTimeout(r, 30));
-  check('悬案事件点「AI 策划」→ 拦下并提示先重开（不调模型）',
-    planCallsY.length === 0 && toastLog.some((t) => /已记为悬案/.test(t[1])), JSON.stringify(toastLog.slice(-2)));
-  /* 重开：回到成形、清悬案标记与受阻 */
-  click(cardY().querySelector('[data-sjda-drvreopen]'));
-  {
-    const e = JSON.parse(meta.sjda_plot).events[0];
-    check('「重开」：stage=成形 / outcome 清空 / reason 清空 / closedAt=0 / 受阻清空；简报重新出现',
-      e.stage === '成形' && e.outcome === '' && e.reason === '' && e.closedAt === 0
-      && e.stall === false && e.blockWhy === '' && e.resumeWhen === ''
-      && /钟楼图纸/.test(P().querySelector('[data-sjda-drvbrief]').textContent), JSON.stringify(e));
-  }
-  closeP();
-  delete ctx.ChatCompletionService; delete ctx.getChatCompletionModel; delete ctx.chatCompletionSettings;
 }
 
 console.log('\n=== 5z. v6.3.0 玩家页顶部「叙事视角」三模式 + 性格 / 内心想法 ===');
@@ -2436,46 +2401,6 @@ console.log('\n=== 5z. v6.3.0 玩家页顶部「叙事视角」三模式 + 性�
   click(P().querySelector('[data-sjda-pedit]'));
   check('玩家模式编辑表单：无 内心想法 输入框（有 性格）', !!P().querySelector('[data-sjda-pf="性格"]') && !P().querySelector('[data-sjda-pf="内心想法"]'));
   click(P().querySelector('[data-sjda-pcancel]'));
-  closeP();
-}
-
-console.log('\n=== 6a. v6.3.1 线索板「发现者」列往返（引擎页） ===');
-{
-  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_cats; delete meta.sjda_story; delete meta.sjda_plot;
-  ctx.chat = [{ is_user: true, mes: '开始' }];
-  meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] })] }]);
-  meta.sjda_plot = JSON.stringify({
-    events: [{
-      id: 'p1', title: '钟楼图纸', kind: '悬念', leadKind: '环境', agency: 'world', stage: '延展',
-      desc: '缺角图纸', next: '查钟楼', onstage: ['翻旧档案'], secret: '缺角在钟楼地下',
-      clues: [
-        { id: 'c1', text: '旧图纸缺了一角', key: true, status: '已理解', source: '藏宝图', note: '林知夏核对过', by: '林知夏' },
-        { id: 'c2', text: '老管理员提过钟楼', key: false, status: '已发现', source: '传闻', by: '沈砚' },
-      ],
-      reveal: { minRounds: 3, needKeyClues: 2, needVerify: true },
-      progress: { rounds: 1, steps: 0, cooldown: 2, lastStepFloor: 0, lastStep: '', verify: 'none', verifyBy: '', verifyNote: '', verifyFailed: 0 },
-      stall: false, blockWhy: '', resumeWhen: '', outcome: '', pin: false,
-      createdAt: Date.now(), updatedAt: Date.now(), closedAt: 0, reason: '',
-    }],
-    director: { injectLevel: '中', maxActive: 3 }, lastBrief: '', history: [], snaps: {},
-  });
-  openCur();
-  click(P().querySelector('[data-sjda-tab="eng"]'));
-  click(P().querySelector('[data-sjda-drvev="p1"] [data-sjda-drvedit]'));
-  const shC = P().querySelector('.sjda-sheet');
-  const taC = shC && shC.querySelector('[data-sjda-drv-clues]');
-  check('编辑表单回显发现者列：有原因 → 状态|关键|内容|来源|原因|发现者；无原因 → 状态|关键|内容|来源||发现者',
-    !!shC && !!taC
-    && taC.value.indexOf('已理解|关键|旧图纸缺了一角|藏宝图|林知夏核对过|林知夏') >= 0
-    && taC.value.indexOf('已发现|普通|老管理员提过钟楼|传闻||沈砚') >= 0, taC ? taC.value : 'no textarea');
-  if (taC) taC.value = '已理解|关键|旧图纸缺了一角|藏宝图|林知夏核对过|林知夏\n已发现|普通|老管理员提过钟楼|传闻||沈砚';
-  if (shC && shC.querySelector('[data-sjda-drvok]')) click(shC.querySelector('[data-sjda-drvok]'));
-  {
-    const e = JSON.parse(meta.sjda_plot).events[0];
-    check('保存后 发现者（第 6 列 by）与 原因（第 5 列 note）均保留；有发现者无原因时按空原因解析',
-      e.clues[0].by === '林知夏' && e.clues[0].note === '林知夏核对过'
-      && e.clues[1].by === '沈砚' && e.clues[1].note === '', JSON.stringify(e.clues));
-  }
   closeP();
 }
 
