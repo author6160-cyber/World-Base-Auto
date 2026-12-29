@@ -972,21 +972,6 @@
       }
     }
 
-    /* v6.5.0 剧情联动唤醒：活跃剧情事件的主角 / 未露出线索关联器物 / 建议经手人物，最多 4 条（不占 20 触发 / 7 跟随配额）。 */
-    const plotWakeIds = [];
-    try {
-      if (typeof plotLinkedWakeIds === 'function') {
-        for (const wid of plotLinkedWakeIds(base)) {
-          if (plotWakeIds.length >= 4) break;
-          if (!wid || keep[wid]) continue;
-          const loc = findItemById(base, wid);
-          if (!loc || !loc.item || loc.item.rel || loc.cat === REL_CAT_NAME || !isItemOn(loc.item)) continue;
-          addItem(loc.item);
-          plotWakeIds.push(wid);
-        }
-      }
-    } catch (e) {}
-
     return { v: 2, cats };
   }
 
@@ -1121,15 +1106,14 @@
     const base = (v && v.base) || emptyBase();
     const body = (bodyOverride != null) ? bodyOverride : injectBody(base);
     const nextBlk = nextStoryBlock();
-    const plotBlk = plotBriefBlock();       // v6.2.0：剧情驱动简报（不含后台真相；下一步剧情优先级更高）
-    const hasAnyWorldContent = !!(body || nextBlk || plotBlk);
+    const hasAnyWorldContent = !!(body || nextBlk);
     const playBlk = hasAnyWorldContent ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
-    if (mgrIsSub()) return body + nextBlk + plotBlk + playBlk;
+    if (mgrIsSub()) return body + nextBlk + playBlk;
     /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
      * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
      * 设定方向就永远建不出来。 */
-    return body + nextBlk + plotBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
+    return body + nextBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
@@ -1245,7 +1229,7 @@
     try {
       UI.itemId = null; UI.catId = null; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
       UI.playerEdit = false; UI.nextDraft = null; UI.sumOld = false; UI.sumDone = false;
-      playerDraft = null; plotEdit = null; plotPlanDraft = null;
+      playerDraft = null; plotEdit = null;
       maintPreview = null; maintFormErr = '';
       if (typeof rlDlg !== 'undefined') rlDlg = null;
       if (typeof relAddDlg !== 'undefined') relAddDlg = null;

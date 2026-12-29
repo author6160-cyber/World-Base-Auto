@@ -1430,7 +1430,7 @@
   let mgrModeEpoch = 0;
 
   function mgrCfg() {
-    const def = { mode: 'main', rounds: MGR_DEFAULT_ROUNDS, plotSplit: true, plotProfile: '', plotModel: '' };
+    const def = { mode: 'main', rounds: MGR_DEFAULT_ROUNDS };
     try {
       const gs = globalStore();
       if (!gs) return def;
@@ -1441,9 +1441,6 @@
       return {
         mode: (o && o.mode === 'sub') ? 'sub' : 'main',
         rounds: (r >= 1 && r <= MGR_MAX_ROUNDS) ? r : MGR_DEFAULT_ROUNDS,
-        plotSplit: !(o && o.plotSplit === false),
-        plotProfile: String((o && o.plotProfile) || '').trim(),
-        plotModel: String((o && o.plotModel) || '').trim(),
       };
     } catch (e) { return def; }
   }
@@ -1454,9 +1451,6 @@
       rounds: (patch && Object.prototype.hasOwnProperty.call(patch, 'rounds'))
         ? (Math.min(MGR_MAX_ROUNDS, Math.max(1, Math.floor(Number(patch.rounds)) || MGR_DEFAULT_ROUNDS)))
         : cur.rounds,
-      plotSplit: (patch && Object.prototype.hasOwnProperty.call(patch, 'plotSplit')) ? (patch.plotSplit !== false) : cur.plotSplit,
-      plotProfile: (patch && Object.prototype.hasOwnProperty.call(patch, 'plotProfile')) ? String(patch.plotProfile || '').trim() : cur.plotProfile,
-      plotModel: (patch && Object.prototype.hasOwnProperty.call(patch, 'plotModel')) ? String(patch.plotModel || '').trim() : cur.plotModel,
     };
     try { const gs = globalStore(); if (gs) gs.set(MGR_CFG_KEY, JSON.stringify(next)); } catch (e) {}
     return next;
@@ -1529,7 +1523,6 @@
   }
   function mgrSystemPrompt(task) {
     const dirOnly = task === 'dir';
-    const splitPlot = !dirOnly && mgrCfg().plotSplit !== false;
     const god = readPlayMode() === 'god';
     return [
       dirOnly
@@ -1567,16 +1560,6 @@
       '? 对象｜问题                         （拿不准要不要记时提问，不改设定）',
       '@ 场景｜时间:…｜地点:…｜在场:…｜备注:…（更新当前场景：只写有变化的字段，未写的字段保留；在场写 角色·人物 标题，、分隔）',
       '@ 事件｜时间｜地点｜事件内容          （记本轮正文已演、会影响后续的 1–2 条大事；没有就不写）',
-      ...(splitPlot ? [] : [
-        '@ 剧情进展｜事件标题｜阶段:…｜状态:…｜下一步:…｜时机:…｜倒计时:N｜受阻:原因｜恢复:条件  （更新已有剧情事件；阶段只可选 起线/延展/成形/收束/已完结/淡出；状态=当前进展（只写正文已发生的新变化）；收束时机由你按正文自然程度决定；受阻=暂时不具备调查条件如某人外出/等时间，事件暂不注入不推进，解除写 受阻:无）',
-        '@ 主角小步｜事件标题｜主角做了什么       （仅推进权 world/co 的事件：玩家没参与且符合时机/冷却时，事件主角做的一小步：准备/打探/写信/赶路/托人/试探；须符合主角的性格、能力与身份，不能让笨拙/迟钝的角色突然做出精明的推断或打探成果；不结算关键结果、不替玩家回应；player 事件不能写）',
-        '@ 本轮切口｜事件标题｜可见迹象…        （选定下一轮要注入的唯一主切口，旧切口自动归档为已用）',
-        '@ 台前切口｜事件标题｜可见迹象…        （追加备选可见迹象/切口，绝不含后台真相）',
-        '@ 线索露出｜事件标题｜线索文本关键词    （本轮正文已自然露出某条作者锁定线索时标记）',
-        '@ 本轮留白｜轮数(1-3)｜原因:…         （高潮或私密互动后让剧情引擎暂让戏）',
-        '@ 剧情收束｜事件标题｜完结/淡出/悬案｜原因:…  （事件结束；进入收束供主 AI 揭晓后，写 完结 落为终态；**悬案**只在明确无法继续调查时用：证据被毁 / 关键人已死 / 线索全断 / 追诉期已过；暂态理由会被挡下）',
-        '（半自动模式：事件的「想法种子 / 线索清单 / 真相」由作者锁定——不要写 @ 线索 / @ 验证（会被挡下），也不能新增 / 改写 / 删除事件里的线索、种子或真相；线索只能随正文自然带出，写进 @ 本轮切口 / @ 台前切口 或 @ 主角小步。）',
-      ]),
       '（除以上符号外不要写别的行，也不要写 # 行。）',
       '',
       '【分类与字段】（固定 8 类，不能增删改名；类别 / 类型 写在字段里）',
@@ -1647,18 +1630,6 @@
       '  - 只记「本轮正文已演出来、且会影响后续剧情」的大事（每轮 0–2 条）：重要相遇 / 约定 / 冲突、获得或失去关键物品 / 线索、离开或到达某地、目标或关系发生转折等；日常寒暄、琐事、复述不记，已记过的不重复记。',
       '  - 写法：@ 事件｜时间｜地点｜事件内容（一句话写清发生了什么；时间 / 地点照当前场景，不清楚可留空）。',
       '  - **事件 ≠「历史」条目**：「历史」只记正文没演出来的旧背景 / 旧事；事件记的是正文正在推进的剧情流水。',
-      ...(splitPlot ? [] : [
-        '',
-        '【剧情驱动 · 每轮轻同步（合并模式）】',
-        '  - 只依据本轮正文与既有事件证据更新剧情事件；无新依据就保持原状，不脑补、不把 Next 自动兑现、不复述没变化的事件（不写 @ 行即可）。',
-        '  - 事件主角小步（@ 主角小步）：只用于 推进权 world/co 且玩家本轮没参与的事件；只在符合时机/冷却（默认隔 2 轮）时做一步小步，不结算关键结果、不替玩家决定/回应、不凭空造新人物/超自然转折；小步必须符合主角的性格、能力与身份。',
-        '  - **半自动分工（硬规则）**：事件的思路种子 / 线索清单 / 真相由作者锁定——不要写 @ 线索 / @ 验证（会被挡下），也不能新增 / 改写 / 删除事件里的线索、种子或真相；线索只能随正文自然带出（写进 @ 本轮切口 / @ 台前切口 或 @ 主角小步）。',
-        '  - **线索与人设一致**：线索由谁发现 / 想通要符合该人物的性格、智力、知识与身份；线索有「建议经手」时优先按建议安排，**不得把发现默认安在事件主角头上**。',
-        '  - 后台真相（事件 Secret）绝不要写进 @ 本轮切口 / @ 台前切口；不要写成「某角色已发现 / 已想通」。',
-        '  - **收束时机由你决定**：当正文自然发展到可以揭晓时，写 @ 剧情进展｜标题｜阶段:收束；揭晓完毕后写 @ 剧情收束｜标题｜完结｜原因:… 落为终态。',
-        '  - **暂时无法调查 ≠ 悬案**：某人外出 / 旅行 / 等时间只写 @ 剧情进展｜标题｜受阻:原因｜恢复:条件；**悬案**只在明确无法继续调查时用。',
-        '  - 标了锁线（🔒）的事件不要写任何 @ 行；标了暂搁（⏸）/ 受阻的事件不要推进（可写 受阻:无 解除）；已记为悬案的事件是终态。',
-      ]),
       '',
       '【例（只示范格式，不要照抄里面的名字）】',
       '<world_edit>',
@@ -1718,11 +1689,6 @@
         : '（尚未记录事件）';
       secs.push('【最近事件（已记录，不要重复记；@ 事件 行用）】\n' + evTxt);
     }
-    /* v6.2.0：活跃剧情事件（含后台真相；合并模式下才随管理员一起发，拆分模式走独立 plotSyncFloor） */
-    if (dirOnly || mgrCfg().plotSplit === false) {
-      const plotCtx = !dirOnly ? plotAdminContextText() : '';
-      if (plotCtx) secs.push(plotCtx);
-    }
     /* v5.2.0 优化 3：把玩家币种与账户单独列清楚（新建 / 删除账户要照这里的币种名、账户名写） */
     {
       const plM = playerOf(base);
@@ -1761,10 +1727,7 @@
     if (dirOnly) {
       secs.push('【任务 · 立即执行设定方向】\n只处理【设定方向 · 跟踪中】列出的方向（不要处理最近对话里的其它新信息、不要顺手整理整库）：① 建设类用 + 新建 / ~ 补全，达到目标条数（原有条目不算进度）；② 修改类用 ~ 改写目标条目（只写要改的字段）；③ 自动判断类自己决定 + 新建或 ~ 改写；④ 达成后写 ! 设定方向｜方向原文｜达成。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；没有可做的就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     } else {
-      const plotTask = (mgrCfg().plotSplit === false)
-        ? '，剧情事件有变化 / 主角小步 / 台前切口 / 收束时机 写对应的 @ 剧情行（见【活跃剧情事件】；作者锁定的种子 / 线索清单 / 真相只读，不要写 @ 线索 或 @ 验证；没有变化不写）'
-        : '';
-      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）' + plotTask + '；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，未写保留）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写；④ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，未写保留）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写；④ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     }
     return secs.join('\n\n');
   }
@@ -1877,10 +1840,8 @@
         try { writeBase(baseNext); } finally { WE_AI_WRITING = false; }
         writeOps(o0);
       }
-      const splitPlot = mgrCfg().plotSplit !== false;
       if (opts.force) {
         try { storyDropFloorKeys([key]); } catch (e) {}
-        if (!splitPlot) { try { plotDropFloorKeys([key]); } catch (e) {} }
       }
       if (o0.patches[key] && !opts.force) return { ok: true, skipped: true, why: 'already' };
       if (o0.basis && !forcedBase) weAdoptExternal(o0, id);
@@ -1907,7 +1868,6 @@
       /* v6.0.0 P4：同层重跑先把这层上次记的事件清掉，防叠加（场景是单例，按字段覆盖） */
       if (!opts.force) {
         try { storyDropFloorKeys([key]); } catch (e) {}
-        if (!splitPlot) { try { plotDropFloorKeys([key]); } catch (e) {} }   // v6.2.0：合并模式下同层重跑先恢复本层前快照
       }
       const ops = [];
       const atLines = [];
@@ -1930,25 +1890,12 @@
       /* v6.0.0 P4：@ 场景 / @ 事件（存在 sjda_story，不进 base / 不进 patches） */
       const storySkips = [];
       let storyN = 0;
-      let plotN = 0;
       {
         let evN = 0;
         for (const ln of atLines) {
           const pp = storyAtParse(ln);
           if (!pp) {
-            if (splitPlot) {
-              const pl = plotAtParse(ln);
-              if (pl) { storySkips.push({ raw: ln, why: '已开启独立剧情导演轻量同步（plotSplit），此处忽略剧情 @ 行' }); continue; }
-              storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件）' });
-              continue;
-            }
-            /* v6.2.0：合并模式下不是 @ 场景/@ 事件 → 试剧情引擎 @ 行 */
-            const pl = plotAtParse(ln);
-            if (!pl) { storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件 / @ 剧情进展 / @ 主角小步 / @ 本轮切口 / @ 台前切口 / @ 线索露出 / @ 本轮留白 / @ 剧情收束）' }); continue; }
-            let resP;
-            try { resP = plotApplyAt(work, ln, { floor: String(id + 1), mkey: key }); } catch (e) { resP = { applied: false, why: String((e && e.message) || e) }; }
-            if (!resP.applied) { storySkips.push({ raw: ln, why: resP.why || '未应用' }); continue; }
-            plotN++;
+            storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件）' });
             continue;
           }
           if (pp.kind === 'event' && evN >= 2) { storySkips.push({ raw: ln, why: '每轮最多记 2 条 @ 事件（超出已忽略）' }); continue; }
@@ -1971,27 +1918,14 @@
           for (const w of (res.warns || [])) storySkips.push({ raw: ln, why: w });
         }
       }
-      /* v6.2.0：合并模式下本层有效回复轮数推进（拆分模式由独立 plotSyncFloor 负责） */
-      let plotTickN = 0;
-      if (!splitPlot) {
-        try { plotTickN = plotTickRounds({ floor: String(id + 1), mkey: key }); } catch (e) {}
-        try {
-          const stP = readPlot();
-          if ((stP.events || []).length || plotN || storySkips.length) {
-            stP.lastSync = { floor: id + 1, at: Date.now(), n: plotN, skipN: 0, model: orgModelLabel(), err: '', split: false };
-            writePlot(stP);
-          }
-        } catch (e) {}
-      }
-      const plotChanged = plotN > 0 || plotTickN > 0;
       for (const s of preSkip) r.skip.push(s);
       for (const s of storySkips) r.skip.push(s);
-      const nDone = r.done.length + storyN + plotN, nSkip = r.skip.length;
+      const nDone = r.done.length + storyN, nSkip = r.skip.length;
       const lines = r.done.map((x) => x.raw).filter(Boolean);
       const idxs = r.done.map((x) => x.idx);
       if (r.changed) weCommit({ base: work });
-      /* 剧情引擎 / @ 场景改动也写轻量占位补丁（lines 为空），让 mgrUndoFloor 能定位并回退 */
-      if ((ops.length && lines.length) || storyN || plotChanged) {
+      /* @ 场景 / 事件改动也写轻量占位补丁（lines 为空），让 mgrUndoFloor 能定位并回退 */
+      if ((ops.length && lines.length) || storyN) {
         o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}) };
       }
       o.last = { mesId: id, key: key, fp: weFp(msg, id), snap: '', at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length, lines, src: 'sub' };
@@ -1999,17 +1933,16 @@
       writeOps(o);
       mgrRecordSkips(r, msg, id);
       try {
-        if (ops.length || r.changed || storyN || plotN || nSkip) {
+        if (ops.length || r.changed || storyN || nSkip) {
           const briefs = [];
           for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(b); }
           if (storyN) briefs.push('@ 场景 / 事件 ' + storyN + ' 条');
-          if (plotN) briefs.push('@ 剧情引擎 ' + plotN + ' 条');
-          diagPush({ k: 'r', f: id + 1, n: ops.length, ok: nDone, sk: nSkip, ch: (r.changed || storyN || plotChanged) ? 1 : 0, rb: (st && st.used) ? 1 : 0,
+          diagPush({ k: 'r', f: id + 1, n: ops.length, ok: nDone, sk: nSkip, ch: (r.changed || storyN) ? 1 : 0, rb: (st && st.used) ? 1 : 0,
             d: briefs.slice(0, 6).map((x) => String(x).slice(0, 80)),
             s: r.skip.slice(0, 6).map((x) => ({ r: String(x.raw || '').slice(0, 90), w: String(x.why || '').slice(0, 140) })) });
         }
       } catch (e2) {}
-      if (r.changed || storyN || plotChanged) {
+      if (r.changed || storyN) {
         try { inject(); } catch (e) {}
         try { rerender(); } catch (e) {}
         log('[副API管理] 第 ' + (id + 1) + ' 楼：生效 ' + nDone + ' 条 · 跳过 ' + nSkip + ' 条');
@@ -2019,25 +1952,7 @@
         if (manual) toast('info', '副 API 管理完成：没有需要改动的地方' + (nSkip ? ('（跳过 ' + nSkip + ' 条）') : '') + '。');
       }
       try { storyMaybeAutoSummary(); } catch (e) {}
-      let plotRes = null;
-      if (splitPlot) {
-        try {
-          const hasActivePlot = (readPlot().events || []).some((e) => e && e.stage !== '淡出' && e.stage !== '已完结' && e.outcome !== '悬案');
-          if (hasActivePlot) {
-            plotRes = await plotSyncFloor(id, { manual: false, force: !!opts.force, fromMgr: true });
-            if (plotRes && plotRes.ok && (plotRes.plot || plotRes.ticked)) {
-              const oAfter = readOps();
-              if (!oAfter.patches[key]) {
-                oAfter.patches[key] = { fp: weFp(msg, id), lines: [], idxs: [], at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel() };
-                writeOps(oAfter);
-              }
-            }
-          }
-        } catch (e) {
-          warn('[剧情导演] 联动同步失败：' + String((e && e.message) || e).slice(0, 120));
-        }
-      }
-      return { ok: true, applied: !!(r.changed || storyN || plotChanged || (plotRes && plotRes.ok && (plotRes.plot || plotRes.ticked))), done: nDone, skipped: nSkip, story: storyN, plot: plotN || (plotRes && plotRes.plot) || 0, lines };
+      return { ok: true, applied: !!(r.changed || storyN), done: nDone, skipped: nSkip, story: storyN, lines };
     } catch (e) {
       const msgErr = String((e && e.message) || e).slice(0, 180);
       try {
@@ -2208,8 +2123,7 @@
     const o = readOps();
     const key = weKey(arr[id]);
     const hasStory = (() => { try { return (readStory().events || []).some((e) => e && String(e.mkey || '') === key); } catch (e) { return false; } })();
-    const hasPlot = (() => { try { const ps = readPlot(); return !!(ps.snaps && ps.snaps[key]); } catch (e) { return false; } })();
-    if (!o.patches[key] && !hasStory && !hasPlot) return { ok: false, why: 'no_patch' };
+    if (!o.patches[key] && !hasStory) return { ok: false, why: 'no_patch' };
     const w = hostWin();
     if (w && typeof w.confirm === 'function' && !w.confirm('撤销第 ' + (id + 1) + ' 楼的副 API 管理结果？（回到本层之前的设定）')) return { ok: false, why: 'cancelled' };
     if (o.patches[key]) delete o.patches[key];
@@ -2218,7 +2132,6 @@
     if (st) { WE_AI_WRITING = true; try { writeBase(st.base); } finally { WE_AI_WRITING = false; } }
     try { fbDropFloorKeys([key]); } catch (e) {}
     try { storyDropFloorKeys([key]); } catch (e) {}
-    try { plotDropFloorKeys([key]); } catch (e) {}
     if (o.mgrLast && Number(o.mgrLast.floor) === id + 1) o.mgrLast = Object.assign({}, o.mgrLast, { n: 0, skipN: 0, undo: true, at: Date.now() });
     writeOps(o);
     try { inject(); } catch (e) {}
@@ -2250,17 +2163,9 @@
       + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="sub"' + (sub ? ' checked' : '') + '><span><b>副 API 接管（每轮自动）</b>：主 AI 只写正文（不注入 &lt;world_edit_rule&gt; / 设定方向 / 玩家维护提示）；每轮 AI 回复落定后管理员自动记录并整理设定；删楼 / 编辑 / swipe 自动回退本层改动。</span></label>'
       + (sub
         ? (() => {
-            const plotProfOpts = '<option value="">跟随副 API 管理员配置</option>'
-              + orgProfiles().map((p) => '<option value="' + esc(p.id) + '"' + (cfg.plotProfile === p.id ? ' selected' : '') + '>' + esc(p.name + (p.model ? '（' + p.model + '）' : '')) + '</option>').join('');
             return '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">'
               + '<span class="sjda-formhint">最近对话轮数</span><input class="sjda-input" type="number" min="1" max="' + MGR_MAX_ROUNDS + '" data-sjda-mgrrounds="1" value="' + cfg.rounds + '" style="width:84px;flex:0 0 auto">'
               + '<span class="sjda-formhint">（发给管理员：整库设定正文 + 条目目录 + 最近 N 轮对话）</span></div>'
-              + '<label class="sjda-setrow" style="cursor:pointer;margin-top:8px"><span class="sjda-setmain">独立剧情导演轻量同步（默认开）<span class="sjda-setsub"> · 有活跃剧情事件时单独发轻量导演请求，不混在设定管理员 prompt 里；关闭则回到合并模式</span></span>'
-              + '<input type="checkbox" data-sjda-mgrplotsplit="1"' + (cfg.plotSplit !== false ? ' checked' : '') + ' style="flex:0 0 auto"></label>'
-              + '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
-              + '<span class="sjda-formhint">导演连接</span><select class="sjda-input" data-sjda-mgrplotprofile="1" style="flex:1 1 140px;min-width:120px">' + plotProfOpts + '</select>'
-              + '<span class="sjda-formhint">导演模型</span><input class="sjda-input" data-sjda-mgrplotmodel="1" style="flex:1 1 140px;min-width:120px" placeholder="可空（跟随管理员）" value="' + esc(cfg.plotModel || '') + '">'
-              + '</div>'
               + statusHtml
               + '<div class="sjda-itemrelacts" style="margin-top:6px"><button class="sjda-btn" data-sjda-mgrnow="1">立即管理本层</button><button class="sjda-btn" data-sjda-mgrundo="1">撤销本层管理</button></div>'
               + '<div class="sjda-formhint" style="margin-top:4px">切换模式会把当前设定定为新基线（之前的楼层补丁 / 整理批次不再回退）。删楼回退仍按楼层生效；删除条目进「最近删除」回收站。管理员请求 = 管理员规则 + 破限片段（如有）+ 上下文；输出 &lt;world_edit&gt; 行协议；单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；管理员在同一批里完成「记录本轮」+「整理整库（触发词 / 关系）」。</div>';

@@ -285,7 +285,6 @@
       <button class="sjda-tab${on('player')}" data-sjda-tab="player" role="tab" aria-selected="${UI.tab === 'player'}">玩家</button>
       <button class="sjda-tab${on('cur')}" data-sjda-tab="cur" role="tab" aria-selected="${UI.tab === 'cur'}">设定</button>
       <button class="sjda-tab${on('story')}" data-sjda-tab="story" role="tab" aria-selected="${UI.tab === 'story'}">剧情${storyNextText() ? '<span class="sjda-tabbadge sjda-tabbadge-gray" title="有未消费的下一步剧情">1</span>' : ''}</button>
-      <button class="sjda-tab${on('eng')}" data-sjda-tab="eng" role="tab" aria-selected="${UI.tab === 'eng'}">引擎</button>
       <button class="sjda-tab${on('dirs')}" data-sjda-tab="dirs" role="tab" aria-selected="${UI.tab === 'dirs'}">设定方向</button>
       <button class="sjda-tab${on('fb')}" data-sjda-tab="fb" role="tab" aria-selected="${UI.tab === 'fb'}">反馈${nFb ? '<span class="sjda-tabbadge">' + nFb + '</span>' : ''}</button>
       <button class="sjda-tab${on('inj')}" data-sjda-tab="inj" role="tab" aria-selected="${UI.tab === 'inj'}">注入</button>
@@ -483,7 +482,7 @@
     const it = o.items.find((x) => x && x.id === id);
     if (!it) return;
     if (!it.raw) { toast('warning', '这一条没存原文，只能点「新建条目」手动落。'); return; }
-    /* v6.5.0：@ 行（场景 / 事件 / 剧情引擎）单独走 @ 行入口 */
+    /* v6.5.0：@ 行（场景 / 事件）单独走 @ 行入口 */
     if (isAtLine(it.raw)) {
       const baseNow = readBase();
       let applied = false, why = '';
@@ -491,13 +490,8 @@
       if (pp) {
         const res = storyApplyAt(baseNow, it.raw, { floor: it.floor, mkey: it.mkey });
         applied = !!(res && res.applied); why = (res && res.why) || '';
-      } else if (typeof plotAtParse === 'function' && plotAtParse(it.raw)) {
-        let resP;
-        try { resP = plotApplyAt(baseNow, it.raw, { floor: String(it.floor || ''), mkey: it.mkey || '' }); }
-        catch (e) { resP = { applied: false, why: String((e && e.message) || e) }; }
-        applied = !!(resP && resP.applied); why = (resP && resP.why) || '';
       } else {
-        why = '不认识的 @ 行（只认 @ 场景 / @ 事件 / 剧情引擎 @ 行）';
+        why = '不认识的 @ 行（只认 @ 场景 / @ 事件）';
       }
       if (applied) {
         it.state = 'done';
@@ -1242,20 +1236,6 @@
 
     /* v6.1.1：剧情块（当前场景 / 大总结 / 未总结事件）不在条目里、也不进体量分布，单独标出来让作者看得到 */
     const storyInj = storyInjectText(readBase());
-    const plotBriefInj = plotBriefText();
-    const plotWakeList = (typeof plotLinkedWakeIds === 'function' ? plotLinkedWakeIds(readBase()) : [])
-      .map((wid) => { const loc = findItemById(readBase(), wid); return loc && loc.item ? String(loc.item.title || '') : ''; })
-      .filter(Boolean);
-    const plotWakeTip = plotWakeList.length
-      ? '<div class="sjda-injtip" data-sjda-injplotwake="1">剧情联动唤醒（不占 20 触发 / 7 跟随配额，上限 4）：' + esc(plotWakeList.join('、')) + '</div>'
-      : '';
-    const plotInjBlock = (plotBriefInj || plotWakeTip)
-      ? '<div class="sjda-injblock" data-sjda-injplot="1"><div class="sjda-injhead">剧情驱动简报<span class="sjda-injmeta">' + plotBriefInj.length + ' 字 · 不占条目配额</span></div>'
-        + '<div class="sjda-injbody">'
-        + (plotBriefInj ? '<div class="sjda-injtip">来自「引擎」页的活跃事件（1 主切口 + 可选 1 微痕）；<b>不含后台真相</b>，位于 <b>&lt;world_auto&gt;</b> 之后、<b>下一步剧情</b>之后；<b>下一步剧情</b>优先级最高。</div><pre class="sjda-injtext sjda-injstorytext">' + esc(plotBriefInj) + '</pre>' : '')
-        + plotWakeTip
-        + '</div></div>'
-      : '';
     const storyBlock = storyInj
       ? '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">场景 / 纪事 · ' + storyInj.length + ' 字</span></div>'
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前场景 / 大总结 / 未总结事件会拼进注入原文 <b>&lt;world_auto&gt;</b> 顶部的 <b>【当前场景】</b> / <b>【剧情纪事】</b>（在【玩家】之后、分类条目之前）；<b>不占 20 触发 / 7 跟随配额，也不计入上方「N 条」的条目数</b>，字数计入总字数。当前拼出来的内容：</div>'
@@ -1264,7 +1244,7 @@
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';
     /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息）
      * v6.5.0：与 injectCore 同源 —— 没有任何可注入内容（空设定 / 无下一步剧情 / 无剧情简报）时不注入视角块 */
-    const hasAnyWorld = !!(abBody || nextStoryBlock() || plotBriefBlock());
+    const hasAnyWorld = !!(abBody || nextStoryBlock());
     const playInj = hasAnyWorld ? playPerspectiveText() : '';
     const playInjBlock = '<div class="sjda-injblock" data-sjda-injplaymode="1"><div class="sjda-injhead">叙事视角<span class="sjda-injmeta">' + esc(PLAY_MODE_LABEL[readPlayMode()]) + ' · ' + playInj.length + ' 字</span></div>'
       + '<div class="sjda-injbody"><div class="sjda-injtip">由玩家页最顶上的「叙事视角」三选一决定（每局独立，默认玩家模式）；附在注入最末，靠近用户输入。与预设里旧的玩家主导权条目二选一，别同时开。</div>'
@@ -1291,7 +1271,6 @@
       </div>
 
       ${storyBlock}
-      ${plotInjBlock}
       ${playInjBlock}
 
       <div class="sjda-injblock">

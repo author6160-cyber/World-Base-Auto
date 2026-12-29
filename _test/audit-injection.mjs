@@ -90,7 +90,7 @@ console.log('\n=== E. 玩法模式字符账单（玩家 / 观察 / 上帝 / 副 
     h.ctx.chat = [{ is_user: true, mes: '开场。' }, { is_user: false, mes: '沈砚在北京的街头散步。' }];
     if (mode && mode !== 'player') h.meta.sjda_playmode = JSON.stringify(mode);
     if (sub) {
-      h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4, plotSplit: false }));
+      h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
       h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
     }
     h.meta.sjda_base = mkModeSeed();
@@ -113,17 +113,13 @@ console.log('\n=== E. 玩法模式字符账单（玩家 / 观察 / 上帝 / 副 
   bill('副 API 接管（主 AI 只写正文）', mkMode('player', true));
 }
 
-console.log('\n=== F. story / plot 字符账单（当前场景 / 事件流水 / 大总结 / 下一步剧情 / 剧情简报）===');
+console.log('\n=== F. story 字符账单（当前场景 / 事件流水 / 大总结 / 下一步剧情）===');
 {
   const h = boot(v2Seed([
     { name: '角色', items: [roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] }), roleSpec('林知夏', {}, { id: 'r2', trigger: ['林知夏'] })] },
     { name: '器物', items: [{ id: 'it1', title: '铜匣', fields: { '介绍': '旧铜匣' }, trigger: ['铜匣'] }] },
   ]), false);
   h.ctx.chat = [{ is_user: true, mes: '开场。' }, { is_user: false, mes: '沈砚收到密信。' }];
-  h.win.__sjdaPlotEventSave({
-    title: '暗巷密信', kind: '主线', leadKind: '人物', leadId: 'r1', leadName: '沈砚', agency: 'world', stage: '延展',
-    seed: '缺角密信', secret: '后台真相不可泄露', onstage: ['茶馆掌柜压低声音提起一封火漆信'],
-  });
   h.meta.sjda_story = JSON.stringify({
     scene: { time: '傍晚', place: '茶馆', present: ['r1'], note: '雨声', at: Date.now() },
     next: { text: '让沈砚去查密信的来源', at: Date.now() },
@@ -134,12 +130,10 @@ console.log('\n=== F. story / plot 字符账单（当前场景 / 事件流水 / 
   const v = injBase(h) || '';
   const storyTxt = (v.match(/【当前场景】[\s\S]*?(?=\n\n【|\n\n【角色|$)/) || [''])[0];
   const sumTxt = (v.match(/【剧情纪事】[\s\S]*?(?=\n\n【|$)/) || [''])[0];
-  const nextTxt = (v.match(/【下一步剧情 · 本轮引导】[\s\S]*?(?=\n\n|\n【剧情驱动|\n【叙事视角|$)/) || [''])[0];
-  const brief = h.win.__sjdaPlotBrief() || '';
+  const nextTxt = (v.match(/【下一步剧情 · 本轮引导】[\s\S]*?(?=\n\n|\n【叙事视角|$)/) || [''])[0];
   console.log('总注入 = ' + v.length + ' 字符');
   console.log('  · 当前场景块 ≈ ' + storyTxt.length + ' 字符');
   console.log('  · 剧情纪事 / 大总结块 ≈ ' + sumTxt.length + ' 字符');
   console.log('  · 下一步剧情块 ≈ ' + nextTxt.length + ' 字符');
-  console.log('  · 剧情简报（activeCut + 事实）≈ ' + brief.length + ' 字符');
-  console.log('  · 后台真相是否泄漏进注入 = ' + (v.includes('后台真相不可泄露') ? '是（异常！）' : '否'));
 }
+

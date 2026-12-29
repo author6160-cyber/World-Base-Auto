@@ -1627,7 +1627,6 @@
       if (isLegacyChat()) return false;      // 旧结构只读：不重放、不写
       fbPruneDeadFloors();                   // v5.3.4：楼层被删 / 编辑 / swipe → 清掉该楼层留下的全部/提问反馈
       try { storyPruneDeadEvents(); } catch (e) {}   // v6.0.0 P4：同样按楼层 mkey 清掉该层记的事件流水
-      try { plotRebuildAfterChat(); } catch (e) {}   // v6.2.0：删楼 / 编辑 / swipe → 回退该层剧情引擎改动
       const o = readOps();
       if (!o.basis) return false;
       let arr = [];
@@ -1750,7 +1749,6 @@
               if (o.dirPatches && o.dirPatches[prevLastKey]) delete o.dirPatches[prevLastKey];
               try { fbDropFloorKeys([prevLastKey]); } catch (e) {}
               try { storyDropFloorKeys([prevLastKey]); } catch (e) {}
-              try { plotDropFloorKeys([prevLastKey]); } catch (e) {}
               try { writeOps(o); } catch (e) {}
               handledRegen = true;
               log('检测到单卡重新生成（无 MESSAGE_SWIPED），已清除旧版补丁准备回滚');

@@ -1524,10 +1524,6 @@
         if (win && win.__sjdaMgrUndo) win.__sjdaMgrUndo = null;
         if (win && win.__sjdaDirRun) win.__sjdaDirRun = null;
         if (win && win.__sjdaStorySum) win.__sjdaStorySum = null;
-        if (win && win.__sjdaPlotEventSave) win.__sjdaPlotEventSave = null;
-        if (win && win.__sjdaPlotBrief) win.__sjdaPlotBrief = null;
-        if (win && win.__sjdaPlotState) win.__sjdaPlotState = null;
-        if (win && win.__sjdaPlotSync) win.__sjdaPlotSync = null;
         if (win && win.__sjdaMaintPreview) win.__sjdaMaintPreview = null;
         if (win && win.__sjdaMaintApply) win.__sjdaMaintApply = null;
         if (win && win.__sjdaMaintUndo) win.__sjdaMaintUndo = null;
@@ -1587,25 +1583,6 @@
   try { hostWin().__sjdaDirRun = () => mgrRunDirections(); } catch (e) {}
   /* v6.0.0 P4 排查/测试入口：__sjdaStorySum() 手动生成大总结（{} = 追加新版；{ regen: true } = 重生成）。 */
   try { hostWin().__sjdaStorySum = (opts) => storyGenSummary(opts || {}); } catch (e) {}
-  /* v6.2.0 剧情驱动引擎排查/测试入口：__sjdaPlotEventSave(obj) 新建/更新事件；__sjdaPlotBrief() 看当前简报；__sjdaPlotState() 看台账。 */
-  try {
-    hostWin().__sjdaPlotEventSave = (obj) => {
-      const state = readPlot();
-      const ev0 = (obj && obj.id) ? (state.events || []).find((x) => x.id === String(obj.id)) : null;
-      const ev = plotEventNorm(Object.assign({}, ev0 || {}, obj || {}));
-      if (!ev.title) return null;
-      plotHistoryPush(state);
-      if (ev0) state.events = state.events.map((x) => x.id === ev0.id ? ev : x);
-      else state.events = (state.events || []).concat([ev]);
-      writePlot(state);
-      try { inject(); } catch (e) {}
-      try { rerender(); } catch (e) {}
-      return ev;
-    };
-    hostWin().__sjdaPlotBrief = () => plotBriefText();
-    hostWin().__sjdaPlotState = () => readPlot();
-    hostWin().__sjdaPlotSync = (idx, opts) => plotSyncFloor(idx, Object.assign({ manual: true, force: true }, opts || {}));
-  } catch (e) {}
   /* v6.0.0 P5 排查/测试入口：__sjdaMaintPreview(form) 生成维护预览；__sjdaMaintApply({del}) 应用预览；__sjdaMaintUndo() 撤销这次维护。 */
   try {
     hostWin().__sjdaMaintPreview = async (form) => {

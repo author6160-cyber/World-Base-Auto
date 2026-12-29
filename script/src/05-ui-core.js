@@ -166,7 +166,7 @@
   /* 页签白名单。顺序即 UI 顺序（v3.0.0 删剩四页）：
    *   设定 → 设定方向 → 反馈 → 注入
    * ⚠️ 注入放最后是用户明确要求。 */
-  const TAB_IDS = ['player', 'cur', 'story', 'eng', 'dirs', 'fb', 'inj', 'cfg'];   // v5.0.0：玩家页最前；v5.2.0：配置页；v6.0.0：剧情页；v6.2.0：引擎页（剧情后）
+  const TAB_IDS = ['player', 'cur', 'story', 'dirs', 'fb', 'inj', 'cfg'];   // v5.0.0：玩家页最前；v5.2.0：配置页；v6.0.0：剧情页
 
   const UI = {
     tab: 'player',             // 见 TAB_IDS（v5.0.0：默认打开玩家页）
@@ -371,14 +371,8 @@
       : `<span class="sjda-hit sjda-hit-off" title="${esc(kw)}上次命中在 ${ago} 条消息前，已超出粘性 ${st} 轮 → 本轮不注入">已失效</span>`;
   }
 
-  /* v6.5.1：器物条目 → 关联事件显示行（由事件线索 itemId 反查；卡片与编辑页共用）。 */
-  function itemEvLinksHtml(evLinks) {
-    if (!evLinks || !evLinks.length) return '';
-    return '<div class="sjda-itemevlinks" data-sjda-itemevents="' + esc(evLinks.map((x) => x.id).join('|')) + '">关联事件：'
-      + evLinks.map((x) => '<b>' + esc(x.title) + '</b>' + (x.ended ? '（已结束）' : '')).join('、') + '</div>';
-  }
   /* 条目卡（非地理分类）：标题 + 摘要（展开看全部字段）+ 操作。 */
-  function itemCardHtml(c, it, arr, hits, len, forceSet, base, evLinksMap) {
+  function itemCardHtml(c, it, arr, hits, len, forceSet, base) {
     const on = isItemOn(it);
     const open = !!UI.expanded[it.id];
     const hasTrig = Array.isArray(it.trigger) && it.trigger.length;
@@ -386,7 +380,6 @@
     const live = on && (forcedNow || !hasTrig || isEntryActive(it, hits, len));
     const itChars = itemCharCount(c.name, it);
     const ii = arr.indexOf(it);
-    const evLinks = (c.name === '器物' && evLinksMap) ? (evLinksMap[it.id] || []) : [];
     const fl = open ? itemFieldLines(c.name, it).map((x) => `<div class="sjda-fv"><span class="sjda-fk">${esc(x.k)}：</span>${bodyHtml(x.v)}</div>`).join('') : '';
     return `
       <div class="sjda-item${on ? (live ? ' sjda-item-live' : ' sjda-item-idle') : ' sjda-item-off'}${open ? ' sjda-item-open' : ''}" data-sjda-itemcard="${esc(it.id)}" data-sjda-incat="${esc(c.id)}">
@@ -404,7 +397,6 @@
         </div>
         ${open && fl ? `<div class="sjda-itemfields">${fl}</div>` : `<div class="sjda-itembody sjda-itemsum">${bodyHtml(itemSummaryV2(c.name, it))}</div>`}
         <div class="sjda-itemmeta"><span class="sjda-len" title="标题 + 字段共 ${itChars} 字（注入时还会加上分类标题与格式）">${itChars} 字</span>${on ? (hasTrig ? ' · 触发：' + esc(it.trigger.join('、')) : ' · 常驻（每轮都注入）') : ' · 停用（不注入）'}</div>
-        ${itemEvLinksHtml(evLinks)}
         <div class="sjda-itemacts">
           <button class="sjda-mini${on ? ' sjda-tgl-on' : ''}" data-sjda-itemtoggle="${esc(it.id)}" title="${on ? '这一条会注入给 AI。点一下停用（内容保留，随时开回来）' : '已停用：不注入给 AI。点一下启用'}">${on ? '开' : '关'}</button>
           <button class="sjda-mini" data-sjda-itemup="${esc(it.id)}"${ii === 0 ? ' disabled' : ''} title="上移">↑</button>
@@ -472,7 +464,6 @@
     const hits = readHits();
     const len = chatLen();
     const forceSet = forceSetNow(base);
-    const evLinksMap = (c.name === '器物') ? plotItemLinkedEvents() : null;   // v6.5.1：一次反查，卡片共用
     if (def && def.tree) return geoTreeHtml(base, c, hits, len, forceSet);
     if (def && def.subs) {
       let html = '';
@@ -480,11 +471,11 @@
         const list = arr.filter((it) => String(it.sub || def.defaultSub || '') === sub);
         if (!list.length) continue;
         html += `<div class="sjda-subhead">${esc(sub)}<span class="sjda-subn">${list.length}</span></div>`
-          + `<div class="sjda-items">${list.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet, base, evLinksMap)).join('')}</div>`;
+          + `<div class="sjda-items">${list.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet, base)).join('')}</div>`;
       }
       return html;
     }
-    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet, base, evLinksMap)).join('')}</div>`;
+    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet, base)).join('')}</div>`;
   }
 
   /* 分类总览：固定 8 行（CAT_DEFS 顺序）；不可增删改名。 */
@@ -604,7 +595,6 @@
     const preBanner = pre
       ? ('<div class="sjda-fbprefill"><b>来自反馈</b><div>' + esc(pre.advice || '（没有给出建议）') + '</div></div>')
       : '';
-    const editingEvLinks = (editing && c.name === '器物') ? (plotItemLinkedEvents()[editing.id] || []) : [];
     const fdDraft = (UI.formDraft && UI.formDraft.catId === UI.catId && String(UI.formDraft.itemId || '') === String(UI.itemId || '')) ? UI.formDraft : null;
     let sub = '';
     if (def.subs) {
@@ -727,7 +717,6 @@
       </div>
       <div class="sjda-form sjda-formpage">
         ${preBanner}
-        ${itemEvLinksHtml(editingEvLinks)}
         ${subSel}
         <div class="sjda-field" data-sjda-field="标题">
           <label class="sjda-flabel">标题<span class="sjda-freq">*</span><span class="sjda-formnote">条目名，会原样注入给 AI</span></label>
@@ -803,13 +792,12 @@
 
   function bodyInnerHtml() {
     if (isLegacyChat()) {
-      if (UI.tab === 'cur' || UI.tab === 'dirs' || UI.tab === 'inj' || UI.tab === 'player' || UI.tab === 'cfg' || UI.tab === 'story' || UI.tab === 'eng') return legacyNoticeHtml();
+      if (UI.tab === 'cur' || UI.tab === 'dirs' || UI.tab === 'inj' || UI.tab === 'player' || UI.tab === 'cfg' || UI.tab === 'story') return legacyNoticeHtml();
     }
     if (UI.tab === 'cfg') return cfgPageHtml();
     const base = readBase();
     if (UI.tab === 'player') return playerPageHtml(base);
     if (UI.tab === 'story') return storyPageHtml();
-    if (UI.tab === 'eng') return plotPageHtml();
     if (UI.tab === 'fb') return fbPageHtml();
     if (UI.tab === 'inj') return injPageHtml();
     if (UI.tab === 'dirs') return dirsPageHtml();

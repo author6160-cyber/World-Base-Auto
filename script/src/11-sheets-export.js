@@ -1143,10 +1143,6 @@
       if (Object.keys(cm).length) extra.catsCfg = { v: 1, cats: cm };
     }
     if (typeof port.叙事视角 === 'string' && PLAY_MODES.indexOf(port.叙事视角) >= 0) extra.playMode = port.叙事视角;
-    if (Array.isArray(port.剧情事件)) {
-      const evs = port.剧情事件.filter((x) => x && typeof x === 'object' && !Array.isArray(x));
-      if (evs.length) extra.plotEvents = evs;
-    }
     /* v4.0.14：导入 / 合并后按地理树归一位置关系（只留最具体的一处；不写回收站）。 */
     try { placeNormalize(base, { noFx: true }); } catch (e) {}
     return { ok: true, base: normBase(base), report: { addedItems: countItems(base), addedCats: [], skipped: [], conflicts: [], errors: [] }, extra: extra };
@@ -1457,17 +1453,14 @@
     else { box.textContent = ''; box.style.display = 'none'; }
   }
 
-  /* v6.5.0：导出可选附带项（分类配置 / 叙事视角 / 剧情事件） */
-  const exportInc = { cats: false, play: false, story: false };
+  /* v6.5.0：导出可选附带项（分类配置 / 叙事视角） */
+  const exportInc = { cats: false, play: false };
   function buildExportText(base) {
     const port = portableOfBase(base);
     if (exportInc.cats) {
       try { const cc = readCatsCfg(); if (Object.keys(cc.cats || {}).length) port.分类配置 = cc; } catch (e) {}
     }
     if (exportInc.play) { try { port.叙事视角 = readPlayMode(); } catch (e) {} }
-    if (exportInc.story) {
-      try { const evs = (readPlot().events || []); if (evs.length) port.剧情事件 = JSON.parse(JSON.stringify(evs)); } catch (e) {}
-    }
     return JSON.stringify(port, null, 2);
   }
   function doExport() {
@@ -1497,7 +1490,6 @@
       + '<div class="sjda-itemrelacts" style="margin-top:2px;flex-wrap:wrap">'
       + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="cats"' + (exportInc.cats ? ' checked' : '') + '> 分类配置</label>'
       + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="play"' + (exportInc.play ? ' checked' : '') + '> 叙事视角</label>'
-      + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="story"' + (exportInc.story ? ' checked' : '') + '> 剧情事件</label>'
       + '</div>';
     openSheet({
       title: legacy ? '导出旧结构（版本 1）' : '导出设定（版本 2）',
@@ -1649,33 +1641,13 @@
 
   /* v1.9.0：名词库 / 「转为引用」/ 正文纯文字扫描 一并删除（[[ ]] 机制整体下线）。 */
 
-  /* v6.5.0：应用导入文件里的可选附带项（分类配置 / 叙事视角 / 剧情事件） */
+  /* v6.5.0：应用导入文件里的可选附带项（分类配置 / 叙事视角） */
   function applyImportExtra(extra, merge) {
     if (!extra || typeof extra !== 'object') return;
     if (extra.catsCfg) {
       try { writeCatsCfg(extra.catsCfg); applyCatsRuntime(); } catch (e) {}
     }
     if (extra.playMode) { try { writePlayMode(extra.playMode); } catch (e) {} }
-    if (Array.isArray(extra.plotEvents) && extra.plotEvents.length) {
-      try {
-        const st = readPlot();
-        const cur = Array.isArray(st.events) ? st.events : [];
-        const have = {};
-        for (const e of cur) if (e && e.id) have[String(e.id)] = 1;
-        for (const raw of extra.plotEvents) {
-          const ev = (typeof plotEventNorm === 'function') ? plotEventNorm(raw) : raw;
-          if (!ev) continue;
-          if (ev.id && have[String(ev.id)]) {
-            if (merge) continue;
-            ev.id = (typeof plotNewId === 'function') ? plotNewId() : ('pl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5));
-          }
-          cur.push(ev);
-          if (ev.id) have[String(ev.id)] = 1;
-        }
-        st.events = cur;
-        writePlot(st);
-      } catch (e) {}
-    }
   }
 
   /* 提交导入（v2）。merge=true → 合并（同键且字段全同才跳过；同名不同字段两条都留）；
@@ -1909,7 +1881,7 @@
         orgCfgSave({ timeoutSec: Number(t.value) });
         return;
       }
-      /* v6.5.0：导出可选附带项（分类配置 / 叙事视角 / 剧情事件）→ 切换后重开导出浮层刷新文本 */
+      /* v6.5.0：导出可选附带项（分类配置 / 叙事视角）→ 切换后重开导出浮层刷新文本 */
       if (t.getAttribute('data-sjda-expinc') != null) {
         const k = String(t.getAttribute('data-sjda-expinc') || '');
         if (Object.prototype.hasOwnProperty.call(exportInc, k)) exportInc[k] = !!t.checked;
@@ -1930,58 +1902,6 @@
       }
       if (t.getAttribute('data-sjda-mgrrounds') != null) {
         mgrCfgSave({ rounds: Number(t.value) });
-        return;
-      }
-      if (t.getAttribute('data-sjda-mgrplotsplit') != null) {
-        mgrCfgSave({ plotSplit: !!t.checked });
-        toast('info', t.checked ? '已开启独立剧情导演轻量同步。' : '已切换为合并模式（随副 API 管理员一起同步）。');
-        try { rerender(); } catch (e) {}
-        return;
-      }
-      if (t.getAttribute('data-sjda-mgrplotprofile') != null) {
-        mgrCfgSave({ plotProfile: String(t.value || '') });
-        return;
-      }
-      if (t.getAttribute('data-sjda-mgrplotmodel') != null) {
-        mgrCfgSave({ plotModel: String(t.value || '') });
-        return;
-      }
-      /* v6.2.0：剧情引擎简报侵入度（轻/中/强）+ 活跃上限 */
-      if (t.getAttribute('data-sjda-drvlevel') != null) {
-        const stP = readPlot();
-        stP.director.injectLevel = PLOT_INJECT_LEVELS.indexOf(String(t.value)) >= 0 ? String(t.value) : '中';
-        writePlot(stP);
-        inject(); try { rerender({ top: true }); } catch (e) {}
-        return;
-      }
-      if (t.getAttribute('data-sjda-drvmax') != null) {
-        const stP = readPlot();
-        stP.director.maxActive = Math.min(8, Math.max(1, Math.floor(Number(t.value)) || 3));
-        writePlot(stP);
-        inject(); try { rerender(); } catch (e) {}
-        return;
-      }
-      /* v6.4.0：事件表单——线索类型切「物品」时显示「关联器物 / 待建立名」那一行，其他类型隐藏；
-       * v6.5.1：待建立名仅在选「待建立」时显示；线索内容占位提示按类型 / 关联状态同步。 */
-      if (t.getAttribute('data-sjda-cluetype') != null) {
-        const rowX = t.closest ? t.closest('[data-sjda-cluerow]') : null;
-        const boxX = rowX ? rowX.querySelector('[data-sjda-clueitembox]') : null;
-        const tyX = String(t.value || '');
-        if (boxX) boxX.style.display = (tyX === '物品') ? 'flex' : 'none';
-        const itemSelX = boxX && boxX.querySelector('[data-sjda-clueitem]') ? String(boxX.querySelector('[data-sjda-clueitem]').value || '') : '';
-        const pendX = rowX ? rowX.querySelector('[data-sjda-clueitemname]') : null;
-        if (pendX) pendX.style.display = (tyX === '物品' && itemSelX === '__pending') ? 'block' : 'none';
-        const txX = rowX ? rowX.querySelector('[data-sjda-cluetext]') : null;
-        if (txX) txX.placeholder = plotCluePlaceholder(tyX, itemSelX);
-        return;
-      }
-      if (t.getAttribute('data-sjda-clueitem') != null) {
-        const rowX = t.closest ? t.closest('[data-sjda-cluerow]') : null;
-        const selX = String(t.value || '');
-        const pendX = rowX ? rowX.querySelector('[data-sjda-clueitemname]') : null;
-        if (pendX) pendX.style.display = (selX === '__pending') ? 'block' : 'none';
-        const txX = rowX ? rowX.querySelector('[data-sjda-cluetext]') : null;
-        if (txX) txX.placeholder = plotCluePlaceholder('物品', selX);
         return;
       }
       /* v6.0.0 P4：自动大总结开关（按聊天存 sjda_story.autoSum；默认关；开启后每 20 轮在管理员完成后触发） */
@@ -2149,7 +2069,6 @@
        *    否则点浮层里的按钮会连带把整个面板关掉。 */
       const SHEET_ACTIONS = {
         'data-sjda-sheetclose': () => closeSheet(),
-        'data-sjda-ql-ok':      () => clueQuickOk(),
         'data-sjda-psok':       () => promptSheetOk(),
         'data-sjda-tploldexp':  (v) => tplOldExport(tplLoadLib().lib, v),
         'data-sjda-itploldexp': (v) => tplOldExport(itplLoadLib().lib, v),
@@ -2351,42 +2270,6 @@
         'data-sjda-itemstate':  (v) => openStateSheet('role', v),
         'data-sjda-nextsave':   () => storySaveNext(),
         'data-sjda-nextclear':  () => storyClearNext(),
-        /* v6.2.0 剧情驱动引擎（顶栏「引擎」页） */
-        'data-sjda-cluequick':  () => openClueQuickSheet(),
-        'data-sjda-drvnew':     () => openPlotSheet(''),
-        'data-sjda-drvedit':    (v) => openPlotSheet(v),
-        'data-sjda-drvok':      (v) => plotSheetOk(v),
-        'data-sjda-drvokplan':  (v) => plotSheetOk(v, { plan: true }),
-        'data-sjda-drvplan':    (v) => { plotPlanGene(v).catch(() => {}); },
-        'data-sjda-drvplanapply': () => plotPlanApply(),
-        'data-sjda-drvplanredo': () => plotPlanRedo(),
-        'data-sjda-drvfocus':   (v) => plotToggleFocus(v),
-        'data-sjda-drvsecret':  (v) => plotToggleSecret(v),
-        'data-sjda-clueexp':    (v) => { const parts = String(v || '').split('|'); if (parts.length >= 2) plotToggleClueExposed(parts[0], parts.slice(1).join('|')); },
-        'data-sjda-drvunpause': () => plotUnpause(),
-        'data-sjda-drvstall':   (v) => plotToggleFlag(v, 'stall'),
-        'data-sjda-drvpin':     (v) => plotToggleFlag(v, 'pin'),
-        'data-sjda-drvclose':   (v) => plotAuthorClose(v, '已完结'),
-        'data-sjda-drvfade':    (v) => plotAuthorClose(v, '淡出'),
-        'data-sjda-drvreopen':  (v) => plotReopen(v),
-        'data-sjda-drvdel':     (v) => plotDelete(v),
-        'data-sjda-drvundo':    () => plotUndoHistory(),
-        'data-sjda-drvnow':     () => {
-          try {
-            if (mgrCfg().plotSplit !== false) plotSyncFloor(mgrLastAiIdx(), { manual: true, force: true }).catch(() => {});
-            else mgrRunFloor(mgrLastAiIdx(), { manual: true, force: true });
-          } catch (e) {}
-        },
-        /* v6.4.0：事件表单线索行（加一行 / 移除一行） */
-        'data-sjda-clueadd':    () => {
-          const shC = sheetEl(); if (!shC) return;
-          const boxC = shC.querySelector('[data-sjda-drv-clues]'); if (!boxC) return;
-          boxC.insertAdjacentHTML('beforeend', plotClueRowHtml(readBase(), {}));
-        },
-        'data-sjda-cluedel':    () => {
-          const rowC = t.closest ? t.closest('[data-sjda-cluerow]') : null;
-          if (rowC && rowC.parentNode) rowC.parentNode.removeChild(rowC);
-        },
         /* ---- v6.0.0 P4 剧情页：场景 / 事件 / 大总结 ---- */
         'data-sjda-sceneedit':  () => openSceneSheet(),
         'data-sjda-sceneok':    () => sceneSheetOk(),
