@@ -1771,10 +1771,11 @@
         weCommit(st);
         o.last = { mesId: idx, key: key, fp: weFp(m, idx), snap: '', at: Date.now(), n: 0, skipN: 0, raw: 0, patched: 0, lines: [] };
         writeOps(o);
-        try { inject(); } catch (e) {} try { rerender(); } catch (e) {}
+        /* v6.5.0：不在引擎内 inject/rerender（钩子统一做一次），只返回是否有变更 */
         try { diagPush({ k: 'r', f: idx + 1, n: 0, ok: 0, sk: 0, ch: 1, rb: 2, d: [], s: [] }); } catch (e2) {}
+        return true;
       }
-      return;
+      return false;
     }
 
     /* 先把状态重放到"本层之前"，再应用本层的新记录 —— 相当于旧的"先回滚再应用"，但不依赖快照。 */
@@ -1828,10 +1829,8 @@
       }
     } catch (e2) {}
 
-    if (r.changed || rolledBackDiff) {
-      try { inject(); } catch (e) {}
-      try { rerender(); } catch (e) {}
-    }
+    const didChange = !!(r.changed || rolledBackDiff);
+    if (didChange) { /* v6.5.0：由调用钩子统一 inject/rerender */ }
     if (r.changed) {
       log('主 API 写入：设定 ' + r.done.length + ' 条 · 跳过 ' + nSkip
         + (st.used ? '（已重放到本层之前）' : ''));
@@ -1875,5 +1874,6 @@
         writeFb({ v: 1, at: fb.at, runs: fb.runs, items: fb.items });
       } catch (e) {}
     }
+    return didChange;
   }
 

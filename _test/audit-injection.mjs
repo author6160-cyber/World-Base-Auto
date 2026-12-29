@@ -6,8 +6,8 @@
  *   · 每轮重复的固定成本（写入规则）是否还在预期量级。
  * 跑法： node _test/audit-injection.mjs
  * ============================================================ */
-import { makeHarness, run, fire, injBase, aiWrite, goalOn } from './_v2h.mjs';
-import { v2Seed, roleSpec, geoSpec, orgSpec } from './_fixtures.mjs';
+import { makeHarness, run, fire, injBase, goalOn } from './_v2h.mjs';
+import { v2Seed, roleSpec, orgSpec } from './_fixtures.mjs';
 
 function boot(seed, withGoal) {
   const h = makeHarness();
@@ -52,7 +52,6 @@ console.log('\n=== C. 多分类 8 条 ===');
   console.log('总长     =', v.length, '字符');
   console.log('设定区   =', content.length, '字符');
   console.log('示例节选 =', JSON.stringify(content.slice(0, 180)));
-  void geoSpec;
 }
 
 console.log('\n=== D. 每轮重复量（固定成本粗估）===');
@@ -67,5 +66,80 @@ console.log('\n=== D. 每轮重复量（固定成本粗估）===');
   const ruleLen = m ? m[0].length : 0;
   console.log('有设定时总注入 =', v.length, '字符；其中每轮动态规则 =', ruleLen, '字符');
   console.log('10 轮重复的规则块 ≈', ruleLen * 10, '字符（3 条常驻世界书规则另计、由 ST 世界书引擎注入）');
-  void h; void aiWrite;
+  void h;
+}
+
+console.log('\n=== E. 玩法模式字符账单（玩家 / 观察 / 上帝 / 副 API 接管）===');
+{
+  const mkModeSeed = () => v2Seed([
+    { name: '角色', items: [
+      { id: 'player', title: '<user>', sub: '人物', player: true,
+        fields: { '性别': '女', '年龄': '17', '性格': '沉静', '种族': '人类', '外貌': '短发', '衣装': '校服', '当前动作': '在教室等人' },
+        playerExt: {
+          money: { base: 'c1', currencies: [{ id: 'c1', name: '人民币', units: [{ name: '元', step: 1 }, { name: '角', step: 10 }, { name: '分', step: 10 }], rate: 1 }], accounts: [{ id: 'a1', name: '现金', cur: 'c1', balance: 30000 }], debts: [] },
+          items: [{ id: 'i1', name: '钥匙', qty: 2 }],
+        } },
+      roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] }),
+    ] },
+    { name: '地理环境', items: [{ id: 'g1', title: '北京', fields: { '位置': '北方', '介绍': '首都' }, trigger: ['北京'] }] },
+    { name: '人物关系', items: [{ id: 'rel1', title: '沈砚 · 北京', rel: { kind: 'addr', a: 'r1', b: 'g1' } }] },
+  ]);
+  const mkMode = (mode, sub) => {
+    const h = makeHarness();
+    h.ctx.name1 = '林知夏';
+    h.ctx.chat = [{ is_user: true, mes: '开场。' }, { is_user: false, mes: '沈砚在北京的街头散步。' }];
+    if (mode && mode !== 'player') h.meta.sjda_playmode = JSON.stringify(mode);
+    if (sub) {
+      h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4, plotSplit: false }));
+      h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+    }
+    h.meta.sjda_base = mkModeSeed();
+    run(h);
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    return h;
+  };
+  const bill = (label, h) => {
+    const v = injBase(h) || '';
+    const a = v.indexOf('<world_auto>'), b = v.indexOf('</world_auto>');
+    const content = (a >= 0 && b > a) ? v.slice(a, b + '</world_auto>'.length) : '';
+    const rule = v.match(/<world_edit_rule>[\s\S]*?<\/world_edit_rule>/);
+    const play = v.match(/【叙事视角 · [^】]+】[\s\S]*$/);
+    console.log(label + '：总长 = ' + v.length + ' 字符 ｜ <world_auto> = ' + content.length + ' 字符 ｜ 动态规则 = ' + (rule ? rule[0].length : 0) + ' 字符 ｜ 视角块 = ' + (play ? play[0].length : 0) + ' 字符'
+      + ' ｜ 含【玩家】=' + (content.includes('【玩家】') ? '是' : '否'));
+  };
+  bill('玩家模式', mkMode('player', false));
+  bill('观察模式', mkMode('observer', false));
+  bill('上帝模式', mkMode('god', false));
+  bill('副 API 接管（主 AI 只写正文）', mkMode('player', true));
+}
+
+console.log('\n=== F. story / plot 字符账单（当前场景 / 事件流水 / 大总结 / 下一步剧情 / 剧情简报）===');
+{
+  const h = boot(v2Seed([
+    { name: '角色', items: [roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] }), roleSpec('林知夏', {}, { id: 'r2', trigger: ['林知夏'] })] },
+    { name: '器物', items: [{ id: 'it1', title: '铜匣', fields: { '介绍': '旧铜匣' }, trigger: ['铜匣'] }] },
+  ]), false);
+  h.ctx.chat = [{ is_user: true, mes: '开场。' }, { is_user: false, mes: '沈砚收到密信。' }];
+  h.win.__sjdaPlotEventSave({
+    title: '暗巷密信', kind: '主线', leadKind: '人物', leadId: 'r1', leadName: '沈砚', agency: 'world', stage: '延展',
+    seed: '缺角密信', secret: '后台真相不可泄露', onstage: ['茶馆掌柜压低声音提起一封火漆信'],
+  });
+  h.meta.sjda_story = JSON.stringify({
+    scene: { time: '傍晚', place: '茶馆', present: ['r1'], note: '雨声', at: Date.now() },
+    next: { text: '让沈砚去查密信的来源', at: Date.now() },
+    events: [{ id: 'ev1', floor: '2', mkey: 'm1', time: '傍晚', place: '茶馆', text: '沈砚收到密信', at: Date.now() }],
+    summaries: [{ id: 'sm1', text: '此前沈砚在茶馆收到密信。', fromFloor: '1', toFloor: '2', eventIds: ['ev1'], at: Date.now(), model: 'm' }],
+  });
+  fire(h, 'GENERATION_AFTER_COMMANDS');
+  const v = injBase(h) || '';
+  const storyTxt = (v.match(/【当前场景】[\s\S]*?(?=\n\n【|\n\n【角色|$)/) || [''])[0];
+  const sumTxt = (v.match(/【剧情纪事】[\s\S]*?(?=\n\n【|$)/) || [''])[0];
+  const nextTxt = (v.match(/【下一步剧情 · 本轮引导】[\s\S]*?(?=\n\n|\n【剧情驱动|\n【叙事视角|$)/) || [''])[0];
+  const brief = h.win.__sjdaPlotBrief() || '';
+  console.log('总注入 = ' + v.length + ' 字符');
+  console.log('  · 当前场景块 ≈ ' + storyTxt.length + ' 字符');
+  console.log('  · 剧情纪事 / 大总结块 ≈ ' + sumTxt.length + ' 字符');
+  console.log('  · 下一步剧情块 ≈ ' + nextTxt.length + ' 字符');
+  console.log('  · 剧情简报（activeCut + 事实）≈ ' + brief.length + ' 字符');
+  console.log('  · 后台真相是否泄漏进注入 = ' + (v.includes('后台真相不可泄露') ? '是（异常！）' : '否'));
 }

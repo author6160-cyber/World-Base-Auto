@@ -431,15 +431,27 @@
   /* 读设定（v2 单一入口）：
    *   { legacy, empty, base, raw } —— legacy=true 表示当前聊天是旧结构（v1）或解析失败，
    *   旧结构**只读、不注入、不解析、不写**（全入口门挡）。 */
+  /* v6.5.0：base 读取缓存（按 chatMetadata 引用 + 原始串命中）—— 一次 inject / 面板渲染内
+   * 多次 readBase() 不再重复 JSON.parse + normBase（大库时是主要耗时）。写入与切聊天时清空。 */
+  let baseInfoCache = { metaRef: null, raw: undefined, info: null };
+  function resetBaseInfoCache() { baseInfoCache = { metaRef: null, raw: undefined, info: null }; }
   function readBaseInfo() {
     try {
-      const raw = meta()[KEY];
-      if (raw == null || raw === '') return { legacy: false, empty: true, base: emptyBase(), raw: null };
-      const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (obj && typeof obj === 'object' && obj.v === SCHEMA_VER && Array.isArray(obj.cats)) {
-        return { legacy: false, empty: false, base: normBase(obj), raw: obj };
+      const m = meta();
+      const raw = m[KEY];
+      if (baseInfoCache.info && baseInfoCache.metaRef === m && baseInfoCache.raw === raw) return baseInfoCache.info;
+      let info;
+      if (raw == null || raw === '') info = { legacy: false, empty: true, base: emptyBase(), raw: null };
+      else {
+        const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (obj && typeof obj === 'object' && obj.v === SCHEMA_VER && Array.isArray(obj.cats)) {
+          info = { legacy: false, empty: false, base: normBase(obj), raw: obj };
+        } else {
+          info = { legacy: true, empty: false, base: emptyBase(), raw: obj };
+        }
       }
-      return { legacy: true, empty: false, base: emptyBase(), raw: obj };
+      baseInfoCache = { metaRef: m, raw: raw, info: info };
+      return info;
     } catch (e) {
       let text = '';
       try { const r = meta()[KEY]; text = typeof r === 'string' ? r : ''; } catch (e2) {}
@@ -490,6 +502,7 @@
         return false;
       }
       meta()[KEY] = JSON.stringify(normBase(base));
+      resetBaseInfoCache();
       if (!WE_AI_WRITING && !WE_ORG_WRITING && WE_BASIS_READY) weMarkBasis();
       schedulePersist();     // 改动即排队自动落盘（1.5s 防抖）
       return true;

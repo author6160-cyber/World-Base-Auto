@@ -31,7 +31,13 @@
   /* 一次遍历建关系索引（渲染 / 表单 / 连带注入共用）。
    * 悬空端点（条目被删）与端点类型不符的边**直接忽略**，但不删存储 —— 读时非破坏。
    * 端点若被停用（on=false）也视为不在场。 */
+  /* v6.5.0：关系索引按 base 对象缓存（同一轮 inject / 面板渲染里 playerBlockText / renderText / sizeReport 共用）。 */
+  let relIndexCache = new WeakMap();
   function relIndex(base) {
+    if (base && typeof base === 'object') {
+      const hit = relIndexCache.get(base);
+      if (hit) return hit;
+    }
     const R = { role: [], orgrel: [], addrBy: {}, ownerOf: {}, ownBy: {}, affilBy: {}, membersOf: {}, placeBy: {}, placesAt: {}, placeMerged: {}, masterOf: {}, petsOf: {}, aboutOf: {}, linkedBy: {} };
     const placeRaw = [];
     const loc = {};
@@ -94,6 +100,7 @@
         (R.placesAt[k.b] = R.placesAt[k.b] || []).push({ id: a, name: nameOf(a), label: k.label || '' });
       }
     }
+    if (base && typeof base === 'object') { try { relIndexCache.set(base, R); } catch (e) {} }
     return R;
   }
   /* 渲染上下文：关系索引只建一次（renderText / sizeReport / 面板共用）。 */
@@ -603,12 +610,12 @@
   /* 常驻 `【玩家】` 块（放在 <world_auto> 最前；无玩家 / 开关关 → ''）。
    * withHowto=false（副 API 接管模式给主 AI 的注入）：去掉尾行「【玩家维护】…」——
    * 主 AI 只写正文，维护语法只给管理员看（mgrUserPrompt 走默认 true）。 */
-  function playerBlockText(full, withHowto, keepInGod) {
+  function playerBlockText(full, withHowto, keepInGod, relCtx) {
     if (!full || !playerInjectOn()) return '';
     if (isGodMode() && !keepInGod) return '';      // v6.3.0 上帝模式：玩家条目按普通角色条目渲染，不再走【玩家】块
     const pl = playerOf(full);
     if (!pl || !isItemOn(pl)) return '';
-    const R = relIndex(full);
+    const R = relCtx || relIndex(full);
     const F = pl.fields || {};
     const title = String(pl.title || '').trim() || PLAYER_DEFAULT_NAME;
     const lines = [];
@@ -670,11 +677,12 @@
    * withHowto=false：不带【玩家维护】尾行（副模式主 AI 注入用；管理员上下文保持 true）。 */
   function coreText(base, full, withHowto, withStory, keepPlayerInGod) {
     const fb = full || base;
-    const ptext = playerBlockText(fb, withHowto, keepPlayerInGod);
+    const rctx = renderCtx(fb);                    // v6.5.0：relIndex 只建一次（玩家块 / 正文共用）
+    const ptext = playerBlockText(fb, withHowto, keepPlayerInGod, rctx.rel);
     /* v6.0.0 P4：注入布局 <world_auto> 内顺序 = 【玩家】 → 【当前场景】 → 【剧情纪事】 → 8 类条目。
      * withStory=false（管理员上下文）：场景 / 事件另用独立小节给出，不混进「设定正文」。 */
     const stext = (withStory === false) ? '' : storyInjectText(fb);
-    const body = renderText(base, renderCtx(fb));
+    const body = renderText(base, rctx);
     return [ptext, stext, body].filter(Boolean).join('\n\n');
   }
 

@@ -372,7 +372,7 @@
   }
 
   /* 条目卡（非地理分类）：标题 + 摘要（展开看全部字段）+ 操作。 */
-  function itemCardHtml(c, it, arr, hits, len, forceSet) {
+  function itemCardHtml(c, it, arr, hits, len, forceSet, base) {
     const on = isItemOn(it);
     const open = !!UI.expanded[it.id];
     const hasTrig = Array.isArray(it.trigger) && it.trigger.length;
@@ -391,7 +391,7 @@
           ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
           ${(on && forcedNow) ? '<span class="sjda-kind sjda-forcebadge" title="本轮强制注入：这一轮一定注入（不占 20 条上限）；重新生成 / swipe 仍有效；发下一条消息后自动撤销">强注</span>' : ''}
           ${(on && it.follow === true && canRelCat(c.name)) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>'
-            : (on && c.name === '器物' && implicitFollowOwnerId(readBase(), it)) ? '<span class="sjda-kind" title="器物归属自动跟随：归属的人物在场时自动注入（不用勾「跟随关系」）">跟随</span>' : ''}
+            : (on && c.name === '器物' && implicitFollowOwnerId(base || readBase(), it)) ? '<span class="sjda-kind" title="器物归属自动跟随：归属的人物在场时自动注入（不用勾「跟随关系」）">跟随</span>' : ''}
           ${on ? hitBadge(it, hits, len) : ''}
           <button class="sjda-mini sjda-more" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起：只留标题与摘要' : '看全部字段与操作'}">${open ? '收起' : '⋯'}</button>
         </div>
@@ -471,11 +471,11 @@
         const list = arr.filter((it) => String(it.sub || def.defaultSub || '') === sub);
         if (!list.length) continue;
         html += `<div class="sjda-subhead">${esc(sub)}<span class="sjda-subn">${list.length}</span></div>`
-          + `<div class="sjda-items">${list.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet)).join('')}</div>`;
+          + `<div class="sjda-items">${list.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet, base)).join('')}</div>`;
       }
       return html;
     }
-    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet)).join('')}</div>`;
+    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet, base)).join('')}</div>`;
   }
 
   /* 分类总览：固定 8 行（CAT_DEFS 顺序）；不可增删改名。 */
@@ -776,7 +776,7 @@
     }
     items.sort((a, b) => b.chars - a.chars);
     const withHowto = !mgrIsSub();
-    const ptext = macroResolve(playerBlockText(fullBase, withHowto));    // 玩家名含 <user> 时按解析后长度计
+    const ptext = macroResolve(playerBlockText(fullBase, withHowto, undefined, ctx.rel));    // 玩家名含 <user> 时按解析后长度计
     return { cats, items, player: ptext.length, total: macroResolve(coreText(base, fullBase, withHowto)).length, sumCats };
   }
 

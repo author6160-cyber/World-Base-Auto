@@ -469,6 +469,7 @@
     diagPush({ k: 'i', c: Number(chars) || 0, n: Number(n) || 0, g: goal ? 1 : 0 });
   }
   function clearDiag() {
+    diagInjSig = '';                  // v6.5.0：清空后下次注入重新记一条
     try { const m = meta(); delete m[DIAG_KEY]; schedulePersist(); } catch (e) {}
   }
   function fbOpenItems() { return readFb().items.filter((x) => x && x.state === 'open'); }
@@ -1115,10 +1116,10 @@
     const t = playPerspectiveText();
     return t ? ('\n\n' + t) : '';
   }
-  function injectCore(v) {
+  function injectCore(v, bodyOverride) {
     if (isLegacyChat()) return '';      // 旧结构只读 + 不注入
     const base = (v && v.base) || emptyBase();
-    const body = injectBody(base);
+    const body = (bodyOverride != null) ? bodyOverride : injectBody(base);
     const nextBlk = nextStoryBlock();
     const plotBlk = plotBriefBlock();       // v6.2.0：剧情驱动简报（不含后台真相；下一步剧情优先级更高）
     const hasAnyWorldContent = !!(body || nextBlk || plotBlk);
@@ -1139,9 +1140,9 @@
     if (mgrIsSub()) return '';
     return [goalBlock()].filter(Boolean).join('\n\n');
   }
-  function injectFullText(v) {
+  function injectFullText(v, bodyOverride) {
     const before = beforeBlock();
-    return injectCore(v)
+    return injectCore(v, bodyOverride)
       + (before ? '\n\n（以上走 IN_CHAT d1，以下走 BEFORE_PROMPT、位置在用户消息之前）\n' + before : '');
   }
 
@@ -1231,6 +1232,8 @@
   // 切聊天 / 聊天载入完成：重新读取该聊天的设定并注入，并补齐缺失的默认分类骨架。
   // ⚠️ 必须重读（readBase 每次都现场取 meta()），因为 ST 此时刚刚换过 chat_metadata 引用。
   hookSave('CHAT_CHANGED', () => {
+    try { resetBaseInfoCache(); } catch (e) {}
+    diagInjSig = '';                  // v6.5.0：切聊天后诊断注入签名重新计
     try {
       if (autosaveMetaRef && meta() !== autosaveMetaRef) {
         if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; }
@@ -1262,7 +1265,7 @@
     rerender(); refreshButton();
   });
   // 有些版本 CHAT_CHANGED 早于聊天数据落位，载入完成事件再补一次（缺失时静默）
-  hookSave('CHAT_LOADED', () => { if (!applyTemplateIfEmpty()) seedIfEmpty(); consumeWorldEdit(); applyCatsRuntime(); inject(); });
+  hookSave('CHAT_LOADED', () => { if (!applyTemplateIfEmpty()) seedIfEmpty(); const weCh = consumeWorldEdit(); applyCatsRuntime(); inject(); if (weCh) rerender(); });
   /* swipe / 重新生成：被撤掉的那条没了，注入要按新的最后一条重算。
    * 2026-12-02：swipe 还会带来一个新的 <world_edit>，所以先消费（内部会回滚上一次）。 */
   /* swipe：**先把状态按现存楼层重建，再消费新区块**。
@@ -1297,12 +1300,12 @@
    * ⚠️ 必须挂 MESSAGE_RECEIVED 而不是 MESSAGE_SENT —— 后者是**用户**消息入 chat 时，
    *    那时 AI 还没回，读到的永远是上一条。 */
   hookSave('MESSAGE_RECEIVED', () => {
-    consumeWorldEdit();
+    const weCh = consumeWorldEdit();   // v6.5.0：consumeWorldEdit 不再自行 inject/rerender，避免钩子里重复注入
     /* v6.0.0：「下一步剧情」只对下一轮生效 —— 这一轮 AI 回复落地后自动清空（含主 / 副模式；删楼不复活） */
     let nextCleared = 0;
     try { nextCleared = clearConsumedNextStory(); } catch (e) {}
     inject();
-    if (nextCleared) { try { rerender(); } catch (e) {} }
+    if (weCh || nextCleared) { try { rerender(); } catch (e) {} }
     if (mgrIsSub()) { try { mgrAfterMessage(); } catch (e) {} }
     else { try { orgAfterMessage(); } catch (e) {} }
   });

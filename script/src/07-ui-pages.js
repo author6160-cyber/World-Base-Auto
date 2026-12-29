@@ -1177,7 +1177,8 @@
   function injPageHtml() {
     const v = injectView();                        // 与真正注入**同源**（v2.6.1）
     const ab = v.base;
-    const body = macroResolve(injectFullText(v));
+    const abBody = injectBody(ab);                 // v6.5.0：正文只生成一次（预览 / 视角同源判断共用）
+    const body = macroResolve(injectFullText(v, abBody));
     const nInj = countRenderItems(ab);
     let nConst = 0, nTrig = 0;
     for (const c of (ab.cats || [])) for (const it of (c.items || [])) {
@@ -1263,7 +1264,7 @@
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';
     /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息）
      * v6.5.0：与 injectCore 同源 —— 没有任何可注入内容（空设定 / 无下一步剧情 / 无剧情简报）时不注入视角块 */
-    const hasAnyWorld = !!(injectBody(ab) || nextStoryBlock() || plotBriefBlock());
+    const hasAnyWorld = !!(abBody || nextStoryBlock() || plotBriefBlock());
     const playInj = hasAnyWorld ? playPerspectiveText() : '';
     const playInjBlock = '<div class="sjda-injblock" data-sjda-injplaymode="1"><div class="sjda-injhead">叙事视角<span class="sjda-injmeta">' + esc(PLAY_MODE_LABEL[readPlayMode()]) + ' · ' + playInj.length + ' 字</span></div>'
       + '<div class="sjda-injbody"><div class="sjda-injtip">由玩家页最顶上的「叙事视角」三选一决定（每局独立，默认玩家模式）；附在注入最末，靠近用户输入。与预设里旧的玩家主导权条目二选一，别同时开。</div>'

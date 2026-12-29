@@ -2290,10 +2290,8 @@
         'data-sjda-import':     () => doImport(),
         'data-sjda-save':       () => saveNow(),
         'data-sjda-toggle':     (v) => { if (UI.catOpen[v]) delete UI.catOpen[v]; else UI.catOpen[v] = 1; rerender(); },
-        'data-sjda-backcat':    () => { UI.itemId = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null; rerender({ top: true }); },
         // ⚠️ 不自动聚焦：手机上自动聚焦＝立刻弹键盘＝面板立刻压成上半屏，
         //    正是"点一下改就只剩一半"的来源。让用户自己点输入框。
-        'data-sjda-newitem':    () => { UI.itemId = ''; UI.mode = 'edit'; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null; rerender({ top: true }); },
         'data-sjda-itemexpand': (v) => { if (UI.expanded[v]) delete UI.expanded[v]; else UI.expanded[v] = 1; rerender(); },
         'data-sjda-tab':        (v) => {
           const nx = (TAB_IDS.indexOf(v) >= 0) ? v : 'cur';
@@ -2490,6 +2488,19 @@
       }
       /* 副 API（v1.8.0）已于 2026-12-02 整体下线：主 API 直接在 <world_edit> 里改设定，
        * 不再有"另一个模型跑评价/改写"这条通道。相关选择器一并删除。 */
+    });
+
+    /* v6.5.0 无障碍：非 <button> 的 role="button" tabindex="0"（分类头等）支持 Enter / Space 触发点击 */
+    root.addEventListener('keydown', (e) => {
+      const key = String((e && e.key) || '');
+      if (key !== 'Enter' && key !== ' ' && key !== 'Spacebar') return;
+      const rawT = e.target;
+      const t = (rawT && rawT.nodeType === 3) ? rawT.parentElement : rawT;
+      if (!t || !t.closest) return;
+      const el = t.closest('[role="button"][tabindex="0"]');
+      if (!el) return;
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      try { if (typeof el.click === 'function') el.click(); } catch (e2) {}
     });
   }
 

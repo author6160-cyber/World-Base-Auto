@@ -9,7 +9,7 @@
  *   2. 内置 <world_edit> 双层隐藏（方案 A，无需手动挂载全局正则）：
  *      · 提示词层：通过 manifest.generate_interceptor 浅克隆消息去块（绝不修改原始 chat[i].mes）
  *      · 显示层：监听渲染/编辑/滑动/流式事件，用 messageFormatting 重绘干净视图
- *   3. 内置零耦合原版面板模块（注入与存放 100% 沿用 v3.2.0）：
+ *   3. 内置零耦合原版面板模块（注入与存放 100% 沿用原版面板模块）：
  *      · 世界基底（自动）编辑器（魔棒菜单 + 扩展设置抽屉入口）
  *   4. 在 ST「扩展」面板提供三个独立开关与一键打开/导出入口
  * ============================================================ */
@@ -1113,6 +1113,13 @@ function hideOneMessageDisplay(mesId, opts = {}) {
   if (!el) return false;
 
   const streaming = !!(opts && opts.streaming);
+  /* v6.5.0：指纹缓存前置 —— 源与 DOM 都没变直接返回（不再每轮扫 DOM 探针 / 重跑正则） */
+  const fp = textHash((streaming ? 'S|' : 'F|') + sourceMes);
+  let curDomFp = null;
+  const domFpNow = () => (curDomFp == null ? (curDomFp = textHash(el.innerHTML || '')) : curDomFp);
+  if (el.dataset && el.dataset.sjdaHideFp === fp && el.dataset.sjdaDomFp === domFpNow()) {
+    return false;
+  }
   let usedStreaming = streaming;
   let cleanMes = stripWorldEdit(sourceMes, { streaming });
   if (cleanMes === sourceMes && !streaming) {
@@ -1127,16 +1134,11 @@ function hideOneMessageDisplay(mesId, opts = {}) {
     updateDiagLine();
   };
 
-  const fp = textHash((streaming ? 'S|' : 'F|') + sourceMes);
-  const curDomFp = textHash(el.innerHTML || '');
   const leaked = hasLeakedWorldEditInDom(el, sourceMes, usedStreaming, cleanMes);
 
   if (el.dataset && el.dataset.sjdaHideFp === fp) {
-    if (el.dataset.sjdaDomFp === curDomFp) {
-      return false;
-    }
     if (!leaked) {
-      el.dataset.sjdaDomFp = curDomFp;
+      el.dataset.sjdaDomFp = domFpNow();
       noteDiag(false, '未改动');
       return false;
     }
@@ -1144,7 +1146,7 @@ function hideOneMessageDisplay(mesId, opts = {}) {
     /* DOM 里已无块（渲染期钩子/正则已删）→ 只记指纹，**绝不再整条重绘**。 */
     if (el.dataset) {
       el.dataset.sjdaHideFp = fp;
-      el.dataset.sjdaDomFp = curDomFp;
+      el.dataset.sjdaDomFp = domFpNow();
     }
     noteDiag(false, '未改动');
     return false;
@@ -1415,7 +1417,15 @@ function startChatObserver() {
     obsScheduled = true;
     setTimeout(() => {
       obsScheduled = false;
-      if (extActive && isBuiltinHideOn()) hideAllRenderedMessages();
+      if (!extActive || !isBuiltinHideOn()) return;
+      /* v6.5.0：流式生成时只节流处理末条消息（避免每个 token 都全量扫全部楼层 DOM） */
+      const c = ctx();
+      const arr = (c && Array.isArray(c.chat)) ? c.chat : [];
+      if (isStreamingNow && arr.length) {
+        hideOneMessageDisplay(arr.length - 1, { streaming: true });
+        return;
+      }
+      hideAllRenderedMessages();
     }, 30);
   });
   try {

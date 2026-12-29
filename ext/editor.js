@@ -35,13 +35,13 @@
  * 安装：酒馆助手 → 脚本库 → 新建脚本 → 粘贴本文件 → 启用；
  *       并导入同目录《世界基底-自动-世界书.json》。
  * ============================================================ */
-export const EDITOR_VERSION = '6.4.0';
+export const EDITOR_VERSION = '6.5.0';
 export function bootEditor() {
   'use strict';
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '6.4.0';
+  const VERSION = '6.5.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -208,7 +208,10 @@ export function bootEditor() {
     const d = String(CAT_DEFAULT_PROMPTS[name] || '').trim();
     return (p && p !== d) ? p : '';
   }
-  function catsOffList() { return CAT_NAMES.filter(isCatOff); }
+  function catsOffList() {
+    const m = readCatsCfg().cats;
+    return CAT_NAMES.filter((n) => !!(m[n] && m[n].off === true));
+  }
   /* 分类配置变更后：通知扩展层（index.js）重算内存世界书 / 回退世界书里的 03 内容（复用维护模式刷新入口） */
   function applyCatsRuntime() {
     try {
@@ -850,15 +853,27 @@ export function bootEditor() {
   /* 读设定（v2 单一入口）：
    *   { legacy, empty, base, raw } —— legacy=true 表示当前聊天是旧结构（v1）或解析失败，
    *   旧结构**只读、不注入、不解析、不写**（全入口门挡）。 */
+  /* v6.5.0：base 读取缓存（按 chatMetadata 引用 + 原始串命中）—— 一次 inject / 面板渲染内
+   * 多次 readBase() 不再重复 JSON.parse + normBase（大库时是主要耗时）。写入与切聊天时清空。 */
+  let baseInfoCache = { metaRef: null, raw: undefined, info: null };
+  function resetBaseInfoCache() { baseInfoCache = { metaRef: null, raw: undefined, info: null }; }
   function readBaseInfo() {
     try {
-      const raw = meta()[KEY];
-      if (raw == null || raw === '') return { legacy: false, empty: true, base: emptyBase(), raw: null };
-      const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (obj && typeof obj === 'object' && obj.v === SCHEMA_VER && Array.isArray(obj.cats)) {
-        return { legacy: false, empty: false, base: normBase(obj), raw: obj };
+      const m = meta();
+      const raw = m[KEY];
+      if (baseInfoCache.info && baseInfoCache.metaRef === m && baseInfoCache.raw === raw) return baseInfoCache.info;
+      let info;
+      if (raw == null || raw === '') info = { legacy: false, empty: true, base: emptyBase(), raw: null };
+      else {
+        const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (obj && typeof obj === 'object' && obj.v === SCHEMA_VER && Array.isArray(obj.cats)) {
+          info = { legacy: false, empty: false, base: normBase(obj), raw: obj };
+        } else {
+          info = { legacy: true, empty: false, base: emptyBase(), raw: obj };
+        }
       }
-      return { legacy: true, empty: false, base: emptyBase(), raw: obj };
+      baseInfoCache = { metaRef: m, raw: raw, info: info };
+      return info;
     } catch (e) {
       let text = '';
       try { const r = meta()[KEY]; text = typeof r === 'string' ? r : ''; } catch (e2) {}
@@ -909,6 +924,7 @@ export function bootEditor() {
         return false;
       }
       meta()[KEY] = JSON.stringify(normBase(base));
+      resetBaseInfoCache();
       if (!WE_AI_WRITING && !WE_ORG_WRITING && WE_BASIS_READY) weMarkBasis();
       schedulePersist();     // 改动即排队自动落盘（1.5s 防抖）
       return true;
@@ -1309,7 +1325,13 @@ export function bootEditor() {
   /* 一次遍历建关系索引（渲染 / 表单 / 连带注入共用）。
    * 悬空端点（条目被删）与端点类型不符的边**直接忽略**，但不删存储 —— 读时非破坏。
    * 端点若被停用（on=false）也视为不在场。 */
+  /* v6.5.0：关系索引按 base 对象缓存（同一轮 inject / 面板渲染里 playerBlockText / renderText / sizeReport 共用）。 */
+  let relIndexCache = new WeakMap();
   function relIndex(base) {
+    if (base && typeof base === 'object') {
+      const hit = relIndexCache.get(base);
+      if (hit) return hit;
+    }
     const R = { role: [], orgrel: [], addrBy: {}, ownerOf: {}, ownBy: {}, affilBy: {}, membersOf: {}, placeBy: {}, placesAt: {}, placeMerged: {}, masterOf: {}, petsOf: {}, aboutOf: {}, linkedBy: {} };
     const placeRaw = [];
     const loc = {};
@@ -1372,6 +1394,7 @@ export function bootEditor() {
         (R.placesAt[k.b] = R.placesAt[k.b] || []).push({ id: a, name: nameOf(a), label: k.label || '' });
       }
     }
+    if (base && typeof base === 'object') { try { relIndexCache.set(base, R); } catch (e) {} }
     return R;
   }
   /* 渲染上下文：关系索引只建一次（renderText / sizeReport / 面板共用）。 */
@@ -1881,12 +1904,12 @@ export function bootEditor() {
   /* 常驻 `【玩家】` 块（放在 <world_auto> 最前；无玩家 / 开关关 → ''）。
    * withHowto=false（副 API 接管模式给主 AI 的注入）：去掉尾行「【玩家维护】…」——
    * 主 AI 只写正文，维护语法只给管理员看（mgrUserPrompt 走默认 true）。 */
-  function playerBlockText(full, withHowto, keepInGod) {
+  function playerBlockText(full, withHowto, keepInGod, relCtx) {
     if (!full || !playerInjectOn()) return '';
     if (isGodMode() && !keepInGod) return '';      // v6.3.0 上帝模式：玩家条目按普通角色条目渲染，不再走【玩家】块
     const pl = playerOf(full);
     if (!pl || !isItemOn(pl)) return '';
-    const R = relIndex(full);
+    const R = relCtx || relIndex(full);
     const F = pl.fields || {};
     const title = String(pl.title || '').trim() || PLAYER_DEFAULT_NAME;
     const lines = [];
@@ -1948,11 +1971,12 @@ export function bootEditor() {
    * withHowto=false：不带【玩家维护】尾行（副模式主 AI 注入用；管理员上下文保持 true）。 */
   function coreText(base, full, withHowto, withStory, keepPlayerInGod) {
     const fb = full || base;
-    const ptext = playerBlockText(fb, withHowto, keepPlayerInGod);
+    const rctx = renderCtx(fb);                    // v6.5.0：relIndex 只建一次（玩家块 / 正文共用）
+    const ptext = playerBlockText(fb, withHowto, keepPlayerInGod, rctx.rel);
     /* v6.0.0 P4：注入布局 <world_auto> 内顺序 = 【玩家】 → 【当前场景】 → 【剧情纪事】 → 8 类条目。
      * withStory=false（管理员上下文）：场景 / 事件另用独立小节给出，不混进「设定正文」。 */
     const stext = (withStory === false) ? '' : storyInjectText(fb);
-    const body = renderText(base, renderCtx(fb));
+    const body = renderText(base, rctx);
     return [ptext, stext, body].filter(Boolean).join('\n\n');
   }
 
@@ -2470,6 +2494,7 @@ export function bootEditor() {
     diagPush({ k: 'i', c: Number(chars) || 0, n: Number(n) || 0, g: goal ? 1 : 0 });
   }
   function clearDiag() {
+    diagInjSig = '';                  // v6.5.0：清空后下次注入重新记一条
     try { const m = meta(); delete m[DIAG_KEY]; schedulePersist(); } catch (e) {}
   }
   function fbOpenItems() { return readFb().items.filter((x) => x && x.state === 'open'); }
@@ -3116,10 +3141,10 @@ export function bootEditor() {
     const t = playPerspectiveText();
     return t ? ('\n\n' + t) : '';
   }
-  function injectCore(v) {
+  function injectCore(v, bodyOverride) {
     if (isLegacyChat()) return '';      // 旧结构只读 + 不注入
     const base = (v && v.base) || emptyBase();
-    const body = injectBody(base);
+    const body = (bodyOverride != null) ? bodyOverride : injectBody(base);
     const nextBlk = nextStoryBlock();
     const plotBlk = plotBriefBlock();       // v6.2.0：剧情驱动简报（不含后台真相；下一步剧情优先级更高）
     const hasAnyWorldContent = !!(body || nextBlk || plotBlk);
@@ -3140,9 +3165,9 @@ export function bootEditor() {
     if (mgrIsSub()) return '';
     return [goalBlock()].filter(Boolean).join('\n\n');
   }
-  function injectFullText(v) {
+  function injectFullText(v, bodyOverride) {
     const before = beforeBlock();
-    return injectCore(v)
+    return injectCore(v, bodyOverride)
       + (before ? '\n\n（以上走 IN_CHAT d1，以下走 BEFORE_PROMPT、位置在用户消息之前）\n' + before : '');
   }
 
@@ -3232,6 +3257,8 @@ export function bootEditor() {
   // 切聊天 / 聊天载入完成：重新读取该聊天的设定并注入，并补齐缺失的默认分类骨架。
   // ⚠️ 必须重读（readBase 每次都现场取 meta()），因为 ST 此时刚刚换过 chat_metadata 引用。
   hookSave('CHAT_CHANGED', () => {
+    try { resetBaseInfoCache(); } catch (e) {}
+    diagInjSig = '';                  // v6.5.0：切聊天后诊断注入签名重新计
     try {
       if (autosaveMetaRef && meta() !== autosaveMetaRef) {
         if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; }
@@ -3263,7 +3290,7 @@ export function bootEditor() {
     rerender(); refreshButton();
   });
   // 有些版本 CHAT_CHANGED 早于聊天数据落位，载入完成事件再补一次（缺失时静默）
-  hookSave('CHAT_LOADED', () => { if (!applyTemplateIfEmpty()) seedIfEmpty(); consumeWorldEdit(); applyCatsRuntime(); inject(); });
+  hookSave('CHAT_LOADED', () => { if (!applyTemplateIfEmpty()) seedIfEmpty(); const weCh = consumeWorldEdit(); applyCatsRuntime(); inject(); if (weCh) rerender(); });
   /* swipe / 重新生成：被撤掉的那条没了，注入要按新的最后一条重算。
    * 2026-12-02：swipe 还会带来一个新的 <world_edit>，所以先消费（内部会回滚上一次）。 */
   /* swipe：**先把状态按现存楼层重建，再消费新区块**。
@@ -3298,12 +3325,12 @@ export function bootEditor() {
    * ⚠️ 必须挂 MESSAGE_RECEIVED 而不是 MESSAGE_SENT —— 后者是**用户**消息入 chat 时，
    *    那时 AI 还没回，读到的永远是上一条。 */
   hookSave('MESSAGE_RECEIVED', () => {
-    consumeWorldEdit();
+    const weCh = consumeWorldEdit();   // v6.5.0：consumeWorldEdit 不再自行 inject/rerender，避免钩子里重复注入
     /* v6.0.0：「下一步剧情」只对下一轮生效 —— 这一轮 AI 回复落地后自动清空（含主 / 副模式；删楼不复活） */
     let nextCleared = 0;
     try { nextCleared = clearConsumedNextStory(); } catch (e) {}
     inject();
-    if (nextCleared) { try { rerender(); } catch (e) {} }
+    if (weCh || nextCleared) { try { rerender(); } catch (e) {} }
     if (mgrIsSub()) { try { mgrAfterMessage(); } catch (e) {} }
     else { try { orgAfterMessage(); } catch (e) {} }
   });
@@ -3682,7 +3709,7 @@ export function bootEditor() {
   }
 
   /* 条目卡（非地理分类）：标题 + 摘要（展开看全部字段）+ 操作。 */
-  function itemCardHtml(c, it, arr, hits, len, forceSet) {
+  function itemCardHtml(c, it, arr, hits, len, forceSet, base) {
     const on = isItemOn(it);
     const open = !!UI.expanded[it.id];
     const hasTrig = Array.isArray(it.trigger) && it.trigger.length;
@@ -3701,7 +3728,7 @@ export function bootEditor() {
           ${(on && hasTrig) ? '<span class="sjda-kind">触发</span>' : ''}
           ${(on && forcedNow) ? '<span class="sjda-kind sjda-forcebadge" title="本轮强制注入：这一轮一定注入（不占 20 条上限）；重新生成 / swipe 仍有效；发下一条消息后自动撤销">强注</span>' : ''}
           ${(on && it.follow === true && canRelCat(c.name)) ? '<span class="sjda-kind" title="跟随关系：与它有关系的人在场时也注入">跟随</span>'
-            : (on && c.name === '器物' && implicitFollowOwnerId(readBase(), it)) ? '<span class="sjda-kind" title="器物归属自动跟随：归属的人物在场时自动注入（不用勾「跟随关系」）">跟随</span>' : ''}
+            : (on && c.name === '器物' && implicitFollowOwnerId(base || readBase(), it)) ? '<span class="sjda-kind" title="器物归属自动跟随：归属的人物在场时自动注入（不用勾「跟随关系」）">跟随</span>' : ''}
           ${on ? hitBadge(it, hits, len) : ''}
           <button class="sjda-mini sjda-more" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起：只留标题与摘要' : '看全部字段与操作'}">${open ? '收起' : '⋯'}</button>
         </div>
@@ -3781,11 +3808,11 @@ export function bootEditor() {
         const list = arr.filter((it) => String(it.sub || def.defaultSub || '') === sub);
         if (!list.length) continue;
         html += `<div class="sjda-subhead">${esc(sub)}<span class="sjda-subn">${list.length}</span></div>`
-          + `<div class="sjda-items">${list.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet)).join('')}</div>`;
+          + `<div class="sjda-items">${list.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet, base)).join('')}</div>`;
       }
       return html;
     }
-    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet)).join('')}</div>`;
+    return `<div class="sjda-items">${arr.map((it) => itemCardHtml(c, it, arr, hits, len, forceSet, base)).join('')}</div>`;
   }
 
   /* 分类总览：固定 8 行（CAT_DEFS 顺序）；不可增删改名。 */
@@ -4086,7 +4113,7 @@ export function bootEditor() {
     }
     items.sort((a, b) => b.chars - a.chars);
     const withHowto = !mgrIsSub();
-    const ptext = macroResolve(playerBlockText(fullBase, withHowto));    // 玩家名含 <user> 时按解析后长度计
+    const ptext = macroResolve(playerBlockText(fullBase, withHowto, undefined, ctx.rel));    // 玩家名含 <user> 时按解析后长度计
     return { cats, items, player: ptext.length, total: macroResolve(coreText(base, fullBase, withHowto)).length, sumCats };
   }
 
@@ -7658,7 +7685,8 @@ export function bootEditor() {
   function injPageHtml() {
     const v = injectView();                        // 与真正注入**同源**（v2.6.1）
     const ab = v.base;
-    const body = macroResolve(injectFullText(v));
+    const abBody = injectBody(ab);                 // v6.5.0：正文只生成一次（预览 / 视角同源判断共用）
+    const body = macroResolve(injectFullText(v, abBody));
     const nInj = countRenderItems(ab);
     let nConst = 0, nTrig = 0;
     for (const c of (ab.cats || [])) for (const it of (c.items || [])) {
@@ -7744,7 +7772,7 @@ export function bootEditor() {
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';
     /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息）
      * v6.5.0：与 injectCore 同源 —— 没有任何可注入内容（空设定 / 无下一步剧情 / 无剧情简报）时不注入视角块 */
-    const hasAnyWorld = !!(injectBody(ab) || nextStoryBlock() || plotBriefBlock());
+    const hasAnyWorld = !!(abBody || nextStoryBlock() || plotBriefBlock());
     const playInj = hasAnyWorld ? playPerspectiveText() : '';
     const playInjBlock = '<div class="sjda-injblock" data-sjda-injplaymode="1"><div class="sjda-injhead">叙事视角<span class="sjda-injmeta">' + esc(PLAY_MODE_LABEL[readPlayMode()]) + ' · ' + playInj.length + ' 字</span></div>'
       + '<div class="sjda-injbody"><div class="sjda-injtip">由玩家页最顶上的「叙事视角」三选一决定（每局独立，默认玩家模式）；附在注入最末，靠近用户输入。与预设里旧的玩家主导权条目二选一，别同时开。</div>'
@@ -8616,9 +8644,6 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-tabon{color:var(--sjda-accent);font-weight:600;}
 #${PANEL_ID} .sjda-tabon::after{content:"";position:absolute;left:14%;right:14%;bottom:0;height:2.5px;background:var(--sjda-accent);border-radius:3px 3px 0 0;}
 #${PANEL_ID} .sjda-tabbadge{display:inline-block;min-width:16px;height:16px;line-height:16px;padding:0 5px;margin-left:5px;font-size:10.5px;font-weight:600;color:#fff;background:#d98a1c;border-radius:999px;vertical-align:1px;}
-#${PANEL_ID} .sjda-actlist{margin:4px 0 8px;border:1px solid var(--sjda-border-soft);border-radius:8px;overflow:hidden;}
-#${PANEL_ID} .sjda-actrow{padding:6px 10px;font-size:12.5px;line-height:1.5;border-top:1px solid var(--sjda-border-soft);word-break:break-all;color:var(--sjda-text-2);}
-#${PANEL_ID} .sjda-actrow:first-child{border-top:none;}
 #${PANEL_ID} .sjda-tabbadge-gray{background:var(--sjda-faint);}
 #${PANEL_ID} .sjda-gear{margin-left:0;border:1px solid var(--sjda-border-strong);background:var(--sjda-bg);color:var(--sjda-text-2);border-radius:999px;padding:0 12px;font-size:13px;font-weight:500;line-height:32px;min-height:34px;font-family:inherit;cursor:pointer;transition:background .14s ease,color .14s ease,border-color .14s ease;white-space:nowrap;}
 #${PANEL_ID} .sjda-gear:hover{background:var(--sjda-hover);color:var(--sjda-text);}
@@ -8628,18 +8653,11 @@ export function bootEditor() {
 /* ---------- 人物关系浮层 ---------- */
 #${PANEL_ID} .sjda-relrow{border:1px solid var(--sjda-border);border-radius:10px;padding:10px 12px;background:var(--sjda-bg);}
 #${PANEL_ID} .sjda-relrow+.sjda-relrow{margin-top:8px;}
-#${PANEL_ID} .sjda-relrow-off{opacity:.6;}
-#${PANEL_ID} .sjda-relhead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
-#${PANEL_ID} .sjda-relhead b{font-size:13px;color:var(--sjda-text);flex:1 1 auto;min-width:0;}
-#${PANEL_ID} .sjda-relbody{font-size:12.5px;line-height:1.7;color:var(--sjda-text-2);margin-top:4px;white-space:pre-wrap;word-break:break-word;}
-#${PANEL_ID} .sjda-relacts{display:flex;gap:6px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--sjda-border-soft);}
 #${PANEL_ID} .sjda-relempty{font-size:12.5px;color:var(--sjda-muted);line-height:1.85;padding:16px 10px;text-align:center;border:1px dashed var(--sjda-border-strong);border-radius:10px;background:var(--sjda-bg);}
-#${PANEL_ID} .sjda-hline{font-size:13px;line-height:1.7;color:var(--sjda-text);margin-top:5px;word-break:break-word;}
 #${PANEL_ID} .sjda-hkind{display:inline-block;font-size:11px;font-weight:600;line-height:19px;padding:0 7px;border-radius:999px;background:var(--sjda-subtle);color:var(--sjda-muted);border:1px solid var(--sjda-border);flex:0 0 auto;}
 #${PANEL_ID} .sjda-hkind-live{background:var(--sjda-accent-bg);color:var(--sjda-accent);border-color:var(--sjda-accent-bd);}
 #${PANEL_ID} .sjda-hkind-done{background:var(--sjda-subtle);color:var(--sjda-muted);border-color:var(--sjda-border);}
 #${PANEL_ID} .sjda-hkind-thorn{background:var(--sjda-danger-bg);color:var(--sjda-danger);border-color:var(--sjda-danger-bd);}
-#${PANEL_ID} .sjda-hkind-short{background:var(--sjda-info-bg);color:var(--sjda-info);border-color:var(--sjda-info-bd);}
 #${PANEL_ID} .sjda-secrow{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:8px;font-size:12.5px;color:var(--sjda-text-2);line-height:1.6;cursor:pointer;}
 #${PANEL_ID} .sjda-secrow input{flex:0 0 auto;margin:0;width:15px;height:15px;accent-color:var(--sjda-accent);}
 #${PANEL_ID} .sjda-secrow span{font-size:11.5px;color:var(--sjda-muted);}
@@ -8691,8 +8709,6 @@ export function bootEditor() {
 #${PANEL_ID}.sjda-dark .sjda-btn-primary:hover{background:#1b9677;}
 #${PANEL_ID} .sjda-btn-close{background:var(--sjda-close-bg);color:var(--sjda-close-fg);border-color:var(--sjda-close-bg);}
 #${PANEL_ID} .sjda-btn-close:hover{background:var(--sjda-close-hover);}
-#${PANEL_ID} .sjda-sub{padding:10px 18px 0;font-size:12px;color:var(--sjda-muted);line-height:1.7;}
-#${PANEL_ID} .sjda-sub b{color:var(--sjda-accent);}
 #${PANEL_ID} .sjda-body-wrap{overflow:auto;padding:14px 18px 20px;flex:1 1 auto;-webkit-overflow-scrolling:touch;background:var(--sjda-canvas);}
 #${PANEL_ID} .sjda-empty{font-size:13px;color:var(--sjda-muted);padding:24px 12px;text-align:center;line-height:1.9;}
 #${PANEL_ID} .sjda-cards{display:flex;flex-direction:column;gap:7px;}
@@ -8701,7 +8717,6 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-catrow .sjda-cardinfo{display:flex;flex-direction:row;align-items:center;gap:7px;overflow:hidden;flex-wrap:nowrap;}
 #${PANEL_ID} .sjda-catrow .sjda-cardname{flex:0 1 auto;min-width:0;max-width:100%;}
 #${PANEL_ID} .sjda-catprev{display:block;font-style:normal;font-size:11.5px;color:var(--sjda-faint);flex:1 1 30px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-#${PANEL_ID} .sjda-catacts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;padding-top:9px;border-top:1px dashed var(--sjda-border-soft);}
 #${PANEL_ID} .sjda-catcaret{color:var(--sjda-faint);font-size:11px;width:12px;flex:0 0 auto;text-align:center;}
 #${PANEL_ID} .sjda-catrow-open .sjda-cardhead{background:var(--sjda-accent-soft);border-bottom:1px solid var(--sjda-border-soft);}
 #${PANEL_ID} .sjda-additem{min-width:30px;padding:2px 8px;font-size:14px;line-height:1.25;color:var(--sjda-accent);border-color:var(--sjda-accent-bd);background:var(--sjda-accent-soft);font-weight:600;}
@@ -8712,9 +8727,7 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-cardhead{display:flex;align-items:center;gap:8px;padding:9px 12px;background:var(--sjda-subtle);flex-wrap:wrap;min-width:0;}
 #${PANEL_ID} .sjda-cardinfo{display:flex;align-items:center;gap:8px;cursor:pointer;flex:1 1 auto;min-width:0;padding:1px 0;}
 #${PANEL_ID} .sjda-cardinfo:hover .sjda-cardname{color:var(--sjda-accent);}
-#${PANEL_ID} .sjda-caret{color:var(--sjda-faint);font-size:11px;width:12px;flex:0 0 auto;text-align:center;}
 #${PANEL_ID} .sjda-cardname{font-size:14px;font-weight:600;color:var(--sjda-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .14s ease;}
-#${PANEL_ID} .sjda-cardacts{display:flex;align-items:center;gap:6px;flex:0 0 auto;}
 #${PANEL_ID} .sjda-badge{font-size:11px;font-weight:500;color:var(--sjda-muted);background:var(--sjda-subtle);border:1px solid var(--sjda-border-soft);border-radius:999px;padding:1px 7px;flex:0 0 auto;}
 #${PANEL_ID} .sjda-mini{border:1px solid var(--sjda-border-strong);background:var(--sjda-bg);color:var(--sjda-text-2);border-radius:7px;padding:3px 9px;font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap;flex:0 0 auto;transition:background .14s ease,border-color .14s ease;}
 #${PANEL_ID} .sjda-mini:hover{background:var(--sjda-hover);}
@@ -8735,26 +8748,9 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-item:not(.sjda-item-open) .sjda-itembody{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
 #${PANEL_ID} .sjda-itemacts{display:none;align-items:center;gap:6px;flex-wrap:wrap;margin-top:9px;padding-top:8px;border-top:1px dashed var(--sjda-border-soft);}
 #${PANEL_ID} .sjda-item-open .sjda-itemacts{display:flex;}
-#${PANEL_ID}.sjda-view-item .sjda-sub,
 #${PANEL_ID}.sjda-view-item .sjda-search,
-#${PANEL_ID}.sjda-view-item .sjda-selbar,
-#${PANEL_ID}.sjda-view-item .sjda-raw,
-#${PANEL_ID}.sjda-view-read .sjda-sub,
 #${PANEL_ID}.sjda-view-read .sjda-search,
-#${PANEL_ID}.sjda-view-read .sjda-selbar,
-#${PANEL_ID}.sjda-view-edit .sjda-sub,
 #${PANEL_ID}.sjda-view-edit .sjda-search{display:none;}
-#${PANEL_ID} .sjda-modebadge{font-size:11px;color:var(--sjda-warn);background:var(--sjda-warn-bg);border:1px solid var(--sjda-warn-bd);border-radius:9px;padding:0 6px;flex:0 0 auto;}
-#${PANEL_ID} .sjda-modechip{font-size:11px;font-weight:600;color:var(--sjda-warn);background:var(--sjda-warn-bg);border:1px solid var(--sjda-warn-bd);border-radius:9px;padding:1px 7px;margin-left:7px;vertical-align:1px;}
-#${PANEL_ID} .sjda-backicon{min-width:34px;font-size:15px;line-height:1;padding:4px 8px;}
-#${PANEL_ID} .sjda-erows{display:flex;flex-direction:column;border:1px solid var(--sjda-border);border-radius:10px;overflow:hidden;background:var(--sjda-bg);}
-#${PANEL_ID} .sjda-erow{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--sjda-border-soft);}
-#${PANEL_ID} .sjda-erow:last-child{border-bottom:0;}
-#${PANEL_ID} .sjda-erow-off{background:var(--sjda-subtle);}
-#${PANEL_ID} .sjda-erowmain{flex:1 1 auto;min-width:0;cursor:pointer;padding:2px 0;}
-#${PANEL_ID} .sjda-erowmain b{display:block;font-size:13.5px;font-weight:600;color:var(--sjda-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-#${PANEL_ID} .sjda-erowmain em{display:block;font-style:normal;font-size:11px;color:var(--sjda-faint);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-#${PANEL_ID} .sjda-newrow{display:flex;align-items:center;justify-content:center;width:100%;margin-top:10px;padding:11px;border:1px dashed var(--sjda-border-strong);border-radius:10px;background:var(--sjda-bg);color:var(--sjda-accent);font-size:13.5px;cursor:pointer;}
 /* 编辑页 */
 #${PANEL_ID} .sjda-formpage{border:1px solid var(--sjda-border);background:var(--sjda-bg);padding:14px;border-radius:11px;}
 /* ---------- v5.3.2 玩家资料页（默认查看态；卡片高度随内容） / 编辑模式 ---------- */
@@ -8802,7 +8798,6 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-profile>.sjda-field{border:1px solid var(--sjda-border);border-radius:12px;background:var(--sjda-bg);padding:12px 14px;margin-bottom:10px;}
 @media (max-width:520px){#${PANEL_ID} .sjda-pfacts{width:100%;justify-content:flex-end;}}
 #${PANEL_ID} .sjda-formnote{font-weight:400;font-size:11px;color:var(--sjda-faint);margin-left:6px;}
-#${PANEL_ID} .sjda-formbody{min-height:170px;}
 #${PANEL_ID} .sjda-adv{margin-top:10px;border-top:1px dashed var(--sjda-border);padding-top:9px;}
 #${PANEL_ID} .sjda-adv summary{font-size:12px;font-weight:500;color:var(--sjda-muted);cursor:pointer;}
 #${PANEL_ID} .sjda-fold{margin-top:12px;border:1px solid var(--sjda-border);border-radius:9px;padding:8px 10px;background:var(--sjda-bg);}
@@ -8814,13 +8809,11 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-itemhead{display:flex;align-items:center;gap:6px;margin-bottom:5px;flex-wrap:wrap;}
 #${PANEL_ID} .sjda-itemtitle{font-size:13.5px;font-weight:600;color:var(--sjda-text);word-break:break-word;flex:1 1 auto;min-width:0;}
 #${PANEL_ID} .sjda-itemhead .sjda-mini{flex:0 0 auto;}
-#${PANEL_ID} .sjda-tgl{font-weight:600;color:var(--sjda-faint);}
 #${PANEL_ID} .sjda-tgl-on{color:var(--sjda-accent);border-color:var(--sjda-accent-bd);background:var(--sjda-accent-soft);}
 #${PANEL_ID} .sjda-item-off{background:var(--sjda-subtle);border-style:dashed;}
 #${PANEL_ID} .sjda-item-off .sjda-itemtitle{color:var(--sjda-faint);font-weight:500;}
 #${PANEL_ID} .sjda-item-off .sjda-itembody{color:var(--sjda-faint);}
 #${PANEL_ID} .sjda-offbadge{font-size:10.5px;color:var(--sjda-muted);background:var(--sjda-subtle);border:1px solid var(--sjda-border);border-radius:999px;padding:0 7px;line-height:18px;flex:0 0 auto;}
-#${PANEL_ID} .sjda-difftag{font-size:10px;color:var(--sjda-faint);margin-right:6px;text-decoration:none;display:inline-block;}
 #${PANEL_ID} .sjda-mini-ai{color:var(--sjda-info);border-color:var(--sjda-info-bd);background:var(--sjda-info-bg);}
 /* ---------- 搜索 ---------- */
 #${PANEL_ID} .sjda-search{display:flex;align-items:center;gap:8px;padding:10px 18px;border-bottom:1px solid var(--sjda-border-soft);background:var(--sjda-bg);}
@@ -8837,9 +8830,6 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-swhy{font-size:11px;color:var(--sjda-warn);background:var(--sjda-warn-bg);border-radius:999px;padding:1px 7px;flex:0 0 auto;}
 #${PANEL_ID} .sjda-sbody{font-size:12px;color:var(--sjda-text-2);line-height:1.7;margin-top:4px;white-space:pre-wrap;word-break:break-word;}
 #${PANEL_ID} .sjda-mark{background:var(--sjda-mark-bg);color:inherit;border-radius:3px;padding:0 2px;}
-#${PANEL_ID}.sjda-searching .sjda-selbar{display:none;}
-#${PANEL_ID} .sjda-selbar .sjda-btn{padding:3px 10px;font-size:12px;}
-#${PANEL_ID} .sjda-selbar .sjda-btn[disabled]{opacity:.45;}
 #${PANEL_ID} .sjda-frow{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;}
 #${PANEL_ID} .sjda-frow .sjda-f-trigger{flex:1 1 58%;min-width:0;}
 #${PANEL_ID} .sjda-frow .sjda-f-sticky{flex:0 1 32%;min-width:0;}
@@ -8853,7 +8843,6 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-input,#${PANEL_ID} .sjda-textarea{width:100%;box-sizing:border-box;border:1px solid var(--sjda-border-strong);border-radius:8px;padding:8px 10px;font-size:16px;font-family:inherit;margin-bottom:8px;background:var(--sjda-subtle);color:var(--sjda-text);transition:border-color .14s ease,background .14s ease;}
 #${PANEL_ID} .sjda-textarea{min-height:132px;line-height:1.65;resize:vertical;}
 #${PANEL_ID} .sjda-input:focus,#${PANEL_ID} .sjda-textarea:focus{outline:none;border-color:var(--sjda-accent);background:var(--sjda-bg);}
-#${PANEL_ID} .sjda-formfoot{display:flex;gap:8px;flex-wrap:wrap;}
 /* ---------- 注入体量 / 命中状态 ---------- */
 #${PANEL_ID} .sjda-count-inj{background:var(--sjda-info-bg);border:1px solid var(--sjda-info-bd);color:var(--sjda-info);margin-left:0;}
 #${PANEL_ID} .sjda-count-warn{background:var(--sjda-warn-bg);border-color:var(--sjda-warn-bd);color:var(--sjda-warn);}
@@ -8865,7 +8854,6 @@ export function bootEditor() {
 /* ---------- 最近删除（回收站）---------- */
 #${PANEL_ID} .sjda-trash{margin-top:14px;border:1px dashed var(--sjda-border-strong);border-radius:10px;padding:8px 12px;font-size:12px;background:var(--sjda-subtle);}
 #${PANEL_ID} .sjda-trash summary{cursor:pointer;color:var(--sjda-muted);font-size:12px;}
-#${PANEL_ID} .sjda-trashempty{padding:6px 2px 0;color:var(--sjda-faint);line-height:1.8;}
 #${PANEL_ID} .sjda-trashlist{display:flex;flex-direction:column;gap:6px;margin-top:8px;}
 #${PANEL_ID} .sjda-trashrow{display:flex;align-items:flex-start;gap:8px;padding:9px 10px;border:1px solid var(--sjda-border-soft);border-radius:9px;background:var(--sjda-bg);flex-wrap:wrap;}
 #${PANEL_ID} .sjda-trashrow+.sjda-trashrow{margin-top:7px;}
@@ -8874,14 +8862,7 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-logsub{margin-top:2px;white-space:pre-wrap;color:var(--sjda-muted);}
 #${PANEL_ID} .sjda-logbad{color:var(--sjda-danger);}
 #${PANEL_ID} .sjda-trashrow-all{background:var(--sjda-warn-bg);border-color:var(--sjda-warn-bd);border-left:3px solid var(--sjda-warn);}
-#${PANEL_ID} .sjda-trashtime{font-size:11px;color:var(--sjda-faint);flex:0 0 auto;min-width:52px;}
-#${PANEL_ID} .sjda-trashwhat{flex:1 1 auto;min-width:0;color:var(--sjda-text-2);word-break:break-word;}
 #${PANEL_ID} .sjda-trashmeta{display:block;font-size:11px;color:var(--sjda-faint);margin-top:2px;font-weight:400;}
-#${PANEL_ID} .sjda-trashfoot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:9px;}
-#${PANEL_ID} .sjda-trashtip{font-size:11px;color:var(--sjda-faint);flex:1 1 140px;min-width:0;}
-#${PANEL_ID} .sjda-raw{border-top:1px solid var(--sjda-border);padding:10px 18px 14px;font-size:13px;}
-#${PANEL_ID} .sjda-raw summary{cursor:pointer;color:var(--sjda-text-2);}
-#${PANEL_ID} .sjda-pre{margin:8px 0 0;max-height:180px;overflow:auto;background:var(--sjda-subtle);border:1px solid var(--sjda-border);border-radius:8px;padding:10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.65;white-space:pre-wrap;word-break:break-word;color:var(--sjda-text-2);}
 /* ---------- 浮层（导入 / 导出 / 模板 / 设置）---------- */
 #${PANEL_ID} .sjda-sheet{position:absolute;inset:0;background:var(--sjda-mask);z-index:2;display:flex;align-items:center;justify-content:center;padding:20px;pointer-events:auto;}
 #${PANEL_ID} .sjda-sheetbox{background:var(--sjda-bg);color:var(--sjda-text);border:1px solid var(--sjda-border);border-radius:14px;box-shadow:var(--sjda-shadow);width:min(640px,100%);max-height:82vh;display:flex;flex-direction:column;overflow:hidden;min-width:0;}
@@ -8892,13 +8873,6 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-sheetarea:focus{outline:none;border-color:var(--sjda-accent);background:var(--sjda-bg);}
 #${PANEL_ID} .sjda-sheetarea[readonly]{background:var(--sjda-subtle);color:var(--sjda-muted);}
 #${PANEL_ID} .sjda-sheetnote{margin-top:8px;font-size:12px;line-height:1.7;color:var(--sjda-muted);}
-#${PANEL_ID} .sjda-refgrp{margin-top:9px;border:1px solid var(--sjda-border);border-radius:8px;padding:7px 10px;background:var(--sjda-subtle);}
-#${PANEL_ID} .sjda-refgrptitle{font-size:12px;color:var(--sjda-muted);margin-bottom:3px;}
-#${PANEL_ID} .sjda-refgrplist{margin:0;padding-left:18px;font-size:13px;line-height:1.9;}
-#${PANEL_ID} .sjda-refgrplist .sjda-refn{margin-left:7px;font-size:11px;color:var(--sjda-accent);background:var(--sjda-accent-bg);border-radius:999px;padding:1px 7px;}
-#${PANEL_ID} .sjda-nounadd .sjda-input{flex:1 1 auto;margin-bottom:0;}
-#${PANEL_ID} .sjda-nounrow .sjda-mini{margin-left:0;}
-#${PANEL_ID} .sjda-nounrow .sjda-mini:first-of-type{margin-left:auto;}
 #${PANEL_ID} .sjda-tplbtns{margin-top:10px;display:flex;gap:7px;flex-wrap:wrap;}
 #${PANEL_ID} .sjda-tplrow{margin-top:9px;border:1px solid var(--sjda-border);border-radius:10px;padding:9px 11px;background:var(--sjda-subtle);}
 #${PANEL_ID} .sjda-tplhead{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;}
@@ -8944,13 +8918,11 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-kv+.sjda-kv{margin-top:3px;}
 #${PANEL_ID} .sjda-kv .sjda-k{color:var(--sjda-faint);flex:0 0 72px;min-width:0;}
 #${PANEL_ID} .sjda-kv .sjda-v{flex:1 1 160px;min-width:0;word-break:break-word;}
-#${PANEL_ID} .sjda-injerr{color:var(--sjda-danger);}
 #${PANEL_ID} .sjda-distrow{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;}
 #${PANEL_ID} .sjda-distrow+.sjda-distrow{margin-top:5px;}
 #${PANEL_ID} .sjda-distname{flex:0 0 72px;min-width:0;font-size:12px;color:var(--sjda-text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 #${PANEL_ID} .sjda-distbar{flex:1 1 60px;min-width:40px;height:6px;border-radius:999px;background:var(--sjda-border-soft);overflow:hidden;}
 #${PANEL_ID} .sjda-distbar i{display:block;height:100%;background:var(--sjda-accent);opacity:.72;border-radius:999px;}
-#${PANEL_ID} .sjda-distbar i.sjda-dist-rel{background:var(--sjda-info);}
 #${PANEL_ID} .sjda-distnum{flex:0 0 auto;font-size:11px;color:var(--sjda-faint);white-space:nowrap;}
 #${PANEL_ID} .sjda-injtip{margin-top:8px;padding:8px 10px;border-radius:9px;background:var(--sjda-subtle);border:1px solid var(--sjda-border-soft);font-size:11.5px;line-height:1.7;color:var(--sjda-muted);}
 #${PANEL_ID} .sjda-injtip-warn{background:var(--sjda-warn-bg);border-color:var(--sjda-warn-bd);color:var(--sjda-warn);}
@@ -8976,72 +8948,15 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-setmain{flex:1 1 auto;min-width:0;}
 #${PANEL_ID} .sjda-setsub{font-size:11.5px;color:var(--sjda-faint);}
 #${PANEL_ID} .sjda-setarr{color:var(--sjda-faint);font-size:15px;flex:0 0 auto;}
-#${PANEL_ID} .sjda-twhen{font-size:11px;color:var(--sjda-faint);flex:0 0 auto;min-width:48px;padding-top:2px;}
-#${PANEL_ID} .sjda-twhat{flex:1 1 150px;min-width:0;font-size:12.5px;color:var(--sjda-text-2);word-break:break-word;line-height:1.6;}
-#${PANEL_ID} .sjda-twhat em{display:block;font-style:normal;font-size:11px;color:var(--sjda-faint);margin-top:2px;}
-#${PANEL_ID} .sjda-rtacts{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0;}
-#${PANEL_ID} .sjda-rtgroup{margin:12px 0 6px;font-size:12px;font-weight:600;color:var(--sjda-muted);}
-#${PANEL_ID} .sjda-rtgroup:first-child{margin-top:0;}
-#${PANEL_ID} .sjda-rtrow{display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid var(--sjda-border-soft);border-radius:8px;background:var(--sjda-bg);}
-#${PANEL_ID} .sjda-rtrow+.sjda-rtrow{margin-top:5px;}
-#${PANEL_ID} .sjda-rtpair{flex:1 1 auto;min-width:0;font-size:13px;color:var(--sjda-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-#${PANEL_ID} .sjda-rtpair i{color:var(--sjda-faint);font-style:normal;margin:0 5px;}
-#${PANEL_ID} .sjda-rtpair em{font-style:normal;font-size:11px;color:var(--sjda-faint);margin-left:6px;}
-#${PANEL_ID} .sjda-rtform{margin-top:10px;padding:10px;border:1px solid var(--sjda-border);border-radius:9px;background:var(--sjda-subtle);}
-#${PANEL_ID} .sjda-rtarrow{color:var(--sjda-faint);flex:0 0 auto;}
-#${PANEL_ID} .sjda-rtcheck{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--sjda-text-2);margin:8px 0 2px;}
 /* ---------- 人物关系：选人 / 选类型 ---------- */
-#${PANEL_ID} .sjda-pickbtn{display:flex;align-items:center;gap:7px;width:100%;box-sizing:border-box;border:1px solid var(--sjda-border-strong);background:var(--sjda-bg);border-radius:9px;padding:9px 10px;font-family:inherit;cursor:pointer;text-align:left;margin-bottom:7px;}
-#${PANEL_ID} .sjda-pickbtn:hover{background:var(--sjda-hover);}
-#${PANEL_ID} .sjda-picklab{flex:0 0 16px;font-size:12px;font-weight:600;color:var(--sjda-faint);text-align:center;}
-#${PANEL_ID} .sjda-pickname{flex:1 1 auto;min-width:0;font-size:14px;color:var(--sjda-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-#${PANEL_ID} .sjda-pickcat{flex:0 0 auto;font-size:11px;color:var(--sjda-accent);background:var(--sjda-accent-bg);border-radius:999px;padding:1px 7px;}
-#${PANEL_ID} .sjda-pickgo{flex:0 0 auto;font-size:11.5px;color:var(--sjda-muted);}
-#${PANEL_ID} .sjda-picker{margin:2px 0 10px;border:1px solid var(--sjda-border);border-radius:10px;background:var(--sjda-subtle);padding:9px;}
-#${PANEL_ID} .sjda-picker .sjda-input{margin-bottom:7px;background:var(--sjda-bg);font-size:16px;}
-#${PANEL_ID} .sjda-pickcats{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:7px;}
-#${PANEL_ID} .sjda-pickcats .sjda-mini{font-size:11.5px;padding:3px 8px;}
-#${PANEL_ID} .sjda-picklist{max-height:172px;overflow:auto;border:1px solid var(--sjda-border-soft);border-radius:8px;background:var(--sjda-bg);}
 #${PANEL_ID} .sjda-pickhint{font-size:11.5px;color:var(--sjda-muted);margin:0 0 6px 2px;}
-#${PANEL_ID} .sjda-pickback{background:var(--sjda-subtle);color:var(--sjda-muted);font-size:12.5px;}
-#${PANEL_ID} .sjda-pickback .sjda-pickcat{background:var(--sjda-hover);color:var(--sjda-muted);}
-#${PANEL_ID} .sjda-pickitem{display:flex;align-items:center;gap:7px;padding:8px 10px;font-size:13px;color:var(--sjda-text);cursor:pointer;border-bottom:1px solid var(--sjda-border-soft);}
-#${PANEL_ID} .sjda-pickitem:last-child{border-bottom:0;}
-#${PANEL_ID} .sjda-pickitem:hover{background:var(--sjda-accent-soft);}
-#${PANEL_ID} .sjda-pickitem-on{background:var(--sjda-accent-bg);}
-#${PANEL_ID} .sjda-pickitem .sjda-pickcat{font-size:10.5px;color:var(--sjda-muted);background:var(--sjda-subtle);}
-#${PANEL_ID} .sjda-pickitem .sjda-pickname{font-size:13px;}
-#${PANEL_ID} .sjda-picklist[data-sjda-reltypelist]{max-height:260px;}
-#${PANEL_ID} .sjda-pickbtn-static{cursor:default;background:var(--sjda-subtle);}
-#${PANEL_ID} .sjda-pickbtn-static:hover{background:var(--sjda-subtle);}
-#${PANEL_ID} .sjda-itemrels{display:flex;flex-direction:column;gap:5px;}
-#${PANEL_ID} .sjda-itemrel{display:flex;align-items:center;gap:7px;padding:7px 9px;border:1px solid var(--sjda-border-soft);border-radius:9px;background:var(--sjda-subtle);flex-wrap:wrap;}
-#${PANEL_ID} .sjda-itemrelname{font-size:13px;font-weight:600;color:var(--sjda-text);min-width:0;overflow:hidden;text-overflow:ellipsis;}
-#${PANEL_ID} .sjda-itemrelrole{font-size:11px;color:var(--sjda-accent);background:var(--sjda-accent-bg);border-radius:999px;padding:1px 7px;flex:0 0 auto;}
 #${PANEL_ID} .sjda-itemrelacts{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;}
-#${PANEL_ID} .sjda-pickitem-tight{padding:7px 10px;}
-#${PANEL_ID} .sjda-relpair{font-size:12.5px;line-height:1.75;color:var(--sjda-text-2);padding:8px 10px;border:1px solid var(--sjda-border);border-radius:9px;background:var(--sjda-subtle);margin-top:6px;}
-#${PANEL_ID} .sjda-relpair b{color:var(--sjda-accent);}
-#${PANEL_ID} .sjda-relpair-sym{background:var(--sjda-accent-soft);border-color:var(--sjda-accent-bd);}
-#${PANEL_ID} .sjda-relpair-dead{color:var(--sjda-faint);background:var(--sjda-subtle);}
-#${PANEL_ID} .sjda-relpair-edit{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
-#${PANEL_ID} .sjda-relinput{flex:1 1 90px;min-width:0;border:1px solid var(--sjda-border-strong);border-radius:7px;padding:5px 8px;font-size:15px;font-family:inherit;background:var(--sjda-bg);color:var(--sjda-text);}
-#${PANEL_ID} .sjda-relinput:focus{outline:none;border-color:var(--sjda-accent);}
-#${PANEL_ID} .sjda-relswapwrap{display:flex;justify-content:flex-end;margin-top:7px;}
-#${PANEL_ID} .sjda-relbadge{font-size:11px;color:var(--sjda-warn);background:var(--sjda-warn-bg);border:1px solid var(--sjda-warn-bd);border-radius:999px;padding:1px 7px;flex:0 0 auto;}
 /* ---------- 反馈页 ---------- */
-#${PANEL_ID} .sjda-fixsec{margin-bottom:11px;}
-#${PANEL_ID} .sjda-fixt{font-size:12px;font-weight:600;color:var(--sjda-text-2);margin-bottom:4px;}
-#${PANEL_ID} .sjda-fixhint{font-weight:400;font-size:11px;color:var(--sjda-faint);margin-left:6px;}
-#${PANEL_ID} .sjda-fixb{padding:9px 10px;border:1px solid var(--sjda-border-soft);border-radius:8px;background:var(--sjda-subtle);font-size:12.5px;line-height:1.75;color:var(--sjda-text-2);white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;}
-#${PANEL_ID} .sjda-fixnew{background:var(--sjda-accent-soft);border-color:var(--sjda-accent-bd);color:var(--sjda-text);}
 #${PANEL_ID} .sjda-fbprefill{margin-bottom:10px;padding:8px 10px;border-radius:9px;background:var(--sjda-accent-soft);border:1px solid var(--sjda-accent-bd);font-size:12px;line-height:1.7;color:var(--sjda-accent);}
 #${PANEL_ID} .sjda-fbprefill b{display:block;font-size:11px;color:var(--sjda-muted);margin-bottom:1px;}
 #${PANEL_ID} .sjda-fbhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:9px;}
 #${PANEL_ID} .sjda-fbsum{font-size:13px;color:var(--sjda-text);}
 #${PANEL_ID} .sjda-fbsum b{color:var(--sjda-danger);font-size:15px;}
-#${PANEL_ID} .sjda-fbsub{font-size:11.5px;color:var(--sjda-faint);}
-#${PANEL_ID} .sjda-fbrun{margin-left:auto;}
 #${PANEL_ID} .sjda-fbnote{padding:9px 11px;border-radius:10px;background:var(--sjda-bg);border:1px solid var(--sjda-border);font-size:11.5px;line-height:1.75;color:var(--sjda-muted);margin-bottom:10px;}
 #${PANEL_ID} .sjda-fbnote b{color:var(--sjda-text-2);}
 #${PANEL_ID} .sjda-fbitem{border:1px solid var(--sjda-border);border-radius:11px;background:var(--sjda-bg);padding:11px 12px;margin-bottom:8px;}
@@ -9067,10 +8982,6 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-fbemptyi{font-size:26px;color:var(--sjda-border-strong);margin-bottom:6px;}
 #${PANEL_ID} .sjda-fbemptyt{font-size:13.5px;font-weight:600;color:var(--sjda-text);margin-bottom:8px;}
 #${PANEL_ID} .sjda-fbemptyb{font-size:12px;line-height:1.85;text-align:left;max-width:330px;margin:0 auto;}
-#${PANEL_ID} .sjda-fberr{margin-bottom:9px;padding:9px 11px;border-radius:9px;background:var(--sjda-danger-bg);border:1px solid var(--sjda-danger-bd);font-size:12px;line-height:1.7;color:var(--sjda-danger);}
-#${PANEL_ID} .sjda-fberr b{display:block;margin-bottom:2px;}
-#${PANEL_ID} .sjda-item.sjda-fbflash{animation:sjda-fbflash 1.4s ease-out 2;}
-@keyframes sjda-fbflash{0%,100%{box-shadow:none}30%{box-shadow:inset 0 0 0 2px var(--sjda-accent)}}
 /* ---------- 手机端（窄屏）适配（严守零布局突变铁律）---------- */
 @media (max-width:640px){
   #${PANEL_ID}{--sjda-top:calc(6px + env(safe-area-inset-top,0px));}
@@ -9091,7 +9002,6 @@ export function bootEditor() {
   #${PANEL_ID} .sjda-head .sjda-btn-close{margin-left:auto;min-height:36px;line-height:34px;padding:0 15px;font-size:13.5px;}
   #${PANEL_ID} .sjda-btn{padding:7px 12px;font-size:13px;}
   #${PANEL_ID} .sjda-tabs{padding:0 8px;}
-  #${PANEL_ID} .sjda-sub{padding:8px 14px 0;font-size:12px;line-height:1.6;}
   #${PANEL_ID} .sjda-body-wrap{padding:12px 14px 20px;}
   #${PANEL_ID} .sjda-cardhead{padding:9px 11px;gap:8px;}
   #${PANEL_ID} .sjda-cardname{font-size:14px;}
@@ -9102,13 +9012,10 @@ export function bootEditor() {
   #${PANEL_ID} .sjda-dirrow{flex-direction:column;gap:8px;}
   #${PANEL_ID} .sjda-dirrow .sjda-diracts{width:100%;justify-content:flex-end;}
   #${PANEL_ID} .sjda-storyev .sjda-diracts{width:auto;flex:0 0 auto;justify-content:flex-end;}
-  #${PANEL_ID} .sjda-formbody{min-height:150px;}
   #${PANEL_ID} .sjda-search{padding:9px 14px;}
   #${PANEL_ID} .sjda-searchinput{font-size:16px;}
   #${PANEL_ID} .sjda-len{display:none;}
   #${PANEL_ID} .sjda-input,#${PANEL_ID} .sjda-textarea{font-size:16px;}
-  #${PANEL_ID} .sjda-raw{padding:10px 14px 16px;}
-  #${PANEL_ID} .sjda-pre{max-height:150px;}
 }
 
 /* ---------- v4.0.0：字段模板表单 / 地理树 / 二级分组 / 只读壳 ---------- */
@@ -9136,6 +9043,19 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-legacytitle{font-weight:700;font-size:15px;margin-bottom:6px;color:var(--sjda-text);}
 #${PANEL_ID} .sjda-legacytext{font-size:13px;line-height:1.7;color:var(--sjda-text-2);margin-bottom:12px;overflow-wrap:anywhere;}
 #${PANEL_ID} .sjda-legacyacts{display:flex;gap:8px;flex-wrap:wrap;}
+
+/* ---------- v6.5.0：补齐缺失样式（分类配置 / 回收站主列 / 徽标 / 剧情线索 / 旧模板）---------- */
+#${PANEL_ID} .sjda-catcfgrow{border:1px solid var(--sjda-border);border-radius:10px;padding:9px 10px;margin-top:8px;background:var(--sjda-bg);}
+#${PANEL_ID} .sjda-catcfghead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;color:var(--sjda-text);cursor:pointer;line-height:1.6;}
+#${PANEL_ID} .sjda-catcfghead input{flex:0 0 auto;width:15px;height:15px;margin:0;accent-color:var(--sjda-accent);}
+#${PANEL_ID} .sjda-trashmain{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto;}
+#${PANEL_ID} .sjda-forcebadge{color:var(--sjda-warn);background:var(--sjda-warn-bg);border-color:var(--sjda-warn-bd);font-weight:600;}
+#${PANEL_ID} .sjda-tplold{opacity:.78;background:var(--sjda-subtle);}
+#${PANEL_ID} .sjda-focusbadge{display:inline-block;font-size:10.5px;font-weight:600;line-height:19px;padding:0 7px;border-radius:999px;color:var(--sjda-warn);background:var(--sjda-warn-bg);border:1px solid var(--sjda-warn-bd);flex:0 0 auto;}
+#${PANEL_ID} .sjda-clueitem{display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap;font-size:12px;line-height:1.75;color:var(--sjda-text-2);}
+#${PANEL_ID} .sjda-cluebadge{display:inline-block;font-size:10.5px;line-height:18px;padding:0 6px;border-radius:999px;border:1px solid var(--sjda-border);background:var(--sjda-subtle);color:var(--sjda-muted);font-family:inherit;cursor:pointer;}
+#${PANEL_ID} .sjda-cluebadge:hover{border-color:var(--sjda-accent-bd);color:var(--sjda-text);}
+#${PANEL_ID} .sjda-cluebadge.is-exposed{color:var(--sjda-accent);background:var(--sjda-accent-bg);border-color:var(--sjda-accent-bd);font-weight:600;}
 `;
 
   /* v2.1.0（U4）：Esc 关闭面板。**只在面板打开期间挂监听，closePanel 里摘除** —— 不留幽灵监听。
@@ -13703,10 +13623,8 @@ export function bootEditor() {
         'data-sjda-import':     () => doImport(),
         'data-sjda-save':       () => saveNow(),
         'data-sjda-toggle':     (v) => { if (UI.catOpen[v]) delete UI.catOpen[v]; else UI.catOpen[v] = 1; rerender(); },
-        'data-sjda-backcat':    () => { UI.itemId = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null; rerender({ top: true }); },
         // ⚠️ 不自动聚焦：手机上自动聚焦＝立刻弹键盘＝面板立刻压成上半屏，
         //    正是"点一下改就只剩一半"的来源。让用户自己点输入框。
-        'data-sjda-newitem':    () => { UI.itemId = ''; UI.mode = 'edit'; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null; rerender({ top: true }); },
         'data-sjda-itemexpand': (v) => { if (UI.expanded[v]) delete UI.expanded[v]; else UI.expanded[v] = 1; rerender(); },
         'data-sjda-tab':        (v) => {
           const nx = (TAB_IDS.indexOf(v) >= 0) ? v : 'cur';
@@ -13903,6 +13821,19 @@ export function bootEditor() {
       }
       /* 副 API（v1.8.0）已于 2026-12-02 整体下线：主 API 直接在 <world_edit> 里改设定，
        * 不再有"另一个模型跑评价/改写"这条通道。相关选择器一并删除。 */
+    });
+
+    /* v6.5.0 无障碍：非 <button> 的 role="button" tabindex="0"（分类头等）支持 Enter / Space 触发点击 */
+    root.addEventListener('keydown', (e) => {
+      const key = String((e && e.key) || '');
+      if (key !== 'Enter' && key !== ' ' && key !== 'Spacebar') return;
+      const rawT = e.target;
+      const t = (rawT && rawT.nodeType === 3) ? rawT.parentElement : rawT;
+      if (!t || !t.closest) return;
+      const el = t.closest('[role="button"][tabindex="0"]');
+      if (!el) return;
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      try { if (typeof el.click === 'function') el.click(); } catch (e2) {}
     });
   }
 
@@ -15679,10 +15610,11 @@ export function bootEditor() {
         weCommit(st);
         o.last = { mesId: idx, key: key, fp: weFp(m, idx), snap: '', at: Date.now(), n: 0, skipN: 0, raw: 0, patched: 0, lines: [] };
         writeOps(o);
-        try { inject(); } catch (e) {} try { rerender(); } catch (e) {}
+        /* v6.5.0：不在引擎内 inject/rerender（钩子统一做一次），只返回是否有变更 */
         try { diagPush({ k: 'r', f: idx + 1, n: 0, ok: 0, sk: 0, ch: 1, rb: 2, d: [], s: [] }); } catch (e2) {}
+        return true;
       }
-      return;
+      return false;
     }
 
     /* 先把状态重放到"本层之前"，再应用本层的新记录 —— 相当于旧的"先回滚再应用"，但不依赖快照。 */
@@ -15736,10 +15668,8 @@ export function bootEditor() {
       }
     } catch (e2) {}
 
-    if (r.changed || rolledBackDiff) {
-      try { inject(); } catch (e) {}
-      try { rerender(); } catch (e) {}
-    }
+    const didChange = !!(r.changed || rolledBackDiff);
+    if (didChange) { /* v6.5.0：由调用钩子统一 inject/rerender */ }
     if (r.changed) {
       log('主 API 写入：设定 ' + r.done.length + ' 条 · 跳过 ' + nSkip
         + (st.used ? '（已重放到本层之前）' : ''));
@@ -15783,6 +15713,7 @@ export function bootEditor() {
         writeFb({ v: 1, at: fb.at, runs: fb.runs, items: fb.items });
       } catch (e) {}
     }
+    return didChange;
   }
 
   /* ---------- 8.10 命名模板库（存在 ST 全局，跨聊天共享） ----------
@@ -17252,7 +17183,7 @@ export function bootEditor() {
   let bootPollTimer = null;
   let bootToastTimer = null;
   let tornDown = false;
-  const flushOnLeave = () => { try { if (!flushPersist()) persist(); } catch (e) {} };
+  const flushOnLeave = () => { try { if (autosavePending) flushPersist(); } catch (e) {} };
   const onVisChange = () => { if (typeof document !== 'undefined' && document.visibilityState === 'hidden') flushOnLeave(); };
 
   function teardown() {

@@ -1465,7 +1465,7 @@
   let bootPollTimer = null;
   let bootToastTimer = null;
   let tornDown = false;
-  const flushOnLeave = () => { try { if (!flushPersist()) persist(); } catch (e) {} };
+  const flushOnLeave = () => { try { if (autosavePending) flushPersist(); } catch (e) {} };
   const onVisChange = () => { if (typeof document !== 'undefined' && document.visibilityState === 'hidden') flushOnLeave(); };
 
   function teardown() {

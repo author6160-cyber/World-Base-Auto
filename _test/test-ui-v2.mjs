@@ -2548,6 +2548,23 @@ console.log('\n=== 5aa. v6.5.0-P0 UI 回归：大总结编辑弹窗 / 二级切�
   /* CHAT_CHANGED 关闭浮层 */
   fire('chat_id_changed');
   check('P0 CHAT_CHANGED：自动关闭打开的浮层（避免把上一聊天的表单提交到新聊天）', !P().querySelector('.sjda-sheet'));
+  /* v6.5.0 无障碍：role="button" tabindex="0" 支持 Enter / Space 触发点击 */
+  click(P().querySelector('[data-sjda-tab="cur"]'));
+  const closedRow = Array.from(P().querySelectorAll('.sjda-catrow')).find((r) => !r.classList.contains('sjda-catrow-open'));
+  const catInfo = closedRow && closedRow.querySelector('[data-sjda-opencat]');
+  let keyOpen = false, keyClose = false;
+  if (catInfo) {
+    const catId = catInfo.getAttribute('data-sjda-opencat');
+    catInfo.dispatchEvent(new parentWin.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const afterEnter = P().querySelector('[data-sjda-opencat="' + catId + '"]');
+    keyOpen = !!(afterEnter && afterEnter.closest('.sjda-catrow').classList.contains('sjda-catrow-open'));
+    if (afterEnter) {
+      afterEnter.dispatchEvent(new parentWin.KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      const afterSpace = P().querySelector('[data-sjda-opencat="' + catId + '"]');
+      keyClose = !!(afterSpace && !afterSpace.closest('.sjda-catrow').classList.contains('sjda-catrow-open'));
+    }
+  }
+  check('v6.5.0 无障碍：role=button tabindex=0 分类头支持 Enter 展开 / Space 收起（键盘委托）', keyOpen && keyClose, JSON.stringify({ keyOpen, keyClose }));
   closeP();
 }
 

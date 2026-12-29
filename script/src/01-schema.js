@@ -91,7 +91,10 @@
     const d = String(CAT_DEFAULT_PROMPTS[name] || '').trim();
     return (p && p !== d) ? p : '';
   }
-  function catsOffList() { return CAT_NAMES.filter(isCatOff); }
+  function catsOffList() {
+    const m = readCatsCfg().cats;
+    return CAT_NAMES.filter((n) => !!(m[n] && m[n].off === true));
+  }
   /* 分类配置变更后：通知扩展层（index.js）重算内存世界书 / 回退世界书里的 03 内容（复用维护模式刷新入口） */
   function applyCatsRuntime() {
     try {

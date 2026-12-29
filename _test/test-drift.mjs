@@ -1,13 +1,16 @@
 /* ============================================================
- * 世界基底（自动） · 原生扩展防漂移与仓库整洁守卫
+ * 世界基底（自动） · 原生扩展防漂移与仓库整洁守卫（v6.5.0）
  * ------------------------------------------------------------
- * 仓库已精简为纯 SillyTavern 原生扩展（移除桌面编辑器、工具卡与重复产物），
+ * 当前仓库形态 = 纯 SillyTavern 原生扩展（index.js / style.css / ext/* / books/*）
+ *   + 编辑器模块化源码 script/src/*（由 ext/build-ext.mjs 组装为 script/编辑器.src.js 与 ext/editor.js）
+ *   + 离线 桌面编辑器.html（单文件桌面版）；旧工具卡 / 重复根产物已移除。
  * 本守卫确保：
- *   1. ext/build-ext.mjs --check 通过（ext/* 与 manifest.json 对齐单一真源）
- *   2. 全部源/产物文件纯 LF，无 CRLF 与 LF 混用
+ *   1. ext/build-ext.mjs --check 与 books/build.mjs --check 通过（产物对齐单一真源）
+ *   2. 全部源/产物文件纯 LF（含 script/src/*、世界书 JSON、桌面编辑器、构建脚本）
  *   3. script/编辑器.src.js 语法合法、无旧条件编译标记与废弃表头
  *   4. DEFAULT_CATS 在编辑器源码与 _test/check-world.mjs 中完全一致
- *   5. 已清理的旧根产物不再回潮
+ *   5. 已清理的旧根产物不再回潮；废弃分支 / 版本口径声明常驻
+ *   6. v6.5.0 回潮守卫：index.js 不再出现硬编码 2800 / 5 条 / 3.2.0；09-panel.css 括号与 @media 闭合
  *
  * 跑法： node _test/test-drift.mjs
  * ============================================================ */
@@ -30,6 +33,10 @@ console.log('\n=== 1. 单一真源 → 原生扩展产物一致性 ===');
   try { execFileSync(process.execPath, [path.join(ROOT, 'ext', 'build-ext.mjs'), '--check'], { stdio: 'pipe' }); }
   catch (e) { ok = false; msg = String(e.stderr || e.stdout || e.message).slice(0, 200); }
   check('★★ ext/build-ext.mjs --check 通过（rules.js / editor.js / manifest.json）', ok, msg);
+  let okBooks = true, msgBooks = '';
+  try { execFileSync(process.execPath, [path.join(ROOT, 'books', 'build.mjs'), '--check'], { stdio: 'pipe' }); }
+  catch (e) { okBooks = false; msgBooks = String(e.stderr || e.stdout || e.message).slice(0, 200); }
+  check('★★ books/build.mjs --check 通过（世界书产物与 books/frag 同步）', okBooks, msgBooks);
 }
 
 console.log('\n=== 2. 行尾一致性（严禁混用 CRLF 与 LF）===');
@@ -41,13 +48,20 @@ console.log('\n=== 2. 行尾一致性（严禁混用 CRLF 与 LF）===');
   const subFiles = fs.existsSync(subDir)
     ? fs.readdirSync(subDir).filter((f) => f.endsWith('.md')).map((f) => path.join('books', 'sub', f))
     : [];
+  const srcFiles = fs.readdirSync(path.join(ROOT, 'script', 'src'))
+    .map((f) => path.join('script', 'src', f));
   const checkFiles = [
     'manifest.json',
     'index.js',
     'style.css',
+    '桌面编辑器.html',
+    'books/build.mjs',
+    'books/世界基底-自动-世界书.json',
+    'ext/build-ext.mjs',
     'script/编辑器.src.js',
     'ext/rules.js',
     'ext/editor.js',
+    ...srcFiles,
     ...fragFiles,
     ...subFiles,
   ];
@@ -134,6 +148,35 @@ console.log('\n=== 5. 废弃分支 / 版本口径声明常驻（防再把 archiv
     /v3\.2/.test(readme) && /重新编号/.test(readme) && /v4\.0\.x/.test(readme) && /v5\.0\.0/.test(readme));
   check('★ 经验库 README 含版本号口径（v2/v1 指 sjda_base schema 版本）+ 已废弃声明',
     /版本号口径/.test(expReadme) && /schema/.test(expReadme) && /已废弃/.test(expReadme));
+}
+
+console.log('\n=== 6. v6.5.0 回潮与 CSS 括号守卫 ===');
+{
+  const idx = fs.readFileSync(path.join(ROOT, 'index.js'), 'utf8');
+  check('★ index.js 不回潮硬编码 2800 / 5 条常驻规则 / 3.2.0 文案',
+    !/2800/.test(idx) && !/5 条/.test(idx) && !/3\.2\.0/.test(idx));
+  const css = fs.readFileSync(path.join(ROOT, 'script', 'src', '09-panel.css'), 'utf8');
+  const openBr = (css.match(/\{/g) || []).length;
+  const closeBr = (css.match(/\}/g) || []).length;
+  let badMedia = false, mediaN = 0;
+  let pos = 0;
+  while ((pos = css.indexOf('@media', pos)) >= 0) {
+    mediaN++;
+    const brace = css.indexOf('{', pos);
+    if (brace < 0) { badMedia = true; break; }
+    let d = 0, j = brace, closed = false;
+    for (; j < css.length; j++) {
+      if (css[j] === '{') d++;
+      else if (css[j] === '}') { d--; if (d === 0) { closed = true; break; } }
+    }
+    if (!closed || d !== 0) badMedia = true;
+    pos = j + 1;
+  }
+  check('★★ 09-panel.css 括号配对平衡且每个 @media 块闭合', openBr > 0 && openBr === closeBr && !badMedia && mediaN > 0,
+    'open=' + openBr + ' close=' + closeBr + ' media=' + mediaN + ' bad=' + badMedia);
+  const need = ['.sjda-catcfgrow', '.sjda-catcfghead', '.sjda-trashmain', '.sjda-forcebadge', '.sjda-tplold', '.sjda-focusbadge', '.sjda-clueitem', '.sjda-cluebadge', '.sjda-cluebadge.is-exposed'];
+  check('★ 09-panel.css 补齐 v6.5.0 缺失样式（分类配置 / 回收站 / 徽标 / 线索 / 旧模板）',
+    need.every((x) => css.includes(x)), need.filter((x) => !css.includes(x)).join(','));
 }
 
 console.log('\n----------------------------------------');
