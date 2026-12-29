@@ -40,7 +40,7 @@ export function bootEditor() {
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '6.2.2';
+  const VERSION    = '6.3.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -1440,15 +1440,30 @@ export function bootEditor() {
   const PLAYER_DEFAULT_NAME = '<user>';
   const PLAYER_LEGACY_NAME = '玩家';       // 初版默认名：迁移用 + AI 写 `~ 角色｜玩家｜…` 的兼容别名
   const PLAYER_FIELDS = [
-    { k: '性别', t: 'line' }, { k: '年龄', t: 'line' }, { k: '种族', t: 'line' },
+    { k: '性别', t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' }, { k: '种族', t: 'line' },
     { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' }, { k: '爱好', t: 'line' }, { k: '习惯', t: 'line' }, { k: '性癖', t: 'line' }, { k: '补充', t: 'text' },
-    /* v6.0.0：玩家没有「内心想法」（用户自己控制玩家）；当前动作已并入玩家资料编辑页 */
-    { k: '当前动作', t: 'text' },
+    /* v6.3.0：补 性格 / 内心想法；内心想法仅上帝模式（用户不扮演该角色时）可写、注入、显示 */
+    { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' },
   ];
-  const PLAYER_AI_FIELDS = ['年龄', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作'];   // AI 可写；名称 / 性别 禁改
+  const PLAYER_AI_FIELDS = ['年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作'];   // AI 可写；名称 / 性别 禁改（上帝模式放开，见 weUpdV2Player）
   const ROLE_STATE_FIELDS = ['当前动作', '内心想法'];
   const STATE_FIELD_LIMIT = { '当前动作': 30, '内心想法': 30 };
   const PLAYER_INJECT_KEY = 'sjda_pinject';                                  // 全局开关（默认开；'0' 关）
+
+  /* ---------- v6.3.0 叙事视角（玩法模式：玩家 / 观察 / 上帝）· 按聊天存 ----------
+   * player   = 玩家做决定；AI 只补极短、无后果的本能反应与应答（默认）
+   * observer = AI 可写玩家角色的行动与小决定，但不得用其决定强推剧情、不得写重大 / 不可逆决定
+   * god      = 用户不扮演该角色：玩家条目按普通「角色·人物」渲染与写入，AI 自然演绎 */
+  const PLAY_MODE_KEY = 'sjda_playmode';
+  const PLAY_MODES = ['player', 'observer', 'god'];
+  const PLAY_MODE_LABEL = { player: '玩家模式', observer: '观察模式', god: '上帝模式' };
+  const playModeSlot = kvSlot(PLAY_MODE_KEY,
+    () => 'player',
+    (o) => (PLAY_MODES.indexOf(String(o)) >= 0 ? String(o) : 'player'),
+    (v) => !v || v === 'player');
+  function readPlayMode() { try { return playModeSlot.read(); } catch (e) { return 'player'; } }
+  function writePlayMode(m) { playModeSlot.write(PLAY_MODES.indexOf(String(m)) >= 0 ? String(m) : 'player'); }
+  function isGodMode() { return readPlayMode() === 'god'; }
 
   function isPlayerItem(it) { return !!(it && it.player === true); }
   function isUserMacroName(s) {
@@ -1726,8 +1741,9 @@ export function bootEditor() {
   /* 常驻 `【玩家】` 块（放在 <world_auto> 最前；无玩家 / 开关关 → ''）。
    * withHowto=false（副 API 接管模式给主 AI 的注入）：去掉尾行「【玩家维护】…」——
    * 主 AI 只写正文，维护语法只给管理员看（mgrUserPrompt 走默认 true）。 */
-  function playerBlockText(full, withHowto) {
+  function playerBlockText(full, withHowto, keepInGod) {
     if (!full || !playerInjectOn()) return '';
+    if (isGodMode() && !keepInGod) return '';      // v6.3.0 上帝模式：玩家条目按普通角色条目渲染，不再走【玩家】块
     const pl = playerOf(full);
     if (!pl || !isItemOn(pl)) return '';
     const R = relIndex(full);
@@ -1744,7 +1760,7 @@ export function bootEditor() {
       lines.push(k + '：' + ps[0]);
       for (let i = 1; i < ps.length; i++) lines.push('　' + ps[i]);
     };
-    pushF('外貌'); pushF('衣装'); pushF('爱好'); pushF('习惯'); pushF('性癖'); pushF('补充'); pushF('当前动作');
+    pushF('性格'); pushF('外貌'); pushF('衣装'); pushF('爱好'); pushF('习惯'); pushF('性癖'); pushF('补充'); pushF('当前动作');
     const withLabel = (x) => x.name + (x.label ? '（' + x.label + '）' : '');
     const aff = (R.affilBy[pl.id] || []).map(withLabel).join('、');
     if (aff) lines.push('所属：' + aff);
@@ -1784,15 +1800,15 @@ export function bootEditor() {
     if (eq.length) lines.push('物品：' + eq.map(fmtIt).join('、'));
     if (oth.length) lines.push('其他物品：' + oth.map((x) => fmtIt(x) + '（' + x.loc + '）').join('、'));
     if (withHowto !== false) {
-      lines.push('【玩家维护】改年龄/种族/外貌/衣装/爱好/习惯/性癖/补充/当前动作：~ 角色｜' + title + '｜字段:值（当前动作写此刻正在做的事 / 处境）；金钱：$ 金钱｜账户｜±金额；新建账户 $ 金钱｜+账户｜币种｜余额:金额（可省=0）；改名 $ 金钱｜~账户｜改名:新名；删除 $ 金钱｜-账户｜转入:另一同币种账户（余额不为 0 必须转入，不能虚空删）；负债：$ 负债｜债主｜±金额（须正文写明借贷）；物品：$ 物品｜+名｜随身｜数量:1（- 减 / ~ 改）；名称/性别不可改。');
+      lines.push('【玩家维护】改年龄/性格/种族/外貌/衣装/爱好/习惯/性癖/补充/当前动作：~ 角色｜' + title + '｜字段:值（当前动作写此刻正在做的事 / 处境）；金钱：$ 金钱｜账户｜±金额；新建账户 $ 金钱｜+账户｜币种｜余额:金额（可省=0）；改名 $ 金钱｜~账户｜改名:新名；删除 $ 金钱｜-账户｜转入:另一同币种账户（余额不为 0 必须转入，不能虚空删）；负债：$ 负债｜债主｜±金额（须正文写明借贷）；物品：$ 物品｜+名｜随身｜数量:1（- 减 / ~ 改）；名称/性别不可改。');
     }
     return '【玩家】\n' + lines.join('\n');
   }
   /* 注入正文（核心）：【玩家】块置顶 + 设定正文（预览 / 统计 / 真正注入共用）。
    * withHowto=false：不带【玩家维护】尾行（副模式主 AI 注入用；管理员上下文保持 true）。 */
-  function coreText(base, full, withHowto, withStory) {
+  function coreText(base, full, withHowto, withStory, keepPlayerInGod) {
     const fb = full || base;
-    const ptext = playerBlockText(fb, withHowto);
+    const ptext = playerBlockText(fb, withHowto, keepPlayerInGod);
     /* v6.0.0 P4：注入布局 <world_auto> 内顺序 = 【玩家】 → 【当前场景】 → 【剧情纪事】 → 8 类条目。
      * withStory=false（管理员上下文）：场景 / 事件另用独立小节给出，不混进「设定正文」。 */
     const stext = (withStory === false) ? '' : storyInjectText(fb);
@@ -1813,6 +1829,8 @@ export function bootEditor() {
     }
     const hang = relHangLines(base, full, R);
     const blocks = [];
+    /* v6.3.0 上帝模式：玩家条目当普通角色渲染（仍受「注入玩家状态」总开关约束） */
+    const godPlayer = isGodMode() && playerInjectOn();
     for (const def of CAT_DEFS) {
       const c = (base.cats || []).find((x) => x.name === def.name);
       if (!c || !c.items || !c.items.length) continue;
@@ -1825,7 +1843,7 @@ export function bootEditor() {
         for (const sub of def.subs) {
           const lines = [];
           for (const it of c.items) {
-            if (isPlayerItem(it)) continue;          // v5.0.0：玩家单独走【玩家】块
+            if (isPlayerItem(it) && !godPlayer) continue;          // 玩家单独走【玩家】块（上帝模式改为普通条目渲染）
             const isub = String(it.sub || def.defaultSub || def.subs[0]);
             if (isub !== sub) continue;
             lines.push(...itemRenderLines(it, def.name, sub, full, R, hang, 0));
@@ -1835,7 +1853,7 @@ export function bootEditor() {
         continue;
       }
       const lines = [];
-      for (const it of c.items) { if (isPlayerItem(it)) continue; lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0)); }
+      for (const it of c.items) { if (isPlayerItem(it) && !godPlayer) continue; lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0)); }
       if (lines.length) blocks.push('【' + def.name + '】\n' + lines.join('\n'));
     }
     return blocks.join('\n\n');
@@ -2862,18 +2880,50 @@ export function bootEditor() {
     return '\n【下一步剧情 · 本轮引导】\n' + t
       + '\n（以上是作者为下一轮正文填写的剧情走向引导：请朝这个方向展开正文，不要把这条指引本身写进正文，也不要因此改动设定。）';
   }
+  /* v6.3.0 叙事视角（玩法模式）提示词：附在注入最末（最靠近用户输入，权重最高）。
+   * 玩家模式 / 观察模式 / 上帝模式 三选一，按聊天存（sjda_playmode，默认玩家模式）。 */
+  const PLAY_MODE_PROMPT = {
+    player: [
+      '【叙事视角 · 玩家模式】',
+      '- <user> 由用户扮演：<user> 的决定、选择、承诺、表态只能来自用户输入（<latest_input>）。',
+      '- 可以在恰当处为 <user> 补极短、无后果的本能反应与应答（点头、接过、让路、应一声、跟着走等，1–2 句以内），不要让 <user> 在场景里像不存在。',
+      '- 不得替 <user> 做决定 / 选择 / 表态、使用物品技能或花钱、发动攻击；不写 <user> 的心理独白；场景照常推进，不要停下来等用户回应。',
+    ].join('\n'),
+    observer: [
+      '【叙事视角 · 观察模式】',
+      '- <user> 由你按处境自然演绎：可写 <user> 的动作与小决定（应答、跟随、帮忙、选方向、是否开口），保持人物鲜活。',
+      '- 不得把 <user> 当作剧情推进器：不安排他人等 <user> 表态、不让 <user> 承担关键节点 / 关键选择、不写「因为 <user> 的决定触发了某事」；世界与他人照常自行推进。',
+      '- 不得替 <user> 做重大或不可逆决定（背叛、告白、牺牲、杀人、重大承诺）；不要停下来等用户回应。',
+    ].join('\n'),
+    god: [
+      '【叙事视角 · 上帝模式】',
+      '- 用户不扮演 <user>：<user> 只是这世界里的一个普通角色，与其他角色同等对待，由你按性格与处境自然演绎其言行与决定。',
+      '- 用户消息视为作者 / 导演的指示或场景提示，不是 <user> 的台词；不要用「你」称呼 <user>，不要向用户发问、不要等用户做决定。',
+      '- <user> 的条目已作为普通角色列在设定中，照其性格、关系、处境演绎即可。',
+    ].join('\n'),
+  };
+  function playPerspectiveText() {
+    const txt = PLAY_MODE_PROMPT[readPlayMode()] || PLAY_MODE_PROMPT.player;
+    return txt || '';
+  }
+  function playPerspectiveBlock() {
+    if (isLegacyChat()) return '';
+    const t = playPerspectiveText();
+    return t ? ('\n\n' + t) : '';
+  }
   function injectCore(v) {
     if (isLegacyChat()) return '';      // 旧结构只读 + 不注入
     const base = (v && v.base) || emptyBase();
     const body = injectBody(base);
     const nextBlk = nextStoryBlock();
     const plotBlk = plotBriefBlock();       // v6.2.0：剧情驱动简报（不含后台真相；下一步剧情优先级更高）
+    const playBlk = body ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入（保持「空设定 = 空注入」）
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
-    if (mgrIsSub()) return body + nextBlk + plotBlk;
+    if (mgrIsSub()) return body + nextBlk + plotBlk + playBlk;
     /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
      * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
      * 设定方向就永远建不出来。 */
-    return body + nextBlk + plotBlk + recordBlock(!!body || goalActive());
+    return body + nextBlk + plotBlk + recordBlock(!!body || goalActive()) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
@@ -3774,7 +3824,7 @@ export function bootEditor() {
       if (c.name === REL_CAT_NAME) continue;
       const def = catDef(c.name);
       for (const it of (c.items || [])) {
-        if (isPlayerItem(it) || !isItemOn(it)) continue;
+        if ((isPlayerItem(it) && !(isGodMode() && playerInjectOn())) || !isItemOn(it)) continue;
         const sub = def && def.subs ? String(it.sub || def.defaultSub || '') : '';
         const chars = itemRenderLines(it, c.name, sub, fullBase, ctx.rel, hang, 0).join('\n').length;
         if (!chars) continue;
@@ -3858,7 +3908,7 @@ export function bootEditor() {
     const F = Object.assign({}, pl.fields || {});   // 以 base 最新值为底（保留 AI 更新的值）
     let changed = false;
     if (name !== String(snap.title || '').trim()) { pl.title = name; changed = true; }
-    for (const k of PLAYER_EDIT_FIELDS) {
+    for (const k of playerEditFields()) {
       const nv = val(k);
       const ov = String(snap.f[k] == null ? '' : snap.f[k]).trim();
       if (nv === ov) continue;                       // 没改过 → 保留 base 最新值
@@ -4193,12 +4243,17 @@ export function bootEditor() {
    *   编辑期间 AI 更新 → 草稿保留你正在输入的内容 + 顶部提示「设定已被 AI 更新」，保存时只写回改过的字段。
    * · 关系 / 金钱 / 物品：在资料页上仍为行内「改 / 删 / ＋」按钮，弹层即改即存。
    * · v6.0.0：玩家状态页浮层取消；「当前动作」并入编辑资料表单（资料页只读展示；保存仍按字段级 diff）。 */
-  const PLAYER_EDIT_FIELDS = ['性别', '年龄', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作'];   // 编辑资料表单字段（名称单独处理）
+  /* v6.3.0：玩家资料编辑字段（含 性格；上帝模式再加 内心想法） */
+  function playerEditFields() {
+    const list = ['性别', '年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作'];
+    if (isGodMode()) list.push('内心想法');
+    return list;
+  }
   let playerDraft = null;   // { base: { title, f }, cur: { title, f } } 进入编辑时的基线快照 + 当前草稿
   function playerEditSnapshot(pl) {
     const F = (pl && pl.fields) || {};
     const f = {};
-    for (const k of PLAYER_EDIT_FIELDS) f[k] = String(F[k] == null ? '' : F[k]);
+    for (const k of playerEditFields()) f[k] = String(F[k] == null ? '' : F[k]);
     return { title: String((pl && pl.title) || ''), f: f };
   }
   function playerEditStart() {
@@ -4211,6 +4266,30 @@ export function bootEditor() {
   }
   function playerEditExit() { UI.playerEdit = false; playerDraft = null; }
   function playerEditCancel() { playerEditExit(); rerender({ top: true }); }
+  /* v6.3.0：叙事视角（玩法模式）三选一 —— 放玩家页最顶 */
+  function playModeBarHtml() {
+    const cur = readPlayMode();
+    const desc = {
+      player: '玩家做决定；AI 只补极短、无后果的本能反应与应答，不替你做决定。适合自己主导剧情（预设里旧的玩家主导权条目请停用）。',
+      observer: 'AI 可写玩家角色的动作与小决定，但不会用其决定强推剧情；重大 / 不可逆决定仍留给玩家。',
+      god: '用户不扮演该角色：它按普通角色由 AI 自然演绎（无触发词则常驻）；玩家页仍可编辑资料、金钱与物品。',
+    };
+    const btn = (m) => '<button class="sjda-playmode-btn' + (cur === m ? ' sjda-playmode-on' : '') + '" data-sjda-playmode="' + m + '"' + (cur === m ? ' aria-pressed="true"' : '') + '>' + PLAY_MODE_LABEL[m] + '</button>';
+    return '<div class="sjda-pfcard sjda-playmodecard" data-sjda-playmodebar="1">'
+      + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">叙事视角</span><span class="sjda-pftag">每局独立 · 当前：' + esc(PLAY_MODE_LABEL[cur]) + '</span></div>'
+      + '<div class="sjda-playmode-row">' + btn('player') + btn('observer') + btn('god') + '</div>'
+      + '<div class="sjda-formhint" data-sjda-playmodehint="1">' + esc(desc[cur] || desc.player) + '</div>'
+      + '</div>';
+  }
+  function setPlayMode(m) {
+    const mode = PLAY_MODES.indexOf(String(m)) >= 0 ? String(m) : 'player';
+    if (readPlayMode() === mode) return;
+    writePlayMode(mode);
+    try { playerEditExit(); } catch (e) {}
+    inject(); rerender({ top: true });
+    toast('success', '已切换为「' + PLAY_MODE_LABEL[mode] + '」。');
+  }
+
   function playerProfileHtml(base) {
     const pl = playerOf(base);
     if (!pl) return '<div class="sjda-empty">还没有玩家。<br>重新打开面板会自动创建。</div>';
@@ -4235,10 +4314,16 @@ export function bootEditor() {
       + '<div class="sjda-pftags">' + (tags.length ? tags.map((t) => '<span class="sjda-pftag2">' + esc(t) + '</span>').join('') : '<span class="sjda-pfempty">未填写基本资料</span>') + '</div></div>'
       + '<div class="sjda-pfacts"><button class="sjda-btn sjda-btn-primary" data-sjda-pedit="1" title="进入编辑模式修改玩家资料">编辑资料</button></div></div>';
     const act = val('当前动作');
+    const innerRow = isGodMode()
+      ? '<div class="sjda-pfkv" data-sjda-pfview="内心想法"><span class="sjda-pfkv-k">内心想法</span>'
+        + (val('内心想法') ? '<span class="sjda-pfkv-v">' + bodyHtml(val('内心想法')) + '</span>' : '<span class="sjda-pfempty">未填写</span>') + '</div>'
+      : '';
     const stateCard = '<div class="sjda-pfcard sjda-pfstate" data-sjda-pfview="状态">'
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">当前状态</span></div>'
-      + '<div class="sjda-pfkv" data-sjda-pfview="当前动作"><span class="sjda-pfkv-k">当前动作</span>' + (act ? '<span class="sjda-pfkv-v">' + bodyHtml(act) + '</span>' : '<span class="sjda-pfempty">未填写</span>') + '</div></div>';
+      + '<div class="sjda-pfkv" data-sjda-pfview="当前动作"><span class="sjda-pfkv-k">当前动作</span>' + (act ? '<span class="sjda-pfkv-v">' + bodyHtml(act) + '</span>' : '<span class="sjda-pfempty">未填写</span>') + '</div>'
+      + innerRow + '</div>';
     const lookCard = '<div class="sjda-pfcard"><div class="sjda-pfcard-h"><span class="sjda-pfcard-t">外在</span></div>'
+      + kv('性格')
       + '<div class="sjda-pfgrid">' + para('外貌') + para('衣装') + '</div>'
       + kv('爱好') + kv('习惯') + kv('性癖') + para('补充') + '</div>';
     /* 关系（复用设定页组件；角色关系单独一组用于标注玩家） */
@@ -4314,6 +4399,7 @@ export function bootEditor() {
       + '<div class="sjda-itemrelacts"><button class="sjda-mini sjda-mini-ai" data-sjda-pitemnew="1">＋ 物品</button></div>'
       + '</div>';
     return '<div class="sjda-profile sjda-formpage sjda-playerpage" data-sjda-player="1" data-sjda-pmode="view">'
+      + playModeBarHtml()
       + head + stateCard + lookCard
       + relBlk('所属势力', { k: '所属势力组织', rel: 'affil' }, '身份 / 职位必填') + relBlk('宠物', { k: '宠物', rel: 'pet' }) + roleBlk + relBlk('常住地址', { k: '常住地址', rel: 'addr' })
       + moneySec + itemSec
@@ -4338,17 +4424,19 @@ export function bootEditor() {
       const now = playerEditSnapshot(pl);
       const chg = [];
       if (now.title !== playerDraft.base.title) chg.push('名称 ' + (playerDraft.base.title || '（空）') + ' → ' + (now.title || '（空）'));
-      for (const k of PLAYER_EDIT_FIELDS) {
+      for (const k of playerEditFields()) {
         if (String(now.f[k] || '') !== String(playerDraft.base.f[k] || '')) chg.push(k + '：' + (playerDraft.base.f[k] || '（空）') + ' → ' + (now.f[k] || '（空）'));
       }
       if (chg.length) aiNote = '<div class="sjda-formhint sjda-pfainote">设定已被 AI 更新（' + esc(chg.join('；')) + '）；保存时只写回你改过的字段，其余保留 AI 的最新值。</div>';
     }
     return '<div class="sjda-form sjda-formpage sjda-playerpage sjda-playeredit" data-sjda-player="1" data-sjda-pmode="edit">'
+      + playModeBarHtml()
       + '<div class="sjda-detailhead sjda-detailhead-edit"><span class="sjda-detailname">编辑玩家资料</span><span class="sjda-grow"></span>'
       + '<button class="sjda-btn" data-sjda-pcancel="1">取消</button>'
       + '<button class="sjda-btn sjda-btn-primary" data-sjda-psave="1">保存资料</button></div>'
       + aiNote
-      + nameField + fld('性别') + fld('年龄') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('习惯') + fld('性癖') + fld('补充') + fld('当前动作')
+      + nameField + fld('性别') + fld('年龄') + fld('性格') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('习惯') + fld('性癖') + fld('补充') + fld('当前动作')
+      + (isGodMode() ? fld('内心想法') : '')
       + '<div class="sjda-formhint">只写回你改过的字段（含当前动作）；AI 修改的资料会自动保存，不需要点这里。</div>'
       + '</div>';
   }
@@ -4722,7 +4810,14 @@ export function bootEditor() {
         if (cut) bits.push('本轮可呈现的台前切口：' + cut);
         if (ev.progress && ev.progress.lastStep && ev.stage !== '收束') bits.push('事件主角近期动向（背景，不要直接写成完整场景）：' + String(ev.progress.lastStep).slice(0, 80));
         if (ev.stage === '收束' && ev.secret) bits.push('已达揭晓阶段：可结合以下真相写验证 / 揭晓（仅本轮）：' + String(ev.secret).slice(0, 240));
-        if (ev.agency === 'player' && ev.stage !== '收束') bits.push('本事件需等玩家行动：不要替玩家决定或代写回应');
+        if (ev.agency === 'player' && ev.stage !== '收束') {
+          const pm = readPlayMode();
+          bits.push(pm === 'god'
+            ? '本事件等 <user> 行动：<user> 是普通角色，按其性格与处境自然演绎其行动即可'
+            : (pm === 'observer'
+              ? '本事件等 <user> 行动：可写 <user> 的小行动，但不要以其决定强推剧情'
+              : '本事件需等玩家行动：不要替玩家决定或代写回应'));
+        }
         if (ev.leadKind === '人物' && ev.leadId) {
           const inScene = scenePresent.indexOf(ev.leadId) >= 0;
           if (inScene) bits.push('事件主角当前在场：可由其自然主动开口/行动');
@@ -4730,7 +4825,9 @@ export function bootEditor() {
         }
         return '- ' + bits.join('｜');
       };
-      const lines = ['【剧情驱动 · 本轮简报】', '（仅供本轮演绎参考：不要照抄简报；不要替玩家做决定/回应；未到揭晓阶段不要宣布结论。）'];
+      const pmBrief = readPlayMode();
+      const guardTxt = pmBrief === 'god' ? '' : (pmBrief === 'observer' ? '不要替 <user> 做重大决定、不要用 <user> 的决定强推剧情；' : '不要替玩家做决定/回应；');
+      const lines = ['【剧情驱动 · 本轮简报】', '（仅供本轮演绎参考：不要照抄简报；' + guardTxt + '未到揭晓阶段不要宣布结论。）'];
       lines.push(lineFor(active[0], '主事件'));
       if (level !== '轻' && active[1]) {
         const cut2 = cutFor(active[1]);
@@ -6679,6 +6776,11 @@ export function bootEditor() {
         + '<pre class="sjda-injtext sjda-injstorytext">' + esc(storyInj) + '</pre></div></div>'
       : '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">无</span></div>'
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';
+    /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息） */
+    const playInj = playPerspectiveText();
+    const playInjBlock = '<div class="sjda-injblock" data-sjda-injplaymode="1"><div class="sjda-injhead">叙事视角<span class="sjda-injmeta">' + esc(PLAY_MODE_LABEL[readPlayMode()]) + ' · ' + playInj.length + ' 字</span></div>'
+      + '<div class="sjda-injbody"><div class="sjda-injtip">由玩家页最顶上的「叙事视角」三选一决定（每局独立，默认玩家模式）；附在注入最末，靠近用户输入。与预设里旧的玩家主导权条目二选一，别同时开。</div>'
+      + '<pre class="sjda-injtext sjda-injstorytext">' + esc(playInj) + '</pre></div></div>';
 
     return weDiagCardHtml()
       + `
@@ -6699,6 +6801,7 @@ export function bootEditor() {
 
       ${storyBlock}
       ${plotInjBlock}
+      ${playInjBlock}
 
       <div class="sjda-injblock">
         <div class="sjda-injhead">命中记录<span class="sjda-injmeta">${hitRows.length} 条</span></div>
@@ -7585,6 +7688,9 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-pftag2{font-size:12px;line-height:1.5;padding:1px 8px;border-radius:999px;border:1px solid var(--sjda-border);background:var(--sjda-bg);color:var(--sjda-text-2);}
 #${PANEL_ID} .sjda-pfacts{display:flex;gap:6px;flex:0 0 auto;}
 #${PANEL_ID} .sjda-pfcard{border:1px solid var(--sjda-border);border-radius:12px;background:var(--sjda-bg);padding:12px 14px;margin-bottom:10px;}
+#${PANEL_ID} .sjda-playmode-row{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 6px;}
+#${PANEL_ID} .sjda-playmode-btn{border:1px solid var(--sjda-border);border-radius:999px;background:var(--sjda-bg);color:var(--sjda-text-2);font-size:12px;line-height:1.6;padding:3px 12px;cursor:pointer;}
+#${PANEL_ID} .sjda-playmode-on{color:var(--sjda-accent);border-color:var(--sjda-accent-bd);background:var(--sjda-accent-soft);font-weight:600;}
 #${PANEL_ID} .sjda-pfcard-h{display:flex;align-items:center;gap:6px;margin-bottom:6px;}
 #${PANEL_ID} .sjda-pfcard-t{font-size:12.5px;font-weight:700;letter-spacing:.02em;color:var(--sjda-muted);}
 #${PANEL_ID} .sjda-pfgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 14px;align-items:start;}
@@ -8438,7 +8544,9 @@ export function bootEditor() {
           if (anc.length) path = '（上级：' + anc.join('/') + '）';
         }
         const tags = [];
-        if (pl) tags.push('玩家（常驻，可改 年龄/种族/外貌/衣装/爱好/习惯/性癖/补充/当前动作；没有内心想法；触发词不动；关系可整理；金钱/物品/负债用 $ 行）');
+        if (pl) tags.push(isGodMode()
+          ? '主角条目（上帝模式：用户不扮演它，按普通角色对待；可改 性别/年龄/性格/种族/外貌/衣装/爱好/习惯/性癖/补充/当前动作/内心想法；触发词不动；关系可整理；金钱/物品/负债用 $ 行）'
+          : '玩家（常驻，可改 年龄/性格/种族/外貌/衣装/爱好/习惯/性癖/补充/当前动作；没有内心想法；触发词不动；关系可整理；金钱/物品/负债用 $ 行）');
         if (isCatOff(c.name)) tags.push('分类已停用（提示词关闭，AI 不要写这类）');
         if (orgLockOf(it)) tags.push('禁整（管理员不改/不删，也不动关系与触发词）');
         if (it.lock === true) tags.push('锁定');
@@ -9395,8 +9503,13 @@ export function bootEditor() {
       '  - 修正：称谓写反 / 明显笔误 → 先 - = 甲｜乙｜关系类型 删旧边，再用 = 重写（同批内可完成）；解除关系才用 - =；拿不准不删不改。',
       '  - 两端分类不符合 / 器物连器物 / 世界规则·律法制度·力量体系参与关系都会被挡下。',
       '',
-      '【玩家（特殊条目：角色·人物；标题是 <user> 或玩家名，面板「玩家」页的隐藏条目）】',
-      '  - 可改字段（用 ~ 角色｜玩家名｜字段:新值；玩家名照【玩家】块标题或正文里的名字写）：年龄、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作；玩家没有「内心想法」；玩家的名称、性别不可改；玩家条目的触发词不动。',
+      ...(readPlayMode() === 'god' ? [
+        '【主角条目（上帝模式：用户不扮演它，把它当普通角色；标题是 <user> 或角色名）】',
+        '  - 可改字段（用 ~ 角色｜名字｜字段:新值）：性别、年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法；名称可改但别随意动；触发词 / 控制项不要写。',
+      ] : [
+        '【玩家（特殊条目：角色·人物；标题是 <user> 或玩家名，面板「玩家」页的隐藏条目）】',
+        '  - 可改字段（用 ~ 角色｜玩家名｜字段:新值；玩家名照【玩家】块标题或正文里的名字写）：年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作；玩家没有「内心想法」；玩家的名称、性别不可改；玩家条目的触发词不动。',
+      ]),
       '  - 金钱（账户）：正文明确发生花钱 / 收钱 / 转账 / 付款时，用 $ 金钱｜账户名｜±金额 更新已有账户余额；账户名与金额单位必须照【玩家】块「金钱：账户 余额」或【玩家 · 金钱账户与币种】原样写（例：$ 金钱｜现金｜-30元）；余额不足会被挡下。',
       '  - 账户新建：正文明确开户 / 办银行卡 / 开新钱包时，用 $ 金钱｜+ 账户名｜币种｜余额:金额 新建（如 $ 金钱｜+ 银行卡｜人民币｜余额:0元；余额可省=0；币种必须是已有币种；若开户存入的钱来自某个已有账户，同批再写一行 $ 金钱｜原账户｜-金额 扣掉来源，引擎不会自动扣）。',
       '  - 账户改名：正文明确把某账户改名 / 换称呼时，用 $ 金钱｜~ 旧账户名｜改名:新账户名（余额与币种不变，不能与已有账户重名）。',
@@ -9476,7 +9589,7 @@ export function bootEditor() {
     const cfg = mgrCfg();
     const base = normBase(readBase());
     const cat = orgCatalog(base);
-    const fullText = coreText(base, base, undefined, false);
+    const fullText = coreText(base, base, undefined, false, true);   // keepPlayerInGod：管理员上下文在上帝模式下也要看到【玩家】块（金钱 / 物品）
     const goals = (readGoals().list || []).filter(goalAlive);
     const secs = [];
     secs.push('【设定库现状 · 全部设定正文（含玩家块）】\n' + (fullText || '（设定库为空）'));
@@ -12096,6 +12209,7 @@ export function bootEditor() {
         'data-sjda-psave':      () => playerSaveIdentity(),
         'data-sjda-pedit':      () => playerEditStart(),
         'data-sjda-pcancel':    () => playerEditCancel(),
+        'data-sjda-playmode':   (v) => setPlayMode(v),
         'data-sjda-itemstate':  (v) => openStateSheet('role', v),
         'data-sjda-nextsave':   () => storySaveNext(),
         'data-sjda-nextclear':  () => storyClearNext(),
@@ -12959,28 +13073,41 @@ export function bootEditor() {
     return { ok: true, title: it.title, cat: cat, removed: kill.length, group: dry ? '' : gid };
   }
 
-  /* 玩家条目：AI 只允许改 PLAYER_AI_FIELDS（年龄/种族/外貌/衣装/爱好/习惯/性癖/补充/当前动作）；名称 / 性别 与其它控制键挡下。 */
+  /* 玩家条目（v6.3.0）：非上帝模式 → AI 只能改 PLAYER_AI_FIELDS（性格已加入），名称 / 性别 / 内心想法 / 控制项挡下；
+   * 上帝模式（用户不扮演该角色）→ 按普通「角色·人物」演绎：可改名称与任一常规字段（含性别 / 内心想法），控制项与关系仍走专门写法。 */
   function weUpdV2Player(it, parts) {
+    const god = isGodMode();
     const segs = weScanKV(parts, 2);
     const draft = JSON.parse(JSON.stringify(it));
     draft.fields = draft.fields || {};
     let touched = 0;
     for (const s of segs) {
       if (!s.k) {
-        if (s.v) return { ok: false, why: '字段要写成「字段名:值」（玩家可改：' + PLAYER_AI_FIELDS.join('、') + '）' };
+        if (s.v) return { ok: false, why: '字段要写成「字段名:值」（' + (god ? ('可改：' + weFieldListHint('角色', '人物')) : ('玩家可改：' + PLAYER_AI_FIELDS.join('、'))) + '）' };
         continue;
       }
       const v = s.v;
       let k = s.k;
-      /* 旧键「当前状态」归一为「当前动作」；玩家没有内心想法；下一步计划已取消（v6.0.0） */
+      /* 旧键「当前状态」归一为「当前动作」；下一步计划已取消（v6.0.0） */
       if (k === '当前状态' || k === '状态' || k === '当前状况' || k === '近况') k = '当前动作';
-      if (k === '内心想法') return { ok: false, why: '玩家没有「内心想法」字段；AI 可改：' + PLAYER_AI_FIELDS.join('、') };
-      if (k === '标题' || k === '名称') return { ok: false, why: '玩家名称由玩家自己维护，AI 不能改' };
-      if (k === '性别') return { ok: false, why: '玩家「性别」由玩家维护，AI 不能改' };
+      if (k === '标题' || k === '名称') {
+        if (!god) return { ok: false, why: '玩家名称由玩家自己维护，AI 不能改' };
+        const nt = String(v || '').trim();
+        if (!nt) return { ok: false, why: '名称不能为空' };
+        draft.title = nt; touched++; continue;
+      }
+      if (k === '性别' && !god) return { ok: false, why: '玩家「性别」由玩家维护，AI 不能改' };
+      if (k === '内心想法' && !god) return { ok: false, why: '玩家没有「内心想法」字段；AI 可改：' + PLAYER_AI_FIELDS.join('、') };
       if (/^(类型|类别|二级|上级|触发|触发词|粘性|跟随|跟随关系|锁定|停用)$/.test(k)) return { ok: false, why: '玩家条目不支持「' + k + '」' };
       if (k === '关系') return { ok: false, why: '关系不写在 ~ 行：建用 = 行，删用 - = 行' };
-      if (k === '正文') return { ok: false, why: '玩家条目没有自由正文；AI 可改：' + PLAYER_AI_FIELDS.join('、') };
-      if (PLAYER_AI_FIELDS.indexOf(k) < 0) return { ok: false, why: '玩家不能改「' + k + '」；AI 可改：' + PLAYER_AI_FIELDS.join('、') + '（名称 / 性别 不可改）' };
+      if (k === '正文') return { ok: false, why: '玩家条目没有自由正文；AI 可改：' + (god ? weFieldListHint('角色', '人物') : PLAYER_AI_FIELDS.join('、')) };
+      if (god) {
+        const fd = fieldsOf('角色', '人物').find((f) => f.k === k);
+        if (!fd) return { ok: false, why: '角色没有字段「' + k + '」；可用字段：' + weFieldListHint('角色', '人物') };
+        if (fd.t === 'rel') return { ok: false, why: '「' + k + '」是关系型字段，不能手填：' + weRelSampleHint('角色', '人物', fd) };
+      } else if (PLAYER_AI_FIELDS.indexOf(k) < 0) {
+        return { ok: false, why: '玩家不能改「' + k + '」；AI 可改：' + PLAYER_AI_FIELDS.join('、') + '（名称 / 性别 不可改）' };
+      }
       if (v === '') { delete draft.fields[k]; touched++; }
       else {
         const nv = String(v);
@@ -12989,7 +13116,7 @@ export function bootEditor() {
         draft.fields[k] = nv; touched++;
       }
     }
-    if (!touched) return { ok: false, why: '没有可识别的字段（玩家可改：' + PLAYER_AI_FIELDS.join('、') + '）' };
+    if (!touched) return { ok: false, why: '没有可识别的字段（' + (god ? ('可改：' + weFieldListHint('角色', '人物')) : ('玩家可改：' + PLAYER_AI_FIELDS.join('、'))) + '）' };
     for (const k of Object.keys(it)) delete it[k];
     Object.assign(it, draft);
     return { ok: true, title: draft.title, cat: '角色', updated: true };

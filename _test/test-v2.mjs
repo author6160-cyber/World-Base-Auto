@@ -909,7 +909,7 @@ console.log('\n=== 17. 玩家页引擎：数据 / 注入 / AI 维护 / 回退（
   /* AI `~`：可改 年龄/种族/外貌/衣装/爱好/补充/当前动作；禁改 名称/性别/下一步计划；玩家无内心想法；+ / - 挡下 */
   aiWrite(h, ['~ 角色｜林知夏｜年龄:18｜衣装:风衣｜种族:精灵｜补充:左眼角有痣｜当前动作:刚换好风衣，准备出门']);
   check('~ 可改 年龄/衣装/种族/补充/当前动作（种族 v2 确认可改）', plOf().fields['年龄'] === '18' && plOf().fields['衣装'] === '风衣' && plOf().fields['种族'] === '精灵' && plOf().fields['补充'] === '左眼角有痣' && plOf().fields['当前动作'] === '刚换好风衣，准备出门', JSON.stringify(plOf().fields));
-  check('【玩家】块注入 当前动作（补充之后）+ 【玩家维护】行列出当前动作（含习惯/性癖，不含下一步计划）', /补充：左眼角有痣\n当前动作：刚换好风衣，准备出门/.test(autoOnly(h)) && /改年龄\/种族\/外貌\/衣装\/爱好\/习惯\/性癖\/补充\/当前动作/.test(autoOnly(h)) && !/下一步计划/.test(autoOnly(h)), autoOnly(h).slice(0, 500));
+  check('【玩家】块注入 当前动作（补充之后）+ 【玩家维护】行列出当前动作（含习惯/性癖，不含下一步计划）', /补充：左眼角有痣\n当前动作：刚换好风衣，准备出门/.test(autoOnly(h)) && /改年龄\/性格\/种族\/外貌\/衣装\/爱好\/习惯\/性癖\/补充\/当前动作/.test(autoOnly(h)) && !/下一步计划/.test(autoOnly(h)), autoOnly(h).slice(0, 500));
   aiWrite(h, ['~ 角色｜林知夏｜内心想法:不该被写']);
   check('★ 玩家没有「内心想法」：AI 写挡下（字段不出现、进反馈）', !('内心想法' in plOf().fields) && openProbs().some((x) => /玩家没有「内心想法」字段/.test(x)), JSON.stringify(openProbs().slice(-1)));
   aiWrite(h, ['~ 角色｜林知夏｜下一步计划:明天去钟楼']);
@@ -1245,7 +1245,7 @@ console.log('\n=== 20. 自动整理（副 API）：只改关系与触发词 / �
   {
     const o = JSON.parse(h.meta.sjda_ops || '{}');
     check('sjda_ops.org 记了 1 批（可撤销）且 orgState 推进到当前楼层数', Array.isArray(o.org) && o.org.length === 1 && o.orgState && o.orgState.n === h.ctx.chat.length, JSON.stringify({ org: (o.org || []).length, st: o.orgState }));
-    check('目录提示词：含条目编号 + 玩家标注 + 禁整标注 + 现有关联编号', /\[i\d+\] 角色·人物｜姚曦/.test(promptSeen) && /玩家（常驻，可改 年龄\/种族\/外貌\/衣装\/爱好\/习惯\/性癖\/补充\/当前动作；没有内心想法；触发词不动；关系可整理；金钱\/物品\/负债用 \$ 行）/.test(promptSeen) && /禁整/.test(promptSeen) && /^r\d+｜角色关系/m.test(promptSeen), promptSeen.slice(0, 300));
+    check('目录提示词：含条目编号 + 玩家标注 + 禁整标注 + 现有关联编号', /\[i\d+\] 角色·人物｜姚曦/.test(promptSeen) && /玩家（常驻，可改 年龄\/性格\/种族\/外貌\/衣装\/爱好\/习惯\/性癖\/补充\/当前动作；没有内心想法；触发词不动；关系可整理；金钱\/物品\/负债用 \$ 行）/.test(promptSeen) && /禁整/.test(promptSeen) && /^r\d+｜角色关系/m.test(promptSeen), promptSeen.slice(0, 300));
   }
 
   /* B. 撤销最近一次：触发词与关系都回到整理前 */
@@ -1867,7 +1867,7 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     const pl = itemOf(h, '角色', '<user>');
     const itm = ((pl && pl.playerExt && pl.playerExt.items) || []).find((x) => x.name === '铜钥匙');
     check('管理员规则含【玩家】专段 +【衣装（所有角色 · 玩家）】段：换装必须用通用写法更新衣装（示例含 莫莉·韦斯莱 / 玩家）/ 不写换衣过程 / 不把衣服写进外貌 / $ 金钱账户规则',
-      /【玩家（特殊条目/.test(sys) && /年龄、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作；玩家没有「内心想法」/.test(sys)
+      /【玩家（特殊条目/.test(sys) && /年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作；玩家没有「内心想法」/.test(sys)
       && /【衣装（所有角色 · 玩家）】/.test(sys) && /必须用 ~ 分类｜标题｜衣装:当前穿戴 更新/.test(sys)
       && /~ 角色｜莫莉·韦斯莱｜衣装:碎花家居长裙/.test(sys) && /不要把衣服写进 外貌/.test(sys)
       && /不要写「换了衣服」这种过程/.test(sys)
@@ -1889,7 +1889,7 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
       && /用 ~ 角色｜标题｜习惯:… 或 ~ 角色｜标题｜性癖:… 覆盖/.test(sys) && /没有写到不编造、不复述/.test(sys),
       sys.slice(0, 200));
     check('管理员上下文目录：玩家条目带「可改…衣装…下一步计划仅作者…$ 行」标注；【玩家】块含账户余额 + 独立的【玩家 · 金钱账户与币种】节，任务行点名换装 / 当前动作 / 内心想法与账户操作',
-      /\[i\d+\] 角色·人物｜<user>/.test(usr) && /可改 年龄\/种族\/外貌\/衣装\/爱好\/习惯\/性癖\/补充\/当前动作；没有内心想法/.test(usr)
+      /\[i\d+\] 角色·人物｜<user>/.test(usr) && /可改 年龄\/性格\/种族\/外貌\/衣装\/爱好\/习惯\/性癖\/补充\/当前动作；没有内心想法/.test(usr)
       && /金钱：现金 100\.00元/.test(usr) && /【玩家 · 金钱账户与币种（\$ 金钱 行用）】/.test(usr)
       && /币种：人民币（元\/角\/分）/.test(usr) && /账户：现金（人民币 100\.00元）/.test(usr)
       && /【任务】/.test(usr) && /有人换装写 ~ 分类｜标题｜衣装:当前穿戴/.test(usr) && /角色或玩家的「当前动作」\/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）/.test(usr) && /开户写 \$ 金钱｜\+ 账户名｜币种｜余额:金额/.test(usr),
@@ -2949,7 +2949,7 @@ console.log('\n=== 26. v6.1.0：习惯 / 性癖字段（人物 + 玩家；动物
   check('玩家 AI 可写 习惯 / 性癖（与人物同口径）',
     pl1.fields['习惯'] === '睡前爱听歌' && pl1.fields['性癖'] === '喜欢拥抱' && pl1.fields['爱好'] === '看书', JSON.stringify(pl1.fields));
   check('【玩家】块注入 习惯 / 性癖 排在 爱好 之后、补充 / 当前动作 之前 + 【玩家维护】行列出',
-    /爱好：看书\n习惯：睡前爱听歌\n性癖：喜欢拥抱/.test(v1) && /改年龄\/种族\/外貌\/衣装\/爱好\/习惯\/性癖\/补充\/当前动作/.test(v1), v1.slice(0, 500));
+    /爱好：看书\n习惯：睡前爱听歌\n性癖：喜欢拥抱/.test(v1) && /改年龄\/性格\/种族\/外貌\/衣装\/爱好\/习惯\/性癖\/补充\/当前动作/.test(v1), v1.slice(0, 500));
   /* 管理员字段表：人物可写含 习惯、性癖；动物可写含 习惯、不含 性癖 */
   {
     const h2 = makeHarness();
@@ -3276,6 +3276,82 @@ console.log('\n=== 28. v6.2.2 悬案 / 受阻 / 线索失效（明确无法调�
       clues: [{ text: '账本残页', key: true, status: '已失效', source: '书房', note: '被烧毁' }],
     });
     check('线索板 note 归一保存', /被烧毁/.test(ev2(h, '线索往返').clues[0].note || ''), JSON.stringify(ev2(h, '线索往返').clues));
+  }
+}
+
+console.log('\n=== 29. v6.3.0 叙事视角三模式（玩家 / 观察 / 上帝）+ 玩家 性格 / 内心想法 ===');
+{
+  const pSpec = (fields) => ({ id: 'player', title: '<user>', sub: '人物', player: true, fields: fields || {}, playerExt: {} });
+  const plOf2 = (h) => (catOf(h, '角色').items || []).find((x) => x && x.player) || null;
+  const mkEnv = (mode) => {
+    const h = makeHarness();
+    h.ctx.name1 = '林知夏';
+    h.meta.sjda_base = v2Seed([{ name: '角色', items: [
+      pSpec({ '性别': '女', '年龄': '17', '性格': '沉静', '种族': '人类', '外貌': '短发', '衣装': '校服', '当前动作': '在教室等人' }),
+      roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] }),
+    ] }]);
+    if (mode) h.meta.sjda_playmode = JSON.stringify(mode);
+    run(h);
+    return h;
+  };
+  /* A. 玩家模式（默认） */
+  {
+    const h = mkEnv();
+    const v = injBase(h);
+    check('默认玩家模式：注入末尾带【叙事视角 · 玩家模式】（可补极短本能反应 / 不得替其决定 / 不写心理独白）',
+      /【叙事视角 · 玩家模式】/.test(v) && /极短、无后果的本能反应与应答/.test(v) && /不得替 .* 做决定/.test(v) && /不写 .* 的心理独白/.test(v), v.slice(-400));
+    check('玩家模式：【玩家】块照旧置顶 + 玩家 性格 字段注入（性格：沉静）',
+      v.indexOf('<world_auto>\n【玩家】') === 0 && /【玩家】\n林知夏（女·17·人类）｜玩家/.test(v) && /性格：沉静/.test(v.slice(0, v.indexOf('【角色 · 人物】'))), v.slice(0, 300));
+    aiWrite(h, ['~ 角色｜林知夏｜性格:外冷内热']);
+    check('玩家模式：AI 可写玩家 性格（新字段放行，PLAYER_AI_FIELDS 含性格）', !!plOf2(h) && plOf2(h).fields['性格'] === '外冷内热', JSON.stringify(plOf2(h) && plOf2(h).fields));
+    aiWrite(h, ['~ 角色｜林知夏｜内心想法:不该被写']);
+    check('玩家模式：玩家「内心想法」仍被挡（非上帝模式）', !('内心想法' in plOf2(h).fields) && fbItems(h).some((x) => x.state === 'open' && /玩家没有「内心想法」字段/.test(String(x.problem || ''))));
+  }
+  /* B. 观察模式 */
+  {
+    const h = mkEnv('observer');
+    const v = injBase(h);
+    check('观察模式：注入【叙事视角 · 观察模式】+ 可写动作与小决定 + 不得当剧情推进器 + 禁止重大 / 不可逆决定',
+      /【叙事视角 · 观察模式】/.test(v) && /可写 .* 的动作与小决定/.test(v) && /不得把 .* 当作剧情推进器/.test(v) && /重大或不可逆决定/.test(v), v.slice(-400));
+    h.win.__sjdaPlotEventSave({ title: '主线甲', kind: '主线', leadName: '沈砚', leadKind: '人物', leadId: 'r1', agency: 'world', stage: '延展', onstage: ['切口'] });
+    const b = h.win.__sjdaPlotBrief();
+    check('观察模式：剧情简报导语按模式改写（不要替 <user> 做重大决定、不要用其决定强推剧情）',
+      /不要替 <user> 做重大决定、不要用 <user> 的决定强推剧情/.test(b), b);
+    aiWrite(h, ['~ 角色｜林知夏｜内心想法:x']);
+    check('观察模式：玩家 内心想法 仍被挡（只有上帝模式放开）', !('内心想法' in plOf2(h).fields), JSON.stringify(plOf2(h).fields));
+  }
+  /* C. 上帝模式 */
+  {
+    const h = mkEnv('god');
+    const v = injBase(h);
+    const auto = autoOnly(h);
+    check('上帝模式：注入【叙事视角 · 上帝模式】（用户不扮演 <user>；用户消息是作者指示，不是 <user> 台词）',
+      /【叙事视角 · 上帝模式】/.test(v) && /用户不扮演 .+：/.test(v) && /作者 \/ 导演的指示或场景提示/.test(v), v.slice(-400));
+    check('上帝模式：不带玩家标识（注入内无【玩家】块、无「｜玩家」、无【玩家维护】）',
+      !auto.includes('【玩家】') && !auto.includes('｜玩家') && !auto.includes('【玩家维护】'), auto.slice(0, 200));
+    check('上帝模式：玩家条目按普通「角色·人物」渲染（- 林知夏 + 性格/外貌/当前动作 字段行）',
+      /【角色 · 人物】[\s\S]*- 林知夏\n  性别：女\n  年龄：17\n  性格：沉静\n  种族：人类[\s\S]*  当前动作：在教室等人/.test(auto), auto.slice(0, 500));
+    aiWrite(h, ['- 角色｜林知夏']);
+    check('上帝模式：仍不能删除该条目（数据保护保留）', !!plOf2(h) && fbItems(h).some((x) => x.state === 'open' && /玩家条目不能删除/.test(String(x.problem || ''))));
+    aiWrite(h, ['~ 角色｜林知夏｜内心想法:这家伙到底想干什么｜性格:外冷内热｜外貌:黑色长发']);
+    check('上帝模式：AI 可写 内心想法 / 性格 / 外貌（普通角色待遇）',
+      plOf2(h).fields['内心想法'] === '这家伙到底想干什么' && plOf2(h).fields['性格'] === '外冷内热' && plOf2(h).fields['外貌'] === '黑色长发',
+      JSON.stringify(plOf2(h) && plOf2(h).fields));
+    aiWrite(h, ['~ 角色｜林知夏｜性别:男']);
+    check('上帝模式：AI 可改 性别（普通化，非上帝模式禁改）', plOf2(h).fields['性别'] === '男', JSON.stringify(plOf2(h) && plOf2(h).fields));
+    aiWrite(h, ['~ 角色｜林知夏｜名称:林夏']);
+    check('上帝模式：AI 可改 名称（普通化）', (catOf(h, '角色').items || []).some((x) => x && x.player && x.title === '林夏'), JSON.stringify(catOf(h, '角色').items.map((x) => x.title)));
+    h.win.__sjdaPlotEventSave({ title: '主线乙', kind: '主线', leadName: '沈砚', leadKind: '人物', leadId: 'r1', agency: 'world', stage: '延展', onstage: ['切口'] });
+    const b = h.win.__sjdaPlotBrief();
+    check('上帝模式：剧情简报不再写「不要替玩家做决定 / 不要替 <user>」', !/不要替玩家/.test(b) && !/不要替 <user>/.test(b) && /未到揭晓阶段不要宣布结论/.test(b), b);
+  }
+  /* D. 模式槽：默认 player、写后读；新聊天（无槽）回到默认 */
+  {
+    const h = mkEnv('observer');
+    check('模式按聊天存（sjda_playmode="observer"）读取正确', injBase(h).includes('【叙事视角 · 观察模式】'));
+    delete h.meta.sjda_playmode;   // 模拟新聊天（无该键）
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    check('新聊天无该键 → 默认回到玩家模式', injBase(h).includes('【叙事视角 · 玩家模式】') && !injBase(h).includes('【叙事视角 · 观察模式】'));
   }
 }
 

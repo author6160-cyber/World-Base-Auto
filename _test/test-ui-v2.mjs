@@ -2378,6 +2378,67 @@ console.log('\n=== 5y. v6.2.2 悬案 / 受阻 / 线索失效（引擎页） ==='
   delete ctx.ChatCompletionService; delete ctx.getChatCompletionModel; delete ctx.chatCompletionSettings;
 }
 
+console.log('\n=== 5z. v6.3.0 玩家页顶部「叙事视角」三模式 + 性格 / 内心想法 ===');
+{
+  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_cats; delete meta.sjda_story; delete meta.sjda_plot; delete meta.sjda_playmode;
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  meta.sjda_base = v2Seed([{ name: '角色', items: [
+    { id: 'player', title: '<user>', sub: '人物', player: true, fields: { '性别': '女', '年龄': '17', '性格': '沉静', '种族': '人类', '外貌': '短发', '衣装': '校服', '爱好': '看书', '当前动作': '在教室等人' }, playerExt: {} },
+    roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] }),
+  ] }]);
+  btnHandlers['编辑世界基底（自动）']();
+  if (!P().querySelector('[data-sjda-player]')) click(P().querySelector('[data-sjda-tab="player"]'));
+  const rootZ = () => P().querySelector('[data-sjda-player]');
+  const injZ = () => (injections['sjda_base'] || {}).value || '';
+  check('玩家页最顶 = 叙事视角条（三选一：玩家模式 / 观察模式 / 上帝模式；默认玩家模式高亮）', (() => {
+    const bar = rootZ() && rootZ().firstElementChild && rootZ().firstElementChild.getAttribute('data-sjda-playmodebar') === '1';
+    const btns = Array.from(P().querySelectorAll('[data-sjda-playmode]')).map((b) => b.textContent.trim());
+    const on = P().querySelector('[data-sjda-playmode].sjda-playmode-on');
+    return !!bar && btns.join('|') === '玩家模式|观察模式|上帝模式' && !!on && on.getAttribute('data-sjda-playmode') === 'player';
+  })());
+  check('默认进入玩家模式：资料页含 性格 行（无 内心想法 行）',
+    !!P().querySelector('[data-sjda-player] [data-sjda-pfview="性格"]')
+    && !P().querySelector('[data-sjda-player] [data-sjda-pfview="内心想法"]'));
+  click(P().querySelector('[data-sjda-playmode="observer"]'));
+  check('点「观察模式」：写入 sjda_playmode="observer"、高亮切换、注入改为观察模式',
+    JSON.parse(meta.sjda_playmode) === 'observer'
+    && P().querySelector('[data-sjda-playmode].sjda-playmode-on').getAttribute('data-sjda-playmode') === 'observer'
+    && /【叙事视角 · 观察模式】/.test(injZ()) && !/【叙事视角 · 玩家模式】/.test(injZ()));
+  click(P().querySelector('[data-sjda-playmode="player"]'));
+  check('切回「玩家模式」：注入带【叙事视角 · 玩家模式】（默认模式口径；不落盘 = 删键）',
+    meta.sjda_playmode === undefined
+    && /【叙事视角 · 玩家模式】/.test(injZ()) && !/【叙事视角 · 观察模式】/.test(injZ()));
+  click(P().querySelector('[data-sjda-playmode="god"]'));
+  check('点「上帝模式」：写入 sjda_playmode="god"、注入改为上帝模式且无【玩家】块',
+    JSON.parse(meta.sjda_playmode) === 'god' && /【叙事视角 · 上帝模式】/.test(injZ()) && !/【玩家】/.test(injZ()));
+  check('上帝模式资料页保留：性格行 + 内心想法行（未填写占位）可见',
+    !!rootZ() && !!P().querySelector('[data-sjda-player] [data-sjda-pfview="性格"]')
+    && !!P().querySelector('[data-sjda-player] [data-sjda-pfview="内心想法"]'));
+  /* 上帝模式编辑表单：多出 内心想法；保存落库 */
+  click(P().querySelector('[data-sjda-pedit]'));
+  check('上帝模式编辑表单：有 性格 / 内心想法 输入框', !!P().querySelector('[data-sjda-pf="性格"]') && !!P().querySelector('[data-sjda-pf="内心想法"]'));
+  setInput(P().querySelector('[data-sjda-pf="性格"]'), '活泼');
+  setInput(P().querySelector('[data-sjda-pf="内心想法"]'), '有点困');
+  click(P().querySelector('[data-sjda-psave]'));
+  {
+    const pl = itemOf('角色', '<user>');
+    check('上帝模式保存资料：性格 / 内心想法 落库并回到资料页显示',
+      !!pl && pl.fields['性格'] === '活泼' && pl.fields['内心想法'] === '有点困'
+      && /有点困/.test(P().querySelector('[data-sjda-player] [data-sjda-pfview="内心想法"]').textContent)
+      && /活泼/.test(P().querySelector('[data-sjda-player] [data-sjda-pfview="性格"]').textContent), JSON.stringify(pl && pl.fields));
+  }
+  /* 切回玩家模式：内心想法行消失、编辑表单不再有 内心想法；性格保留 */
+  click(P().querySelector('[data-sjda-playmode="player"]'));
+  check('切回玩家模式：资料页不再显示 内心想法 行（性格仍在）；注入回到玩家模式',
+    !P().querySelector('[data-sjda-player] [data-sjda-pfview="内心想法"]')
+    && !!P().querySelector('[data-sjda-player] [data-sjda-pfview="性格"]')
+    && /【叙事视角 · 玩家模式】/.test(injZ()));
+  click(P().querySelector('[data-sjda-pedit]'));
+  check('玩家模式编辑表单：无 内心想法 输入框（有 性格）', !!P().querySelector('[data-sjda-pf="性格"]') && !P().querySelector('[data-sjda-pf="内心想法"]'));
+  click(P().querySelector('[data-sjda-pcancel]'));
+  closeP();
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

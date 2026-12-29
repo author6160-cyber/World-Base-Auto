@@ -159,7 +159,7 @@ if (port.玩家 != null) {
   if (!pw || typeof pw !== 'object' || Array.isArray(pw)) E('玩家: 必须是对象');
   else {
     if (!String(pw.名称 || '').trim()) E('玩家: 缺必填「名称」');
-    const allowF = ['名称', '金钱', '物品', '性别', '年龄', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作'];   // 玩家无「内心想法」；v6.1.0 加 习惯/性癖
+    const allowF = ['名称', '金钱', '物品', '性别', '年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作', '内心想法'];   // 玩家无「内心想法」；v6.1.0 加 习惯/性癖
     for (const k of Object.keys(pw)) if (allowF.indexOf(k) < 0) W('玩家: 未知字段「' + k + '」（请检查是不是写错键名）');
     if (pw.金钱 != null) {
       if (!pw.金钱 || typeof pw.金钱 !== 'object' || Array.isArray(pw.金钱)) E('玩家·金钱: 必须是对象');
