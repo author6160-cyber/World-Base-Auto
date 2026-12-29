@@ -3155,6 +3155,130 @@ console.log('\n=== 27. v6.2.0 剧情驱动引擎（事件主角 / 推进权 / �
   }
 }
 
+console.log('\n=== 28. v6.2.2 悬案 / 受阻 / 线索失效（明确无法调查 ≠ 暂时不具备条件） ===');
+{
+  const mkEnv = () => {
+    const h = makeHarness();
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+    h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+    h.ctx.mainApi = 'openai';
+    h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h.ctx.getChatCompletionModel = () => 'mgr-model';
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开始。' }, { is_user: false, mes: '沈砚在城里走动。' }];
+    h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] })] }]);
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    return h;
+  };
+  const pstate = (h) => { try { return JSON.parse(h.meta.sjda_plot || '{}'); } catch (e) { return {}; } };
+  const ev2 = (h, t) => (pstate(h).events || []).find((e) => e.title === t);
+  const fbp = (h) => fbItems(h).filter((x) => x.state === 'open').map((x) => String(x.problem || ''));
+  let fn = 2;
+  const floor = (h, reply, cap) => {
+    h.ctx.chat.push({ is_user: false, mes: '第 ' + (fn++) + ' 楼剧情。' });
+    h.ctx.ChatCompletionService = { async processRequest(p) { if (cap) cap.push(JSON.parse(JSON.stringify(p.messages || []))); return { content: reply }; } };
+    return h.win.__sjdaMgrNow();
+  };
+
+  /* A. 线索失效 + 门槛受影响 + 提示词 */
+  {
+    const h = mkEnv();
+    h.win.__sjdaPlotEventSave({
+      title: '钟楼图纸', kind: '悬念', leadKind: '人物', leadId: 'r1', leadName: '沈砚', agency: 'world', stage: '延展',
+      desc: '缺角图纸', next: '查钟楼', onstage: ['沈砚翻旧档案'], secret: '缺角在钟楼地下',
+      clues: [
+        { text: '旧图纸缺了一角', key: true, status: '未投放', source: '藏宝图' },
+        { text: '老管理员提过钟楼', key: true, status: '未投放', source: '传闻' },
+      ],
+    });
+    const cap = [];
+    await floor(h, '<world_edit>\n@ 线索｜钟楼图纸｜旧图纸缺了一角｜状态:已理解｜关键:是\n@ 线索｜钟楼图纸｜老管理员提过钟楼｜状态:已理解｜关键:是\n</world_edit>', cap);
+    const e1 = ev2(h, '钟楼图纸');
+    check('两条关键线索已理解（2/2）', e1.clues.filter((c) => c.key && c.status === '已理解').length === 2, JSON.stringify(e1.clues));
+    const sysP = String(((cap[0] || {})[0] || {}).content || '');
+    check('管理员提示词（v6.2.2）：写明 已失效 / 受阻 / 悬案 与「暂时无法调查 ≠ 悬案」',
+      /@ 剧情收束｜事件标题｜收束\/淡出\/悬案/.test(sysP) && /状态:已失效/.test(sysP) && /受阻:原因｜恢复:条件/.test(sysP)
+      && /暂时无法调查 ≠ 悬案/.test(sysP) && /不要因此写悬案/.test(sysP), sysP.slice(0, 300));
+    await floor(h, '<world_edit>\n@ 线索｜钟楼图纸｜旧图纸缺了一角｜状态:已失效｜原因:图纸被烧毁\n</world_edit>');
+    const e2 = ev2(h, '钟楼图纸');
+    const cl = e2.clues.find((c) => c.text === '旧图纸缺了一角');
+    check('@ 线索 状态:已失效｜原因:… → 线索标「已失效」并记原因（note）',
+      cl && cl.status === '已失效' && /图纸被烧毁/.test(cl.note || ''), JSON.stringify(cl));
+    await floor(h, '<world_edit>\n@ 剧情进展｜钟楼图纸｜阶段:收束\n</world_edit>');
+    check('关键线索已失效 → 门槛达不到（关键线索 1/2），阶段:收束 被挡下并进反馈',
+      ev2(h, '钟楼图纸').stage === '延展' && fbp(h).some((x) => /未达揭晓门槛/.test(x) && /关键线索已理解 1\/2/.test(x)), fbp(h).join(' | '));
+  }
+
+  /* B. 悬案资格：还有可查线索 / 暂态理由 / 已验证 → 挡；全失效 + 客观原因 → 成立；终态 */
+  {
+    const h = mkEnv();
+    h.win.__sjdaPlotEventSave({
+      title: '断线案', kind: '悬念', leadKind: '人物', leadId: 'r1', leadName: '沈砚', agency: 'world', stage: '成形',
+      desc: '', next: '', onstage: ['x'], secret: '断线案真相',
+      clues: [{ text: '被烧毁的账本', key: true, status: '已发现', source: '书房' }],
+    });
+    await floor(h, '<world_edit>\n@ 剧情收束｜断线案｜悬案｜原因:关键证据被毁，线索全断\n</world_edit>');
+    check('悬案被挡：还有可查线索（已发现）→ 要先把线索标已失效',
+      ev2(h, '断线案').outcome !== '悬案' && fbp(h).some((x) => /还有可查线索/.test(x)), fbp(h).join(' | '));
+    await floor(h, '<world_edit>\n@ 线索｜断线案｜被烧毁的账本｜状态:已失效｜原因:账本被烧毁\n@ 剧情收束｜断线案｜悬案｜原因:沈砚外出旅行了\n</world_edit>');
+    check('线索已失效但原因是暂态（外出旅行）→ 悬案仍被挡（提示改用「受阻」）',
+      ev2(h, '断线案').outcome !== '悬案' && fbp(h).some((x) => /暂时不具备条件/.test(x) && /受阻/.test(x)), fbp(h).join(' | '));
+    await floor(h, '<world_edit>\n@ 剧情收束｜断线案｜悬案｜原因:关键证据被毁，所有线索已失效\n</world_edit>');
+    const e = ev2(h, '断线案');
+    check('线索全失效 + 客观不可逆原因 → 悬案成立：outcome 悬案 / stage 收束 / reason / closedAt',
+      e.outcome === '悬案' && e.stage === '收束' && /关键证据被毁/.test(e.reason) && e.closedAt > 0, JSON.stringify(e));
+    const b = h.win.__sjdaPlotBrief();
+    check('悬案事件不进主 AI 简报（即使 stage 收束也不给真相 / 切口）',
+      !/断线案/.test(b) && !/断线案真相/.test(b), b);
+    await floor(h, '<world_edit>\n@ 剧情进展｜断线案｜状态:又被 AI 改了\n</world_edit>');
+    check('悬案是终态：AI 再写 @ 剧情进展 被挡下（已记为悬案，只有作者可重开）',
+      ev2(h, '断线案').desc === '' && fbp(h).some((x) => /已记为悬案/.test(x)), fbp(h).join(' | '));
+  }
+  {
+    const h = mkEnv();
+    h.win.__sjdaPlotEventSave({
+      title: '已解案', kind: '悬念', leadKind: '人物', leadId: 'r1', leadName: '沈砚', agency: 'world', stage: '成形',
+      desc: '已揭晓', next: '', onstage: ['x'], secret: '已解案真相',
+      clues: [{ text: '真图纸', key: true, status: '已验证', source: '钟楼' }],
+    });
+    await floor(h, '<world_edit>\n@ 剧情收束｜已解案｜悬案｜原因:证据被毁，线索全断\n</world_edit>');
+    check('已有已验证线索 → 不能收悬案（应走收束揭晓）',
+      ev2(h, '已解案').outcome !== '悬案' && fbp(h).some((x) => /已有已验证线索/.test(x)), fbp(h).join(' | '));
+  }
+
+  /* C. 受阻（暂时无法调查）：设 / 不注入 / 不计轮 / 解除 */
+  {
+    const h = mkEnv();
+    h.win.__sjdaPlotEventSave({
+      title: '晨跑疑云', kind: '支线', leadKind: '人物', leadId: 'r1', leadName: '沈砚', agency: 'world', stage: '延展',
+      desc: '某人天天晨跑', next: '继续观察', onstage: ['清晨的脚步声'],
+    });
+    await floor(h, '<world_edit>\n@ 剧情进展｜晨跑疑云｜受阻:沈砚外出旅行｜恢复:等沈砚回来\n</world_edit>');
+    const e1 = ev2(h, '晨跑疑云');
+    check('受阻：@ 剧情进展 受阻:原因｜恢复:条件 → stall=true / blockWhy / resumeWhen',
+      e1.stall === true && e1.blockWhy === '沈砚外出旅行' && e1.resumeWhen === '等沈砚回来', JSON.stringify(e1));
+    const b1 = h.win.__sjdaPlotBrief();
+    check('受阻事件不注入简报（暂时不推进、不算悬案）', !/晨跑疑云/.test(b1), b1);
+    const rounds0 = e1.progress.rounds;
+    await floor(h, '<world_edit>\n</world_edit>');
+    check('受阻期间不累计轮数', ev2(h, '晨跑疑云').progress.rounds === rounds0, JSON.stringify({ before: rounds0, after: ev2(h, '晨跑疑云').progress.rounds }));
+    await floor(h, '<world_edit>\n@ 剧情进展｜晨跑疑云｜受阻:无\n</world_edit>');
+    const e3 = ev2(h, '晨跑疑云');
+    check('受阻:无 → 解除：stall=false、原因/恢复条件清空、简报恢复出现',
+      e3.stall === false && e3.blockWhy === '' && e3.resumeWhen === '' && /晨跑疑云/.test(h.win.__sjdaPlotBrief()), JSON.stringify(e3));
+  }
+
+  /* D. 线索板 5 列（原因）在编辑表单往返不丢 */
+  {
+    const h = mkEnv();
+    h.win.__sjdaPlotEventSave({
+      title: '线索往返', kind: '悬念', leadKind: '人物', leadId: 'r1', leadName: '沈砚', agency: 'world', stage: '延展',
+      clues: [{ text: '账本残页', key: true, status: '已失效', source: '书房', note: '被烧毁' }],
+    });
+    check('线索板 note 归一保存', /被烧毁/.test(ev2(h, '线索往返').clues[0].note || ''), JSON.stringify(ev2(h, '线索往返').clues));
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

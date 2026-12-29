@@ -2299,6 +2299,85 @@ console.log('\n=== 5x. v6.2.1 精简新建事件表单：首屏 5 项 + 更多�
   delete ctx.ChatCompletionService; delete ctx.getChatCompletionModel; delete ctx.chatCompletionSettings;
 }
 
+console.log('\n=== 5y. v6.2.2 悬案 / 受阻 / 线索失效（引擎页） ===');
+{
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_cats; delete meta.sjda_story; delete meta.sjda_plot;
+  meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] })] }]);
+  meta.sjda_plot = JSON.stringify({
+    events: [{
+      id: 'p1', title: '钟楼图纸', kind: '悬念', leadKind: '环境', agency: 'world', stage: '延展',
+      desc: '缺角图纸', next: '查钟楼', onstage: ['翻旧档案'], secret: '缺角在钟楼地下',
+      clues: [
+        { id: 'c1', text: '旧图纸缺了一角', key: true, status: '已发现', source: '藏宝图' },
+        { id: 'c2', text: '老管理员提过钟楼', key: true, status: '已失效', source: '传闻', note: '老管理员已失忆' },
+      ],
+      reveal: { minRounds: 3, needKeyClues: 2, needVerify: true },
+      progress: { rounds: 1, steps: 0, cooldown: 2, lastStepFloor: 0, lastStep: '', verify: 'none', verifyNote: '', verifyFailed: 0 },
+      stall: true, blockWhy: '林知夏外出旅行', resumeWhen: '等林知夏回来', outcome: '', pin: false,
+      createdAt: Date.now(), updatedAt: Date.now(), closedAt: 0, reason: '',
+    }],
+    director: { injectLevel: '中', maxActive: 3 }, lastBrief: '', history: [], snaps: {},
+  });
+  openCur();
+  click(P().querySelector('[data-sjda-tab="eng"]'));
+  const cardY = () => P().querySelector('[data-sjda-drvev="p1"]');
+  check('受阻事件卡片：徽标「受阻」+ 行「受阻：林知夏外出旅行（恢复条件：等林知夏回来）」+ 线索状态显示 已失效；不进简报',
+    !!cardY() && /受阻/.test(cardY().textContent) && /林知夏外出旅行/.test(cardY().textContent)
+    && /恢复条件：等林知夏回来/.test(cardY().textContent) && /已发现\/已失效/.test(cardY().textContent)
+    && /还没有活跃事件/.test(P().querySelector('[data-sjda-drvbrief]').textContent),
+    cardY() ? cardY().textContent.slice(0, 320) : 'no card');
+  /* 编辑：线索板 5 列（原因）回显 + 悬案必填原因校验 */
+  click(cardY().querySelector('[data-sjda-drvedit]'));
+  let shY = P().querySelector('.sjda-sheet');
+  check('编辑表单：线索板回显第 5 列原因（已失效|关键|…|传闻|老管理员已失忆）+ 悬案复选框 / 原因输入框',
+    !!shY && /已失效\|关键\|老管理员提过钟楼\|传闻\|老管理员已失忆/.test(shY.querySelector('[data-sjda-drv-clues]').value)
+    && !!shY.querySelector('[data-sjda-drv-unsolved]') && !!shY.querySelector('[data-sjda-drv-reason]')
+    && shY.querySelector('[data-sjda-drv-unsolved]').checked === false);
+  shY.querySelector('[data-sjda-drv-unsolved]').checked = true;
+  click(shY.querySelector('[data-sjda-drvok]'));
+  check('勾选悬案但原因空 → 拦下（错误提示、不写盘、浮层不关）',
+    /勾选悬案时请填写原因/.test((shY.querySelector('[data-sjda-rlerr]') || {}).textContent || '')
+    && JSON.parse(meta.sjda_plot).events[0].outcome === '' && !!P().querySelector('.sjda-sheet'),
+    (shY.querySelector('[data-sjda-rlerr]') || {}).textContent || 'no err');
+  /* 把另一条线索也标已失效（作者手动清可查线索），填原因保存 */
+  shY.querySelector('[data-sjda-drv-clues]').value = '已失效|关键|旧图纸缺了一角|藏宝图|图纸被烧毁\n已失效|关键|老管理员提过钟楼|传闻|老管理员已失忆';
+  shY.querySelector('[data-sjda-drv-reason]').value = '关键证据被毁，线索全断';
+  click(shY.querySelector('[data-sjda-drvok]'));
+  {
+    const e = JSON.parse(meta.sjda_plot).events[0];
+    check('保存悬案：outcome=悬案 / stage=收束 / reason 写入 / 线索 note 保留（第 5 列）',
+      e.outcome === '悬案' && e.stage === '收束' && e.reason === '关键证据被毁，线索全断'
+      && e.clues[0].status === '已失效' && e.clues[0].note === '图纸被烧毁' && e.clues[0].key === true, JSON.stringify(e));
+  }
+  check('悬案卡片：徽标「悬案」+ 行「结局：悬案：关键证据被毁，线索全断」+ 「重开」按钮；简报空态（不注入）',
+    !!cardY() && /悬案/.test(cardY().querySelector('.sjda-pfcard-h').textContent)
+    && /结局/.test(cardY().textContent) && /关键证据被毁，线索全断/.test(cardY().textContent)
+    && !!cardY().querySelector('[data-sjda-drvreopen]')
+    && /还没有活跃事件/.test(P().querySelector('[data-sjda-drvbrief]').textContent),
+    cardY() ? cardY().textContent.slice(0, 320) : 'no card');
+  /* 悬案是终态：AI 策划被挡（不调模型） */
+  const planCallsY = [];
+  ctx.getChatCompletionModel = () => 'plan-model';
+  ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+  ctx.ChatCompletionService = { async processRequest(p) { planCallsY.push(1); return { content: '<plot_plan>\nEvent: 钟楼图纸|悬念|环境|world|延展\nDesc: x\n</plot_plan>' }; } };
+  click(cardY().querySelector('[data-sjda-drvplan]'));
+  await new Promise((r) => setTimeout(r, 30));
+  check('悬案事件点「AI 策划」→ 拦下并提示先重开（不调模型）',
+    planCallsY.length === 0 && toastLog.some((t) => /已记为悬案/.test(t[1])), JSON.stringify(toastLog.slice(-2)));
+  /* 重开：回到成形、清悬案标记与受阻 */
+  click(cardY().querySelector('[data-sjda-drvreopen]'));
+  {
+    const e = JSON.parse(meta.sjda_plot).events[0];
+    check('「重开」：stage=成形 / outcome 清空 / reason 清空 / closedAt=0 / 受阻清空；简报重新出现',
+      e.stage === '成形' && e.outcome === '' && e.reason === '' && e.closedAt === 0
+      && e.stall === false && e.blockWhy === '' && e.resumeWhen === ''
+      && /钟楼图纸/.test(P().querySelector('[data-sjda-drvbrief]').textContent), JSON.stringify(e));
+  }
+  closeP();
+  delete ctx.ChatCompletionService; delete ctx.getChatCompletionModel; delete ctx.chatCompletionSettings;
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
