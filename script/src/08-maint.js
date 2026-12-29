@@ -491,7 +491,7 @@
     maintAbortCtrl = (typeof AbortController === 'function') ? new AbortController() : null;
     openSheet({
       title: '整库维护 · 生成预览…',
-      body: '<div class="sjda-formhint" data-sjda-maintloading="1">正在准备按分类调用副 API 模型（' + esc(mode) + '，' + (cats.length ? esc(cats.join('、')) : '全库') + '）…</div>',
+      body: '<div class="sjda-formhint" data-sjda-maintloading="1">正在按分类调用副 API 模型（' + esc(mode) + '，' + (cats.length ? esc(cats.join('、')) : '全库') + '）…</div>',
       foot: '<button class="sjda-btn" data-sjda-maintcancel="1">取消生成</button>',
     });
     try {

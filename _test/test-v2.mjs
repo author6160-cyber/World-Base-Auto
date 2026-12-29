@@ -3475,7 +3475,7 @@ console.log('\n=== 31. v6.5.0-P0 核心回归（CSS 括号 / 提问不冲掉 / �
     ]);
     run(h);
     h.ctx.chat = [{ is_user: true, mes: '开场' }];
-    h.ctx.chat.push({ is_user: false, mes: '<world_edit>\n+ 器物｜玉佩｜介绍:旧玉佩｜出处:祖传\n~ 角色｜林知夏｜内心想法:有点紧张\n</world_edit>' });
+    h.ctx.chat.push({ is_user: false, mes: '<world_edit>\n+ 器物｜玉佩｜介绍:旧玉佩｜特殊功能:祖传\n~ 角色｜林知夏｜内心想法:有点紧张\n</world_edit>' });
     fire(h, 'message_received');
     h.ctx.chat.push({ is_user: false, mes: '<world_edit>\n~ 角色｜沈砚｜当前动作:喝茶\n</world_edit>' });
     fire(h, 'message_received');

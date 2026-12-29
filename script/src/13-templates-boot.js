@@ -442,30 +442,43 @@
   function tplStoreCurrent() {
     const w = hostWin();
     const base = readBase();
-    if (!countItems(base)) { toast('warning', '本聊天还没有设定，没什么可存的。'); return; }
+    /* v6.5.0：只有玩家条目也允许存为模板（仅玩家模板） */
+    if (!countItems(base) && !playerOf(base)) { toast('warning', '本聊天还没有设定，没什么可存的。'); return; }
     const r = tplLoadLib();
     if (r.unavailable) { toast('error', '当前 ST 版本不支持全局存储，无法保存模板。'); return; }
     const guess = '模板 ' + tplNow();
-    const name = w.prompt ? w.prompt('模板名称：', guess) : null;
-    if (name == null) return;
-    const nm = String(name).trim();
-    if (!nm) { toast('warning', '名称不能为空。'); return; }
-    const lib = r.lib;
-    const hit = tplFind(lib, nm);
-    if (hit && w.confirm && !w.confirm('已有同名模板「' + nm + '」（' + countItems(hit.base) + ' 条）。用本聊天当前设定覆盖它？')) return;
-    tplUpsert(lib, nm, base, tplNow(), readCatsCfg());
-    /* v2.1：**当前用户还没绑任何模板时**顺手绑上。
-     * 为什么不问一句：这一步几乎总是用户想要的（他刚在这套设定里写完了自己的人设），
-     * 多问一次就是一次打断。已经有绑定则绝不改 —— 覆盖绑定比不绑更糟。 */
-    let autoBind = '';
-    const who = curPersona();
-    if (personaHas(who) && !tplForPersona(lib, who)) {
-      const br = tplBind(lib, nm, who);
-      if (br.ok) autoBind = ' 已顺带绑定到当前用户「' + (who.name || '无名') + '」（可在上面解除）。';
-    }
-    if (!tplSaveLib(lib)) { toast('error', '保存模板失败（全局存储写入被拒绝）。'); return; }
-    toast('success', '已存为模板《' + nm + '》' + (hit ? '（覆盖了旧的）' : '') + '。' + autoBind);
-    doTemplates();
+    openPromptSheet({
+      title: '存为模板',
+      label: '模板名称',
+      value: guess,
+      okText: '保存',
+      onOk: (name) => {
+        const nm = String(name == null ? '' : name).trim();
+        if (!nm) return '名称不能为空。';
+        return () => {
+          const w = hostWin();
+          const r2 = tplLoadLib();
+          if (r2.unavailable) { toast('error', '当前 ST 版本不支持全局存储，无法保存模板。'); return; }
+          const lib = r2.lib;
+          const base2 = readBase();
+          const hit = tplFind(lib, nm);
+          if (hit && w.confirm && !w.confirm('已有同名模板「' + nm + '」（' + countItems(hit.base) + ' 条）。用本聊天当前设定覆盖它？')) return;
+          tplUpsert(lib, nm, base2, tplNow(), readCatsCfg());
+          /* v2.1：**当前用户还没绑任何模板时**顺手绑上。
+           * 为什么不问一句：这一步几乎总是用户想要的（他刚在这套设定里写完了自己的人设），
+           * 多问一次就是一次打断。已经有绑定则绝不改 —— 覆盖绑定比不绑更糟。 */
+          let autoBind = '';
+          const who = curPersona();
+          if (personaHas(who) && !tplForPersona(lib, who)) {
+            const br = tplBind(lib, nm, who);
+            if (br.ok) autoBind = ' 已顺带绑定到当前用户「' + (who.name || '无名') + '」（可在上面解除）。';
+          }
+          if (!tplSaveLib(lib)) { toast('error', '保存模板失败（全局存储写入被拒绝）。'); return; }
+          toast('success', '已存为模板《' + nm + '》' + (hit ? '（覆盖了旧的）' : '') + '。' + autoBind);
+          doTemplates();
+        };
+      },
+    });
   }
   function tplUse(name) {
     const w = hostWin();
@@ -500,7 +513,7 @@
     if (t.schema !== 2) { toast('warning', '旧格式模板只读（不可修改）；请用桌面编辑器迁移。'); return; }
     const base = readBase();
     const n = countItems(base);
-    if (!n) { toast('warning', '本聊天还没有设定，不能用空的去替换模板。'); return; }
+    if (!n && !playerOf(base)) { toast('warning', '本聊天还没有设定，不能用空的去替换模板。'); return; }
     if (w.confirm && !w.confirm('把《' + name + '》的内容整体替换为本聊天当前的 ' + n + ' 条设定？\n'
       + '模板名称与它绑定的用户不变；本聊天不受影响。\n'
       + '⚠️ 模板里原来的 ' + countItems(t.base) + ' 条内容会被覆盖，且无法撤销。')) return;
@@ -522,21 +535,31 @@
     doTemplates();
   }
   function tplRename(name) {
-    const w = hostWin();
     const r = tplLoadLib();
     const t = tplFind(r.lib, name);
     if (!t) return;
     if (t.schema !== 2) { toast('warning', '旧格式模板只读（不可改名）；请用桌面编辑器迁移。'); return; }
-    const to = w.prompt ? w.prompt('把模板改成：', name) : null;
-    if (to == null) return;
-    const nm = String(to).trim();
-    if (!nm || nm === name) return;
-    if (tplFind(r.lib, nm)) { toast('warning', '已有同名模板「' + nm + '」。'); return; }
-    t.name = nm;
-    if (r.lib.def === name) r.lib.def = nm;
-    if (!tplSaveLib(r.lib)) { toast('error', '保存失败（全局存储写入被拒绝）。'); return; }
-    toast('success', '模板已改名为《' + nm + '》。');
-    doTemplates();
+    openPromptSheet({
+      title: '模板改名',
+      label: '新名称',
+      value: name,
+      okText: '改名',
+      onOk: (to) => {
+        const nm = String(to == null ? '' : to).trim();
+        if (!nm || nm === name) return () => {};
+        if (tplFind(tplLoadLib().lib, nm)) return '已有同名模板「' + nm + '」。';
+        return () => {
+          const r2 = tplLoadLib();
+          const t2 = tplFind(r2.lib, name);
+          if (!t2) return;
+          t2.name = nm;
+          if (r2.lib.def === name) r2.lib.def = nm;
+          if (!tplSaveLib(r2.lib)) { toast('error', '保存失败（全局存储写入被拒绝）。'); return; }
+          toast('success', '模板已改名为《' + nm + '》。');
+          doTemplates();
+        };
+      },
+    });
   }
   function tplDelete(name) {
     const w = hostWin();
@@ -825,7 +848,7 @@
     /* 覆盖同名时把"跳过"改成"就地替换"；条目模板同理。替换后仍保留备份里的绑定用户。 */
     const putT = (x) => {
       const hit = tplFind(libT, x.name);
-      const rec = Object.assign({ name: x.name, base: x.base, updatedAt: x.updatedAt },
+      const rec = Object.assign({ name: x.name, schema: 2, base: x.base, updatedAt: x.updatedAt },
         x.persona ? { persona: x.persona } : {});
       if (hit) {
         if (over) {
@@ -842,7 +865,7 @@
     };
     const putI = (x) => {
       const hit = tplFind(libI, x.name);
-      const rec = { name: x.name, base: x.base, updatedAt: x.updatedAt };
+      const rec = { name: x.name, schema: 2, base: x.base, updatedAt: x.updatedAt };
       if (hit) {
         if (over) {
           const at = libI.list.indexOf(hit);
@@ -1152,7 +1175,8 @@
       if (rt.unavailable) { toast('error', '全局存储不可用，存不了基础模板。'); return; }
       const hitT = tplFind(rt.lib, nm);
       if (hitT && w.confirm && !w.confirm('已有同名基础模板《' + nm + '》（' + countItems(hitT.base) + ' 条）。覆盖它？')) return;
-      tplUpsert(rt.lib, nm, out, tplNow());
+      /* v6.5.0：存基础模板时保留当前聊天的分类配置（cats） */
+      tplUpsert(rt.lib, nm, out, tplNow(), readCatsCfg());
       let autoBind = '';
       const who = curPersona();
       if (personaHas(who) && !tplForPersona(rt.lib, who)) {
@@ -1243,19 +1267,29 @@
       + (rep.conflicts.length ? '；' + rep.conflicts.length + ' 条同名但字段不同（都保留了，请核对）' : '') + '。');
   }
   function itplRename(name) {
-    const w = hostWin();
     const r = itplLoadLib();
     const t = itplFind(r.lib, name);
     if (!t) return;
-    const to = w.prompt ? w.prompt('把条目模板改成：', name) : null;
-    if (to == null) return;
-    const nm = String(to).trim();
-    if (!nm || nm === name) return;
-    if (itplFind(r.lib, nm)) { toast('warning', '已有同名条目模板「' + nm + '」。'); return; }
-    t.name = nm;
-    if (!itplSaveLib(r.lib)) { toast('error', '保存失败（全局存储写入被拒绝）。'); return; }
-    toast('success', '条目模板已改名为《' + nm + '》。');
-    doTemplates();
+    openPromptSheet({
+      title: '条目模板改名',
+      label: '新名称',
+      value: name,
+      okText: '改名',
+      onOk: (to) => {
+        const nm = String(to == null ? '' : to).trim();
+        if (!nm || nm === name) return () => {};
+        if (itplFind(itplLoadLib().lib, nm)) return '已有同名条目模板「' + nm + '」。';
+        return () => {
+          const r2 = itplLoadLib();
+          const t2 = itplFind(r2.lib, name);
+          if (!t2) return;
+          t2.name = nm;
+          if (!itplSaveLib(r2.lib)) { toast('error', '保存失败（全局存储写入被拒绝）。'); return; }
+          toast('success', '条目模板已改名为《' + nm + '》。');
+          doTemplates();
+        };
+      },
+    });
   }
   function itplDelete(name) {
     const w = hostWin();

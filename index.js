@@ -13,8 +13,8 @@
  *      · 世界基底（自动）编辑器（魔棒菜单 + 扩展设置抽屉入口）
  *   4. 在 ST「扩展」面板提供三个独立开关与一键打开/导出入口
  * ============================================================ */
-import { BUILTIN_RULES, SUB_RULES, RULES_BOOK_NAME, RULES_TOTAL_CHARS, PROTOCOL_FILE, PROTOCOL_TEMPLATE, CAT_DEFAULT_PROMPTS } from './ext/rules.js';
-import { bootEditor } from './ext/editor.js';
+import { BUILTIN_RULES, SUB_RULES, RULES_BOOK_NAME, RULES_TOTAL_CHARS, RULES_TOKEN_BUDGET, PROTOCOL_FILE, PROTOCOL_TEMPLATE, CAT_DEFAULT_PROMPTS } from './ext/rules.js';
+import { bootEditor, EDITOR_VERSION } from './ext/editor.js';
 
 const EXT_TAG = '[世界基底（自动）·扩展]';
 const SETTINGS_KEY = 'world_base_auto';
@@ -41,9 +41,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
 const WE_OPEN_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
 /* 开/闭标签字面（含 </world_edit>）——hide 的就地清理/泄漏判定要连闭标签字面一起认。 */
 const WE_ANY_RE = /[<＜]\s*[\/／]?\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
-const WE_FENCED_BLOCK_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n[ \t]*```[ \t]*(?=\n|$)/gi;
+const WE_FENCED_BLOCK_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n(?:[ \t]*\n)*[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n(?:[ \t]*\n)*[ \t]*```[ \t]*(?=\n|$)/gi;
 const WE_BLOCK_RE = /(`[^`\n]*`)|[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*/gi;
-const WE_STREAM_TAIL_RE = /(^[ \t]*|\n[ \t]*|<\/[A-Za-z0-9_-]+>[ \t]*)[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i;
+/* v6.5.0：未闭合尾支持行内（前缀可空）—— 「正文<world_edit>…」也能剥掉，保留前面的正文 */
+const WE_STREAM_TAIL_RE = /(^[ \t]*|\n[ \t]*|<\/[A-Za-z0-9_-]+>[ \t]*)?[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i;
 const WE_INNER_CAPTURE_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]([\s\S]*?)[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
 
 const log = (...a) => { try { console.log(EXT_TAG, ...a); } catch (e) {} };
@@ -112,6 +113,8 @@ export function extractWorldEditLeakProbes(sourceMes, streaming = false) {
     for (const line of lines) {
       const trimmed = line.trim();
       if (!trimmed || /^```/.test(trimmed)) continue;
+      /* v6.5.0：探针收窄 —— 只收协议行（+ ~ - = $ @ ! ? # 等开头），块内混入的说明文字不生成探针，防误删正文 */
+      if (!/^[+\-~＝=＃#？?！!＋－～$＄@＠]/.test(trimmed)) continue;
       const norm = normalizeProbeText(trimmed);
       if (norm.length < 4 || seen.has(norm)) continue;
       seen.add(norm);
@@ -190,6 +193,23 @@ export function buildProtocolText(text, catsRaw) {
     keyOf[t.key] = c;
     for (const e of (t.extras || [])) extraOf[e] = c;
   }
+  /* v6.5.0：停用分类时隐去其独占示例 / 关系行（全启用时不会走到这里 → 逐字等于 03） */
+  const offSet = {};
+  for (const c of changed) if (cats[c] && cats[c].off) offSet[c] = 1;
+  const lineNeeds = (line) => {
+    if (/^\+ 角色｜/.test(line)) return ['角色'];
+    if (/^\+ 地理环境｜/.test(line)) return ['地理环境'];
+    if (/^  角色关系：/.test(line)) return ['角色'];
+    if (/^  常住地址：/.test(line)) return ['角色', '地理环境'];
+    if (/^  归属：/.test(line)) return ['器物', '角色'];
+    if (/^  隶属：/.test(line)) return ['角色', '势力组织'];
+    if (/^  势力关系：/.test(line)) return ['势力组织'];
+    if (/^  位置：/.test(line)) return ['势力组织', '地理环境'];
+    if (/^  主人：/.test(line)) return ['角色'];
+    if (/^  关联：/.test(line)) return ['历史', '角色'];
+    if (/^  解除：/.test(line)) return ['角色', '地理环境'];
+    return null;
+  };
   const out = [];
   for (const line of base.split('\n')) {
     const ck = keyOf[line];
@@ -208,6 +228,8 @@ export function buildProtocolText(text, catsRaw) {
     }
     const ce = extraOf[line];
     if (ce && cats[ce] && (cats[ce].off || cats[ce].prompt)) continue;
+    const need = lineNeeds(line);
+    if (need && need.some((c) => offSet[c])) continue;
     out.push(line);
   }
   return out.join('\n');
@@ -222,11 +244,11 @@ export function ruleContentForMode(r, mode) {
   return content;
 }
 
-export function buildRulesWorldbookObject(settings) {
+export function buildRulesWorldbookObject(settings, modeOverride) {
   const s = settings
     ? { ...DEFAULT_SETTINGS, ...settings }
     : { ...DEFAULT_SETTINGS, enableWorldBase: true };
-  const mode = readMaintainMode();
+  const mode = modeOverride || readMaintainMode();
   const entries = {};
   const sorted = BUILTIN_RULES.slice().sort((a, b) => Number(a.uid) - Number(b.uid));
   sorted.forEach((r, i) => {
@@ -281,12 +303,12 @@ export function buildRulesWorldbookObject(settings) {
     name: RULES_BOOK_NAME,
     description: '世界基底（自动）：世界设定即事实（遵守法则 / 最高铁律 / 写入协议）。3 条常驻。',
     scanDepth: 4,
-    tokenBudget: 2800,
+    tokenBudget: RULES_TOKEN_BUDGET,
     recursiveScanning: true,
     extensions: {
       type: 'asset',
       depth: 4,
-      budget: 2800,
+      budget: RULES_TOKEN_BUDGET,
       partial_match: false,
     },
     entries,
@@ -354,8 +376,14 @@ export function isManagedWorldbookUpToDate(existing, desired) {
 }
 
 export function isUnmodifiedManagedWorldbook(existing) {
-  const standard = buildRulesWorldbookObject({ enableWorldBase: true });
-  return matchesManagedEntries(existing, standard, true);
+  /* v6.5.0：同时比对主模式与副 API 模式的规则构建（任一逐条一致 = 未改动） */
+  try {
+    if (matchesManagedEntries(existing, buildRulesWorldbookObject({ enableWorldBase: true }, 'main'), true)) return true;
+    return matchesManagedEntries(existing, buildRulesWorldbookObject({ enableWorldBase: true }, 'sub'), true);
+  } catch (e) {
+    const standard = buildRulesWorldbookObject({ enableWorldBase: true });
+    return matchesManagedEntries(existing, standard, true);
+  }
 }
 
 function textHash(s) {
@@ -957,20 +985,35 @@ function cleanLeakedWorldEditInDom(el, sourceMes, streaming) {
   if (!el || !el.ownerDocument || typeof el.ownerDocument.createTreeWalker !== 'function') return false;
   let changed = false;
   try {
-    const nodes = el.querySelectorAll('world_edit, custom-world_edit');
+    /* v6.5.0：兼容 <world-edit> / <custom-world-edit> 等自定义标签；空块标签同样移除 */
+    const nodes = el.querySelectorAll('world_edit, world-edit, custom-world_edit, custom-world-edit');
     nodes.forEach((n) => { if (n.parentNode) { n.parentNode.removeChild(n); changed = true; } });
   } catch (e) {}
   const probes = extractWorldEditLeakProbes(sourceMes, streaming);
-  if (!probes.length) return changed;
   const TAG_RE = /[<＜]\s*\/?\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
-  /* 去掉块标记（标签字面 + 块内行 + 空白标点）后还剩什么：为空 = 这段 DOM 只属于 <world_edit> 块 */
-  const stripMarkers = (s) => {
-    let t = String(s || '').replace(TAG_RE, '');
+  const TAG_ONE_RE = /[<＜]\s*\/?\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
+  /* 协议行（+ ~ - = $ @ ! ? # 等开头）—— 只有这类行才参与探针剥离，避免误删正文 */
+  const isProtoLine = (s) => /^[\s`>*#\-+~=!?.·•]*[+\-~＝=＃#？?！!＋－～$＄@＠]/.test(String(s || ''));
+  const stripProbes = (s) => {
+    let t = String(s || '');
     for (const p of probes) {
       if (!p) continue;
-      t = t.split(p).join('');
-      if (p.length > 24) t = t.split(p.slice(0, 24)).join('');
+      if (t.includes(p)) t = t.split(p).join('');
+      if (p.length > 24) { const head = p.slice(0, 24); if (t.includes(head)) t = t.split(head).join(''); }
     }
+    return t;
+  };
+  /* 去掉块标记（标签字面 + 块内协议行探针 + 空白标点）后还剩什么：为空 = 这段 DOM 只属于 <world_edit> 块 */
+  const stripMarkers = (s) => {
+    let t = String(s || '').replace(TAG_RE, '');
+    const lines = String(t).split(/\r?\n/);
+    const kept = [];
+    for (const ln of lines) {
+      const hit = probes.some((p) => p && ln.includes(p));
+      if (hit && (isProtoLine(ln) || /｜|\|/.test(ln))) kept.push(stripProbes(ln));
+      else kept.push(ln);
+    }
+    t = kept.join('\n');
     return t.replace(/[\s~!+＝=＃#?？：:｜|\-—·、，,。.；;…"'“”‘’（）()\[\]【】<>＜＞]/g, '');
   };
   const hasProbe = (s) => {
@@ -994,7 +1037,8 @@ function cleanLeakedWorldEditInDom(el, sourceMes, streaming) {
         if (skipped.has(n)) continue;
         const txt = String(n.nodeValue || '');
         if (!txt.trim()) continue;
-        if (WE_ANY_RE.test(txt) || hasProbe(txt)) { target = n; break; }
+        /* 空块 / 仅有标签字面：即使 probes 为空也要处理 */
+        if (TAG_ONE_RE.test(txt) || hasProbe(txt)) { target = n; break; }
       }
     } catch (e) { break; }
     if (!target) break;
@@ -1012,20 +1056,28 @@ function cleanLeakedWorldEditInDom(el, sourceMes, streaming) {
       if (target.parentNode) { target.parentNode.removeChild(target); changed = true; continue; }
     }
     /* 混排节点（同一段里既有正文又有块行）：只把命中的块行 / 标签字面从文本里剪掉，
-     * 不再依赖整条重绘（整条重绘会拆掉正文美化 iframe 等第三方后处理）。 */
-    let txt2 = String(target.nodeValue || '');
-    const raw2 = txt2;
-    txt2 = txt2.replace(TAG_RE, '');
-    for (const p of probes) {
-      if (!p) continue;
-      if (txt2.includes(p)) txt2 = txt2.split(p).join('');
-      if (p.length > 24) {
-        const head = p.slice(0, 24);
-        if (txt2.includes(head)) txt2 = txt2.split(head).join('');
-      }
+     * 不再依赖整条重绘（整条重绘会拆掉正文美化 iframe 等第三方后处理）。
+     * v6.5.0：按行剪 —— 仅处理含标签字面 / 协议行 / 含 ｜ 的块行，普通正文行原样保留。 */
+    const raw2 = String(target.nodeValue || '');
+    const lines2 = raw2.split(/\r?\n/);
+    let touched = false;
+    const out2 = [];
+    for (const ln of lines2) {
+      const hitTag = TAG_ONE_RE.test(ln);
+      const hitProbe = probes.some((p) => p && (ln.includes(p) || (p.length > 24 && ln.includes(p.slice(0, 24)))));
+      if (hitTag || (hitProbe && (isProtoLine(ln) || /｜|\|/.test(ln) || raw2.trim() === ln.trim()))) {
+        let t = ln.replace(TAG_RE, '');
+        t = stripProbes(t);
+        t = t.replace(/^[ \t]*[~!+＋＝=＃#?？$＄@＠][ \t]*$/gm, '').replace(/[ \t]{2,}/g, ' ').trim();
+        if (t !== ln) touched = true;
+        if (t) out2.push(t);
+      } else out2.push(ln);
     }
-    if (txt2 !== raw2) {
-      txt2 = txt2.replace(/^[ \t]*[~!+＋＝=＃#?？][ \t]*$/gm, '').replace(/[ \t]{2,}/g, ' ').trim();
+    if (touched) {
+      const txt2 = out2.join('\n').replace(/^\s*\n+/, '').replace(/\n+\s*$/, '').trim();
+      if (!txt2) {
+        if (target.parentNode) { target.parentNode.removeChild(target); changed = true; continue; }
+      }
       target.nodeValue = txt2;
       changed = true;
       continue;
@@ -1182,7 +1234,7 @@ export async function worldBaseAutoInterceptor(chat, contextSize, abort, type) {
     const m = chat[i];
     if (!m || m.is_user || typeof m.mes !== 'string') continue;
     if (!WE_OPEN_RE.test(m.mes)) continue;
-    const cleaned = stripWorldEdit(m.mes, { streaming: false });
+    const cleaned = stripWorldEdit(m.mes, { streaming: true });
     if (cleaned !== m.mes) {
       chat[i] = { ...m, mes: cleaned };
     }
@@ -1199,6 +1251,7 @@ globalThis.worldBaseAutoInterceptor = worldBaseAutoInterceptor;
  * 抛错会拒绝 ChatSurface）。 */
 export function cleanDisplayHtml(html, sourceMes) {
   if (typeof html !== 'string' || !html) return html;
+  if (!extActive) return html;   // v6.5.0：扩展未激活时不处理（纯函数测试 / 停用态）
   if (typeof sourceMes !== 'string' || !WE_OPEN_RE.test(sourceMes)) return html;
   try { if (!isBuiltinHideOn()) return html; } catch (e) {}
   const doc = getChatDocument();
@@ -1321,6 +1374,15 @@ function bindDisplayHooks() {
   hookExt('APP_READY', () => {
     ensureMessageFormatterHook();
     if (extActive && readSettings().builtinWorldInfo) syncRulesRuntime({ reason: 'app_ready' });
+    /* v6.5.0：APP_READY 时抽屉/观察器可能因 DOM 未就绪挂不上 → 延迟重试（最多 5 次，间隔 300ms） */
+    let retries = 5;
+    const retryMount = () => {
+      if (!extActive) return;
+      try { mountSettingsDrawer(); } catch (e) {}
+      try { startChatObserver(); } catch (e) {}
+      if (retries-- > 0) setTimeout(retryMount, 300);
+    };
+    setTimeout(retryMount, 300);
   });
   hookExt('WORLDINFO_SETTINGS_UPDATED', () => {
     if (extActive) refreshSettingsDrawer();
@@ -1404,7 +1466,7 @@ function downloadRulesWorldbook() {
         try { URLApi.revokeObjectURL(url); } catch (e) {}
       }, 200);
       const t = getToastr();
-      try { if (t && typeof t.success === 'function') t.success('已导出「' + filename + '」，导入酒馆世界书并勾选启用即可（建议同时取消勾选「内置 5 条常驻规则」以免重复）。'); } catch (e) {}
+      try { if (t && typeof t.success === 'function') t.success('已导出「' + filename + '」，导入酒馆世界书并勾选启用即可（建议同时取消勾选「内置 3 条常驻规则」以免重复）。'); } catch (e) {}
       return true;
     } catch (e) {
       warn('下载世界书 JSON 失败，尝试复制剪贴板', e);
@@ -1468,7 +1530,7 @@ function mountSettingsDrawer() {
             if (typeof t.success === 'function') {
               t.success(st.status === 'synced'
                 ? '已同步并启用规则世界书「' + RULES_BOOK_NAME + '」。'
-                : '已同步规则世界书「' + RULES_BOOK_NAME + '」（当前双模块均已停用，已取消勾选）。');
+                : '已同步规则世界书「' + RULES_BOOK_NAME + '」（规则开关已停用，已取消勾选）。');
             }
           } else if (st && st.message && typeof t.warning === 'function') {
             t.warning(st.message);
@@ -1605,7 +1667,7 @@ export function activate() {
   mountSettingsDrawer();
   globalThis.__sjdaExtApplyMode = applyMaintainModeRuntime;
   globalThis.__worldBaseAutoExt = {
-    version: editorHandle ? editorHandle.version : '3.2.0',
+    version: editorHandle ? editorHandle.version : EDITOR_VERSION,
     rulesMode: () => rulesMode,
     openEditor: () => editorHandle && editorHandle.openPanel(),
     applyMode: () => applyMaintainModeRuntime(),
@@ -1634,6 +1696,13 @@ export function teardownExtension() {
   wbSyncEpoch++;
   rulesMode = 'idle';
   memRulesState = { activeCount: 0, skippedDuplicate: false, autoUncheckedLegacy: false };
+  /* v6.5.0：teardown 重置内部模块状态（内存注入条目 / 同步状态 / 钩子缓存 / 观察器 / 标志） */
+  memInjectedEntries = [];
+  wbSyncState = { status: 'idle', selected: false, written: false, message: '' };
+  warnedApiUnavailable = false;
+  formatterHookedObj = null;
+  hideDiag.hookReg = false; hideDiag.hookHits = 0; hideDiag.last = null;
+  chatObserver = null; obsScheduled = false;
   globalThis.__sjdaExtBuiltinHide = false;
   stopChatObserver();
   unhookExtAll();

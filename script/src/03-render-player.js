@@ -1,7 +1,11 @@
   /* ---------- 2. 把设定渲染成注入文本（v2：字段模板 + 地理树 + 固定关系） ---------- */
   function countItems(base) {
-    /* v5.0.0：玩家条目不占 8 类条目数（模板判空 / 导入计数 / 设定统计都不含它） */
-    return (base.cats || []).reduce((n, c) => n + (c.items ? c.items.filter((x) => !isPlayerItem(x)).length : 0), 0);
+    /* v5.0.0：玩家条目不占 8 类条目数（模板判空 / 导入计数 / 设定统计都不含它）
+     * v6.5.0：关系条目（人物关系隐藏分类）也不计入条目数 */
+    return (base.cats || []).reduce((n, c) => {
+      if (String(c.name || '') === REL_CAT_NAME) return n;
+      return n + (c.items ? c.items.filter((x) => x && !isPlayerItem(x) && !x.rel).length : 0);
+    }, 0);
   }
   function titleOf(base, id) {
     const loc = findItemById(base, id);
@@ -177,7 +181,8 @@
     const seenHang = {};
     const addHang = (gid, aId, name, label) => {
       if (!Object.prototype.hasOwnProperty.call(pos, gid)) return;
-      const key = gid + '\u0001' + aId;
+      /* v6.5.0：去重键带上标签 —— 同一势力在同一地理下挂多个校区（不同甲称）时不能误合并。 */
+      const key = gid + '\u0001' + aId + '\u0001' + (label || '');
       if (seenHang[key]) return;
       seenHang[key] = 1;
       (geoHang[gid] = geoHang[gid] || []).push({ name: name, label: label || '' });

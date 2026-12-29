@@ -442,10 +442,14 @@ click(pickAttr('[data-sjda-reladdk]', 'data-sjda-reladdk', 'member|'));
 { const d = P().querySelector('.sjda-sheet'); d.querySelector('[data-sjda-rl-target]').value = 'r1'; setInput(d.querySelector('[data-sjda-rl-one]'), '成员'); click(d.querySelector('[data-sjda-rladdok]')); }
 check('势力·主要成员：已加（林知夏 成员）', ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.some((x) => x.rel.kind === 'affil' && x.rel.a === 'r1' && x.rel.b === 'o1' && x.rel.ab === '成员'));
 check('势力页主要成员行有「改」按钮', !!pickAttr('[data-sjda-reledge]', 'data-sjda-reledge', 'affil|r1|o1'));
-seq = ['干部'];
-parentWin.prompt = (msg, def) => { promptLog.push(msg); return seq.shift(); };
 click(pickAttr('[data-sjda-reledge]', 'data-sjda-reledge', 'affil|r1|o1'));
 {
+  const dlg = P().querySelector('.sjda-sheet');
+  check('主要成员「改」→ 弹出面板内输入浮层（身份/职位）', !!dlg && !!dlg.querySelector('[data-sjda-ps-input]'));
+  if (dlg && dlg.querySelector('[data-sjda-ps-input]')) {
+    dlg.querySelector('[data-sjda-ps-input]').value = '干部';
+    click(dlg.querySelector('[data-sjda-psok]'));
+  }
   const e = ((baseOf().cats || []).find((c) => c.name === '人物关系') || { items: [] }).items.find((x) => x.rel.kind === 'affil' && x.rel.a === 'r1' && x.rel.b === 'o1');
   check('主要成员「改」→ 身份/职位改成干部', !!e && e.rel.ab === '干部', JSON.stringify(e));
 }

@@ -105,6 +105,10 @@
   .sjda-geofields { margin:2px 0 4px; padding:4px 8px; border-left:2px solid var(--bd); background:#f8fafb; border-radius:4px; display:flex; flex-direction:column; gap:2px; }
 
   .sjda-detailhead { display:flex; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap; }
+  .sjda-tabs { display:flex; gap:6px; margin:0 0 10px; flex-wrap:wrap; }
+  .sjda-tab { border:1px solid var(--bdstrong); background:var(--card); color:var(--tx2); border-radius:8px; padding:5px 12px; font-size:13px; font-family:inherit; cursor:pointer; }
+  .sjda-tab:hover { background:#f2f5f8; }
+  .sjda-tabon { background:var(--ac); color:#fff; border-color:var(--ac); font-weight:600; }
   .sjda-detailname { font-size:15px; font-weight:600; }
   .sjda-formpage { border:1px solid var(--bd); background:var(--card); padding:14px; border-radius:11px; }
   .sjda-field { display:block; margin:10px 0 0; }
@@ -272,6 +276,43 @@
     return s;
   })();
   function canRelCat(cat) { return !!REL_CATS[String(cat || '')]; }
+  /* v6.5.0：与插件 01-schema 同步的二级 / 字段别名（桌面导入与解析同口径） */
+  var SUB_ALIAS = {
+    '宗门': '宗门帮派', '帮派': '宗门帮派', '门派': '宗门帮派', '宗门帮派': '宗门帮派',
+    '教团': '教会', '教会': '教会', '教派': '教会', '宗教': '教会',
+    '企业': '公司', '公司': '公司', '集团': '公司', '工作室': '公司',
+    '学会': '协会', '协会': '协会', '商会': '协会',
+    '国家': '国家', '国': '国家', '王国': '国家', '帝国': '国家',
+    '政府': '政府机构', '政府机关': '政府机构', '机关': '政府机构', '部门': '政府机构', '警察局': '政府机构', '法院': '政府机构',
+    '军队': '军队', '军团': '军队', '部队': '军队', '佣兵团': '军队', '骑士团': '军队',
+    '家族': '家族', '世家': '家族', '宗族': '家族', '氏族': '家族',
+    '学校': '学校', '学院': '学校', '大学': '学校', '中学': '学校', '小学': '学校', '高校': '学校',
+    '医院': '医院', '诊所': '医院', '医疗机构': '医院',
+    '基金会': '基金会', '基金': '基金会',
+    '俱乐部': '俱乐部', '社团': '俱乐部', '兴趣小组': '俱乐部',
+    '其他': '其他', '其它': '其他',
+    '兽': '动物', '宠物': '动物', '重要动物': '动物', '动物': '动物', '人物': '人物'
+  };
+  var FIELD_ALIAS = {
+    '所属势力': '所属势力组织', '所属势力组织': '所属势力组织', '所属组织': '所属势力组织',
+    '关联地理': '关联地理环境', '关联地点': '关联地理环境', '关联地理环境': '关联地理环境',
+    '特殊能力': '特殊功能', '功能': '特殊功能', '特殊功能': '特殊功能',
+    '状态': '当前动作', '当前状况': '当前动作', '近况': '当前动作', '当前状态': '当前动作',
+    '服装': '衣装', '衣着': '衣装', '穿着': '衣装', '服饰': '衣装'
+  };
+  function normFieldKeyD(cat, sub, rawKey) {
+    var key = String(rawKey == null ? '' : rawKey).trim();
+    if (!key) return '';
+    var fs = fieldsOf(cat, sub), i;
+    for (i = 0; i < fs.length; i++) if (fs[i].k === key) return key;
+    var cand = FIELD_ALIAS[key] || key;
+    if (cat === '历史' && (cand === '内容' || cand === '历史' || cand === '历史内容')) cand = '历史内容';
+    if (cat === '世界规则' && (cand === '规则' || cand === '规则内容')) cand = '规则内容';
+    if (cat === '力量体系' && (cand === '体系' || cand === '规则内容' || cand === '体系内容')) cand = '体系内容';
+    if (cat === '律法制度' && (cand === '法律内容' || cand === '内容')) cand = '内容';
+    for (i = 0; i < fs.length; i++) if (fs[i].k === cand) return cand;
+    return '';
+  }
   var TPL_BK_FMT = '世界基底-自动-模板备份';
 
   /* ============================================================
@@ -291,7 +332,8 @@
     var raw = Array.isArray(v) ? v : (typeof v === 'string' ? v.split(/[,，、]/) : []);
     var out = [];
     raw.forEach(function (x) { var t = String(x == null ? '' : x).trim(); if (t && out.indexOf(t) < 0) out.push(t); });
-    return out;
+    /* v6.5.0：与插件 weNormTriggers 同步 —— 只留彼此不重叠的最短叫法 */
+    return out.filter(function (w) { return !out.some(function (k) { return k.length < w.length && w.indexOf(k) >= 0; }); });
   }
   function hasEjsRisk(it) {
     var vals = [it.title || ''].concat(Object.keys(it.fields || {}).map(function (k) { return it.fields[k]; }));
@@ -309,6 +351,16 @@
    * ============================================================ */
   function emptyState() { var st = { cats: {}, rels: [], seq: 0 }; CAT_NAMES.forEach(function (n) { st.cats[n] = []; }); return st; }
   var state = emptyState();
+  /* v6.5.0：玩家资料未保存草稿（打开/关闭弹窗与重绘时保留玩家页正在编辑的输入） */
+  var playerDraftD = null;
+  function capturePlayerDraftD() {
+    var ed = $('editor'); if (!ed) return;
+    var ins = ed.querySelectorAll('[data-d-pf]');
+    if (!ins.length) return;
+    var d = {};
+    Array.prototype.forEach.call(ins, function (el) { d[el.getAttribute('data-d-pf')] = String(el.value == null ? '' : el.value); });
+    playerDraftD = d;
+  }
   var ui = { pane: 'set', expanded: {}, openItems: {}, form: null, modal: null, msg: null, errs: {}, outShown: false, outKind: '' };
 
   function newIdIn(st) { st.seq += 1; return 'i' + st.seq; }
@@ -1143,12 +1195,18 @@
   }
   function moveItem(id, dir) {
     var loc = findItem(id); if (!loc) return;
+    if (loc.item && loc.item.player) return;   // v6.5.0：玩家条目固定不动
     var def = catDef(loc.cat);
     var arr = itemsOfCat(loc.cat);
-    var i = arr.indexOf(loc.item), j = i + dir;
-    if (i < 0 || j < 0 || j >= arr.length) return;
-    if (def && def.subs && String(arr[j].sub || '') !== String(loc.item.sub || '')) return;
-    arr.splice(i, 1); arr.splice(j, 0, loc.item);
+    /* v6.5.0：同 sub 组内移动并跳过玩家条目 */
+    var gk = function (x) { return def && def.subs ? String(x.sub || '') : ''; };
+    var peers = arr.filter(function (x) { return x && !x.player && gk(x) === gk(loc.item); });
+    var pi = peers.indexOf(loc.item), pj = pi + dir;
+    if (pi < 0 || pj < 0 || pj >= peers.length) return;
+    var other = peers[pj];
+    var i = arr.indexOf(loc.item), j = arr.indexOf(other);
+    if (i < 0 || j < 0) return;
+    arr[i] = other; arr[j] = loc.item;
     render();
   }
 
@@ -1263,6 +1321,7 @@
   }
   function openRelModal(key, selfId, oldEdgeId) {
     var spec = REL_PICK_SPEC[key]; if (!spec) return;
+    capturePlayerDraftD();
     var oldEdge = oldEdgeId ? state.rels.filter(function (e) { return e.id === oldEdgeId; })[0] : null;
     var oldTargetId = oldEdge ? (spec.first === 'target' ? oldEdge.a : oldEdge.b) : '';
     ui.modal = { type: 'reladd', key: key, selfId: selfId, oldEdgeId: oldEdgeId || '', oldTargetId: oldTargetId };
@@ -1275,6 +1334,7 @@
       if (!ui.form.id) {
         var saved = saveForm({ keepOpen: true });
         if (!saved) return;
+        /* v6.5.0：落盘后重绘表单（保留刚保存的 sub / 标题等），再开关系弹窗 */
         render();
       }
       selfId = ui.form.id;
@@ -1497,6 +1557,8 @@
     if (!cur) return null;
     var s = String(expr == null ? '' : expr).trim();
     if (!s) return null;
+    /* v6.5.0：千位逗号（如 10,000元）先剥离，再按分隔逗号切分 */
+    s = s.replace(/(\d),(?=\d{3}(?!\d))/g, '$1').replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
     s = s.replace(/[，,]/g, ' ').replace(/＋/g, '+').replace(/－/g, '-');
     if (/^[+-]/.test(s)) s = s.slice(1).trim();
     if (!s) return null;
@@ -1594,6 +1656,7 @@
     var F = {};
     ['性别', '年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作', '内心想法'].forEach(function (k) { var v = val(k); if (v) F[k] = v; });
     pl.fields = F;
+    playerDraftD = null;
     render(); setMsg('ok', '玩家资料已保存。');
   }
   function playerModalValD(attr) { var root = $('modalRoot'); var el = root ? root.querySelector('[' + attr + ']') : null; return el ? String(el.value || '').trim() : ''; }
@@ -1601,6 +1664,7 @@
   var playerCurAfterD = '';
   function openPlayerCurD(id, after) {
     ensurePlayerD();
+    capturePlayerDraftD();
     var ext = normPlayerExtD(playerOfState().playerExt);
     var cur = id ? ext.money.currencies.filter(function (c) { return c.id === id; })[0] : null;
     if (id && !cur) { setMsg('warn', '找不到这个币种。'); return; }
@@ -1683,6 +1747,7 @@
     ext.money.base = id; cur.rate = 1; pl.playerExt = ext; render(); setMsg('ok', '已设为基准币种。');
   }
   function openPlayerAcctD(id) {
+    capturePlayerDraftD();
     var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
     if (!ext.money.currencies.length) { setMsg('ok', '先添加一个币种，保存后接着添加账户。'); openPlayerCurD('', 'acct'); return; }
     if (id && !ext.money.accounts.some(function (a) { return a.id === id; })) { setMsg('warn', '找不到这个账户。'); return; }
@@ -1724,6 +1789,7 @@
     pl.playerExt = ext; render(); setMsg('ok', '已删除账户。');
   }
   function openPlayerDebtD(id) {
+    capturePlayerDraftD();
     var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
     if (!ext.money.currencies.length) { setMsg('ok', '先添加一个币种，保存后接着添加负债。'); openPlayerCurD('', 'debt'); return; }
     if (id && !ext.money.debts.some(function (d) { return d.id === id; })) { setMsg('warn', '找不到这笔负债。'); return; }
@@ -1774,6 +1840,7 @@
     pl.playerExt = ext; render(); setMsg('ok', '已删除负债。');
   }
   function openPlayerItemD(id) {
+    capturePlayerDraftD();
     var pl = ensurePlayerD(), ext = normPlayerExtD(pl.playerExt);
     if (id && !ext.items.some(function (x) { return x.id === id; })) { setMsg('warn', '找不到这个物品。'); return; }
     ui.modal = { type: 'pitem', id: id || '' }; renderModal();
@@ -1829,15 +1896,19 @@
     if (!pl) return '<div class="sjda-empty">还没有玩家。<br>再点一下上面的「玩家」页签创建。</div>';
     var F = pl.fields || {};
     var ext = normPlayerExtD(pl.playerExt);
+    var pv = function (k, def) {
+      if (playerDraftD && Object.prototype.hasOwnProperty.call(playerDraftD, k)) return playerDraftD[k];
+      return def;
+    };
     var fld = function (k) {
-      var v = String(F[k] == null ? '' : F[k]);
+      var v = String(pv(k, F[k] == null ? '' : F[k]));
       var isText = (k === '外貌' || k === '衣装' || k === '补充' || k === '当前动作' || k === '内心想法');
       var inp = isText
         ? '<textarea class="sjda-textarea sjda-pinput" data-d-pf="' + esc(k) + '">' + esc(v) + '</textarea>'
         : '<input class="sjda-input sjda-pinput" data-d-pf="' + esc(k) + '" value="' + esc(v) + '">';
       return '<div class="sjda-field" data-d-pfield="' + esc(k) + '"><label class="sjda-flabel">' + esc(k) + '</label>' + inp + '</div>';
     };
-    var nameField = '<div class="sjda-field" data-d-pfield="名称"><label class="sjda-flabel">名称<span class="sjda-freq">*</span><span class="sjda-formnote">&lt;user&gt; 酒馆注入时自动换成用户角色名；也可改成固定名字</span></label><input class="sjda-input sjda-pinput" data-d-pf="名称" value="' + esc(pl.title || '') + '"></div>';
+    var nameField = '<div class="sjda-field" data-d-pfield="名称"><label class="sjda-flabel">名称<span class="sjda-freq">*</span><span class="sjda-formnote">&lt;user&gt; 酒馆注入时自动换成用户角色名；也可改成固定名字</span></label><input class="sjda-input sjda-pinput" data-d-pf="名称" value="' + esc(pv('名称', pl.title || '')) + '"></div>';
     var relBlk = function (label, key, note) {
       return '<div class="sjda-field" data-d-pfield="' + esc(label) + '"><label class="sjda-flabel">' + esc(label) + (note ? '<span class="sjda-formnote">' + esc(note) + '</span>' : '') + '</label>' + relFieldHtml(key, pl.id) + '</div>';
     };
@@ -1853,7 +1924,7 @@
       : '<div class="sjda-formhint">还没有币种。点下面「＋ 币种」添加（如 人民币：元,角:10,分:10）。</div>';
     var curRows = mny.currencies.map(function (c) {
       var isBase = c.id === mny.base;
-      var txt = esc(c.name) + (c.symbol ? '（' + esc(c.symbol) + '）' : '') + ' · 单位链：' + esc(c.units.map(function (u, i) { return i === 0 ? u.name : (u.name + '=' + u.step + '×' + c.units[i - 1].name); }).join('、')) + (isBase ? ' · 基准' : (' · 汇率 1:' + c.rate));
+      var txt = esc(c.name) + (c.symbol ? '（' + esc(c.symbol) + '）' : '') + ' · 单位链：' + esc(c.units.map(function (u, i) { return i === 0 ? u.name : ('1 ' + c.units[i - 1].name + ' = ' + u.step + ' ' + u.name); }).join('、')) + (isBase ? ' · 基准' : (' · 汇率 1:' + c.rate));
       return playerRowD(txt, (isBase ? '' : '<button class="sjda-mini" data-d-pcurbase="' + esc(c.id) + '">设为基准</button>') + '<button class="sjda-mini" data-d-pcutedit="' + esc(c.id) + '">改</button><button class="sjda-mini sjda-mini-danger" data-d-pcutdel="' + esc(c.id) + '">删</button>');
     }).join('');
     var acctRows = mny.accounts.map(function (a) { var c = findCur(a.cur); return playerRowD(esc(a.name) + ' · ' + esc(c ? fmtMoneyD(c, a.balance) : String(a.balance)), '<button class="sjda-mini" data-d-pacctedit="' + esc(a.id) + '">改</button><button class="sjda-mini sjda-mini-danger" data-d-pacctdel="' + esc(a.id) + '">删</button>'); }).join('');
@@ -1908,13 +1979,13 @@
       if (m.debts.length) mo.负债 = m.debts.map(function (d) {
         var c = curById[d.cur]; var one = { 债主: d.creditor, 金额: c ? fmtMoneyD(c, d.amount) : String(d.amount) };
         if (c) one.币种 = c.name;
-        if (d.ref) { var ri = itemOf(d.ref); if (ri) one.债主条目 = String(ri.title || ''); }
+        if (d.ref) { var ri = itemOfIn(st, d.ref); if (ri) one.债主条目 = String(ri.title || ''); }
         if (d.note) one.说明 = d.note;
         return one;
       });
       o.金钱 = mo;
     }
-    if (ext.items.length) o.物品 = ext.items.map(function (x) { var io = { 名称: x.name, 数量: x.qty }; if (x.loc) io.位置 = x.loc; if (x.note) io.说明 = x.note; if (x.relic) { var ri = itemOf(x.relic); if (ri) io.器物 = String(ri.title || ''); } return io; });
+    if (ext.items.length) o.物品 = ext.items.map(function (x) { var io = { 名称: x.name, 数量: x.qty }; if (x.loc) io.位置 = x.loc; if (x.note) io.说明 = x.note; if (x.relic) { var ri = itemOfIn(st, x.relic); if (ri) io.器物 = String(ri.title || ''); } return io; });
     return o;
   }
   function playerFromPortableD(st, obj, errors) {
@@ -2110,8 +2181,8 @@
         if (def.subs) {
           sub = def.defaultSub || def.subs[0];
           if (it.二级 != null && String(it.二级).trim() !== '') {
-            var s0 = String(it.二级).trim();
-            if (def.subs.indexOf(s0) < 0) { errors.push('[' + where + '] 二级「' + s0 + '」不合法（只能是：' + def.subs.join(' / ') + '）'); continue; }
+            var s0 = SUB_ALIAS[String(it.二级).trim()] || String(it.二级).trim();
+            if (def.subs.indexOf(s0) < 0) { errors.push('[' + where + '] 二级「' + it.二级 + '」不合法（只能是：' + def.subs.join(' / ') + '）'); continue; }
             sub = s0;
           }
         }
@@ -2120,7 +2191,7 @@
         var fields = {}; var bad = false;
         for (var k in fin) {
           if (!Object.prototype.hasOwnProperty.call(fin, k)) continue;
-          var kk = (k === '当前状态' || k === '状态' || k === '当前状况' || k === '近况') ? '当前动作' : k;   // v5.3.0 旧键归一
+          var kk = normFieldKeyD(cname, sub, k);
           var fd = null;
           for (var q = 0; q < fs.length; q++) if (fs[q].k === kk) { fd = fs[q]; break; }
           if (!fd) {
@@ -2288,7 +2359,10 @@
     var pr = parsePortable(port);
     if (!pr.ok) return { ok: false, errors: pr.errors };
     var p = portableOfState(pr.state);
-    return { ok: true, errors: [], data: { 分类: p.分类, 关系: p.关系 } };
+    /* v6.5.0：validate 保留玩家（旧版把 玩家 字段丢了） */
+    var data = { 分类: p.分类, 关系: p.关系 };
+    if (p.玩家) data.玩家 = p.玩家;
+    return { ok: true, errors: [], data: data };
   }
 
   function loadFromText(text) {
@@ -2313,6 +2387,7 @@
       return { ok: false, error: '载入失败（' + pr.errors.length + ' 处）：\n' + pr.errors.slice(0, 20).map(function (x, i) { return (i + 1) + '. ' + x; }).join('\n') + (pr.errors.length > 20 ? '\n…还有 ' + (pr.errors.length - 20) + ' 处' : '') };
     }
     state = pr.state;
+    playerDraftD = null;
     ui.form = null; ui.expanded = {}; ui.openItems = {}; ui.modal = null;
     if (nm) $('tplName').value = nm;
     return { ok: true, name: nm };
@@ -2420,6 +2495,13 @@
     }
   }
   function onEditorInput(e) {
+    var el0 = e.target;
+    if (el0 && el0.getAttribute && el0.getAttribute('data-d-pf') != null) {
+      /* v6.5.0：玩家页输入即记入草稿（弹窗开关 / 重绘不丢未保存输入） */
+      if (!playerDraftD) playerDraftD = {};
+      playerDraftD[el0.getAttribute('data-d-pf')] = String(el0.value == null ? '' : el0.value);
+      return;
+    }
     if (!ui.form) return;
     var el = e.target; if (!el || !el.getAttribute) return;
     var d = ui.form.draft;
@@ -2476,6 +2558,7 @@
       var n = 0; CAT_NAMES.forEach(function (cn) { n += itemsOfCat(cn).length; });
       if (n > 0 && !askConfirm('清空右侧新模板的全部条目与关系？')) return;
       state = emptyState();
+      playerDraftD = null;
       ui.form = null; ui.expanded = {}; ui.openItems = {}; ui.modal = null; closeModal();
       hideOut(); setErrs([]); setMsg('', '');
       render();

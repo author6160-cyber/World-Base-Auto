@@ -3,7 +3,9 @@
  * 2. 酒馆「扩展」面板内的原生设置抽屉样式 */
 
 .mes_text world_edit,
-.mes_text custom-world_edit {
+.mes_text world-edit,
+.mes_text custom-world_edit,
+.mes_text custom-world-edit {
   display: none !important;
 }
 

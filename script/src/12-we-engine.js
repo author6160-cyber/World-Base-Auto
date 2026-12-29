@@ -42,7 +42,8 @@
   const opsSlot = kvSlot(OPS_KEY,
     () => ({ v: 2, last: null, basis: null, patches: {}, dirPatches: {} }),
     (o) => (o && typeof o === 'object') ? o : null,
-    (v) => !v || (!v.last && !v.basis && !Object.keys(v.patches || {}).length && !Object.keys(v.dirPatches || {}).length));
+    (v) => !v || (!v.last && !v.basis && !Object.keys(v.patches || {}).length && !Object.keys(v.dirPatches || {}).length
+      && !v.mgrLast && !(Array.isArray(v.org) && v.org.length) && !v.orgState && !v.dirLast && !v.maint));
   WE_BASIS_READY = true;
   function readOps() {
     const o = opsSlot.read();
@@ -105,9 +106,21 @@
   /* 提取区块。别名兜底：模型会把语义化标签**翻译**成中文（这个坑踩过多次），
    * 只认字面 <world_edit> 的话会整轮读不到 —— 而"读不到"和"没写"长得一样。 */
   function weExtract(text) {
-    const s = String(text == null ? '' : text);
-    const m = s.match(/[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]([\s\S]*?)[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i);
-    return m ? String(m[1] || '') : null;
+    let s = String(text == null ? '' : text);
+    if (!s) return null;
+    /* v6.5.0：忽略行内反引号片段（正文里写 `<world_edit>` 不该被当成区块） */
+    s = s.replace(/`[^`\n]*`/g, ' ');
+    const OPEN = '[<＜]\\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\\s*[>＞]';
+    const CLOSE = '[<＜]\\s*[\\/／]\\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\\s*[>＞]';
+    const re = new RegExp(OPEN + '([\\s\\S]*?)' + CLOSE, 'gi');
+    const blocks = [];
+    let m;
+    while ((m = re.exec(s))) blocks.push(String(m[1] || ''));
+    if (blocks.length) return blocks.join('\n');     // v6.5.0：多块合并
+    /* v6.5.0：无闭合块时的未闭合尾兜底（只有开标签没有闭标签 → 取开标签之后到文末） */
+    const om = new RegExp(OPEN, 'i').exec(s);
+    if (om) return s.slice(om.index + om[0].length);
+    return null;
   }
 
   /* 一行拆成 { sym, parts }。全角符号一起收 —— 手机上中文输入法打出来就是全角。 */
@@ -139,8 +152,15 @@
   function weSplitTitleBody(s) {
     const t = String(s == null ? '' : s).trim();
     if (!t) return ['', ''];
+    /* v6.5.0：先处理「标题 字段:值」—— 空格后紧跟 字段: 时按空格切（避免把「林知夏 性别:女」切成标题「林知夏 性别」） */
+    const km = t.match(/^(.{1,20}?)\s+([\u4e00-\u9fa5A-Za-z0-9_]{1,12}\s*[:：][\s\S]*)$/);
+    if (km) {
+      const a = String(km[1] || '').trim();
+      const b = String(km[2] || '').trim();
+      if (a && b) return [a, b];
+    }
     const i = t.search(/[：:]/);
-    if (i > 0 && i <= 12 && !/[，。；、]/.test(t.slice(0, i))) {
+    if (i > 0 && i <= 12 && !/[，。；、\s]/.test(t.slice(0, i))) {
       const a = t.slice(0, i).trim();
       const b = t.slice(i + 1).trim();
       if (a && b) return [a, b];
@@ -165,7 +185,7 @@
       .replace(/[＝]/g, '=').replace(/[＃]/g, '#').replace(/[？]/g, '?').replace(/[！]/g, '!').replace(/[＄]/g, '$');
     /* 竖线家族全认：`｜`(全角) `|` `丨`(竖笔画) `∣` `¦` `│` `‖`。空格分隔不认。 */
     let parts = String(m[2] || '').split(/\s*[｜|丨∣¦│‖]\s*/).map((x) => String(x || '').trim());
-    parts = parts.filter((x, i) => i === 0 || x !== '');
+    parts = parts.filter((x) => x !== '');       // v6.5.0：空段全部过滤（含尾随分隔符）
     /* 关系删除：`- = 甲｜乙｜类型` → 归成 `= 甲｜乙｜类型` + del:true */
     if (sym === '-' && parts.length && /^[=＝]\s*/.test(parts[0])) {
       parts[0] = parts[0].replace(/^[=＝]\s*/, '').trim();
@@ -180,9 +200,9 @@
       const sp = weSplitTitleBody(parts[1]);
       if (sp[0] && sp[1]) parts = [parts[0], sp[0], sp[1]];
     }
-    /* 修改行同理：`~ 人物｜林知夏 性别:女` 要在字段名之前断开。 */
+    /* 修改行同理：`~ 人物｜林知夏 性别:女` 要在字段名之前断开（v6.5.0：正则由字段表动态生成）。 */
     if (sym === '~' && parts.length === 2) {
-      const k = parts[1].search(/(?:所属势力组织|所属势力|关联地理环境|关联地理|关联人物|关联势力|适用范围|规则内容|体系内容|历史内容|特殊功能|主要成员|触发词|类别|二级|类型|上级|标题|名称|触发|粘性|跟随|锁定|停用|性别|年龄|性格|种族|外貌|衣装|爱好|习惯|性癖|宠物|主人|介绍|位置|内容|器物|属于)\s*[:：]/);
+      const k = parts[1].search(WE_KV_SPLIT_RE);
       if (k > 0) {
         const a = parts[1].slice(0, k).trim();
         const b = parts[1].slice(k).trim();
@@ -214,9 +234,18 @@
     for (const f of PLAYER_FIELDS) s.add(f.k);     // v5.0.0：玩家独有字段（衣装）也要能被字段扫描器认成新段
     return s;
   })();
+  /* v6.5.0：`~ 标题 字段:值` 兜底切分用 —— 由字段表 + 控制键动态生成（长键优先，避免前缀误切） */
+  const WE_KV_SPLIT_RE = (() => {
+    const keys = new Set(WE_ALL_FIELD_KEYS);
+    for (const k of ['触发', '触发词', '粘性', '跟随', '跟随关系', '锁定', '停用', '类型', '类别', '二级', '上级', '标题', '名称']) keys.add(k);
+    const alt = Array.from(keys).filter(Boolean).sort((a, b) => b.length - a.length)
+      .map((x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    return new RegExp('(?:' + alt + ')\\s*[:：]');
+  })();
 
   /* 字段扫描器（v2）：先按 `｜` 切成段，从第 3 段起只认「已知字段键 / 控制键 + 冒号」为新段；
-   * 其它段一律用 `｜` 拼回上一字段的值（字段值里带 `｜` 不会被切坏）。不按 `；` 拆字段。 */
+   * 其它段一律用 `｜` 拼回上一字段的值（字段值里带 `｜` 不会被切坏）。不按 `；` 拆字段。
+   * v6.5.0：未知的中文「键:值」段也切成独立段（交给调用方报「字段不在模板里」，不再静默拼进上一字段值）。 */
   function weScanKV(parts, startIdx) {
     const segs = [];
     for (let i = startIdx; i < parts.length; i++) {
@@ -226,6 +255,7 @@
       if (kv) {
         const k0 = kv.k.replace(/\s+/g, '');
         if (WE_CTRL_KEYS.test(k0) || WE_ALL_FIELD_KEYS.has(k0)) isNew = true;
+        else if (/^[\u4e00-\u9fa5][\u4e00-\u9fa5A-Za-z0-9_]{0,11}$/.test(k0)) isNew = true;
       }
       if (isNew) segs.push({ k: kv.k.replace(/\s+/g, ''), v: kv.v });
       else if (segs.length) segs[segs.length - 1].v = segs[segs.length - 1].v + '｜' + raw;
@@ -579,7 +609,7 @@
     const loc = weLocateItem(base, cat, parts[1], weCatExplicitSub(parts[0]) ? rc.sub : '');
     if (!loc.ok) return loc;
     const it = loc.item;
-    if (isPlayerItem(it)) return weUpdV2Player(it, parts, ctx);
+    if (isPlayerItem(it)) return weUpdV2Player(base, it, parts, ctx);
     if (it.lock === true) return { ok: false, why: '「' + it.title + '」已锁定，AI 不可修改' };
     const oldTitleW = String(it.title || '').trim();
     const segs = weScanKV(parts, 2);
@@ -666,19 +696,58 @@
       }
     }
     if (!touched) return { ok: false, why: '没有可识别的字段（写成 字段:新值 / 上级:… / 触发:…）' };
-    if (draft.title !== it.title) {
+    const titleChanged = draft.title !== it.title;
+    const subMoved = !!def.subs && String(draft.sub || '') !== String(oldSub || '');
+    const parentMoved = !!def.tree && String(draft.parent || '') !== String(it.parent || '');
+    if (titleChanged || subMoved || parentMoved) {
       const c = (base.cats || []).find((x) => x.name === cat);
       const dup = (c.items || []).some((x) => x && x.id !== it.id && !x.rel
         && String(x.title || '').trim() === String(draft.title || '').trim()
         && (def.tree ? String(x.parent || '') === String(draft.parent || '') : String(x.sub || '') === String(draft.sub || '')));
-      if (dup) return { ok: false, why: '同层已有同名「' + draft.title + '」' };
+      if (dup) {
+        return { ok: false, why: (!titleChanged && (subMoved || parentMoved))
+          ? ('目标' + (def.tree ? '上级' : '类别') + '下已有同名「' + draft.title + '」')
+          : ('同层已有同名「' + draft.title + '」') };
+      }
     }
     const miss = weCheckRequired(cat, def.subs ? sub : '', draft.fields);
     if (miss.length) return { ok: false, why: '缺必填字段：' + miss.join('、') };
     for (const k of Object.keys(it)) delete it[k];
     Object.assign(it, draft);
+    if (subChanged && cat === '角色') {
+      /* v6.5.0：人物 ↔ 动物 切换 → 清理不再合法的关系边（进回收站） */
+      try { dropInvalidRelsForSub(base, it, { dry: !!(ctx && ctx.dry) }); } catch (e) {}
+    }
     if (oldTitleW && oldTitleW !== String(it.title || '').trim()) followTriggerRename(it, oldTitleW, it.title);
-    return { ok: true, title: draft.title, cat: cat, updated: true };
+    return { ok: true, title: draft.title, cat: cat, updated: true, oldTitle: oldTitleW };
+  }
+
+  /* 条目二级切换（人物 ↔ 动物）后，清理与该条目相连且不再满足端点类型的关系边（进回收站，可恢复）。 */
+  function dropInvalidRelsForSub(base, item, opts) {
+    if (!item || !item.id) return 0;
+    const rc = relCatOf(base);
+    if (!rc || !(rc.items || []).length) return 0;
+    const dry = !!(opts && opts.dry);
+    const keep = [];
+    let n = 0, idx = 0;
+    for (const e of rc.items) {
+      if (!e || !e.rel) { keep.push(e); continue; }
+      const touches = String(e.rel.a || '') === item.id || String(e.rel.b || '') === item.id;
+      if (touches) {
+        const la = findItemById(base, e.rel.a);
+        const lb = findItemById(base, e.rel.b);
+        const okEnds = la && lb && relEndsOk(e.rel.kind, { cat: la.cat, item: la.item }, { cat: lb.cat, item: lb.item });
+        if (!okEnds) {
+          if (!dry) pushTrash({ at: Date.now(), kind: 'item', catId: rc.id, catName: rc.name, idx: idx, item: JSON.parse(JSON.stringify(e)) });
+          idx++; n++; continue;
+        }
+      }
+      keep.push(e);
+    }
+    if (!n) return 0;
+    rc.items = keep;
+    if (!keep.length) base.cats = base.cats.filter((c) => c !== rc);
+    return n;
   }
 
   function categoryOf(base, name) {
@@ -722,7 +791,7 @@
 
   /* 玩家条目（v6.3.0）：非上帝模式 → AI 只能改 PLAYER_AI_FIELDS（性格已加入），名称 / 性别 / 内心想法 / 控制项挡下；
    * 上帝模式（用户不扮演该角色）→ 按普通「角色·人物」演绎：可改名称与任一常规字段（含性别 / 内心想法），控制项与关系仍走专门写法。 */
-  function weUpdV2Player(it, parts, ctx) {
+  function weUpdV2Player(base, it, parts, ctx) {
     const god = isGodMode() || !!(ctx && ctx.replay);
     const segs = weScanKV(parts, 2);
     const draft = JSON.parse(JSON.stringify(it));
@@ -737,15 +806,25 @@
       let k = s.k;
       /* 旧键「当前状态」归一为「当前动作」；下一步计划已取消（v6.0.0） */
       if (k === '当前状态' || k === '状态' || k === '当前状况' || k === '近况') k = '当前动作';
+      const fkNorm = normFieldKey('角色', '人物', k);
+      if (fkNorm) k = fkNorm;
       if (k === '标题' || k === '名称') {
         if (!god) return { ok: false, why: '玩家名称由玩家自己维护，AI 不能改' };
         const nt = String(v || '').trim();
         if (!nt) return { ok: false, why: '名称不能为空' };
+        const c0 = (base && base.cats ? base.cats : []).find((x) => x.name === '角色');
+        const dup0 = c0 && (c0.items || []).find((x) => x && !x.rel && x.id !== it.id && String(x.title || '').trim() === nt);
+        if (dup0) return { ok: false, why: '已有同名角色「' + nt + '」—— 主角名不能与角色重名（关系按名字认人）' };
         draft.title = nt; touched++; continue;
       }
       if (k === '性别' && !god) return { ok: false, why: '玩家「性别」由玩家维护，AI 不能改' };
       if (k === '内心想法' && !god) return { ok: false, why: '玩家没有「内心想法」字段；AI 可改：' + PLAYER_AI_FIELDS.join('、') };
-      if (/^(类型|类别|二级|上级|触发|触发词|粘性|跟随|跟随关系|锁定|停用)$/.test(k)) return { ok: false, why: '玩家条目不支持「' + k + '」' };
+      if (/^(类型|类别|二级|上级|触发|触发词|粘性|跟随|跟随关系|锁定|停用)$/.test(k)) {
+        if (!(god && /^(触发|触发词|粘性|跟随|跟随关系)$/.test(k))) return { ok: false, why: '玩家条目不支持「' + k + '」' };
+        if (k === '触发' || k === '触发词') { const arr = weNormTriggers(v.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean)); if (arr.length) draft.trigger = arr; else delete draft.trigger; touched++; continue; }
+        if (k === '粘性') { const n = parseInt(v, 10); if (Number.isFinite(n) && n >= 0) draft.sticky = Math.min(n, 9); else delete draft.sticky; touched++; continue; }
+        if (k === '跟随' || k === '跟随关系') { if (/^(是|true|1|y|yes)$/i.test(v)) draft.follow = true; else delete draft.follow; touched++; continue; }
+      }
       if (k === '关系') return { ok: false, why: '关系不写在 ~ 行：建用 = 行，删用 - = 行' };
       if (k === '正文') return { ok: false, why: '玩家条目没有自由正文；AI 可改：' + (god ? weFieldListHint('角色', '人物') : PLAYER_AI_FIELDS.join('、')) };
       if (god) {
@@ -753,7 +832,7 @@
         if (!fd) return { ok: false, why: '角色没有字段「' + k + '」；可用字段：' + weFieldListHint('角色', '人物') };
         if (fd.t === 'rel') return { ok: false, why: '「' + k + '」是关系型字段，不能手填：' + weRelSampleHint('角色', '人物', fd) };
       } else if (PLAYER_AI_FIELDS.indexOf(k) < 0) {
-        return { ok: false, why: '玩家不能改「' + k + '」；AI 可改：' + PLAYER_AI_FIELDS.join('、') + '（名称 / 性别 不可改）' };
+        return { ok: false, why: '玩家不能改「' + k + '」；玩家可改：' + PLAYER_AI_FIELDS.join('、') + '（名称 / 性别 不可改）' };
       }
       if (v === '') { delete draft.fields[k]; touched++; }
       else {
@@ -902,7 +981,13 @@
       const cred = String(parts[1] || '').trim();
       const expr = String(parts[2] || '').trim();
       let note = '';
-      for (let i = 3; i < parts.length; i++) { const kv = weKV(parts[i]); if (kv && /^(说明|备注|原因)$/.test(kv.k)) note = kv.v; }
+      for (let i = 3; i < parts.length; i++) {
+        const seg = String(parts[i] || '').trim();
+        if (!seg) continue;
+        const kv = weKV(seg);
+        if (kv && /^(说明|备注|原因)$/.test(kv.k)) { note = kv.v; continue; }
+        return { ok: false, why: '负债行不认识「' + seg + '」；写成 $ 负债｜债主｜±金额｜说明:…' };
+      }
       if (!cred || !expr) return { ok: false, why: '负债行写成：$ 负债｜债主｜±金额（可加 ｜说明:…）' };
       const cur = currencyForExpr(mny, expr);
       if (!cur) return { ok: false, why: '看不出用哪种币种：请在金额里带单位（现有：' + (mny.currencies.map((c) => c.name).join('、') || '无') + '）' + (mny.currencies.length ? '' : '—— 先在面板「玩家」页 · 金钱 → ＋ 币种 里添加币种') };
@@ -941,12 +1026,15 @@
       if (!name) return { ok: false, why: '物品名称不能为空' };
       const kv = {};
       let locTok = null;
+      const ITEM_KEYS = ['数量', '位置', '说明', '器物', '原位置', '随身'];
       for (let i = 2; i < parts.length; i++) {
         const seg = String(parts[i] || '').trim();
         if (!seg) continue;
         if (seg === '随身') { locTok = ''; continue; }
         const p = weKV(seg);
-        if (p) kv[p.k] = p.v;
+        if (!p) return { ok: false, why: '物品行不认识「' + seg + '」；可用：随身 / 位置:… / 数量:… / 说明:… / 器物:… / 原位置:…' };
+        if (ITEM_KEYS.indexOf(p.k) < 0) return { ok: false, why: '物品行不认识「' + p.k + '」；可用：数量 / 位置 / 说明 / 器物 / 原位置' };
+        kv[p.k] = p.v;
       }
       const has = (k) => Object.prototype.hasOwnProperty.call(kv, k);
       const locGiven = (locTok !== null) || has('位置') || has('随身');
@@ -969,7 +1057,12 @@
         if (op === '+') {
           const loc = locGiven ? locVal : '';
           const hit = items.find((x) => x.name === name && (x.loc || '') === loc);
-          if (hit) hit.qty += qty;
+          if (hit) {
+            hit.qty += qty;
+            /* v6.5.0：+ 合并保留并补全 note / relic（不拿空值覆盖已有值） */
+            if (has('说明') && String(kv['说明'] || '').trim()) hit.note = String(kv['说明']).trim();
+            if (relicId) hit.relic = relicId;
+          }
           else {
             const one = { id: nextListId(items, 'pi'), name, qty, loc };
             if (relicId) one.relic = relicId;
@@ -993,12 +1086,25 @@
       if (!cands.length) return { ok: false, why: '没有物品「' + name + '」' };
       if (cands.length > 1) return { ok: false, why: '有 ' + cands.length + ' 件同名物品「' + name + '」，请写 原位置:… 指定哪一件' };
       const it0 = cands[0];
+      const oldLoc0 = it0.loc || '';
       let changed = 0;
       if (has('数量')) { const q = Math.floor(Number(kv['数量'])); if (!Number.isFinite(q) || q < 1) return { ok: false, why: '数量要是正整数（删物品用 -）' }; it0.qty = q; changed++; }
       if (locGiven) { it0.loc = locVal; changed++; }
       if (has('说明')) { const s = String(kv['说明'] || '').trim(); if (s) it0.note = s; else delete it0.note; changed++; }
       if (has('器物')) { if (relicId) it0.relic = relicId; else delete it0.relic; changed++; }
       if (!changed) return { ok: false, why: '没有要改的内容（可用 数量 / 位置 / 说明 / 器物 / 原位置）' };
+      /* v6.5.0：移动到新位置时，若目标位置已有同名同位置物品 → 合并数量（并保留缺失的说明/器物） */
+      if (locGiven && locVal !== oldLoc0) {
+        const same = items.find((x) => x !== it0 && x.name === name && (x.loc || '') === locVal);
+        if (same) {
+          same.qty += it0.qty;
+          if (!same.note && it0.note) same.note = it0.note;
+          if (!same.relic && it0.relic) same.relic = it0.relic;
+          ext.items = items.filter((x) => x !== it0);
+          save();
+          return { ok: true, title: '物品 ~ ' + name + '（并入同位置 ' + same.qty + ' 件）', player: true };
+        }
+      }
       save();
       return { ok: true, title: '物品 ~ ' + name, player: true };
     }
@@ -1049,22 +1155,23 @@
     if (!A.ok) return A;
     const la0 = { cat: A.cat, item: A.item };
     const bToks = /[,，、]/.test(bTok) ? bTok.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) : [bTok];
-    if (bToks.length > 1) {
-      /* 多目标只在「关联」上合法；先探测第一目标确定 kind */
-      const B0 = weRelResolve(base, bToks[0]);
-      if (!B0.ok) return B0;
-      const k0 = weRelKindFor(la0, { cat: B0.cat, item: B0.item }, typeWord || '关联');
-      if (k0.kind !== 'about') return { ok: false, why: '只有「关联」（历史 → 目标）可以在第二段写多个目标（逗号分隔）' };
-    }
-    let created = 0, updated = 0, existed = 0, lastId = '';
+    if (!bToks.length) return { ok: false, why: '关系要写「= 甲｜乙｜关系类型」（如 = 林知夏｜北京｜常住地址）' };
+    const multi = bToks.length > 1;
+    /* v6.5.0：多目标逗号分隔原子预校验 —— 全部目标先解析 / 校验通过，再统一写入（不半途而废） */
+    const plan = [];
     for (const bt of bToks) {
       const B = weRelResolve(base, bt);
       if (!B.ok) return B;
       if (!ctx.replay && (isCatOff(A.cat) || isCatOff(B.cat))) return { ok: false, why: '分类「' + (isCatOff(A.cat) ? A.cat : B.cat) + '」已停用：AI 不能写涉及它的关系' };
-      const lb0 = { cat: B.cat, item: B.item };
       if (A.item.id === B.item.id) return { ok: false, why: '关系两端不能是同一条' };
-      const kd = weRelKindFor(la0, lb0, typeWord);
+      const kd = weRelKindFor(la0, { cat: B.cat, item: B.item }, multi ? (typeWord || '关联') : typeWord);
       if (!kd.kind) return { ok: false, why: kd.why };
+      if (multi && kd.kind !== 'about') return { ok: false, why: '只有「关联」（历史 → 目标）可以在第二段写多个目标（逗号分隔）' };
+      plan.push({ B: B, kd: kd });
+    }
+    let created = 0, updated = 0, existed = 0, lastId = '';
+    for (const p of plan) {
+      const B = p.B, kd = p.kd;
       let aId = A.item.id, bId = B.item.id;
       if (kd.swap) { aId = B.item.id; bId = A.item.id; }
       const seed = ['rel', ctx.layerKey || 'x', String(ctx.opIdx == null ? 0 : ctx.opIdx), kd.kind, aId, bId, ab + '|' + ba].join('|');
@@ -1093,13 +1200,21 @@
     const A = weRelResolve(base, aTok);
     if (!A.ok) return A;
     const bToks = /[,，、]/.test(bTok) ? bTok.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) : [bTok];
-    let count = 0;
+    if (!bToks.length) return { ok: false, why: '解除关系要写「- = 甲｜乙｜关系类型」' };
+    /* v6.5.0：多目标原子预校验（先全部解析 / 校验，再统一删除） */
+    const plan = [];
     for (const bt of bToks) {
       const B = weRelResolve(base, bt);
       if (!B.ok) return B;
       if (!ctx.replay && (isCatOff(A.cat) || isCatOff(B.cat))) return { ok: false, why: '分类「' + (isCatOff(A.cat) ? A.cat : B.cat) + '」已停用：AI 不能写涉及它的关系' };
+      if (A.item.id === B.item.id) return { ok: false, why: '关系两端不能是同一条' };
       const kd = weRelKindFor({ cat: A.cat, item: A.item }, { cat: B.cat, item: B.item }, typeWord);
       if (!kd.kind) return { ok: false, why: kd.why };
+      plan.push({ B: B, kd: kd });
+    }
+    let count = 0;
+    for (const p of plan) {
+      const B = p.B, kd = p.kd;
       let aId = A.item.id, bId = B.item.id;
       if (kd.swap) { aId = B.item.id; bId = A.item.id; }
       const r = relDelete(base, kd.kind, aId, bId, ab, ba, { dry: !!ctx.dry });
@@ -1247,11 +1362,13 @@
       }
       if (r && r.ok && r.wantParent && r.id) pendingGeos.push({ itemId: r.id, token: r.wantParent });
       if (r && r.ok && !noFx && !silent && (op.sym === '~' || (op.sym === '+' && r.updated))) {
-        try { goalMarkModifyDone(r.cat || (op.parts && op.parts[0]), r.title || (op.parts && op.parts[1])); } catch (e) {}
+        try { goalMarkModifyDone(r.cat || (op.parts && op.parts[0]), r.oldTitle || r.title || (op.parts && op.parts[1])); } catch (e) {}
       }
       if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: false, updated: !!r.updated, idx: usedIdx });
       else skip.push({ raw: op.raw, why: (r && r.why) || '未执行' });
     }
+    /* 后置重挂（v6.5.0：先于 `=` 关系行 —— 本轮新建地理条目的上级先补好，位置关系才能按地理树正确折叠/校验）。 */
+    if (pendingGeos.length) reparentPass(base, pendingGeos);
     /* `=` 关系行后置：同一块里 `+` 新建的条目可能先被 `=` 引用（顺序写反也能成）。 */
     for (const it0 of relOps) {
       const op = it0.op;
@@ -1264,9 +1381,7 @@
       if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: false, updated: false, idx: it0.opIdx });
       else skip.push({ raw: op.raw, why: (r && r.why) || '未执行' });
     }
-    /* 后置重挂（v2）：本轮 `+` 缺上级（`上级:北京` 尚未存在）→ ops 全部跑完后按唯一命中挂上。
-     * 不进反馈；同名多条视为无法解析（保持顶级）。dry 与实写一致。 */
-    if (pendingGeos.length) reparentPass(base, pendingGeos);
+    /* 后置重挂兜底（pendingGeos 已在 `=` 之前处理；此处只保留原注释位置避免重复调用）。 */
     if (done.length) {
       if (deadIds.size) {
         try { dropRelsFor(base, deadIds, { dry: noFx }); } catch (e) {}
@@ -1309,6 +1424,11 @@
       }
       if (bad) continue;
       item.parent = hit.id;
+      /* v6.5.0：新建子地理默认触发词 = 标题（补挂上级成功后同样生效） */
+      if (!Array.isArray(item.trigger) || !item.trigger.length) {
+        const tt = String(item.title || '').trim();
+        if (tt) item.trigger = [tt];
+      }
       n++;
     }
     return n;
@@ -1344,7 +1464,9 @@
     const s = String((m && m.mes) || '');
     let h = 0;
     for (let i = 0; i < s.length; i++) h = ((h * 31) + s.charCodeAt(i)) | 0;
-    return String(h) + '|' + String((m && m.swipe_id != null) ? m.swipe_id : 0) + '|' + s.length;
+    /* v6.5.0：存在 send_date 时纳入指纹（同一内容不同发送时间视为不同楼层）；无 send_date 的测试夹具保持原口径 */
+    const sd = (m && m.send_date != null && String(m.send_date) !== '') ? String(m.send_date) : '';
+    return String(h) + '|' + String((m && m.swipe_id != null) ? m.swipe_id : 0) + '|' + s.length + (sd ? ('|' + sd) : '');
   }
   function weLastKey() {
     try {
@@ -1533,6 +1655,41 @@
       if (st.used || dropped || lastDead) { weCommit(st); writeOps(o); }
       return true;
     } catch (e) { warn('按楼层重建设定失败', e); return false; }
+  }
+
+  /* v6.5.0：非末楼被编辑 → 重扫该楼 <world_edit> 生成补丁（无区块 / 全被挡则旧补丁保持清除态）。 */
+  function rescanFloorEdit(idx) {
+    try {
+      const arr = ctx().chat || [];
+      const m = arr[idx];
+      if (!m || m.is_user || isLegacyChat() || mgrIsSub()) return false;
+      const o = readOps();
+      if (!o.basis) return false;
+      const key = weKey(m);
+      if (o.patches[key]) return false;
+      const body = weExtract(m.mes);
+      if (body == null) return false;
+      const st = weRebuild(idx, o);
+      if (!st) return false;
+      const work = normBase(JSON.parse(JSON.stringify(st.base)));
+      const ops = [];
+      let opIdx = 0;
+      for (const ln of String(body || '').split(/\r?\n/)) {
+        const one = weParseLine(ln);
+        if (!one) continue;
+        one.idx = opIdx++;
+        ops.push(one);
+      }
+      if (!ops.length) return false;
+      const r = weApply(ops, { allowAdd: goalActive(), manual: true, base: work, dry: true, noFx: true, silent: true, layerKey: key, floor: idx + 1, fbMkey: key });
+      const lines = r.done.map((x) => x.raw).filter(Boolean);
+      const idxs = r.done.map((x) => x.idx);
+      if (!lines.length) return false;
+      o.patches[key] = { fp: weFp(m, idx), lines: lines, idxs: idxs, at: Date.now() };
+      writeOps(o);
+      log('非末楼被编辑：已重扫该楼 <world_edit>（' + lines.length + ' 条）');
+      return true;
+    } catch (e) { return false; }
   }
 
   /* 入口：读最后一条 AI 消息里的区块并应用。

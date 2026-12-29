@@ -248,16 +248,26 @@
     if (catName === '地理环境') for (const d of geoDescendants(c, item.id)) kill.push(d);
     const dry = !!opts.dry;
     const gid = 'g' + Date.now().toString(36) + '_p';
-    const dead = new Set();
+    const dead = new Set(kill.map((x) => String(x.id)));
+    /* v6.5.0：单条且无连带关系的删除不加 group；级联删除（子树 / 连带关系）聚合为同组 */
+    let willDropRel = 0;
+    try {
+      const rc = relCatOf(base);
+      if (rc) for (const e of (rc.items || [])) if (e && e.rel && (dead.has(String(e.rel.a || '')) || dead.has(String(e.rel.b || '')))) willDropRel++;
+    } catch (e) { willDropRel = 0; }
+    const useGroup = (kill.length > 1 || willDropRel > 0);
     for (const k of kill) {
       const idx = (c.items || []).findIndex((x) => x && x.id === k.id);
       if (idx < 0) continue;
-      if (!dry) pushTrash({ at: Date.now(), kind: 'item', catId: c.id, catName: c.name, idx: idx, item: JSON.parse(JSON.stringify(k)), group: gid, gsize: kill.length });
+      if (!dry) {
+        const rec = { at: Date.now(), kind: 'item', catId: c.id, catName: c.name, idx: idx, item: JSON.parse(JSON.stringify(k)) };
+        if (useGroup) { rec.group = gid; rec.gsize = kill.length + willDropRel; }
+        pushTrash(rec);
+      }
       c.items.splice(idx, 1);
-      dead.add(String(k.id));
     }
-    const nRel = dropRelsFor(base, dead, { dry: dry, group: gid });
-    return { ok: true, removed: kill.map((x) => x.id), rels: nRel, group: dry ? '' : gid };
+    const nRel = dropRelsFor(base, dead, { dry: dry, group: useGroup ? gid : '' });
+    return { ok: true, removed: kill.map((x) => x.id), rels: nRel, group: (dry || !useGroup) ? '' : gid };
   }
 
   /* ============================================================
@@ -1384,6 +1394,10 @@
       + '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
       + '<span class="sjda-formhint">模型名</span><input class="sjda-input" data-sjda-orgmodelname="1" style="flex:1 1 160px;min-width:140px" placeholder="可空；如 gemini-2.5-flash / gpt-4o-mini" value="' + esc(cfg.model || '') + '">'
       + '</div>'
+      + '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
+      + '<span class="sjda-formhint">最大输出 tokens</span><input class="sjda-input" type="number" min="512" max="32768" step="256" data-sjda-orgmaxtok="1" style="flex:0 0 110px;width:110px" value="' + esc(String(cfg.maxTokens)) + '">'
+      + '<span class="sjda-formhint">超时（秒）</span><input class="sjda-input" type="number" min="15" max="300" step="5" data-sjda-orgtimeout="1" style="flex:0 0 90px;width:90px" value="' + esc(String(cfg.timeoutSec)) + '">'
+      + '</div>'
       + '<div class="sjda-formhint">填了「模型名」就用它替换所选连接的模型（<b>同 API 配置只换模型</b>：选「跟随主 API」时沿用主 API 的源/密钥/端点，只把模型名换成轻量模型；选了连接配置则覆盖该配置的模型）。不填 = 用所选连接自己的模型。' + (subMode ? '管理员请求' : '整理请求') + '默认只发 system + user 两条消息：<b>不带整份主预设 / 角色卡 / 聊天历史</b>；需要破限就在下面「破限 / 预设片段」里勾选。</div>'
       + '<div class="sjda-field" style="margin-top:8px" data-sjda-orgpresetbox="1">'
       + '<label class="sjda-flabel">破限 / 预设片段<span class="sjda-formnote">从 ST 聊天补全预设里挑片段拼进' + (subMode ? '管理员请求' : '整理请求') + '；不选 = 不带</span></label>'
@@ -1516,6 +1530,7 @@
   function mgrSystemPrompt(task) {
     const dirOnly = task === 'dir';
     const splitPlot = !dirOnly && mgrCfg().plotSplit !== false;
+    const god = readPlayMode() === 'god';
     return [
       dirOnly
         ? '你是「世界基底」设定库的后台管理员；本次只负责**立即执行【设定方向 · 跟踪中】列出的方向**：按作者预先写好的方向把设定真的建出来 / 改到位。你只维护设定，不写剧情。'
@@ -1594,7 +1609,7 @@
       '  - 修正：称谓写反 / 明显笔误 → 先 - = 甲｜乙｜关系类型 删旧边，再用 = 重写（同批内可完成）；解除关系才用 - =；拿不准不删不改。',
       '  - 两端分类不符合 / 器物连器物 / 世界规则·律法制度·力量体系参与关系都会被挡下。',
       '',
-      ...(readPlayMode() === 'god' ? [
+      ...(god ? [
         '【主角条目（上帝模式：用户不扮演它，把它当普通角色；标题是 <user> 或角色名）】',
         '  - 可改字段（用 ~ 角色｜名字｜字段:新值）：性别、年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法；名称可改但别随意动；触发词 / 控制项不要写。',
       ] : [
@@ -1618,15 +1633,15 @@
       '  - 「习惯」= 长期稳定的日常小习惯 / 癖好（例：思考时爱转笔、睡前一定要喝茶、走路靠墙走）；「性癖」= 亲密关系里的长期偏好（只写人物与玩家；动物没有该字段，写性癖会被挡下）。',
       '  - 都非必填：新建角色 / 玩家时正文写到就带上（习惯 / 性癖）；正文明确揭示、改口或发生变化时用 ~ 角色｜标题｜习惯:… 或 ~ 角色｜标题｜性癖:… 覆盖（写稳定的倾向，不要写一次性的当下动作——那是当前动作）；没有写到不编造、不复述。',
       '',
-      '【当前状态（角色 · 玩家）：当前动作 / 内心想法】',
+      '【当前状态（' + (god ? '角色（含主角）' : '角色 · 玩家') + '）：当前动作 / 内心想法】',
       '  - 「当前动作」= 此刻正在做的事 / 处境（现场可见的客观事实；例：在图书馆查档案、重伤昏迷被关在医务室）；「内心想法」= 此刻心里的念头（未必说出口；写当下念头，不要复述性格）；两者都简短（二三十字以内），只写当下，不写过去经历、不写旁白。',
       '  - 正文明确写到某人的动作 / 处境 / 念头发生变化（出发、受伤、被俘、约定、改变主意、任务变更等）时，用 ~ 分类｜标题｜当前动作:… 或 ~ 分类｜标题｜内心想法:… 覆盖更新（写新的值，不是追加）；同批多人有变化就都写；没有变化不要每轮复述。',
-      '  - 新建角色时正文写了当前动作 / 内心想法就带上（没写可空，非必填）。玩家写 ~ 角色｜玩家名｜当前动作:…（玩家没有「内心想法」）。',
+      '  - 新建角色时正文写了当前动作 / 内心想法就带上（没写可空，非必填）。' + (god ? '主角（<user> 或角色名）也照此写。' : '玩家写 ~ 角色｜玩家名｜当前动作:…（玩家没有「内心想法」）。'),
       '',
       '【当前场景（@ 场景 行）】',
-      '  - 当前场景 = 此刻的时间 / 地点 / 在场角色（角色·人物，不含玩家：玩家天然在场）/ 备注（氛围、天气、特殊状况）。',
+      '  - 当前场景 = 此刻的时间 / 地点 / 在场角色（角色·人物' + (god ? '；上帝模式主角按普通角色可写进在场' : '，不含玩家：玩家天然在场') + '）/ 备注（氛围、天气、特殊状况）。',
       '  - 正文明确写到时间推进、换地点、有人加入 / 离场等变化时，用 @ 场景｜… 更新（只写变化的字段，未写的字段保留原值；要清空某字段写 字段:）。没有变化不要每轮复述。',
-      '  - 「在场」只写「角色 · 人物」条目的标题（多个用 、 隔开）；不要写玩家名字、不要写动物；名字不在条目里的会被忽略并记进反馈；不要为它新建条目。',
+      '  - 「在场」只写「角色 · 人物」条目的标题（多个用 、 隔开）；' + (god ? '上帝模式主角也可写进在场；' : '不要写玩家名字、') + '不要写动物；名字不在条目里的会被忽略并记进反馈；不要为它新建条目。',
       '',
       '【事件流水（@ 事件 行）】',
       '  - 只记「本轮正文已演出来、且会影响后续剧情」的大事（每轮 0–2 条）：重要相遇 / 约定 / 冲突、获得或失去关键物品 / 线索、离开或到达某地、目标或关系发生转折等；日常寒暄、琐事、复述不记，已记过的不重复记。',
@@ -1720,7 +1735,7 @@
           const c = curByIdM[a.cur];
           return a.name + '（' + (c ? c.name + ' ' + fmtMoney(c, a.balance) : '币种缺失') + '）';
         }).join('、') || '（无）';
-        secs.push('【玩家 · 金钱账户与币种（$ 金钱 行用）】\n币种：' + curTxt + '\n账户：' + acctTxt);
+        secs.push('【' + (readPlayMode() === 'god' ? '主角' : '玩家') + ' · 金钱账户与币种（$ 金钱 行用）】\n币种：' + curTxt + '\n账户：' + acctTxt);
       }
     }
     secs.push(cat.text);
@@ -1824,6 +1839,7 @@
     const manual = !!opts.manual;
     if (!mgrIsSub()) { if (manual) toast('warning', '当前是「主 API 写入」模式；切到副 API 接管后才用管理员。'); return { ok: false, why: 'not_sub' }; }
     if (orgBusy) { if (manual) toast('info', '正在整理，稍等…'); return { ok: false, why: 'busy' }; }
+    if (typeof maintBusy !== 'undefined' && maintBusy) { if (manual) toast('info', '正在整库维护，稍等…'); return { ok: false, why: 'busy' }; }
     if (mgrBusy) { mgrPending = true; if (manual) toast('info', '正在管理，稍等…'); return { ok: false, why: 'busy' }; }
     if (isLegacyChat()) { if (manual) toast('warning', '旧结构（只读）不参与副 API 管理。'); return { ok: false, why: 'legacy' }; }
     let arr = [];
@@ -2047,6 +2063,7 @@
   async function mgrRunDirections() {
     if (!mgrIsSub()) { toast('warning', '当前是「主 API 写入」模式：设定方向由主 AI 在下一轮按 <setting_goal> 执行；切到副 API 接管后可立即执行。'); return { ok: false, why: 'not_sub' }; }
     if (orgBusy) { toast('info', '正在整理，稍等…'); return { ok: false, why: 'busy' }; }
+    if (typeof maintBusy !== 'undefined' && maintBusy) { toast('info', '正在整库维护，稍等…'); return { ok: false, why: 'busy' }; }
     if (mgrBusy) { toast('info', '管理员正在忙，稍等…'); return { ok: false, why: 'busy' }; }
     if (isLegacyChat()) { toast('warning', '旧结构（只读）不参与副 API 管理。'); return { ok: false, why: 'legacy' }; }
     const goals0 = readGoals().list.filter(goalAlive);
@@ -2193,6 +2210,8 @@
     const hasStory = (() => { try { return (readStory().events || []).some((e) => e && String(e.mkey || '') === key); } catch (e) { return false; } })();
     const hasPlot = (() => { try { const ps = readPlot(); return !!(ps.snaps && ps.snaps[key]); } catch (e) { return false; } })();
     if (!o.patches[key] && !hasStory && !hasPlot) return { ok: false, why: 'no_patch' };
+    const w = hostWin();
+    if (w && typeof w.confirm === 'function' && !w.confirm('撤销第 ' + (id + 1) + ' 楼的副 API 管理结果？（回到本层之前的设定）')) return { ok: false, why: 'cancelled' };
     if (o.patches[key]) delete o.patches[key];
     if (o.dirPatches && o.dirPatches[key]) delete o.dirPatches[key];
     const st = weRebuild(chatLen(), o);

@@ -35,6 +35,7 @@
  * 安装：酒馆助手 → 脚本库 → 新建脚本 → 粘贴本文件 → 启用；
  *       并导入同目录《世界基底-自动-世界书.json》。
  * ============================================================ */
+export const EDITOR_VERSION = '6.4.0';
 export function bootEditor() {
   'use strict';
 
@@ -578,7 +579,7 @@ export function bootEditor() {
       seen[cur.id] = 1;
       const p = findItemById(base, cur.parent);
       if (!p || !p.item || p.cat !== '地理环境') break;
-      out.unshift(p.item);
+      if (isItemOn(p.item)) out.unshift(p.item);
       cur = p.item;
     }
     return out;
@@ -621,7 +622,11 @@ export function bootEditor() {
    * 输入 list: [{ edgeId, b, label }]；返回 { keep, dropped }（keep 保持原顺序，label 为归一后的标签）。 */
   function foldPlaceEdges(base, list) {
     const g = geoTreeIndex(base);
-    const work = (list || []).map((x) => ({ edgeId: x.edgeId, b: String(x.b || ''), label: String(x.label || '') }));
+    /* v6.5.0：跳过停用子地理（on:false 的地理节点不参与折叠，也不作为继承目标） */
+    const work = (list || []).filter((x) => {
+      const loc = g.byId[String(x.b || '')];
+      return !loc || isItemOn(loc);
+    }).map((x) => ({ edgeId: x.edgeId, b: String(x.b || ''), label: String(x.label || '') }));
     const dropped = [];
     let changed = true;
     while (changed) {
@@ -1068,14 +1073,15 @@ export function bootEditor() {
       return {
         ok: true,
         msg: '已整体换回「' + String(rec.reason || '覆盖前') + '」的设定（'
-          + (snap.cats || []).length + ' 个分类 / ' + countItems(snap) + ' 条）。'
+          + (snap.cats || []).length + ' 个分类 / ' + countRenderItems(snap) + ' 条）。'
           + (keep ? '换之前的这份也留了一份，可以再换回来。' : ''),
       };
     }
 
     if (rec.kind === 'item' && rec.group) {
       /* 组恢复：先父后子 / 先端点后关系 —— 插入顺序按原 idx 升序（parent 的 idx 通常在前）；
-       * parent 与 rel.a/b 指向的都是 id，同组条目都在一次恢复里重建，天然重绑。 */
+       * parent 与 rel.a/b 指向的都是 id，同组条目都在一次恢复里重建，天然重绑。
+       * v6.5.0：恢复时逐条归一化（normItem / normRelItem），坏记录跳过。 */
       const gid = rec.group;
       const group = list.filter((x) => x && x.group === gid)
         .slice().sort((a, b) => (Number(a.idx) || 0) - (Number(b.idx) || 0));
@@ -1086,16 +1092,24 @@ export function bootEditor() {
         if (!it) continue;
         let c;
         if (it.rel) {
+          const rit = normRelItem(it);
+          if (!rit) continue;
           c = ensureRelCat(base);
-        } else {
-          c = findCat(base, g.catId) || (base.cats || []).find((x) => x.name === String(g.catName || '').trim());
-          if (!c) continue;
+          c.items = c.items || [];
+          if (c.items.some((x) => x && x.id === rit.id)) continue;
+          c.items.push(JSON.parse(JSON.stringify(rit)));
+          rels++;
+          continue;
         }
+        c = findCat(base, g.catId) || (base.cats || []).find((x) => x.name === String(g.catName || '').trim());
+        if (!c) continue;
+        const nit = normItem(it, String(c.name || g.catName || '').trim());
+        if (!nit) continue;
         c.items = c.items || [];
-        if (c.items.some((x) => x && x.id === it.id)) continue;
+        if (c.items.some((x) => x && x.id === nit.id)) continue;
         const at = Math.max(0, Math.min(Number(g.idx) || 0, c.items.length));
-        c.items.splice(at, 0, JSON.parse(JSON.stringify(it)));
-        if (it.rel) rels++; else added++;
+        c.items.splice(at, 0, nit);
+        added++;
       }
       writeTrash(rest);
       if (!added && !rels) return { ok: false, msg: '这些条目已经在设定里了，无需恢复。' };
@@ -1264,8 +1278,12 @@ export function bootEditor() {
 
   /* ---------- 2. 把设定渲染成注入文本（v2：字段模板 + 地理树 + 固定关系） ---------- */
   function countItems(base) {
-    /* v5.0.0：玩家条目不占 8 类条目数（模板判空 / 导入计数 / 设定统计都不含它） */
-    return (base.cats || []).reduce((n, c) => n + (c.items ? c.items.filter((x) => !isPlayerItem(x)).length : 0), 0);
+    /* v5.0.0：玩家条目不占 8 类条目数（模板判空 / 导入计数 / 设定统计都不含它）
+     * v6.5.0：关系条目（人物关系隐藏分类）也不计入条目数 */
+    return (base.cats || []).reduce((n, c) => {
+      if (String(c.name || '') === REL_CAT_NAME) return n;
+      return n + (c.items ? c.items.filter((x) => x && !isPlayerItem(x) && !x.rel).length : 0);
+    }, 0);
   }
   function titleOf(base, id) {
     const loc = findItemById(base, id);
@@ -1441,7 +1459,8 @@ export function bootEditor() {
     const seenHang = {};
     const addHang = (gid, aId, name, label) => {
       if (!Object.prototype.hasOwnProperty.call(pos, gid)) return;
-      const key = gid + '\u0001' + aId;
+      /* v6.5.0：去重键带上标签 —— 同一势力在同一地理下挂多个校区（不同甲称）时不能误合并。 */
+      const key = gid + '\u0001' + aId + '\u0001' + (label || '');
       if (seenHang[key]) return;
       seenHang[key] = 1;
       (geoHang[gid] = geoHang[gid] || []).push({ name: name, label: label || '' });
@@ -2029,7 +2048,10 @@ export function bootEditor() {
       }
       if (at != null && hits[it.id] !== at) { hits[it.id] = at; changed = true; }
     }
-    for (const k of Object.keys(hits)) if (!alive[k]) { delete hits[k]; changed = true; }
+    for (const k of Object.keys(hits)) {
+      const v = Number(hits[k]);
+      if (!alive[k] || !(v >= 0 && v < chatLen)) { delete hits[k]; changed = true; }
+    }
     return { hits, changed };
   }
 
@@ -2040,7 +2062,10 @@ export function bootEditor() {
   function stripWorldEditForScan(text) {
     const raw = String(text == null ? '' : text);
     if (!raw || !/[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i.test(raw)) return raw;
-    return raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
+    let out = raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
+    /* v6.5.0：未闭合 <world_edit> 尾兜底（保留行内代码片段不被误剥） */
+    out = out.replace(/(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i, (m, code) => (code ? m : ''));
+    return out;
   }
 
   /* ---------- v5.3.3 强制注入（本轮点名）----------
@@ -2109,6 +2134,7 @@ export function bootEditor() {
       forceSlot.write(st.ids.length ? st : { ids: [], at: -1 });
       toast('info', '已取消强制注入：' + title + '。');
     } else {
+      st.at = aiDepth();
       st.ids.push(id);
       forceSlot.write(st);
       toast('success', '已强制注入：' + title + '（本轮生效，重新生成仍有效；发下一条消息后自动撤销）。');
@@ -2345,7 +2371,7 @@ export function bootEditor() {
           const r = storyResolvePresent(base, rawNames);
           /* 全部名字都不认识（如模型误把玩家名写进在场）→ 不覆盖原名单，只提示 */
           if (r.ids.length) sc.present = r.ids;
-          for (const nm of r.unknown) warns.push('在场角色「' + nm + '」不在「角色 · 人物」里（已忽略；玩家天然在场，不写进在场）');
+          for (const nm of r.unknown) warns.push('在场角色「' + nm + '」不在「角色 · 人物」里（已忽略；' + (isGodMode() ? '上帝模式主角也要照条目标题写' : '玩家天然在场，不写进在场') + '）');
         } else if (k === '时间') sc.time = String(fs[k] || '').slice(0, 40);
         else if (k === '地点') sc.place = String(fs[k] || '').slice(0, 40);
         else if (k === '备注') sc.note = String(fs[k] || '').slice(0, 60);
@@ -2626,6 +2652,7 @@ export function bootEditor() {
     const items = relCat.items;
     const na = titleOf(base, aId), nb = titleOf(base, bId);
     const setLabels = (e) => {
+      if (e.on === false) delete e.on;   // v6.5.0：upsert 重激活被停用的关系边
       if (e.rel.a === aId) {
         if (x) e.rel.ab = x; else delete e.rel.ab;
         if (y) e.rel.ba = y; else delete e.rel.ba;
@@ -2650,13 +2677,23 @@ export function bootEditor() {
       }
       const rawList = items.filter((e) => e && e.rel && e.rel.kind === 'place' && isItemOn(e)
           && String(e.rel.a || '') === aId && e.rel.b
-          && findItemById(base, e.rel.b) && relEndsOk('place', la, findItemById(base, e.rel.b)))
+          && findItemById(base, e.rel.b) && isItemOn(findItemById(base, e.rel.b).item) && relEndsOk('place', la, findItemById(base, e.rel.b)))
         .map((e) => ({ edgeId: e.id, b: String(e.rel.b), label: String(e.rel.ab || '') }));
       const fold = foldPlaceEdges(base, rawList.concat([{ edgeId: '__new__', b: bId, label: x }]));
       const keptNew = (fold.keep || []).find((k) => k.edgeId === '__new__');
       if (!keptNew) {
         const into = (fold.dropped || []).find((d) => d.edgeId === '__new__');
-        const tgt = into ? (fold.keep || []).find((k) => k.b === into.into) : null;
+        /* v6.5.0：3 级及以上折叠时 into.into 可能自己也被吸收 → 沿 dropped 链找到最终保留的边（标签不丢） */
+        let targetB = into ? into.into : '';
+        const seenT = {};
+        while (targetB) {
+          if (seenT[targetB]) break;
+          seenT[targetB] = 1;
+          const d2 = (fold.dropped || []).find((d) => d.b === targetB);
+          if (!d2) break;
+          targetB = d2.into;
+        }
+        const tgt = targetB ? (fold.keep || []).find((k) => k.b === targetB) : null;
         if (tgt) {
           const e = items.find((it2) => it2 && it2.id === tgt.edgeId);
           const tk = (fold.keep || []).find((k) => k.edgeId === tgt.edgeId);
@@ -2666,7 +2703,7 @@ export function bootEditor() {
           }
         }
         return { ok: true, id: tgt ? tgt.edgeId : '', existed: true, absorbed: true,
-          names: into ? [{ from: nb, to: titleOf(base, into.into) }] : [] };
+          names: into ? [{ from: nb, to: titleOf(base, targetB) }] : [] };
       }
       x = String(keptNew.label || ''); y = '';
       const id = opts.id || newId();
@@ -2696,7 +2733,7 @@ export function bootEditor() {
         }
         return true;      // about：同对去重
       });
-      if (dup) return { ok: true, id: dup.id, existed: true };
+      if (dup) { if (dup.on === false) delete dup.on; return { ok: true, id: dup.id, existed: true }; }
     }
     const id = opts.id || newId();
     const rec = { id, title: relTitle(na, nb, x, y), rel: { kind, a: aId, b: bId } };
@@ -2720,6 +2757,8 @@ export function bootEditor() {
    * 未命中返回 { ok:false, why:'没有这条关系' }。 */
   function relDelete(base, kind, aId, bId, ab, ba, opts) {
     opts = opts || {};
+    if (!aId || !bId) return { ok: false, why: '关系两端必须都存在' };
+    if (aId === bId) return { ok: false, why: '关系两端不能是同一条' };
     const relCat = relCatOf(base);
     if (!relCat || !relCat.items || !relCat.items.length) return { ok: false, why: '没有这条关系' };
     const x = String(ab == null ? '' : ab).trim();
@@ -2732,8 +2771,10 @@ export function bootEditor() {
       if (!same) continue;
       if (labelSensitive) {
         const eab = e.rel.ab || '', eba = e.rel.ba || '';
-        const fwd = (e.rel.a === aId) ? (eab === x && eba === y) : (eab === y && eba === x);
-        if (!fwd) continue;
+        const eX = (e.rel.a === aId) ? eab : eba;
+        const eY = (e.rel.a === aId) ? eba : eab;
+        if (x && eX !== x) continue;
+        if (y && eY !== y) continue;
       }
       hits.push(e);
     }
@@ -2811,6 +2852,7 @@ export function bootEditor() {
     const forceSet = {};
     for (const id of forcedIds) forceSet[id] = 1;
 
+    const trigPicked = [];
     (base.cats || []).forEach((c, ci) => {
       if (c.name === REL_CAT_NAME) return;
       for (const it of (c.items || [])) {
@@ -2819,13 +2861,23 @@ export function bootEditor() {
         if (!isForced && !isEntryActive(it, hits, len)) continue;
         const tr = Array.isArray(it.trigger) ? it.trigger : [];
         if (tr.length && !isForced) {
-          if (left <= 0) continue;      // 命中太多 → 截断（防把注入撑爆；强注不占这个配额）
-          left--;
+          const at = (typeof hits[it.id] === 'number') ? hits[it.id] : -1;
+          trigPicked.push({ it: it, ci: ci, at: at });
+          continue;
         }
         cats[ci].items.push(it);
         keep[it.id] = 1;
       }
     });
+    /* v6.5.0：触发命中按最近命中楼层倒序，再截 MAX_INJECT_HIT 条（最近提到的优先）。 */
+    trigPicked.sort((x, y) => (y.at - x.at) || (x.ci - y.ci));
+    for (const p of trigPicked) {
+      if (left <= 0) break;
+      if (keep[p.it.id]) continue;
+      cats[p.ci].items.push(p.it);
+      keep[p.it.id] = 1;
+      left--;
+    }
 
     /* 强注补齐：触发词没命中 / 被 20 条截掉的强制条目，在这里直接进注入（不占任何配额）。 */
     for (const id of forcedIds) {
@@ -2899,12 +2951,18 @@ export function bootEditor() {
       for (const it of (c.items || [])) if (it && keep[it.id]) addGeoAncestors(it);
     });
 
-    /* 历史连带注入：历史在场 → 关联目标（只一跳、不占配额）；目标为地理再补祖先。 */
+    /* 历史连带注入：历史在场 → 关联目标（只一跳、不占配额）；目标为地理再补祖先。
+     * v6.5.0：只处理「初始就在场」的历史条目，防止被连带唤醒的历史再连锁唤醒（2-hop）。 */
     const R = relIndex(base);
+    const histInit = {};
+    for (const c of (base.cats || [])) {
+      if (c.name !== '历史') continue;
+      for (const it of (c.items || [])) if (it && keep[it.id]) histInit[it.id] = 1;
+    }
     for (const c of (base.cats || [])) {
       if (c.name !== '历史') continue;
       for (const it of (c.items || [])) {
-        if (!it || !keep[it.id]) continue;
+        if (!it || !histInit[it.id]) continue;
         for (const t of (R.aboutOf[it.id] || [])) {
           const loc = findItemById(base, t.id);
           if (!loc || !isItemOn(loc.item)) continue;
@@ -3220,7 +3278,19 @@ export function bootEditor() {
   /* 删楼 / 编辑消息（v1.9.0）：这两个事件以前**根本没监听**，所以删掉几轮之后
    * 设定停在删除前的状态，用户只能手动删条目。现在按现存楼层重放即可自动回退。 */
   hookSave('MESSAGE_DELETED', () => { rebuildFromChat(); inject(); rerender(); });
-  hookSave('MESSAGE_EDITED', () => {
+  hookSave('MESSAGE_EDITED', (mesId) => {
+    let arr0 = [];
+    try { arr0 = ctx().chat || []; } catch (e) { arr0 = []; }
+    const idx0 = (typeof mesId === 'number' && mesId >= 0 && mesId < arr0.length) ? mesId : (arr0.length - 1);
+    const nonLast = idx0 >= 0 && idx0 < arr0.length - 1;
+    /* v6.5.0：非末楼被编辑 → 清理失效补丁并重扫该楼 <world_edit>（末楼走原流程） */
+    if (nonLast) {
+      rebuildFromChat();
+      try { if (typeof rescanFloorEdit === 'function') rescanFloorEdit(idx0); } catch (e) {}
+      try { rebuildFromChat(); } catch (e) {}
+      inject(); rerender();
+      return;
+    }
     rebuildFromChat(); consumeWorldEdit(); inject(); rerender();
     if (mgrIsSub()) { try { const a = ctx().chat || []; const last = a[a.length - 1]; if (last && !last.is_user) mgrAfterMessage(); } catch (e) {} }
   });
@@ -3681,6 +3751,7 @@ export function bootEditor() {
           ${(on && forcedNow) ? '<span class="sjda-kind sjda-forcebadge" title="本轮强制注入：这一轮一定注入（不占 20 条上限）；重新生成 / swipe 仍有效；发下一条消息后自动撤销">强注</span>' : ''}
           ${on ? hitBadge(it, hits, len) : ''}
           <span class="sjda-grow"></span>
+          <button class="sjda-mini${on ? ' sjda-tgl-on' : ''}" data-sjda-itemtoggle="${esc(it.id)}" title="${on ? '这一条会注入给 AI。点一下停用（内容保留，随时开回来）' : '已停用：不注入给 AI。点一下启用'}">${on ? '开' : '关'}</button>
           <button class="sjda-mini" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起' : '看位置 / 介绍'}">${open ? '收起' : '⋯'}</button>
           <button class="sjda-mini" data-sjda-addchild="${esc(it.id)}" title="在「${esc(it.title || '')}」下面新建子条目">＋子</button>
           <button class="sjda-mini${forcedNow ? ' sjda-tgl-on' : ''}" data-sjda-forceitem="${esc(it.id)}" title="强制注入本轮：这一轮 AI 生成一定带上它，不占 20 条上限；重新生成 / swipe 仍有效；发下一条消息后自动撤销${forcedNow ? '（点一下取消）' : ''}">${forcedNow ? '已强注' : '强制注入'}</button>
@@ -3919,7 +3990,7 @@ export function bootEditor() {
         /* v4.0.2：只显示本方向的称谓（关系不是同词，不拿另一方向的词冒充）；空了就明说「未写称谓」。 */
         const myRole = isA ? (e.rel.ba || '') : (e.rel.ab || '');
         const role = myRole || '未写称谓';
-        const edgeAttr = esc([kind, e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || '')].join('|'));
+        const edgeAttr = esc([kind, e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || ''), editing.id].join('|'));
         return '<div class="sjda-relrow"><span>' + esc(other) + '（' + esc(role) + '）</span><span class="sjda-grow"></span>'
           + '<button class="sjda-mini" data-sjda-reledge="' + edgeAttr + '">改</button>'
           + '<button class="sjda-mini sjda-mini-danger" data-sjda-reldelr="' + edgeAttr + '">删</button></div>';
@@ -4094,6 +4165,20 @@ export function bootEditor() {
       if (nv) F[k] = nv; else delete F[k];
       changed = true;
     }
+    if (isGodMode()) {
+      const trigRaw = val('触发词');
+      if (trigRaw !== String(snap.trigger || '')) {
+        const trig = normTriggerList(trigRaw);
+        if (trig.length) pl.trigger = trig; else delete pl.trigger;
+        changed = true;
+      }
+      const stickyRaw = val('粘性');
+      if (stickyRaw !== String(snap.sticky || '')) {
+        const n = Math.floor(Number(stickyRaw));
+        if (stickyRaw !== '' && Number.isFinite(n) && n >= 0) pl.sticky = Math.min(n, 9); else delete pl.sticky;
+        changed = true;
+      }
+    }
     if (!changed) { playerEditExit(); rerender({ top: true }); return true; }
     pl.fields = F;
     writeBase(base); inject();
@@ -4189,6 +4274,11 @@ export function bootEditor() {
     else if (after === 'debt') openPlayerDebtSheet('');
   }
   function playerCurDel(id) {
+    const base0 = readBase(); const pl0 = playerOf(base0);
+    if (!pl0) { toast('warning', '还没有玩家。'); return; }
+    const ext0 = normPlayerExt(pl0.playerExt);
+    if (ext0.money.currencies.length <= 1) { toast('warning', '至少保留 1 个币种。'); return; }
+    if (!ext0.money.currencies.some((c) => c.id === id)) { toast('warning', '找不到这个币种。'); return; }
     const w = hostWin();
     if (w && typeof w.confirm === 'function' && !w.confirm('删除这个币种？（用它记的账户 / 负债会一起删除）')) return;
     playerMutate((base, pl, ext) => {
@@ -4198,14 +4288,41 @@ export function bootEditor() {
       ext.money.currencies = ext.money.currencies.filter((c) => c.id !== id);
       ext.money.accounts = ext.money.accounts.filter((a) => a.cur !== id);
       ext.money.debts = ext.money.debts.filter((d) => d.cur !== id);
-      if (ext.money.base === id) { ext.money.base = ext.money.currencies[0].id; ext.money.currencies[0].rate = 1; }
+      if (ext.money.base === id) {
+        const nb = ext.money.currencies[0];
+        const oldRate = Number(nb.rate) > 0 ? Number(nb.rate) : 1;
+        if (oldRate !== 1) {
+          for (const c of ext.money.currencies) {
+            if (c.id === nb.id) continue;
+            const r = Number(c.rate) > 0 ? Number(c.rate) : 1;
+            c.rate = Math.round((r / oldRate) * 1e6) / 1e6;
+          }
+        }
+        ext.money.base = nb.id; nb.rate = 1;
+      }
       return { ok: true };
     }, '已删除币种。');
   }
   function playerCurSetBase(id) {
+    const base0 = readBase(); const pl0 = playerOf(base0);
+    if (!pl0) { toast('warning', '还没有玩家。'); return; }
+    const ext0 = normPlayerExt(pl0.playerExt);
+    if (ext0.money.currencies.length <= 1) { toast('warning', '至少保留 1 个币种。'); return; }
+    const cur0 = ext0.money.currencies.find((c) => c.id === id);
+    if (!cur0) { toast('warning', '找不到这个币种。'); return; }
+    if (ext0.money.base === id) { toast('info', '这已经是基准币种。'); return; }
+    const w = hostWin();
+    if (w && typeof w.confirm === 'function' && !w.confirm('把「' + cur0.name + '」设为基准币种？其余币种的汇率会按比例重算。')) return;
     playerMutate((base, pl, ext) => {
       const cur = ext.money.currencies.find((c) => c.id === id);
       if (!cur) return { ok: false, why: '找不到这个币种。' };
+      if (ext.money.currencies.length <= 1) return { ok: false, why: '至少保留 1 个币种。' };
+      const oldRate = Number(cur.rate) > 0 ? Number(cur.rate) : 1;
+      for (const c of ext.money.currencies) {
+        if (c.id === id) continue;
+        const r = Number(c.rate) > 0 ? Number(c.rate) : 1;
+        c.rate = Math.round((r / oldRate) * 1e6) / 1e6;
+      }
       ext.money.base = id; cur.rate = 1;
       return { ok: true };
     }, '已设为基准币种。');
@@ -4257,8 +4374,24 @@ export function bootEditor() {
     const acct0 = ext0.money.accounts.find((a) => a.id === id);
     if (!acct0) { toast('warning', '找不到这个账户。'); return; }
     const cur0 = curOf(ext0, acct0.cur);
+    const doDel = (targetName) => {
+      let okMsg = '已删除账户。';
+      const ok = playerMutate((base, pl, ext) => {
+        const a = ext.money.accounts.find((x) => x.id === id);
+        if (!a) return { ok: false, why: '找不到这个账户。' };
+        if (a.balance > 0) {
+          const t = ext.money.accounts.find((x) => x.id !== id && x.name === targetName && x.cur === a.cur);
+          if (!t) return { ok: false, why: '找不到可用于转入的同币种账户「' + targetName + '」。' };
+          t.balance += a.balance;
+          const c = curOf(ext, a.cur);
+          okMsg = '已删除账户，余额 ' + (c ? fmtMoney(c, a.balance) : String(a.balance)) + ' 已转入「' + t.name + '」。';
+        }
+        ext.money.accounts = ext.money.accounts.filter((x) => x.id !== id);
+        return { ok: true };
+      }, null);
+      if (ok) toast('success', okMsg);
+    };
     /* v5.2.0 优化 3：删除账户不能虚空删 —— 有余额时必须选一个同币种账户接收全部余额（与 AI `$ 金钱｜- 账户｜转入:…` 同规则）。 */
-    let targetName = '';
     if (acct0.balance > 0) {
       const cands = ext0.money.accounts.filter((a) => a.id !== acct0.id && a.cur === acct0.cur);
       const balTxt = cur0 ? fmtMoney(cur0, acct0.balance) : String(acct0.balance);
@@ -4266,32 +4399,25 @@ export function bootEditor() {
         toast('warning', '账户「' + acct0.name + '」还有 ' + balTxt + '，没有其他同币种账户可接收余额；先添加一个同币种账户，或把余额清零后再删（不能虚空删）。');
         return;
       }
-      if (!w || typeof w.prompt !== 'function') { toast('warning', '账户还有 ' + balTxt + '，不能直接删除；请先把余额转走或清零。'); return; }
-      const tip = '账户「' + acct0.name + '」还有 ' + balTxt + '。\n删除前把余额全额转入哪个同币种账户？\n可用：'
-        + cands.map((a) => a.name + '（' + (cur0 ? fmtMoney(cur0, a.balance) : String(a.balance)) + '）').join('、')
-        + '\n输入账户名（留空取消）';
-      const ans = w.prompt(tip, cands[0].name);
-      if (ans == null) return;
-      targetName = String(ans).trim();
-      if (!targetName) return;
-      if (targetName === acct0.name) { toast('warning', '不能转入被删除的账户本身。'); return; }
-      if (!cands.some((a) => a.name === targetName)) { toast('warning', '找不到可用于转入的同币种账户「' + targetName + '」。'); return; }
-    } else if (w && typeof w.confirm === 'function' && !w.confirm('删除这个账户？')) return;
-    let okMsg = '已删除账户。';
-    const ok = playerMutate((base, pl, ext) => {
-      const a = ext.money.accounts.find((x) => x.id === id);
-      if (!a) return { ok: false, why: '找不到这个账户。' };
-      if (a.balance > 0) {
-        const t = ext.money.accounts.find((x) => x.id !== id && x.name === targetName && x.cur === a.cur);
-        if (!t) return { ok: false, why: '找不到可用于转入的同币种账户「' + targetName + '」。' };
-        t.balance += a.balance;
-        const c = curOf(ext, a.cur);
-        okMsg = '已删除账户，余额 ' + (c ? fmtMoney(c, a.balance) : String(a.balance)) + ' 已转入「' + t.name + '」。';
-      }
-      ext.money.accounts = ext.money.accounts.filter((x) => x.id !== id);
-      return { ok: true };
-    }, null);
-    if (ok) toast('success', okMsg);
+      openPromptSheet({
+        title: '删除账户 · 转入余额',
+        note: '账户「' + esc(acct0.name) + '」还有 ' + esc(balTxt) + '。删除前把余额全额转入一个同币种账户。可用：'
+          + esc(cands.map((a) => a.name + '（' + (cur0 ? fmtMoney(cur0, a.balance) : String(a.balance)) + '）').join('、')),
+        label: '转入账户名',
+        value: cands[0].name,
+        okText: '转入并删除',
+        onOk: (ans) => {
+          const targetName = String(ans || '').trim();
+          if (!targetName) return '请填写转入账户名。';
+          if (targetName === acct0.name) return '不能转入被删除的账户本身。';
+          if (!cands.some((a) => a.name === targetName)) return '找不到可用于转入的同币种账户「' + targetName + '」。';
+          return () => doDel(targetName);
+        },
+      });
+      return;
+    }
+    if (w && typeof w.confirm === 'function' && !w.confirm('删除这个账户？')) return;
+    doDel('');
   }
   function openPlayerDebtSheet(id) {
     const base = readBase(); const pl = playerOf(base);
@@ -4386,6 +4512,8 @@ export function bootEditor() {
     const item = id ? ext.items.find((x) => x.id === id) : null;
     if (id && !item) { relLabelErr('找不到这个物品。'); return; }
     if (item) {
+      const dup = ext.items.find((x) => x.id !== item.id && x.name === name && (x.loc || '') === loc);
+      if (dup) { relLabelErr('已有同名同位置的物品「' + name + '」；改数量或换个位置再保存。'); return; }
       item.name = name; item.qty = qty; item.loc = loc;
       if (note) item.note = note; else delete item.note;
       if (relic) item.relic = relic; else delete item.relic;
@@ -4433,7 +4561,9 @@ export function bootEditor() {
     const F = (pl && pl.fields) || {};
     const f = {};
     for (const k of playerEditFields()) f[k] = String(F[k] == null ? '' : F[k]);
-    return { title: String((pl && pl.title) || ''), f: f };
+    const trig = Array.isArray(pl && pl.trigger) ? pl.trigger.join(',') : '';
+    const sticky = (pl && pl.sticky != null) ? String(pl.sticky) : '';
+    return { title: String((pl && pl.title) || ''), f: f, trigger: trig, sticky: sticky };
   }
   function playerEditStart() {
     const base = readBase(); const pl = playerOf(base);
@@ -4463,6 +4593,16 @@ export function bootEditor() {
   function setPlayMode(m) {
     const mode = PLAY_MODES.indexOf(String(m)) >= 0 ? String(m) : 'player';
     if (readPlayMode() === mode) return;
+    if (UI.playerEdit && playerDraft && playerDraft.base && playerDraft.cur) {
+      const b = playerDraft.base, c = playerDraft.cur;
+      const dirty = (String(c.title || '') !== String(b.title || ''))
+        || Object.keys(b.f || {}).some((k) => String((c.f || {})[k] || '') !== String(b.f[k] || ''))
+        || (isGodMode() && (String(c.trigger || '') !== String(b.trigger || '') || String(c.sticky || '') !== String(b.sticky || '')));
+      if (dirty) {
+        const w = hostWin();
+        if (w && typeof w.confirm === 'function' && !w.confirm('玩家资料有未保存的修改，切换叙事视角会丢弃这些修改。继续切换？')) return;
+      }
+    }
     writePlayMode(mode);
     try { playerEditExit(); } catch (e) {}
     inject(); rerender({ top: true });
@@ -4513,7 +4653,7 @@ export function bootEditor() {
       const otherId = isA ? e.rel.b : e.rel.a;
       const other = playerTagged(base, otherId, titleOf(base, otherId) || '（已删除）');
       const myRole = isA ? (e.rel.ba || '') : (e.rel.ab || '');
-      const edgeAttr = esc(['role', e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || '')].join('|'));
+      const edgeAttr = esc(['role', e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || ''), pl.id].join('|'));
       return playerRow(esc(other) + '（' + esc(myRole || '未写称谓') + '）',
         '<button class="sjda-mini" data-sjda-reledge="' + edgeAttr + '">改</button>'
         + '<button class="sjda-mini sjda-mini-danger" data-sjda-reldelr="' + edgeAttr + '">删</button>');
@@ -4533,7 +4673,7 @@ export function bootEditor() {
       : '<div class="sjda-formhint">还没有币种。点下面「＋ 币种」添加（如 人民币：元,角:10,分:10）。</div>';
     const curRows = mny.currencies.map((c) => {
       const isBase = c.id === mny.base;
-      const txt = esc(c.name) + (c.symbol ? '（' + esc(c.symbol) + '）' : '') + ' · 单位链：' + esc(c.units.map((u, i) => (i === 0 ? u.name : (u.name + '=' + u.step + '×' + c.units[i - 1].name))).join('、')) + (isBase ? ' · 基准' : (' · 汇率 1:' + c.rate));
+      const txt = esc(c.name) + (c.symbol ? '（' + esc(c.symbol) + '）' : '') + ' · 单位链：' + esc(c.units.map((u, i) => (i === 0 ? u.name : ('1 ' + c.units[i - 1].name + ' = ' + u.step + ' ' + u.name))).join('、')) + (isBase ? ' · 基准' : (' · 汇率 1:' + c.rate));
       return playerRow(txt,
         (isBase ? '' : '<button class="sjda-mini" data-sjda-pcurbase="' + esc(c.id) + '">设为基准</button>')
         + '<button class="sjda-mini" data-sjda-pcutedit="' + esc(c.id) + '">改</button>'
@@ -4606,6 +4746,10 @@ export function bootEditor() {
       for (const k of playerEditFields()) {
         if (String(now.f[k] || '') !== String(playerDraft.base.f[k] || '')) chg.push(k + '：' + (playerDraft.base.f[k] || '（空）') + ' → ' + (now.f[k] || '（空）'));
       }
+      if (isGodMode()) {
+        if (String(now.trigger || '') !== String(playerDraft.base.trigger || '')) chg.push('触发词：' + (playerDraft.base.trigger || '（空）') + ' → ' + (now.trigger || '（空）'));
+        if (String(now.sticky || '') !== String(playerDraft.base.sticky || '')) chg.push('粘性：' + (playerDraft.base.sticky || '（空）') + ' → ' + (now.sticky || '（空）'));
+      }
       if (chg.length) aiNote = '<div class="sjda-formhint sjda-pfainote">设定已被 AI 更新（' + esc(chg.join('；')) + '）；保存时只写回你改过的字段，其余保留 AI 的最新值。</div>';
     }
     return '<div class="sjda-form sjda-formpage sjda-playerpage sjda-playeredit" data-sjda-player="1" data-sjda-pmode="edit">'
@@ -4616,6 +4760,10 @@ export function bootEditor() {
       + aiNote
       + nameField + fld('性别') + fld('年龄') + fld('性格') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('习惯') + fld('性癖') + fld('补充') + fld('当前动作')
       + (isGodMode() ? fld('内心想法') : '')
+      + (isGodMode()
+        ? '<div class="sjda-field" data-sjda-pfield="触发词"><label class="sjda-flabel">触发词<span class="sjda-formnote">逗号分隔；留空 = 常驻</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="触发词" value="' + esc(cur.trigger || '') + '"></div>'
+          + '<div class="sjda-field" data-sjda-pfield="粘性"><label class="sjda-flabel">粘性<span class="sjda-formnote">触发后继续注入的轮数（0–9，可空）</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="粘性" value="' + esc(cur.sticky || '') + '"></div>'
+        : '')
       + '<div class="sjda-formhint">只写回你改过的字段（含当前动作）；AI 修改的资料会自动保存，不需要点这里。</div>'
       + '</div>';
   }
@@ -4677,7 +4825,8 @@ export function bootEditor() {
     const base = readBase();
     const sc = readStory().scene || storySceneNorm(null);
     const c = (base.cats || []).find((x) => x.name === '角色');
-    const people = ((c && c.items) || []).filter((it) => it && !it.rel && String(it.sub || '') === '人物' && !isPlayerItem(it));
+    const godSc = isGodMode();
+    const people = ((c && c.items) || []).filter((it) => it && !it.rel && String(it.sub || '') === '人物' && (godSc || !isPlayerItem(it)));
     const onIds = sc.present || [];
     const plist = people.length
       ? people.map((it) => '<label class="sjda-mgrpick" style="margin:2px 0"><input type="checkbox" data-sjda-scenep="' + esc(it.id) + '"' + (onIds.indexOf(it.id) >= 0 ? ' checked' : '') + '><span>' + esc(String(it.title || '').trim() || '（未命名）') + '</span></label>').join('')
@@ -4691,7 +4840,7 @@ export function bootEditor() {
       + '<input class="sjda-input" data-sjda-scenetime="1" value="' + esc(sc.time) + '" placeholder="如 第三天 傍晚 18:20"></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">当前地点<span class="sjda-formnote">建议 ≤40 字（可填地理环境条目名）</span></label>'
       + '<input class="sjda-input" data-sjda-sceneplace="1" value="' + esc(sc.place) + '" placeholder="如 城南钟楼顶层"></div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">在场角色<span class="sjda-formnote">角色·人物（可多选；玩家天然在场，不列；动物不列）</span></label>'
+      + '<div class="sjda-field"><label class="sjda-flabel">在场角色<span class="sjda-formnote">角色·人物（可多选；' + (godSc ? '上帝模式主角按普通角色列' : '玩家天然在场，不列') + '；动物不列）</span></label>'
       + '<div class="sjda-scenelist">' + plist + '</div></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">场景备注<span class="sjda-formnote">氛围 / 天气 / 特殊状况，可选（建议 ≤60 字）</span></label>'
       + '<input class="sjda-input" data-sjda-scenenote="1" value="' + esc(sc.note) + '" placeholder="如 暴雨夜，钟楼顶层只有一盏油灯"></div>'
@@ -4754,6 +4903,12 @@ export function bootEditor() {
     toast('success', id ? '事件已更新。' : '已记一条事件。');
   }
   function eventDel(id) {
+    const w = hostWin();
+    const st0 = readStory();
+    const ev0 = (st0.events || []).find((e) => e && e.id === String(id));
+    if (w && typeof w.confirm === 'function') {
+      if (!w.confirm('删除这条事件流水？' + (ev0 && ev0.text ? ('\n「' + String(ev0.text).slice(0, 60) + '」') : ''))) return;
+    }
     const st = readStory();
     const before = (st.events || []).length;
     st.events = (st.events || []).filter((e) => !(e && e.id === String(id)));
@@ -6396,6 +6551,8 @@ export function bootEditor() {
   function summaryClear() {
     const st = readStory();
     if (!(st.summaries || []).length) return;
+    const w = hostWin();
+    if (w && typeof w.confirm === 'function' && !w.confirm('清空大总结？（事件流水会保留，可重新生成）')) return;
     st.summaries = [];
     writeStory(st);
     inject(); rerender();
@@ -6645,20 +6802,23 @@ export function bootEditor() {
       const loc = x.itemId ? findItemById(base, x.itemId) : null;
       const dead = !!x.itemId && !loc;
       const isRel = !!(loc && loc.item && loc.item.rel);
+      const resolved = !!x.state && x.state !== 'open';
       const acts = [];
       /* 未生效的记录：解析规则补强后，原样再跑一次 —— 不让用户手抄那一大段。
        * 只有存了完整原文的项才给这个按钮（老数据没有 raw，点了也建不出整条）。 */
-      if (x.raw && String(x.title || '') === '未生效的记录') {
+      if (!resolved && x.raw && String(x.title || '') === '未生效的记录') {
         acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbretry="' + esc(x.id) + '"'
           + ' title="用补好的解析规则把原文再跑一次">重试</button>');
       }
-      if (x.itemId && !dead) {
-        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbgoto="' + esc(x.id) + '">' + (isRel ? '看关系' : '去这条') + ' ›</button>');
-      } else {
-        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbnew="' + esc(x.id) + '">新建条目</button>');
+      if (!resolved) {
+        if (x.itemId && !dead) {
+          acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbgoto="' + esc(x.id) + '">' + (isRel ? '看关系' : '去这条') + ' ›</button>');
+        } else {
+          acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbnew="' + esc(x.id) + '">新建条目</button>');
+        }
+        acts.push('<button class="sjda-mini" data-sjda-fbdone="' + esc(x.id) + '">已处理</button>');
+        acts.push('<button class="sjda-mini" data-sjda-fbignore="' + esc(x.id) + '">忽略</button>');
       }
-      acts.push('<button class="sjda-mini" data-sjda-fbdone="' + esc(x.id) + '">已处理</button>');
-      acts.push('<button class="sjda-mini" data-sjda-fbignore="' + esc(x.id) + '">忽略</button>');
       return '<div class="sjda-fbitem">'
         + '<div class="sjda-fbitop">'
         + '<span class="sjda-fbtag sjda-fbtag-' + cls + '">' + esc(kindShow) + '</span>'
@@ -6669,7 +6829,7 @@ export function bootEditor() {
         + '</div>'
         + (x.problem ? '<div class="sjda-fbline sjda-fbp">' + esc(x.problem) + '</div>' : '')
         + (x.advice ? '<div class="sjda-fbline sjda-fba">建议：' + esc(x.advice) + '</div>' : '')
-        + '<div class="sjda-fbacts">' + acts.join('') + '</div>'
+        + (acts.length ? '<div class="sjda-fbacts">' + acts.join('') + '</div>' : '')
         + '</div>';
     }).join('');
   }
@@ -6728,7 +6888,9 @@ export function bootEditor() {
     UI.catId = cat ? cat.id : null;
     UI.itemId = '';
     UI.mode = 'edit';
-    UI.prefill = { title: x.title || '', advice: x.advice || '' };
+    /* v6.5.0：占位标题「未生效的记录」不预填 */
+    const preTitle = (String(x.title || '') === '未生效的记录') ? '' : (x.title || '');
+    UI.prefill = { title: preTitle, advice: x.advice || '' };
     searchQuery = '';
     rerender({ top: true });
   }
@@ -6770,20 +6932,20 @@ export function bootEditor() {
       if (op) ops.push(op);
     }
     if (!ops.length) { toast('warning', '区块里没有可识别的行。'); return; }
-    const r = weApply(ops, { allowAdd: goalActive(), manual: true, layerKey: weKey(arr[idx]), floor: idx + 1, fbMkey: weKey(arr[idx]) });
-    /* 重扫过了 → 旧的「挡」记录全部结案（它们描述的就是这一批）。
-     * 仍然失败的项会在下面被重新写进来（skip 会走 consumeWorldEdit 那条路？不会 ——
-     * 这里不经过 consumeWorldEdit，所以手动补一次）。 */
+    const mkey = weKey(arr[idx]);
+    const r = weApply(ops, { allowAdd: goalActive(), manual: true, layerKey: mkey, floor: idx + 1, fbMkey: mkey });
+    /* 重扫过了 → 当前楼的旧「挡」记录结案（它们描述的就是这一批；其他楼的记录不动）。 */
     const o = readFb();
     for (const it of o.items) {
       if (it && it.state === 'open'
-        && (it.kind === '挡' || String(it.title || '') === '未生效的记录')) it.state = 'done';
+        && (it.kind === '挡' || String(it.title || '') === '未生效的记录')
+        && String(it.mkey || '') === mkey) it.state = 'done';
     }
     for (const sk of r.skip) {
       o.items.push(fbNewItem({
         kind: '挡', title: '未生效的记录', raw: String(sk.raw || ''),
         problem: sk.why + ' ｜ 原文：' + String(sk.raw || '').slice(0, 120), at: chatLen(),
-        floor: idx + 1, mkey: weKey(arr[idx]),
+        floor: idx + 1, mkey: mkey,
       }));
     }
     writeFb(o);
@@ -6802,11 +6964,44 @@ export function bootEditor() {
     const it = o.items.find((x) => x && x.id === id);
     if (!it) return;
     if (!it.raw) { toast('warning', '这一条没存原文，只能点「新建条目」手动落。'); return; }
+    /* v6.5.0：@ 行（场景 / 事件 / 剧情引擎）单独走 @ 行入口 */
+    if (isAtLine(it.raw)) {
+      const baseNow = readBase();
+      let applied = false, why = '';
+      const pp = (typeof storyAtParse === 'function') ? storyAtParse(it.raw) : null;
+      if (pp) {
+        const res = storyApplyAt(baseNow, it.raw, { floor: it.floor, mkey: it.mkey });
+        applied = !!(res && res.applied); why = (res && res.why) || '';
+      } else if (typeof plotAtParse === 'function' && plotAtParse(it.raw)) {
+        let resP;
+        try { resP = plotApplyAt(baseNow, it.raw, { floor: String(it.floor || ''), mkey: it.mkey || '' }); }
+        catch (e) { resP = { applied: false, why: String((e && e.message) || e) }; }
+        applied = !!(resP && resP.applied); why = (resP && resP.why) || '';
+      } else {
+        why = '不认识的 @ 行（只认 @ 场景 / @ 事件 / 剧情引擎 @ 行）';
+      }
+      if (applied) {
+        it.state = 'done';
+        o.items = o.items.filter((x) => x === it || !(x && x.state === 'open' && String(x.raw || '') === String(it.raw || '')));
+        writeFb(o);
+        try { inject(); } catch (e) {}
+        rerender();
+        toast('success', '已重试并写入：' + it.raw.slice(0, 40));
+      } else {
+        it.problem = (why || '仍然没成功') + ' ｜ 原文：' + String(it.raw).slice(0, 120);
+        writeFb(o);
+        rerender();
+        toast('warning', '还是没成功：' + (why || '未知原因'));
+      }
+      return;
+    }
     const op = weParseLine(it.raw);
-    if (!op) { toast('warning', '这一行还是解析不出来（不是 + ~ - = & # ? 开头）。'); return; }
-    const r = weApply([op], { allowAdd: goalActive(), manual: true, layerKey: weLastKey() });
+    if (!op) { toast('warning', '这一行还是解析不出来（不是 + ~ - = & # ? 开头的行）。'); return; }
+    const r = weApply([op], { allowAdd: true, manual: true, layerKey: weLastKey(), floor: it.floor, fbMkey: it.mkey });
     if (r.done.length) {
       it.state = 'done';
+      /* v6.5.0：同原文的旧 open 提示一并清理，避免重复堆积 */
+      o.items = o.items.filter((x) => x === it || !(x && x.state === 'open' && String(x.raw || '') === String(it.raw || '')));
       writeFb(o);
       try { inject(); } catch (e) {}
       rerender();
@@ -6919,9 +7114,9 @@ export function bootEditor() {
       + '<span class="sjda-dirtxt">' + esc(text) + '</span>'
       + '</div>'
       + '<div class="sjda-diracts">'
-      + '<button class="sjda-mini" data-sjda-plottoggle="' + esc(key) + '"'
-      + ' title="' + (alive ? '停用：不注入（内容留着）' : '启用：重新注入') + '">'
-      + (alive ? '关' : '开') + '</button>'
+      + (isDone ? '' : '<button class="sjda-mini" data-sjda-plottoggle="' + esc(key) + '"'
+        + ' title="' + (alive ? '停用：不注入（内容留着）' : '启用：重新注入') + '">'
+        + (alive ? '关' : '开') + '</button>')
       + '<button class="sjda-mini" data-sjda-plotedit="' + esc(key) + '">改</button>'
       + '<button class="sjda-mini sjda-mini-danger" data-sjda-plotdel="' + esc(key) + '">删</button>'
       + '</div>'
@@ -6978,7 +7173,7 @@ export function bootEditor() {
 
       + '<div data-sjda-onlymodify style="display:' + (kind !== 'build' ? '' : 'none') + '">'
       + '<div class="sjda-formtitle" style="margin-top:12px">目标条目<span class="sjda-formnote">修改类必填；自动判断类可留空</span></div>'
-      + '<input class="sjda-input" data-sjda-goaltarget value="' + esc(target) + '"'
+      + '<input class="sjda-input" data-sjda-goaltarget maxlength="60" value="' + esc(target) + '"'
       + ' placeholder="如：老陈（<world_auto> 里那条的标题；自动判断类留空由 AI 自己找）">'
       + '</div>'
 
@@ -7037,7 +7232,7 @@ export function bootEditor() {
       : '';
     const lastHtml = dl
       ? '<div class="sjda-formhint" data-sjda-dirlast="1" style="margin-bottom:8px">上次立即执行：' + esc(agoText(dl.at))
-        + (dl.floor ? (' · 第 ' + dl.floor + ' 楼前') : '')
+        + (dl.floor ? (' · 第 ' + dl.floor + ' 楼后') : '')
         + (dl.err ? (' · <b style="color:var(--sjda-danger)">失败：' + esc(String(dl.err).slice(0, 100)) + '</b>')
           : (' · 生效 ' + (dl.n || 0) + ' 条' + (dl.skipN ? (' · 跳过 ' + dl.skipN + ' 条（反馈页可查）') : '')))
         + (dl.model ? (' · ' + esc(String(dl.model))) : '') + '</div>'
@@ -7098,17 +7293,26 @@ export function bootEditor() {
         + '按常驻的「设定写入协议」在正文最末写 <world_edit> 区块（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；'
         + '正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史；'
         + '**都没有就不写**，符号照抄常驻协议、别自造。';
-    return '\n' + [
+    /* v6.5.0：遵守 isCatOff() —— 停用分类不出现在示例 / 关系提示里 */
+    const relExs = [];
+    if (!isCatOff('角色')) relExs.push('= 沈砚｜林知夏｜甲称:同学｜乙称:同桌');
+    if (!isCatOff('角色') && !isCatOff('地理环境')) relExs.push('= 林知夏｜北京｜常住地址');
+    if (!isCatOff('器物') && !isCatOff('角色')) relExs.push('= 青锋剑｜林知夏｜归属');
+    if (!isCatOff('角色') && !isCatOff('势力组织')) relExs.push('= 林知夏｜青龙会｜甲称:学生');
+    if (!isCatOff('势力组织') && !isCatOff('地理环境')) relExs.push('= 青藤中学｜北京｜位置｜甲称:主校区');
+    if (!isCatOff('历史') && !isCatOff('角色')) relExs.push('= 三年前的大火｜林知夏｜关联');
+    const lines = [
       '<world_edit_rule>',
       firstLine,
-      '关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：= 沈砚｜林知夏｜甲称:同学｜乙称:同桌；= 林知夏｜北京｜常住地址；= 青锋剑｜林知夏｜归属；= 林知夏｜青龙会｜甲称:学生；= 青藤中学｜北京｜位置｜甲称:主校区；= 三年前的大火｜林知夏｜关联。',
-      '位置只挂最具体一处（有下级就别再挂上级）；多校区各一条、甲称写校区名。',
-      '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。',
+      relExs.length ? ('关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：' + relExs.join('；') + '。') : '',
+      (!isCatOff('势力组织') && !isCatOff('地理环境')) ? '位置只挂最具体一处（有下级就别再挂上级）；多校区各一条、甲称写校区名。' : '',
+      !isCatOff('地理环境') ? '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。' : '',
       '· 本轮最多 ' + cap + ' 条新增（字段键照常驻协议；正文写明的照抄，不许用「不详」盖掉已有值；+ 只新建，改已有用 ~）；'
         + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 ' + WE_MAX_NEW + ' 条）；改、关系、删、提问不限')
         + '。',
       '</world_edit_rule>',
-    ].join('\n');
+    ].filter(Boolean);
+    return '\n' + lines.join('\n');
   }
 
   function weLastInfo() {
@@ -7394,7 +7598,7 @@ export function bootEditor() {
         kind = kv === 'modify' ? 'modify' : (kv === 'build' ? 'build' : 'auto');
       }
       if (kind !== 'build') {
-        target = String((root.querySelector('[data-sjda-goaltarget]') || {}).value || '').trim().slice(0, 24);
+        target = String((root.querySelector('[data-sjda-goaltarget]') || {}).value || '').trim().slice(0, 60);
         if (kind === 'modify' && !target) { toast('warning', '修改类方向要填「目标条目」（改哪一条）。'); return; }
       }
       if (plotEdit.id) {
@@ -7423,6 +7627,7 @@ export function bootEditor() {
       writeGoals(d);
     }
     plotEdit = null;
+    try { inject(); } catch (e) {}
     rerender({ top: true });
     toast('success', '已保存。');
   }
@@ -7433,6 +7638,7 @@ export function bootEditor() {
     if (!it) return;
     it.on = (it.on === false);
     writeGoals(d);
+    try { inject(); } catch (e) {}
     rerender();
   }
 
@@ -7445,6 +7651,7 @@ export function bootEditor() {
     d.list = d.list.filter((x) => x.id !== id);
     writeGoals(d);
     plotEdit = null;
+    try { inject(); } catch (e) {}
     rerender({ top: true });
   }
 
@@ -7480,6 +7687,7 @@ export function bootEditor() {
     for (const c of (readBase().cats || [])) {
       for (const it of (c.items || [])) {
         if (!it || it.rel || !isItemOn(it)) continue;
+        if (isPlayerItem(it) && !isGodMode()) continue;
         if (Array.isArray(it.trigger) && it.trigger.length) continue;
         const n = fieldsText(it, c.name, it.sub).length;
         if (n >= 30) bigConst.push({ id: String(it.id || ''), t: String(it.title || '（无标题）'), n: n });
@@ -7534,11 +7742,16 @@ export function bootEditor() {
         + '<pre class="sjda-injtext sjda-injstorytext">' + esc(storyInj) + '</pre></div></div>'
       : '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">无</span></div>'
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';
-    /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息） */
-    const playInj = playPerspectiveText();
+    /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息）
+     * v6.5.0：与 injectCore 同源 —— 没有任何可注入内容（空设定 / 无下一步剧情 / 无剧情简报）时不注入视角块 */
+    const hasAnyWorld = !!(injectBody(ab) || nextStoryBlock() || plotBriefBlock());
+    const playInj = hasAnyWorld ? playPerspectiveText() : '';
     const playInjBlock = '<div class="sjda-injblock" data-sjda-injplaymode="1"><div class="sjda-injhead">叙事视角<span class="sjda-injmeta">' + esc(PLAY_MODE_LABEL[readPlayMode()]) + ' · ' + playInj.length + ' 字</span></div>'
       + '<div class="sjda-injbody"><div class="sjda-injtip">由玩家页最顶上的「叙事视角」三选一决定（每局独立，默认玩家模式）；附在注入最末，靠近用户输入。与预设里旧的玩家主导权条目二选一，别同时开。</div>'
-      + '<pre class="sjda-injtext sjda-injstorytext">' + esc(playInj) + '</pre></div></div>';
+      + (playInj
+        ? '<pre class="sjda-injtext sjda-injstorytext">' + esc(playInj) + '</pre>'
+        : '<div class="sjda-formhint">当前没有任何可注入内容（空设定且无下一步剧情 / 剧情简报），视角块本轮不注入。</div>')
+      + '</div></div>';
 
     return weDiagCardHtml()
       + `
@@ -8130,7 +8343,7 @@ export function bootEditor() {
     maintAbortCtrl = (typeof AbortController === 'function') ? new AbortController() : null;
     openSheet({
       title: '整库维护 · 生成预览…',
-      body: '<div class="sjda-formhint" data-sjda-maintloading="1">正在准备按分类调用副 API 模型（' + esc(mode) + '，' + (cats.length ? esc(cats.join('、')) : '全库') + '）…</div>',
+      body: '<div class="sjda-formhint" data-sjda-maintloading="1">正在按分类调用副 API 模型（' + esc(mode) + '，' + (cats.length ? esc(cats.join('、')) : '全库') + '）…</div>',
       foot: '<button class="sjda-btn" data-sjda-maintcancel="1">取消生成</button>',
     });
     try {
@@ -9174,16 +9387,26 @@ export function bootEditor() {
     if (catName === '地理环境') for (const d of geoDescendants(c, item.id)) kill.push(d);
     const dry = !!opts.dry;
     const gid = 'g' + Date.now().toString(36) + '_p';
-    const dead = new Set();
+    const dead = new Set(kill.map((x) => String(x.id)));
+    /* v6.5.0：单条且无连带关系的删除不加 group；级联删除（子树 / 连带关系）聚合为同组 */
+    let willDropRel = 0;
+    try {
+      const rc = relCatOf(base);
+      if (rc) for (const e of (rc.items || [])) if (e && e.rel && (dead.has(String(e.rel.a || '')) || dead.has(String(e.rel.b || '')))) willDropRel++;
+    } catch (e) { willDropRel = 0; }
+    const useGroup = (kill.length > 1 || willDropRel > 0);
     for (const k of kill) {
       const idx = (c.items || []).findIndex((x) => x && x.id === k.id);
       if (idx < 0) continue;
-      if (!dry) pushTrash({ at: Date.now(), kind: 'item', catId: c.id, catName: c.name, idx: idx, item: JSON.parse(JSON.stringify(k)), group: gid, gsize: kill.length });
+      if (!dry) {
+        const rec = { at: Date.now(), kind: 'item', catId: c.id, catName: c.name, idx: idx, item: JSON.parse(JSON.stringify(k)) };
+        if (useGroup) { rec.group = gid; rec.gsize = kill.length + willDropRel; }
+        pushTrash(rec);
+      }
       c.items.splice(idx, 1);
-      dead.add(String(k.id));
     }
-    const nRel = dropRelsFor(base, dead, { dry: dry, group: gid });
-    return { ok: true, removed: kill.map((x) => x.id), rels: nRel, group: dry ? '' : gid };
+    const nRel = dropRelsFor(base, dead, { dry: dry, group: useGroup ? gid : '' });
+    return { ok: true, removed: kill.map((x) => x.id), rels: nRel, group: (dry || !useGroup) ? '' : gid };
   }
 
   /* ============================================================
@@ -10310,6 +10533,10 @@ export function bootEditor() {
       + '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
       + '<span class="sjda-formhint">模型名</span><input class="sjda-input" data-sjda-orgmodelname="1" style="flex:1 1 160px;min-width:140px" placeholder="可空；如 gemini-2.5-flash / gpt-4o-mini" value="' + esc(cfg.model || '') + '">'
       + '</div>'
+      + '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">'
+      + '<span class="sjda-formhint">最大输出 tokens</span><input class="sjda-input" type="number" min="512" max="32768" step="256" data-sjda-orgmaxtok="1" style="flex:0 0 110px;width:110px" value="' + esc(String(cfg.maxTokens)) + '">'
+      + '<span class="sjda-formhint">超时（秒）</span><input class="sjda-input" type="number" min="15" max="300" step="5" data-sjda-orgtimeout="1" style="flex:0 0 90px;width:90px" value="' + esc(String(cfg.timeoutSec)) + '">'
+      + '</div>'
       + '<div class="sjda-formhint">填了「模型名」就用它替换所选连接的模型（<b>同 API 配置只换模型</b>：选「跟随主 API」时沿用主 API 的源/密钥/端点，只把模型名换成轻量模型；选了连接配置则覆盖该配置的模型）。不填 = 用所选连接自己的模型。' + (subMode ? '管理员请求' : '整理请求') + '默认只发 system + user 两条消息：<b>不带整份主预设 / 角色卡 / 聊天历史</b>；需要破限就在下面「破限 / 预设片段」里勾选。</div>'
       + '<div class="sjda-field" style="margin-top:8px" data-sjda-orgpresetbox="1">'
       + '<label class="sjda-flabel">破限 / 预设片段<span class="sjda-formnote">从 ST 聊天补全预设里挑片段拼进' + (subMode ? '管理员请求' : '整理请求') + '；不选 = 不带</span></label>'
@@ -10442,6 +10669,7 @@ export function bootEditor() {
   function mgrSystemPrompt(task) {
     const dirOnly = task === 'dir';
     const splitPlot = !dirOnly && mgrCfg().plotSplit !== false;
+    const god = readPlayMode() === 'god';
     return [
       dirOnly
         ? '你是「世界基底」设定库的后台管理员；本次只负责**立即执行【设定方向 · 跟踪中】列出的方向**：按作者预先写好的方向把设定真的建出来 / 改到位。你只维护设定，不写剧情。'
@@ -10520,7 +10748,7 @@ export function bootEditor() {
       '  - 修正：称谓写反 / 明显笔误 → 先 - = 甲｜乙｜关系类型 删旧边，再用 = 重写（同批内可完成）；解除关系才用 - =；拿不准不删不改。',
       '  - 两端分类不符合 / 器物连器物 / 世界规则·律法制度·力量体系参与关系都会被挡下。',
       '',
-      ...(readPlayMode() === 'god' ? [
+      ...(god ? [
         '【主角条目（上帝模式：用户不扮演它，把它当普通角色；标题是 <user> 或角色名）】',
         '  - 可改字段（用 ~ 角色｜名字｜字段:新值）：性别、年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法；名称可改但别随意动；触发词 / 控制项不要写。',
       ] : [
@@ -10544,15 +10772,15 @@ export function bootEditor() {
       '  - 「习惯」= 长期稳定的日常小习惯 / 癖好（例：思考时爱转笔、睡前一定要喝茶、走路靠墙走）；「性癖」= 亲密关系里的长期偏好（只写人物与玩家；动物没有该字段，写性癖会被挡下）。',
       '  - 都非必填：新建角色 / 玩家时正文写到就带上（习惯 / 性癖）；正文明确揭示、改口或发生变化时用 ~ 角色｜标题｜习惯:… 或 ~ 角色｜标题｜性癖:… 覆盖（写稳定的倾向，不要写一次性的当下动作——那是当前动作）；没有写到不编造、不复述。',
       '',
-      '【当前状态（角色 · 玩家）：当前动作 / 内心想法】',
+      '【当前状态（' + (god ? '角色（含主角）' : '角色 · 玩家') + '）：当前动作 / 内心想法】',
       '  - 「当前动作」= 此刻正在做的事 / 处境（现场可见的客观事实；例：在图书馆查档案、重伤昏迷被关在医务室）；「内心想法」= 此刻心里的念头（未必说出口；写当下念头，不要复述性格）；两者都简短（二三十字以内），只写当下，不写过去经历、不写旁白。',
       '  - 正文明确写到某人的动作 / 处境 / 念头发生变化（出发、受伤、被俘、约定、改变主意、任务变更等）时，用 ~ 分类｜标题｜当前动作:… 或 ~ 分类｜标题｜内心想法:… 覆盖更新（写新的值，不是追加）；同批多人有变化就都写；没有变化不要每轮复述。',
-      '  - 新建角色时正文写了当前动作 / 内心想法就带上（没写可空，非必填）。玩家写 ~ 角色｜玩家名｜当前动作:…（玩家没有「内心想法」）。',
+      '  - 新建角色时正文写了当前动作 / 内心想法就带上（没写可空，非必填）。' + (god ? '主角（<user> 或角色名）也照此写。' : '玩家写 ~ 角色｜玩家名｜当前动作:…（玩家没有「内心想法」）。'),
       '',
       '【当前场景（@ 场景 行）】',
-      '  - 当前场景 = 此刻的时间 / 地点 / 在场角色（角色·人物，不含玩家：玩家天然在场）/ 备注（氛围、天气、特殊状况）。',
+      '  - 当前场景 = 此刻的时间 / 地点 / 在场角色（角色·人物' + (god ? '；上帝模式主角按普通角色可写进在场' : '，不含玩家：玩家天然在场') + '）/ 备注（氛围、天气、特殊状况）。',
       '  - 正文明确写到时间推进、换地点、有人加入 / 离场等变化时，用 @ 场景｜… 更新（只写变化的字段，未写的字段保留原值；要清空某字段写 字段:）。没有变化不要每轮复述。',
-      '  - 「在场」只写「角色 · 人物」条目的标题（多个用 、 隔开）；不要写玩家名字、不要写动物；名字不在条目里的会被忽略并记进反馈；不要为它新建条目。',
+      '  - 「在场」只写「角色 · 人物」条目的标题（多个用 、 隔开）；' + (god ? '上帝模式主角也可写进在场；' : '不要写玩家名字、') + '不要写动物；名字不在条目里的会被忽略并记进反馈；不要为它新建条目。',
       '',
       '【事件流水（@ 事件 行）】',
       '  - 只记「本轮正文已演出来、且会影响后续剧情」的大事（每轮 0–2 条）：重要相遇 / 约定 / 冲突、获得或失去关键物品 / 线索、离开或到达某地、目标或关系发生转折等；日常寒暄、琐事、复述不记，已记过的不重复记。',
@@ -10646,7 +10874,7 @@ export function bootEditor() {
           const c = curByIdM[a.cur];
           return a.name + '（' + (c ? c.name + ' ' + fmtMoney(c, a.balance) : '币种缺失') + '）';
         }).join('、') || '（无）';
-        secs.push('【玩家 · 金钱账户与币种（$ 金钱 行用）】\n币种：' + curTxt + '\n账户：' + acctTxt);
+        secs.push('【' + (readPlayMode() === 'god' ? '主角' : '玩家') + ' · 金钱账户与币种（$ 金钱 行用）】\n币种：' + curTxt + '\n账户：' + acctTxt);
       }
     }
     secs.push(cat.text);
@@ -10750,6 +10978,7 @@ export function bootEditor() {
     const manual = !!opts.manual;
     if (!mgrIsSub()) { if (manual) toast('warning', '当前是「主 API 写入」模式；切到副 API 接管后才用管理员。'); return { ok: false, why: 'not_sub' }; }
     if (orgBusy) { if (manual) toast('info', '正在整理，稍等…'); return { ok: false, why: 'busy' }; }
+    if (typeof maintBusy !== 'undefined' && maintBusy) { if (manual) toast('info', '正在整库维护，稍等…'); return { ok: false, why: 'busy' }; }
     if (mgrBusy) { mgrPending = true; if (manual) toast('info', '正在管理，稍等…'); return { ok: false, why: 'busy' }; }
     if (isLegacyChat()) { if (manual) toast('warning', '旧结构（只读）不参与副 API 管理。'); return { ok: false, why: 'legacy' }; }
     let arr = [];
@@ -10973,6 +11202,7 @@ export function bootEditor() {
   async function mgrRunDirections() {
     if (!mgrIsSub()) { toast('warning', '当前是「主 API 写入」模式：设定方向由主 AI 在下一轮按 <setting_goal> 执行；切到副 API 接管后可立即执行。'); return { ok: false, why: 'not_sub' }; }
     if (orgBusy) { toast('info', '正在整理，稍等…'); return { ok: false, why: 'busy' }; }
+    if (typeof maintBusy !== 'undefined' && maintBusy) { toast('info', '正在整库维护，稍等…'); return { ok: false, why: 'busy' }; }
     if (mgrBusy) { toast('info', '管理员正在忙，稍等…'); return { ok: false, why: 'busy' }; }
     if (isLegacyChat()) { toast('warning', '旧结构（只读）不参与副 API 管理。'); return { ok: false, why: 'legacy' }; }
     const goals0 = readGoals().list.filter(goalAlive);
@@ -11119,6 +11349,8 @@ export function bootEditor() {
     const hasStory = (() => { try { return (readStory().events || []).some((e) => e && String(e.mkey || '') === key); } catch (e) { return false; } })();
     const hasPlot = (() => { try { const ps = readPlot(); return !!(ps.snaps && ps.snaps[key]); } catch (e) { return false; } })();
     if (!o.patches[key] && !hasStory && !hasPlot) return { ok: false, why: 'no_patch' };
+    const w = hostWin();
+    if (w && typeof w.confirm === 'function' && !w.confirm('撤销第 ' + (id + 1) + ' 楼的副 API 管理结果？（回到本层之前的设定）')) return { ok: false, why: 'cancelled' };
     if (o.patches[key]) delete o.patches[key];
     if (o.dirPatches && o.dirPatches[key]) delete o.dirPatches[key];
     const st = weRebuild(chatLen(), o);
@@ -11430,7 +11662,7 @@ export function bootEditor() {
       const oab = decodeURIComponent(parts[3] || '');
       const oba = decodeURIComponent(parts[4] || '');
       const base = readBase();
-      const selfId0 = UI.itemId || a;
+      const selfId0 = parts[5] || UI.itemId || a;
       const isA0 = selfId0 === a;
       const otherId0 = isA0 ? b : a;
       const selfName0 = titleOf(base, selfId0) || '';
@@ -11461,19 +11693,27 @@ export function bootEditor() {
     }
     const selfId = parts[1] || '', otherId = parts[2] || '';
     if (kind !== 'affil') { toast('info', '这一种关系请删掉后重加（称谓是双向的）。'); return; }
-    const w = hostWin();
-    if (!w || typeof w.prompt !== 'function') { toast('warning', '当前环境不支持输入框。'); return; }
     const base = readBase();
     const cur = relIndex(base).affilBy[selfId] || [];
     const row = cur.find((x) => x.id === otherId);
-    const v = w.prompt('身份 / 职位（必填）', row ? (row.label || '') : '');
-    if (v == null) return;
-    const label = String(v).trim();
-    if (!label) { toast('warning', '身份/职位必填，如 学生'); return; }
-    const r = relUpsert(base, 'affil', selfId, otherId, label, '');
-    if (!r.ok) { toast('warning', r.why || '没保存成功'); return; }
-    writeBase(base); inject(); rerender();
-    toast('success', '已更新身份 / 职位。');
+    openPromptSheet({
+      title: '身份 / 职位',
+      label: '身份 / 职位',
+      value: row ? (row.label || '') : '',
+      placeholder: '如 学生 / 成员',
+      okText: '保存',
+      onOk: (v) => {
+        const label = String(v || '').trim();
+        if (!label) return '身份/职位必填，如 学生';
+        return () => {
+          const b2 = readBase();
+          const r = relUpsert(b2, 'affil', selfId, otherId, label, '');
+          if (!r.ok) { toast('warning', r.why || '没保存成功'); return; }
+          writeBase(b2); inject(); rerender();
+          toast('success', '已更新身份 / 职位。');
+        };
+      },
+    });
   }
 
 
@@ -11606,7 +11846,7 @@ export function bootEditor() {
     if (!nm) return 0;
     const c = ((readBase().cats) || []).find((x) => String(x.name || '').trim() === nm);
     if (!c) return 0;
-    let items = (c.items || []).filter((it) => it && !it.rel);
+    let items = (c.items || []).filter((it) => it && !it.rel && !isPlayerItem(it));
     const sn = String(subName || '').trim();
     /* 地理环境按整类（含各级子条目）计；其余按 (分类, 二级)。 */
     if (sn && nm !== '地理环境') items = items.filter((it) => String(it.sub || '') === sn);
@@ -11841,8 +12081,19 @@ export function bootEditor() {
     const c = findCat(base, catId);
     if (!c) return;
     const arr = c.items || [];
-    const i = arr.findIndex((x) => x.id === itemId);
-    if (i < 0 || !moveInArray(arr, i, i + dir)) return;
+    const it = arr.find((x) => x && x.id === itemId);
+    if (!it || isPlayerItem(it)) return;
+    const def = catDef(c.name);
+    /* v6.5.0：同 sub 组内移动，并跳过玩家条目（玩家条目固定不动） */
+    const groupKey = (x) => (def && def.subs ? String(x.sub || '') : '');
+    const peers = arr.filter((x) => x && !x.rel && !isPlayerItem(x) && groupKey(x) === groupKey(it));
+    const pi = peers.indexOf(it);
+    const pj = pi + dir;
+    if (pi < 0 || pj < 0 || pj >= peers.length) return;
+    const other = peers[pj];
+    const i = arr.indexOf(it), j = arr.indexOf(other);
+    if (i < 0 || j < 0) return;
+    arr[i] = other; arr[j] = it;
     writeBase(base); inject(); rerender();
   }
 
@@ -11901,6 +12152,8 @@ export function bootEditor() {
       const k = fd.k;
       if (obj[k] != null && String(obj[k]) !== '') fields[k] = String(obj[k]);
     }
+    /* v6.5.0：兼容旧便携键「当前状态」→ 归一到「当前动作」 */
+    if (obj.当前状态 != null && String(obj.当前状态) !== '' && !fields['当前动作']) fields['当前动作'] = String(obj.当前状态);
     const ext = emptyPlayerExt();
     const moneyIn = (obj.金钱 && typeof obj.金钱 === 'object') ? obj.金钱 : null;
     const curByName = {};
@@ -11993,6 +12246,9 @@ export function bootEditor() {
           if (def && def.tree) {
             const anc = geoAncestors(base, it);
             if (it.parent && anc.length) o.上级 = anc.map((x) => String(x.title || '').trim()).join('/');
+            /* v6.5.0：导出完整地理路径（含自身），导入按路径消歧 */
+            const gp = geoPathTitles(base, it).join('/');
+            if (gp) o.路径 = gp;
           }
           const f = {};
           for (const fd of fieldsOf(c.name, it.sub)) {
@@ -12013,6 +12269,12 @@ export function bootEditor() {
     });
     const R = relIndex(base);
     const nm = (id) => titleOf(base, id) || '';
+    /* v6.5.0：地理端点导出完整路径（同名地理可消歧） */
+    const nmRel = (id) => {
+      const loc = findItemById(base, id);
+      if (loc && loc.cat === '地理环境' && loc.item) return geoPathTitles(base, loc.item).join('/');
+      return nm(id);
+    };
     const rels = [];
     for (const r of (R.role || [])) {
       const o = { 类型: '角色关系', 甲: nm(r.a), 乙: nm(r.b) };
@@ -12022,7 +12284,7 @@ export function bootEditor() {
     }
     for (const aId of Object.keys(R.addrBy || {})) {
       const e = R.addrBy[aId];
-      if (e) rels.push({ 类型: '常住地址', 角色: nm(aId), 地点: nm(e.id) });
+      if (e) rels.push({ 类型: '常住地址', 角色: nm(aId), 地点: nmRel(e.id) });
     }
     for (const aId of Object.keys(R.ownerOf || {})) {
       const e = R.ownerOf[aId];
@@ -12039,7 +12301,7 @@ export function bootEditor() {
     }
     for (const aId of Object.keys(R.placeBy || {})) {
       for (const e of (R.placeBy[aId] || [])) {
-        const o = { 类型: '位置', 势力: nm(aId), 地点: nm(e.id) };
+        const o = { 类型: '位置', 势力: nm(aId), 地点: nmRel(e.id) };
         if (e.label) o.称谓 = e.label;
         rels.push(o);
       }
@@ -12049,7 +12311,7 @@ export function bootEditor() {
       if (e) rels.push({ 类型: '主人', 角色: nm(e.id), 动物: nm(aId) });
     }
     for (const aId of Object.keys(R.aboutOf || {})) {
-      for (const e of (R.aboutOf[aId] || [])) rels.push({ 类型: '关联', 历史: nm(aId), 对象: nm(e.id) });
+      for (const e of (R.aboutOf[aId] || [])) rels.push({ 类型: '关联', 历史: nm(aId), 对象: nmRel(e.id) });
     }
     const out = { 版本: 2, 分类: cats, 关系: rels };
     const pl = playerOf(base);
@@ -12220,11 +12482,18 @@ export function bootEditor() {
     }
     /* 关系：按名字解析两端；组合 / 数目 / 必填称谓全部走 relUpsert 校验 */
     const rels = Array.isArray(port.关系) ? port.关系 : [];
-    const findOne = (name, where) => {
-      const n0 = String(name == null ? '' : name).trim();
+    const findOne = (name, where, wantCat) => {
+      let n0 = String(name == null ? '' : name).trim();
       if (!n0) { errors.push('[' + where + '] 缺条目名'); return null; }
+      /* v6.5.0：支持「类型｜路径/标题」写法，并可按期望分类（wantCat）过滤查找 */
+      let onlyCat = wantCat ? String(wantCat).trim() : '';
+      const bar = n0.match(/^([^｜|]{1,12})\s*[｜|]\s*(.+)$/);
+      if (bar) {
+        const rc = weResolveCat(bar[1].trim());
+        if (rc && rc.cat) { onlyCat = rc.cat; n0 = String(bar[2] || '').trim(); }
+      }
       /* v5.0.0 修：玩家名可能是 `<user>` 宏（带 `>`，别当地理路径）—— 宏名不走地理路径分支，按标题 / 玩家别名找 */
-      if (/[\/／>＞›]/.test(n0) && !isUserMacroName(n0)) {
+      if (/[\/／>＞›]/.test(n0) && !isUserMacroName(n0) && (!onlyCat || onlyCat === '地理环境')) {
         const h = weFindGeoByPath(base, weGeoPathSegs(n0));
         if (h.ok) return { cat: '地理环境', item: h.item };
         errors.push('[' + where + '] 找不到地理路径「' + n0 + '」');
@@ -12233,10 +12502,11 @@ export function bootEditor() {
       const hits = [];
       for (const c of base.cats) {
         if (c.name === REL_CAT_NAME) continue;
+        if (onlyCat && c.name !== onlyCat) continue;
         for (const it of (c.items || [])) if (!it.rel && titleHitsItem(it, n0)) hits.push({ cat: c.name, item: it });
       }
       if (hits.length === 1) return hits[0];
-      if (!hits.length) errors.push('[' + where + '] 找不到「' + n0 + '」');
+      if (!hits.length) errors.push('[' + where + '] 找不到「' + n0 + '」' + (onlyCat ? ('（限定分类：' + onlyCat + '）') : ''));
       else errors.push('[' + where + '] 「' + n0 + '」重名（' + hits.map((x) => x.cat + (x.item.sub ? '·' + x.item.sub : '')).join('、') + '），无法按名字绑定');
       return null;
     };
@@ -12256,7 +12526,11 @@ export function bootEditor() {
       else if (kind === 'place') { aName = r.势力; bName = r.地点; ab = String(r.称谓 != null ? r.称谓 : (r.甲称 || '')).trim(); }
       else if (kind === 'master') { aName = r.动物; bName = r.角色; }
       else if (kind === 'about') { aName = r.历史; }
-      const A = findOne(aName, where);
+      const wantA = (kind === 'addr' || kind === 'affil' || kind === 'role' || kind === 'master') ? '角色'
+        : (kind === 'own') ? '器物' : (kind === 'place' || kind === 'orgrel') ? '势力组织' : (kind === 'about') ? '历史' : '';
+      const wantB = (kind === 'addr' || kind === 'place') ? '地理环境'
+        : (kind === 'own' || kind === 'master') ? '角色' : (kind === 'affil' || kind === 'orgrel') ? '势力组织' : (kind === 'role') ? '角色' : '';
+      const A = findOne(aName, where, wantA);
       if (!A) continue;
       let targets = [];
       if (kind === 'about') {
@@ -12264,7 +12538,7 @@ export function bootEditor() {
         if (!targets.length) { errors.push('[' + where + '] 关联缺「对象」'); continue; }
       } else targets = [bName];
       for (const t of targets) {
-        const B = findOne(t, where);
+        const B = findOne(t, where, wantB);
         if (!B) continue;
         if (A.item.id === B.item.id) { errors.push('[' + where + '] 关系两端不能是同一条'); continue; }
         const up = relUpsert(base, kind, A.item.id, B.item.id, ab, ba);
@@ -12275,9 +12549,20 @@ export function bootEditor() {
       const head = '导入校验未通过（' + errors.length + ' 处）：\n';
       return { ok: false, error: head + errors.slice(0, 30).map((x, i) => (i + 1) + '. ' + x).join('\n') + (errors.length > 30 ? '\n…还有 ' + (errors.length - 30) + ' 处' : '') };
     }
+    /* v6.5.0：可选附带项（分类配置 / 叙事视角 / 剧情事件）—— 只解析不落盘，由 doImportCommit 应用 */
+    const extra = {};
+    if (port.分类配置 && typeof port.分类配置 === 'object' && !Array.isArray(port.分类配置)) {
+      const cm = normCatsMapE(port.分类配置);
+      if (Object.keys(cm).length) extra.catsCfg = { v: 1, cats: cm };
+    }
+    if (typeof port.叙事视角 === 'string' && PLAY_MODES.indexOf(port.叙事视角) >= 0) extra.playMode = port.叙事视角;
+    if (Array.isArray(port.剧情事件)) {
+      const evs = port.剧情事件.filter((x) => x && typeof x === 'object' && !Array.isArray(x));
+      if (evs.length) extra.plotEvents = evs;
+    }
     /* v4.0.14：导入 / 合并后按地理树归一位置关系（只留最具体的一处；不写回收站）。 */
     try { placeNormalize(base, { noFx: true }); } catch (e) {}
-    return { ok: true, base: normBase(base), report: { addedItems: countItems(base), addedCats: [], skipped: [], conflicts: [], errors: [] } };
+    return { ok: true, base: normBase(base), report: { addedItems: countItems(base), addedCats: [], skipped: [], conflicts: [], errors: [] }, extra: extra };
   }
 
   // UTF-8 字节数（用于导出体积显示）
@@ -12382,6 +12667,39 @@ export function bootEditor() {
     return s;
   }
 
+  /* v6.5.0：面板内浮层输入对话框（替代 window.prompt —— 手机 WebView / 部分 ST 容器里 prompt 不可用或被拦）。
+   * opts: { title, label, value, placeholder, note, hint, okText, onOk(v) }
+   * onOk 返回 string = 校验错误（浮层不关，错误显示在浮层内）；返回函数 = 关闭浮层后执行；返回其它 = 直接关闭。 */
+  let promptSheetCb = null;
+  function openPromptSheet(opts) {
+    opts = opts || {};
+    promptSheetCb = (typeof opts.onOk === 'function') ? opts.onOk : null;
+    openSheet({
+      title: opts.title || '输入',
+      body: (opts.note ? '<div class="sjda-sheetnote" style="margin-top:0">' + opts.note + '</div>' : '')
+        + '<div class="sjda-field"><label class="sjda-flabel">' + esc(opts.label || '') + '<span class="sjda-freq">*</span></label>'
+        + '<input class="sjda-input" data-sjda-ps-input="1" value="' + esc(opts.value == null ? '' : String(opts.value)) + '" placeholder="' + esc(opts.placeholder || '') + '"></div>'
+        + (opts.hint ? '<div class="sjda-formhint">' + opts.hint + '</div>' : '')
+        + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-psok="1">' + esc(opts.okText || '确定') + '</button>',
+    });
+    const sh = sheetEl();
+    const inp = sh && sh.querySelector('[data-sjda-ps-input]');
+    if (inp && inp.focus) { try { inp.focus(); } catch (e) {} }
+  }
+  function promptSheetOk() {
+    const sh = sheetEl(); if (!sh) return;
+    const inp = sh.querySelector('[data-sjda-ps-input]');
+    const v = inp ? String(inp.value == null ? '' : inp.value) : '';
+    const cb = promptSheetCb;
+    if (!cb) { closeSheet(); return; }
+    const r = cb(v);
+    if (typeof r === 'string') { relLabelErr(r); return; }
+    promptSheetCb = null;
+    closeSheet();
+    if (typeof r === 'function') { try { r(); } catch (e) { warn('输入确认后执行失败', e); } }
+  }
+
   /* ---------- 8.7 人物关系配置器（v1.12）----------
    * 形态：浮层里列关系 → 「＋ 新建」→ 选 A / B（可搜索、可按分类筛）→ 选「关系类型」
    * （可搜索；类型库全局可扩）→ 保存成普通条目（带 rel:{a,b,ab,ba}，落在保留分类「人物关系」里）。
@@ -12467,7 +12785,7 @@ export function bootEditor() {
     openSheet({
       title: '最近删除',
       body: trashSheetBodyHtml(),
-      foot: '<button class="sjda-btn" data-sjda-cleartrash="1" style="color:#b3261e;border-color:#e8c9c6">清空记录</button>'
+      foot: '<button class="sjda-btn" data-sjda-cleartrash="1" style="color:var(--sjda-danger)">清空记录</button>'
         + '<button class="sjda-btn" data-sjda-sheetclose="1">关闭</button>',
     });
   }
@@ -12526,7 +12844,7 @@ export function bootEditor() {
       body: diagSheetBodyHtml(),
       foot: '<button class="sjda-btn" data-sjda-logcopy="1">复制日志</button>'
         + '<button class="sjda-btn" data-sjda-logexport="1">保存为文件</button>'
-        + '<button class="sjda-btn" data-sjda-logclear="1" style="color:#b3261e;border-color:#e8c9c6">清空</button>'
+        + '<button class="sjda-btn" data-sjda-logclear="1" style="color:var(--sjda-danger)">清空</button>'
         + '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
     });
   }
@@ -12552,6 +12870,19 @@ export function bootEditor() {
     else { box.textContent = ''; box.style.display = 'none'; }
   }
 
+  /* v6.5.0：导出可选附带项（分类配置 / 叙事视角 / 剧情事件） */
+  const exportInc = { cats: false, play: false, story: false };
+  function buildExportText(base) {
+    const port = portableOfBase(base);
+    if (exportInc.cats) {
+      try { const cc = readCatsCfg(); if (Object.keys(cc.cats || {}).length) port.分类配置 = cc; } catch (e) {}
+    }
+    if (exportInc.play) { try { port.叙事视角 = readPlayMode(); } catch (e) {} }
+    if (exportInc.story) {
+      try { const evs = (readPlot().events || []); if (evs.length) port.剧情事件 = JSON.parse(JSON.stringify(evs)); } catch (e) {}
+    }
+    return JSON.stringify(port, null, 2);
+  }
   function doExport() {
     const info = readBaseInfo();
     let text = '', n = 0, cats = 0, legacy = false;
@@ -12566,17 +12897,26 @@ export function bootEditor() {
     } else {
       const base = readBase();
       n = countItems(base);
-      if (!n) { toast('warning', '还没有任何设定，无需导出。'); return exportText(); }
-      text = exportText();
+      /* v6.5.0：只有玩家条目也允许导出（仅玩家导出） */
+      if (!n && !playerOf(base)) { toast('warning', '还没有任何设定，无需导出。'); return exportText(); }
+      text = buildExportText(base);
       cats = (base.cats || []).filter((c) => c.name !== REL_CAT_NAME).length;
     }
     const bytes = byteLen(text);
     sheetSaveName = legacy ? ('世界基底-自动-旧结构-v1-' + stamp() + '.json') : ('世界基底-自动-设定-v2-' + stamp() + '.json');
     const copied = copyText(text);          // 仍先自动复制一次（老习惯，最省事）
+    const incRow = legacy ? '' :
+      '<div class="sjda-sheetnote" style="margin-top:4px">可选附带（勾选后重新生成导出内容）：</div>'
+      + '<div class="sjda-itemrelacts" style="margin-top:2px;flex-wrap:wrap">'
+      + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="cats"' + (exportInc.cats ? ' checked' : '') + '> 分类配置</label>'
+      + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="play"' + (exportInc.play ? ' checked' : '') + '> 叙事视角</label>'
+      + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="story"' + (exportInc.story ? ' checked' : '') + '> 剧情事件</label>'
+      + '</div>';
     openSheet({
       title: legacy ? '导出旧结构（版本 1）' : '导出设定（版本 2）',
       body: (legacy ? '<div class="sjda-sheetnote">当前是旧结构（只读）。请导出后用<b>桌面编辑器</b>迁移成版本 2，再导入新结构。</div>' : '')
         + '<div class="sjda-stat"><span>分类 <b>' + cats + '</b></span><span>条目 <b>' + n + '</b></span><span>体积 <b>' + bytes + '</b> 字节</span></div>'
+        + incRow
         + '<div class="sjda-sheetnote ' + (copied ? 'sjda-sheetok">✓ 已复制到剪贴板，可直接去目标聊天粘贴' : 'sjda-sheetbad">✗ 复制到剪贴板失败 —— 请点下面的文本框全选后手动复制') + '</div>'
         + '<textarea class="sjda-sheetarea" data-sjda-exporttext="1" readonly>' + esc(text) + '</textarea>',
       foot: '<button class="sjda-btn" data-sjda-sheetcopy="1">再复制一次</button>'
@@ -12722,6 +13062,35 @@ export function bootEditor() {
 
   /* v1.9.0：名词库 / 「转为引用」/ 正文纯文字扫描 一并删除（[[ ]] 机制整体下线）。 */
 
+  /* v6.5.0：应用导入文件里的可选附带项（分类配置 / 叙事视角 / 剧情事件） */
+  function applyImportExtra(extra, merge) {
+    if (!extra || typeof extra !== 'object') return;
+    if (extra.catsCfg) {
+      try { writeCatsCfg(extra.catsCfg); applyCatsRuntime(); } catch (e) {}
+    }
+    if (extra.playMode) { try { writePlayMode(extra.playMode); } catch (e) {} }
+    if (Array.isArray(extra.plotEvents) && extra.plotEvents.length) {
+      try {
+        const st = readPlot();
+        const cur = Array.isArray(st.events) ? st.events : [];
+        const have = {};
+        for (const e of cur) if (e && e.id) have[String(e.id)] = 1;
+        for (const raw of extra.plotEvents) {
+          const ev = (typeof plotEventNorm === 'function') ? plotEventNorm(raw) : raw;
+          if (!ev) continue;
+          if (ev.id && have[String(ev.id)]) {
+            if (merge) continue;
+            ev.id = (typeof plotNewId === 'function') ? plotNewId() : ('pl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5));
+          }
+          cur.push(ev);
+          if (ev.id) have[String(ev.id)] = 1;
+        }
+        st.events = cur;
+        writePlot(st);
+      } catch (e) {}
+    }
+  }
+
   /* 提交导入（v2）。merge=true → 合并（同键且字段全同才跳过；同名不同字段两条都留）；
    * merge=false → 整体替换（原来的全没，先存快照）。旧结构聊天只能用替换方式迁移。 */
   function doImportCommit(merge) {
@@ -12751,6 +13120,7 @@ export function bootEditor() {
       writeBase(r.base, { replaceLegacy: true });
       /* 导入即新基线：旧楼层回退历史不延续（basis 重置、补丁清空）。 */
       try { weMarkBasis(); } catch (e) {}
+      try { applyImportExtra(r.extra, false); } catch (e) {}
       tplUsedWrite(null);
       inject(); closeSheet(); rerender();
       toast('success', '已导入 ' + n + ' 条设定（版本 2）。'
@@ -12774,7 +13144,9 @@ export function bootEditor() {
     if (w.confirm && !w.confirm(preview)) return;
 
     UI.catId = null; UI.itemId = null; UI.mode = 'read';
-    writeBase(mg.base); inject(); closeSheet(); rerender();
+    writeBase(mg.base);
+    try { applyImportExtra(r.extra, true); } catch (e) {}
+    inject(); closeSheet(); rerender();
     toast('success', '已合并：新增 ' + rep.addedItems + ' 条设定' + (rep.addedRels ? '、' + rep.addedRels + ' 条关系' : '') + ' / 跳过 ' + rep.skipped.length + ' 条重复。');
     if (rep.conflicts.length) {
       toast('warning', '同名但字段不同、两条都保留了：' + rep.conflicts.slice(0, 3)
@@ -12897,6 +13269,8 @@ export function bootEditor() {
       const pfk = t.getAttribute('data-sjda-pf');
       if (pfk != null && playerDraft && playerDraft.cur) {
         if (pfk === '名称') playerDraft.cur.title = String(t.value || '');
+        else if (pfk === '触发词') playerDraft.cur.trigger = String(t.value || '');
+        else if (pfk === '粘性') playerDraft.cur.sticky = String(t.value || '');
         else if (Object.prototype.hasOwnProperty.call(playerDraft.cur.f, pfk)) playerDraft.cur.f[pfk] = String(t.value || '');
         return;
       }
@@ -12946,6 +13320,13 @@ export function bootEditor() {
       }
       if (t.getAttribute('data-sjda-orgtimeout') != null) {
         orgCfgSave({ timeoutSec: Number(t.value) });
+        return;
+      }
+      /* v6.5.0：导出可选附带项（分类配置 / 叙事视角 / 剧情事件）→ 切换后重开导出浮层刷新文本 */
+      if (t.getAttribute('data-sjda-expinc') != null) {
+        const k = String(t.getAttribute('data-sjda-expinc') || '');
+        if (Object.prototype.hasOwnProperty.call(exportInc, k)) exportInc[k] = !!t.checked;
+        try { doExport(); } catch (e) {}
         return;
       }
       /* v5.2.0：设定维护模式（主 API / 副 API）+ 最近对话轮数 */
@@ -13165,6 +13546,7 @@ export function bootEditor() {
        *    否则点浮层里的按钮会连带把整个面板关掉。 */
       const SHEET_ACTIONS = {
         'data-sjda-sheetclose': () => closeSheet(),
+        'data-sjda-psok':       () => promptSheetOk(),
         'data-sjda-tploldexp':  (v) => tplOldExport(tplLoadLib().lib, v),
         'data-sjda-itploldexp': (v) => tplOldExport(itplLoadLib().lib, v),
         'data-sjda-trash':      () => { closeSheet(); openTrashSheet(); },
@@ -13330,6 +13712,8 @@ export function bootEditor() {
           const nx = (TAB_IDS.indexOf(v) >= 0) ? v : 'cur';
           if (nx === UI.tab) return;
           UI.tab = nx;
+          UI.itemId = null;
+          UI.prefill = null;
           searchQuery = '';             // 搜索是「当前设定」页的临时状态，切走就清
           plotEdit = null;              // 切页时退出方向的编辑态，避免下次进来停在半截表单
           UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
@@ -13509,10 +13893,8 @@ export function bootEditor() {
         searchQuery = '';
         UI.catId = v.slice(0, k);
         UI.itemId = v.slice(k + 1) || null;   // 有 item 部 → 直接打开编辑页
-        rerender();
-        const d2 = hostDoc();
-        const ta = d2 ? d2.querySelector('#' + PANEL_ID + ' .sjda-textarea') : null;
-        if (ta && ta.focus) ta.focus();
+        rerender({ top: true });
+        /* v6.5.0：不再强制 autofocus（移动端会立刻弹键盘把面板压成半屏） */
         return;
       }
       if (hitBtn('data-sjda-saveitem')) {
@@ -13568,7 +13950,8 @@ export function bootEditor() {
   const opsSlot = kvSlot(OPS_KEY,
     () => ({ v: 2, last: null, basis: null, patches: {}, dirPatches: {} }),
     (o) => (o && typeof o === 'object') ? o : null,
-    (v) => !v || (!v.last && !v.basis && !Object.keys(v.patches || {}).length && !Object.keys(v.dirPatches || {}).length));
+    (v) => !v || (!v.last && !v.basis && !Object.keys(v.patches || {}).length && !Object.keys(v.dirPatches || {}).length
+      && !v.mgrLast && !(Array.isArray(v.org) && v.org.length) && !v.orgState && !v.dirLast && !v.maint));
   WE_BASIS_READY = true;
   function readOps() {
     const o = opsSlot.read();
@@ -13631,9 +14014,21 @@ export function bootEditor() {
   /* 提取区块。别名兜底：模型会把语义化标签**翻译**成中文（这个坑踩过多次），
    * 只认字面 <world_edit> 的话会整轮读不到 —— 而"读不到"和"没写"长得一样。 */
   function weExtract(text) {
-    const s = String(text == null ? '' : text);
-    const m = s.match(/[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]([\s\S]*?)[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i);
-    return m ? String(m[1] || '') : null;
+    let s = String(text == null ? '' : text);
+    if (!s) return null;
+    /* v6.5.0：忽略行内反引号片段（正文里写 `<world_edit>` 不该被当成区块） */
+    s = s.replace(/`[^`\n]*`/g, ' ');
+    const OPEN = '[<＜]\\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\\s*[>＞]';
+    const CLOSE = '[<＜]\\s*[\\/／]\\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\\s*[>＞]';
+    const re = new RegExp(OPEN + '([\\s\\S]*?)' + CLOSE, 'gi');
+    const blocks = [];
+    let m;
+    while ((m = re.exec(s))) blocks.push(String(m[1] || ''));
+    if (blocks.length) return blocks.join('\n');     // v6.5.0：多块合并
+    /* v6.5.0：无闭合块时的未闭合尾兜底（只有开标签没有闭标签 → 取开标签之后到文末） */
+    const om = new RegExp(OPEN, 'i').exec(s);
+    if (om) return s.slice(om.index + om[0].length);
+    return null;
   }
 
   /* 一行拆成 { sym, parts }。全角符号一起收 —— 手机上中文输入法打出来就是全角。 */
@@ -13665,8 +14060,15 @@ export function bootEditor() {
   function weSplitTitleBody(s) {
     const t = String(s == null ? '' : s).trim();
     if (!t) return ['', ''];
+    /* v6.5.0：先处理「标题 字段:值」—— 空格后紧跟 字段: 时按空格切（避免把「林知夏 性别:女」切成标题「林知夏 性别」） */
+    const km = t.match(/^(.{1,20}?)\s+([\u4e00-\u9fa5A-Za-z0-9_]{1,12}\s*[:：][\s\S]*)$/);
+    if (km) {
+      const a = String(km[1] || '').trim();
+      const b = String(km[2] || '').trim();
+      if (a && b) return [a, b];
+    }
     const i = t.search(/[：:]/);
-    if (i > 0 && i <= 12 && !/[，。；、]/.test(t.slice(0, i))) {
+    if (i > 0 && i <= 12 && !/[，。；、\s]/.test(t.slice(0, i))) {
       const a = t.slice(0, i).trim();
       const b = t.slice(i + 1).trim();
       if (a && b) return [a, b];
@@ -13691,7 +14093,7 @@ export function bootEditor() {
       .replace(/[＝]/g, '=').replace(/[＃]/g, '#').replace(/[？]/g, '?').replace(/[！]/g, '!').replace(/[＄]/g, '$');
     /* 竖线家族全认：`｜`(全角) `|` `丨`(竖笔画) `∣` `¦` `│` `‖`。空格分隔不认。 */
     let parts = String(m[2] || '').split(/\s*[｜|丨∣¦│‖]\s*/).map((x) => String(x || '').trim());
-    parts = parts.filter((x, i) => i === 0 || x !== '');
+    parts = parts.filter((x) => x !== '');       // v6.5.0：空段全部过滤（含尾随分隔符）
     /* 关系删除：`- = 甲｜乙｜类型` → 归成 `= 甲｜乙｜类型` + del:true */
     if (sym === '-' && parts.length && /^[=＝]\s*/.test(parts[0])) {
       parts[0] = parts[0].replace(/^[=＝]\s*/, '').trim();
@@ -13706,9 +14108,9 @@ export function bootEditor() {
       const sp = weSplitTitleBody(parts[1]);
       if (sp[0] && sp[1]) parts = [parts[0], sp[0], sp[1]];
     }
-    /* 修改行同理：`~ 人物｜林知夏 性别:女` 要在字段名之前断开。 */
+    /* 修改行同理：`~ 人物｜林知夏 性别:女` 要在字段名之前断开（v6.5.0：正则由字段表动态生成）。 */
     if (sym === '~' && parts.length === 2) {
-      const k = parts[1].search(/(?:所属势力组织|所属势力|关联地理环境|关联地理|关联人物|关联势力|适用范围|规则内容|体系内容|历史内容|特殊功能|主要成员|触发词|类别|二级|类型|上级|标题|名称|触发|粘性|跟随|锁定|停用|性别|年龄|性格|种族|外貌|衣装|爱好|习惯|性癖|宠物|主人|介绍|位置|内容|器物|属于)\s*[:：]/);
+      const k = parts[1].search(WE_KV_SPLIT_RE);
       if (k > 0) {
         const a = parts[1].slice(0, k).trim();
         const b = parts[1].slice(k).trim();
@@ -13740,9 +14142,18 @@ export function bootEditor() {
     for (const f of PLAYER_FIELDS) s.add(f.k);     // v5.0.0：玩家独有字段（衣装）也要能被字段扫描器认成新段
     return s;
   })();
+  /* v6.5.0：`~ 标题 字段:值` 兜底切分用 —— 由字段表 + 控制键动态生成（长键优先，避免前缀误切） */
+  const WE_KV_SPLIT_RE = (() => {
+    const keys = new Set(WE_ALL_FIELD_KEYS);
+    for (const k of ['触发', '触发词', '粘性', '跟随', '跟随关系', '锁定', '停用', '类型', '类别', '二级', '上级', '标题', '名称']) keys.add(k);
+    const alt = Array.from(keys).filter(Boolean).sort((a, b) => b.length - a.length)
+      .map((x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    return new RegExp('(?:' + alt + ')\\s*[:：]');
+  })();
 
   /* 字段扫描器（v2）：先按 `｜` 切成段，从第 3 段起只认「已知字段键 / 控制键 + 冒号」为新段；
-   * 其它段一律用 `｜` 拼回上一字段的值（字段值里带 `｜` 不会被切坏）。不按 `；` 拆字段。 */
+   * 其它段一律用 `｜` 拼回上一字段的值（字段值里带 `｜` 不会被切坏）。不按 `；` 拆字段。
+   * v6.5.0：未知的中文「键:值」段也切成独立段（交给调用方报「字段不在模板里」，不再静默拼进上一字段值）。 */
   function weScanKV(parts, startIdx) {
     const segs = [];
     for (let i = startIdx; i < parts.length; i++) {
@@ -13752,6 +14163,7 @@ export function bootEditor() {
       if (kv) {
         const k0 = kv.k.replace(/\s+/g, '');
         if (WE_CTRL_KEYS.test(k0) || WE_ALL_FIELD_KEYS.has(k0)) isNew = true;
+        else if (/^[\u4e00-\u9fa5][\u4e00-\u9fa5A-Za-z0-9_]{0,11}$/.test(k0)) isNew = true;
       }
       if (isNew) segs.push({ k: kv.k.replace(/\s+/g, ''), v: kv.v });
       else if (segs.length) segs[segs.length - 1].v = segs[segs.length - 1].v + '｜' + raw;
@@ -14105,7 +14517,7 @@ export function bootEditor() {
     const loc = weLocateItem(base, cat, parts[1], weCatExplicitSub(parts[0]) ? rc.sub : '');
     if (!loc.ok) return loc;
     const it = loc.item;
-    if (isPlayerItem(it)) return weUpdV2Player(it, parts, ctx);
+    if (isPlayerItem(it)) return weUpdV2Player(base, it, parts, ctx);
     if (it.lock === true) return { ok: false, why: '「' + it.title + '」已锁定，AI 不可修改' };
     const oldTitleW = String(it.title || '').trim();
     const segs = weScanKV(parts, 2);
@@ -14192,19 +14604,58 @@ export function bootEditor() {
       }
     }
     if (!touched) return { ok: false, why: '没有可识别的字段（写成 字段:新值 / 上级:… / 触发:…）' };
-    if (draft.title !== it.title) {
+    const titleChanged = draft.title !== it.title;
+    const subMoved = !!def.subs && String(draft.sub || '') !== String(oldSub || '');
+    const parentMoved = !!def.tree && String(draft.parent || '') !== String(it.parent || '');
+    if (titleChanged || subMoved || parentMoved) {
       const c = (base.cats || []).find((x) => x.name === cat);
       const dup = (c.items || []).some((x) => x && x.id !== it.id && !x.rel
         && String(x.title || '').trim() === String(draft.title || '').trim()
         && (def.tree ? String(x.parent || '') === String(draft.parent || '') : String(x.sub || '') === String(draft.sub || '')));
-      if (dup) return { ok: false, why: '同层已有同名「' + draft.title + '」' };
+      if (dup) {
+        return { ok: false, why: (!titleChanged && (subMoved || parentMoved))
+          ? ('目标' + (def.tree ? '上级' : '类别') + '下已有同名「' + draft.title + '」')
+          : ('同层已有同名「' + draft.title + '」') };
+      }
     }
     const miss = weCheckRequired(cat, def.subs ? sub : '', draft.fields);
     if (miss.length) return { ok: false, why: '缺必填字段：' + miss.join('、') };
     for (const k of Object.keys(it)) delete it[k];
     Object.assign(it, draft);
+    if (subChanged && cat === '角色') {
+      /* v6.5.0：人物 ↔ 动物 切换 → 清理不再合法的关系边（进回收站） */
+      try { dropInvalidRelsForSub(base, it, { dry: !!(ctx && ctx.dry) }); } catch (e) {}
+    }
     if (oldTitleW && oldTitleW !== String(it.title || '').trim()) followTriggerRename(it, oldTitleW, it.title);
-    return { ok: true, title: draft.title, cat: cat, updated: true };
+    return { ok: true, title: draft.title, cat: cat, updated: true, oldTitle: oldTitleW };
+  }
+
+  /* 条目二级切换（人物 ↔ 动物）后，清理与该条目相连且不再满足端点类型的关系边（进回收站，可恢复）。 */
+  function dropInvalidRelsForSub(base, item, opts) {
+    if (!item || !item.id) return 0;
+    const rc = relCatOf(base);
+    if (!rc || !(rc.items || []).length) return 0;
+    const dry = !!(opts && opts.dry);
+    const keep = [];
+    let n = 0, idx = 0;
+    for (const e of rc.items) {
+      if (!e || !e.rel) { keep.push(e); continue; }
+      const touches = String(e.rel.a || '') === item.id || String(e.rel.b || '') === item.id;
+      if (touches) {
+        const la = findItemById(base, e.rel.a);
+        const lb = findItemById(base, e.rel.b);
+        const okEnds = la && lb && relEndsOk(e.rel.kind, { cat: la.cat, item: la.item }, { cat: lb.cat, item: lb.item });
+        if (!okEnds) {
+          if (!dry) pushTrash({ at: Date.now(), kind: 'item', catId: rc.id, catName: rc.name, idx: idx, item: JSON.parse(JSON.stringify(e)) });
+          idx++; n++; continue;
+        }
+      }
+      keep.push(e);
+    }
+    if (!n) return 0;
+    rc.items = keep;
+    if (!keep.length) base.cats = base.cats.filter((c) => c !== rc);
+    return n;
   }
 
   function categoryOf(base, name) {
@@ -14248,7 +14699,7 @@ export function bootEditor() {
 
   /* 玩家条目（v6.3.0）：非上帝模式 → AI 只能改 PLAYER_AI_FIELDS（性格已加入），名称 / 性别 / 内心想法 / 控制项挡下；
    * 上帝模式（用户不扮演该角色）→ 按普通「角色·人物」演绎：可改名称与任一常规字段（含性别 / 内心想法），控制项与关系仍走专门写法。 */
-  function weUpdV2Player(it, parts, ctx) {
+  function weUpdV2Player(base, it, parts, ctx) {
     const god = isGodMode() || !!(ctx && ctx.replay);
     const segs = weScanKV(parts, 2);
     const draft = JSON.parse(JSON.stringify(it));
@@ -14263,15 +14714,25 @@ export function bootEditor() {
       let k = s.k;
       /* 旧键「当前状态」归一为「当前动作」；下一步计划已取消（v6.0.0） */
       if (k === '当前状态' || k === '状态' || k === '当前状况' || k === '近况') k = '当前动作';
+      const fkNorm = normFieldKey('角色', '人物', k);
+      if (fkNorm) k = fkNorm;
       if (k === '标题' || k === '名称') {
         if (!god) return { ok: false, why: '玩家名称由玩家自己维护，AI 不能改' };
         const nt = String(v || '').trim();
         if (!nt) return { ok: false, why: '名称不能为空' };
+        const c0 = (base && base.cats ? base.cats : []).find((x) => x.name === '角色');
+        const dup0 = c0 && (c0.items || []).find((x) => x && !x.rel && x.id !== it.id && String(x.title || '').trim() === nt);
+        if (dup0) return { ok: false, why: '已有同名角色「' + nt + '」—— 主角名不能与角色重名（关系按名字认人）' };
         draft.title = nt; touched++; continue;
       }
       if (k === '性别' && !god) return { ok: false, why: '玩家「性别」由玩家维护，AI 不能改' };
       if (k === '内心想法' && !god) return { ok: false, why: '玩家没有「内心想法」字段；AI 可改：' + PLAYER_AI_FIELDS.join('、') };
-      if (/^(类型|类别|二级|上级|触发|触发词|粘性|跟随|跟随关系|锁定|停用)$/.test(k)) return { ok: false, why: '玩家条目不支持「' + k + '」' };
+      if (/^(类型|类别|二级|上级|触发|触发词|粘性|跟随|跟随关系|锁定|停用)$/.test(k)) {
+        if (!(god && /^(触发|触发词|粘性|跟随|跟随关系)$/.test(k))) return { ok: false, why: '玩家条目不支持「' + k + '」' };
+        if (k === '触发' || k === '触发词') { const arr = weNormTriggers(v.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean)); if (arr.length) draft.trigger = arr; else delete draft.trigger; touched++; continue; }
+        if (k === '粘性') { const n = parseInt(v, 10); if (Number.isFinite(n) && n >= 0) draft.sticky = Math.min(n, 9); else delete draft.sticky; touched++; continue; }
+        if (k === '跟随' || k === '跟随关系') { if (/^(是|true|1|y|yes)$/i.test(v)) draft.follow = true; else delete draft.follow; touched++; continue; }
+      }
       if (k === '关系') return { ok: false, why: '关系不写在 ~ 行：建用 = 行，删用 - = 行' };
       if (k === '正文') return { ok: false, why: '玩家条目没有自由正文；AI 可改：' + (god ? weFieldListHint('角色', '人物') : PLAYER_AI_FIELDS.join('、')) };
       if (god) {
@@ -14279,7 +14740,7 @@ export function bootEditor() {
         if (!fd) return { ok: false, why: '角色没有字段「' + k + '」；可用字段：' + weFieldListHint('角色', '人物') };
         if (fd.t === 'rel') return { ok: false, why: '「' + k + '」是关系型字段，不能手填：' + weRelSampleHint('角色', '人物', fd) };
       } else if (PLAYER_AI_FIELDS.indexOf(k) < 0) {
-        return { ok: false, why: '玩家不能改「' + k + '」；AI 可改：' + PLAYER_AI_FIELDS.join('、') + '（名称 / 性别 不可改）' };
+        return { ok: false, why: '玩家不能改「' + k + '」；玩家可改：' + PLAYER_AI_FIELDS.join('、') + '（名称 / 性别 不可改）' };
       }
       if (v === '') { delete draft.fields[k]; touched++; }
       else {
@@ -14428,7 +14889,13 @@ export function bootEditor() {
       const cred = String(parts[1] || '').trim();
       const expr = String(parts[2] || '').trim();
       let note = '';
-      for (let i = 3; i < parts.length; i++) { const kv = weKV(parts[i]); if (kv && /^(说明|备注|原因)$/.test(kv.k)) note = kv.v; }
+      for (let i = 3; i < parts.length; i++) {
+        const seg = String(parts[i] || '').trim();
+        if (!seg) continue;
+        const kv = weKV(seg);
+        if (kv && /^(说明|备注|原因)$/.test(kv.k)) { note = kv.v; continue; }
+        return { ok: false, why: '负债行不认识「' + seg + '」；写成 $ 负债｜债主｜±金额｜说明:…' };
+      }
       if (!cred || !expr) return { ok: false, why: '负债行写成：$ 负债｜债主｜±金额（可加 ｜说明:…）' };
       const cur = currencyForExpr(mny, expr);
       if (!cur) return { ok: false, why: '看不出用哪种币种：请在金额里带单位（现有：' + (mny.currencies.map((c) => c.name).join('、') || '无') + '）' + (mny.currencies.length ? '' : '—— 先在面板「玩家」页 · 金钱 → ＋ 币种 里添加币种') };
@@ -14467,12 +14934,15 @@ export function bootEditor() {
       if (!name) return { ok: false, why: '物品名称不能为空' };
       const kv = {};
       let locTok = null;
+      const ITEM_KEYS = ['数量', '位置', '说明', '器物', '原位置', '随身'];
       for (let i = 2; i < parts.length; i++) {
         const seg = String(parts[i] || '').trim();
         if (!seg) continue;
         if (seg === '随身') { locTok = ''; continue; }
         const p = weKV(seg);
-        if (p) kv[p.k] = p.v;
+        if (!p) return { ok: false, why: '物品行不认识「' + seg + '」；可用：随身 / 位置:… / 数量:… / 说明:… / 器物:… / 原位置:…' };
+        if (ITEM_KEYS.indexOf(p.k) < 0) return { ok: false, why: '物品行不认识「' + p.k + '」；可用：数量 / 位置 / 说明 / 器物 / 原位置' };
+        kv[p.k] = p.v;
       }
       const has = (k) => Object.prototype.hasOwnProperty.call(kv, k);
       const locGiven = (locTok !== null) || has('位置') || has('随身');
@@ -14495,7 +14965,12 @@ export function bootEditor() {
         if (op === '+') {
           const loc = locGiven ? locVal : '';
           const hit = items.find((x) => x.name === name && (x.loc || '') === loc);
-          if (hit) hit.qty += qty;
+          if (hit) {
+            hit.qty += qty;
+            /* v6.5.0：+ 合并保留并补全 note / relic（不拿空值覆盖已有值） */
+            if (has('说明') && String(kv['说明'] || '').trim()) hit.note = String(kv['说明']).trim();
+            if (relicId) hit.relic = relicId;
+          }
           else {
             const one = { id: nextListId(items, 'pi'), name, qty, loc };
             if (relicId) one.relic = relicId;
@@ -14519,12 +14994,25 @@ export function bootEditor() {
       if (!cands.length) return { ok: false, why: '没有物品「' + name + '」' };
       if (cands.length > 1) return { ok: false, why: '有 ' + cands.length + ' 件同名物品「' + name + '」，请写 原位置:… 指定哪一件' };
       const it0 = cands[0];
+      const oldLoc0 = it0.loc || '';
       let changed = 0;
       if (has('数量')) { const q = Math.floor(Number(kv['数量'])); if (!Number.isFinite(q) || q < 1) return { ok: false, why: '数量要是正整数（删物品用 -）' }; it0.qty = q; changed++; }
       if (locGiven) { it0.loc = locVal; changed++; }
       if (has('说明')) { const s = String(kv['说明'] || '').trim(); if (s) it0.note = s; else delete it0.note; changed++; }
       if (has('器物')) { if (relicId) it0.relic = relicId; else delete it0.relic; changed++; }
       if (!changed) return { ok: false, why: '没有要改的内容（可用 数量 / 位置 / 说明 / 器物 / 原位置）' };
+      /* v6.5.0：移动到新位置时，若目标位置已有同名同位置物品 → 合并数量（并保留缺失的说明/器物） */
+      if (locGiven && locVal !== oldLoc0) {
+        const same = items.find((x) => x !== it0 && x.name === name && (x.loc || '') === locVal);
+        if (same) {
+          same.qty += it0.qty;
+          if (!same.note && it0.note) same.note = it0.note;
+          if (!same.relic && it0.relic) same.relic = it0.relic;
+          ext.items = items.filter((x) => x !== it0);
+          save();
+          return { ok: true, title: '物品 ~ ' + name + '（并入同位置 ' + same.qty + ' 件）', player: true };
+        }
+      }
       save();
       return { ok: true, title: '物品 ~ ' + name, player: true };
     }
@@ -14575,22 +15063,23 @@ export function bootEditor() {
     if (!A.ok) return A;
     const la0 = { cat: A.cat, item: A.item };
     const bToks = /[,，、]/.test(bTok) ? bTok.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) : [bTok];
-    if (bToks.length > 1) {
-      /* 多目标只在「关联」上合法；先探测第一目标确定 kind */
-      const B0 = weRelResolve(base, bToks[0]);
-      if (!B0.ok) return B0;
-      const k0 = weRelKindFor(la0, { cat: B0.cat, item: B0.item }, typeWord || '关联');
-      if (k0.kind !== 'about') return { ok: false, why: '只有「关联」（历史 → 目标）可以在第二段写多个目标（逗号分隔）' };
-    }
-    let created = 0, updated = 0, existed = 0, lastId = '';
+    if (!bToks.length) return { ok: false, why: '关系要写「= 甲｜乙｜关系类型」（如 = 林知夏｜北京｜常住地址）' };
+    const multi = bToks.length > 1;
+    /* v6.5.0：多目标逗号分隔原子预校验 —— 全部目标先解析 / 校验通过，再统一写入（不半途而废） */
+    const plan = [];
     for (const bt of bToks) {
       const B = weRelResolve(base, bt);
       if (!B.ok) return B;
       if (!ctx.replay && (isCatOff(A.cat) || isCatOff(B.cat))) return { ok: false, why: '分类「' + (isCatOff(A.cat) ? A.cat : B.cat) + '」已停用：AI 不能写涉及它的关系' };
-      const lb0 = { cat: B.cat, item: B.item };
       if (A.item.id === B.item.id) return { ok: false, why: '关系两端不能是同一条' };
-      const kd = weRelKindFor(la0, lb0, typeWord);
+      const kd = weRelKindFor(la0, { cat: B.cat, item: B.item }, multi ? (typeWord || '关联') : typeWord);
       if (!kd.kind) return { ok: false, why: kd.why };
+      if (multi && kd.kind !== 'about') return { ok: false, why: '只有「关联」（历史 → 目标）可以在第二段写多个目标（逗号分隔）' };
+      plan.push({ B: B, kd: kd });
+    }
+    let created = 0, updated = 0, existed = 0, lastId = '';
+    for (const p of plan) {
+      const B = p.B, kd = p.kd;
       let aId = A.item.id, bId = B.item.id;
       if (kd.swap) { aId = B.item.id; bId = A.item.id; }
       const seed = ['rel', ctx.layerKey || 'x', String(ctx.opIdx == null ? 0 : ctx.opIdx), kd.kind, aId, bId, ab + '|' + ba].join('|');
@@ -14619,13 +15108,21 @@ export function bootEditor() {
     const A = weRelResolve(base, aTok);
     if (!A.ok) return A;
     const bToks = /[,，、]/.test(bTok) ? bTok.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) : [bTok];
-    let count = 0;
+    if (!bToks.length) return { ok: false, why: '解除关系要写「- = 甲｜乙｜关系类型」' };
+    /* v6.5.0：多目标原子预校验（先全部解析 / 校验，再统一删除） */
+    const plan = [];
     for (const bt of bToks) {
       const B = weRelResolve(base, bt);
       if (!B.ok) return B;
       if (!ctx.replay && (isCatOff(A.cat) || isCatOff(B.cat))) return { ok: false, why: '分类「' + (isCatOff(A.cat) ? A.cat : B.cat) + '」已停用：AI 不能写涉及它的关系' };
+      if (A.item.id === B.item.id) return { ok: false, why: '关系两端不能是同一条' };
       const kd = weRelKindFor({ cat: A.cat, item: A.item }, { cat: B.cat, item: B.item }, typeWord);
       if (!kd.kind) return { ok: false, why: kd.why };
+      plan.push({ B: B, kd: kd });
+    }
+    let count = 0;
+    for (const p of plan) {
+      const B = p.B, kd = p.kd;
       let aId = A.item.id, bId = B.item.id;
       if (kd.swap) { aId = B.item.id; bId = A.item.id; }
       const r = relDelete(base, kd.kind, aId, bId, ab, ba, { dry: !!ctx.dry });
@@ -14773,11 +15270,13 @@ export function bootEditor() {
       }
       if (r && r.ok && r.wantParent && r.id) pendingGeos.push({ itemId: r.id, token: r.wantParent });
       if (r && r.ok && !noFx && !silent && (op.sym === '~' || (op.sym === '+' && r.updated))) {
-        try { goalMarkModifyDone(r.cat || (op.parts && op.parts[0]), r.title || (op.parts && op.parts[1])); } catch (e) {}
+        try { goalMarkModifyDone(r.cat || (op.parts && op.parts[0]), r.oldTitle || r.title || (op.parts && op.parts[1])); } catch (e) {}
       }
       if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: false, updated: !!r.updated, idx: usedIdx });
       else skip.push({ raw: op.raw, why: (r && r.why) || '未执行' });
     }
+    /* 后置重挂（v6.5.0：先于 `=` 关系行 —— 本轮新建地理条目的上级先补好，位置关系才能按地理树正确折叠/校验）。 */
+    if (pendingGeos.length) reparentPass(base, pendingGeos);
     /* `=` 关系行后置：同一块里 `+` 新建的条目可能先被 `=` 引用（顺序写反也能成）。 */
     for (const it0 of relOps) {
       const op = it0.op;
@@ -14790,9 +15289,7 @@ export function bootEditor() {
       if (r && r.ok) done.push({ raw: op.raw, title: r.title || '', dup: false, updated: false, idx: it0.opIdx });
       else skip.push({ raw: op.raw, why: (r && r.why) || '未执行' });
     }
-    /* 后置重挂（v2）：本轮 `+` 缺上级（`上级:北京` 尚未存在）→ ops 全部跑完后按唯一命中挂上。
-     * 不进反馈；同名多条视为无法解析（保持顶级）。dry 与实写一致。 */
-    if (pendingGeos.length) reparentPass(base, pendingGeos);
+    /* 后置重挂兜底（pendingGeos 已在 `=` 之前处理；此处只保留原注释位置避免重复调用）。 */
     if (done.length) {
       if (deadIds.size) {
         try { dropRelsFor(base, deadIds, { dry: noFx }); } catch (e) {}
@@ -14835,6 +15332,11 @@ export function bootEditor() {
       }
       if (bad) continue;
       item.parent = hit.id;
+      /* v6.5.0：新建子地理默认触发词 = 标题（补挂上级成功后同样生效） */
+      if (!Array.isArray(item.trigger) || !item.trigger.length) {
+        const tt = String(item.title || '').trim();
+        if (tt) item.trigger = [tt];
+      }
       n++;
     }
     return n;
@@ -14870,7 +15372,9 @@ export function bootEditor() {
     const s = String((m && m.mes) || '');
     let h = 0;
     for (let i = 0; i < s.length; i++) h = ((h * 31) + s.charCodeAt(i)) | 0;
-    return String(h) + '|' + String((m && m.swipe_id != null) ? m.swipe_id : 0) + '|' + s.length;
+    /* v6.5.0：存在 send_date 时纳入指纹（同一内容不同发送时间视为不同楼层）；无 send_date 的测试夹具保持原口径 */
+    const sd = (m && m.send_date != null && String(m.send_date) !== '') ? String(m.send_date) : '';
+    return String(h) + '|' + String((m && m.swipe_id != null) ? m.swipe_id : 0) + '|' + s.length + (sd ? ('|' + sd) : '');
   }
   function weLastKey() {
     try {
@@ -15059,6 +15563,41 @@ export function bootEditor() {
       if (st.used || dropped || lastDead) { weCommit(st); writeOps(o); }
       return true;
     } catch (e) { warn('按楼层重建设定失败', e); return false; }
+  }
+
+  /* v6.5.0：非末楼被编辑 → 重扫该楼 <world_edit> 生成补丁（无区块 / 全被挡则旧补丁保持清除态）。 */
+  function rescanFloorEdit(idx) {
+    try {
+      const arr = ctx().chat || [];
+      const m = arr[idx];
+      if (!m || m.is_user || isLegacyChat() || mgrIsSub()) return false;
+      const o = readOps();
+      if (!o.basis) return false;
+      const key = weKey(m);
+      if (o.patches[key]) return false;
+      const body = weExtract(m.mes);
+      if (body == null) return false;
+      const st = weRebuild(idx, o);
+      if (!st) return false;
+      const work = normBase(JSON.parse(JSON.stringify(st.base)));
+      const ops = [];
+      let opIdx = 0;
+      for (const ln of String(body || '').split(/\r?\n/)) {
+        const one = weParseLine(ln);
+        if (!one) continue;
+        one.idx = opIdx++;
+        ops.push(one);
+      }
+      if (!ops.length) return false;
+      const r = weApply(ops, { allowAdd: goalActive(), manual: true, base: work, dry: true, noFx: true, silent: true, layerKey: key, floor: idx + 1, fbMkey: key });
+      const lines = r.done.map((x) => x.raw).filter(Boolean);
+      const idxs = r.done.map((x) => x.idx);
+      if (!lines.length) return false;
+      o.patches[key] = { fp: weFp(m, idx), lines: lines, idxs: idxs, at: Date.now() };
+      writeOps(o);
+      log('非末楼被编辑：已重扫该楼 <world_edit>（' + lines.length + ' 条）');
+      return true;
+    } catch (e) { return false; }
   }
 
   /* 入口：读最后一条 AI 消息里的区块并应用。
@@ -15688,30 +16227,43 @@ export function bootEditor() {
   function tplStoreCurrent() {
     const w = hostWin();
     const base = readBase();
-    if (!countItems(base)) { toast('warning', '本聊天还没有设定，没什么可存的。'); return; }
+    /* v6.5.0：只有玩家条目也允许存为模板（仅玩家模板） */
+    if (!countItems(base) && !playerOf(base)) { toast('warning', '本聊天还没有设定，没什么可存的。'); return; }
     const r = tplLoadLib();
     if (r.unavailable) { toast('error', '当前 ST 版本不支持全局存储，无法保存模板。'); return; }
     const guess = '模板 ' + tplNow();
-    const name = w.prompt ? w.prompt('模板名称：', guess) : null;
-    if (name == null) return;
-    const nm = String(name).trim();
-    if (!nm) { toast('warning', '名称不能为空。'); return; }
-    const lib = r.lib;
-    const hit = tplFind(lib, nm);
-    if (hit && w.confirm && !w.confirm('已有同名模板「' + nm + '」（' + countItems(hit.base) + ' 条）。用本聊天当前设定覆盖它？')) return;
-    tplUpsert(lib, nm, base, tplNow(), readCatsCfg());
-    /* v2.1：**当前用户还没绑任何模板时**顺手绑上。
-     * 为什么不问一句：这一步几乎总是用户想要的（他刚在这套设定里写完了自己的人设），
-     * 多问一次就是一次打断。已经有绑定则绝不改 —— 覆盖绑定比不绑更糟。 */
-    let autoBind = '';
-    const who = curPersona();
-    if (personaHas(who) && !tplForPersona(lib, who)) {
-      const br = tplBind(lib, nm, who);
-      if (br.ok) autoBind = ' 已顺带绑定到当前用户「' + (who.name || '无名') + '」（可在上面解除）。';
-    }
-    if (!tplSaveLib(lib)) { toast('error', '保存模板失败（全局存储写入被拒绝）。'); return; }
-    toast('success', '已存为模板《' + nm + '》' + (hit ? '（覆盖了旧的）' : '') + '。' + autoBind);
-    doTemplates();
+    openPromptSheet({
+      title: '存为模板',
+      label: '模板名称',
+      value: guess,
+      okText: '保存',
+      onOk: (name) => {
+        const nm = String(name == null ? '' : name).trim();
+        if (!nm) return '名称不能为空。';
+        return () => {
+          const w = hostWin();
+          const r2 = tplLoadLib();
+          if (r2.unavailable) { toast('error', '当前 ST 版本不支持全局存储，无法保存模板。'); return; }
+          const lib = r2.lib;
+          const base2 = readBase();
+          const hit = tplFind(lib, nm);
+          if (hit && w.confirm && !w.confirm('已有同名模板「' + nm + '」（' + countItems(hit.base) + ' 条）。用本聊天当前设定覆盖它？')) return;
+          tplUpsert(lib, nm, base2, tplNow(), readCatsCfg());
+          /* v2.1：**当前用户还没绑任何模板时**顺手绑上。
+           * 为什么不问一句：这一步几乎总是用户想要的（他刚在这套设定里写完了自己的人设），
+           * 多问一次就是一次打断。已经有绑定则绝不改 —— 覆盖绑定比不绑更糟。 */
+          let autoBind = '';
+          const who = curPersona();
+          if (personaHas(who) && !tplForPersona(lib, who)) {
+            const br = tplBind(lib, nm, who);
+            if (br.ok) autoBind = ' 已顺带绑定到当前用户「' + (who.name || '无名') + '」（可在上面解除）。';
+          }
+          if (!tplSaveLib(lib)) { toast('error', '保存模板失败（全局存储写入被拒绝）。'); return; }
+          toast('success', '已存为模板《' + nm + '》' + (hit ? '（覆盖了旧的）' : '') + '。' + autoBind);
+          doTemplates();
+        };
+      },
+    });
   }
   function tplUse(name) {
     const w = hostWin();
@@ -15746,7 +16298,7 @@ export function bootEditor() {
     if (t.schema !== 2) { toast('warning', '旧格式模板只读（不可修改）；请用桌面编辑器迁移。'); return; }
     const base = readBase();
     const n = countItems(base);
-    if (!n) { toast('warning', '本聊天还没有设定，不能用空的去替换模板。'); return; }
+    if (!n && !playerOf(base)) { toast('warning', '本聊天还没有设定，不能用空的去替换模板。'); return; }
     if (w.confirm && !w.confirm('把《' + name + '》的内容整体替换为本聊天当前的 ' + n + ' 条设定？\n'
       + '模板名称与它绑定的用户不变；本聊天不受影响。\n'
       + '⚠️ 模板里原来的 ' + countItems(t.base) + ' 条内容会被覆盖，且无法撤销。')) return;
@@ -15768,21 +16320,31 @@ export function bootEditor() {
     doTemplates();
   }
   function tplRename(name) {
-    const w = hostWin();
     const r = tplLoadLib();
     const t = tplFind(r.lib, name);
     if (!t) return;
     if (t.schema !== 2) { toast('warning', '旧格式模板只读（不可改名）；请用桌面编辑器迁移。'); return; }
-    const to = w.prompt ? w.prompt('把模板改成：', name) : null;
-    if (to == null) return;
-    const nm = String(to).trim();
-    if (!nm || nm === name) return;
-    if (tplFind(r.lib, nm)) { toast('warning', '已有同名模板「' + nm + '」。'); return; }
-    t.name = nm;
-    if (r.lib.def === name) r.lib.def = nm;
-    if (!tplSaveLib(r.lib)) { toast('error', '保存失败（全局存储写入被拒绝）。'); return; }
-    toast('success', '模板已改名为《' + nm + '》。');
-    doTemplates();
+    openPromptSheet({
+      title: '模板改名',
+      label: '新名称',
+      value: name,
+      okText: '改名',
+      onOk: (to) => {
+        const nm = String(to == null ? '' : to).trim();
+        if (!nm || nm === name) return () => {};
+        if (tplFind(tplLoadLib().lib, nm)) return '已有同名模板「' + nm + '」。';
+        return () => {
+          const r2 = tplLoadLib();
+          const t2 = tplFind(r2.lib, name);
+          if (!t2) return;
+          t2.name = nm;
+          if (r2.lib.def === name) r2.lib.def = nm;
+          if (!tplSaveLib(r2.lib)) { toast('error', '保存失败（全局存储写入被拒绝）。'); return; }
+          toast('success', '模板已改名为《' + nm + '》。');
+          doTemplates();
+        };
+      },
+    });
   }
   function tplDelete(name) {
     const w = hostWin();
@@ -16071,7 +16633,7 @@ export function bootEditor() {
     /* 覆盖同名时把"跳过"改成"就地替换"；条目模板同理。替换后仍保留备份里的绑定用户。 */
     const putT = (x) => {
       const hit = tplFind(libT, x.name);
-      const rec = Object.assign({ name: x.name, base: x.base, updatedAt: x.updatedAt },
+      const rec = Object.assign({ name: x.name, schema: 2, base: x.base, updatedAt: x.updatedAt },
         x.persona ? { persona: x.persona } : {});
       if (hit) {
         if (over) {
@@ -16088,7 +16650,7 @@ export function bootEditor() {
     };
     const putI = (x) => {
       const hit = tplFind(libI, x.name);
-      const rec = { name: x.name, base: x.base, updatedAt: x.updatedAt };
+      const rec = { name: x.name, schema: 2, base: x.base, updatedAt: x.updatedAt };
       if (hit) {
         if (over) {
           const at = libI.list.indexOf(hit);
@@ -16398,7 +16960,8 @@ export function bootEditor() {
       if (rt.unavailable) { toast('error', '全局存储不可用，存不了基础模板。'); return; }
       const hitT = tplFind(rt.lib, nm);
       if (hitT && w.confirm && !w.confirm('已有同名基础模板《' + nm + '》（' + countItems(hitT.base) + ' 条）。覆盖它？')) return;
-      tplUpsert(rt.lib, nm, out, tplNow());
+      /* v6.5.0：存基础模板时保留当前聊天的分类配置（cats） */
+      tplUpsert(rt.lib, nm, out, tplNow(), readCatsCfg());
       let autoBind = '';
       const who = curPersona();
       if (personaHas(who) && !tplForPersona(rt.lib, who)) {
@@ -16489,19 +17052,29 @@ export function bootEditor() {
       + (rep.conflicts.length ? '；' + rep.conflicts.length + ' 条同名但字段不同（都保留了，请核对）' : '') + '。');
   }
   function itplRename(name) {
-    const w = hostWin();
     const r = itplLoadLib();
     const t = itplFind(r.lib, name);
     if (!t) return;
-    const to = w.prompt ? w.prompt('把条目模板改成：', name) : null;
-    if (to == null) return;
-    const nm = String(to).trim();
-    if (!nm || nm === name) return;
-    if (itplFind(r.lib, nm)) { toast('warning', '已有同名条目模板「' + nm + '」。'); return; }
-    t.name = nm;
-    if (!itplSaveLib(r.lib)) { toast('error', '保存失败（全局存储写入被拒绝）。'); return; }
-    toast('success', '条目模板已改名为《' + nm + '》。');
-    doTemplates();
+    openPromptSheet({
+      title: '条目模板改名',
+      label: '新名称',
+      value: name,
+      okText: '改名',
+      onOk: (to) => {
+        const nm = String(to == null ? '' : to).trim();
+        if (!nm || nm === name) return () => {};
+        if (itplFind(itplLoadLib().lib, nm)) return '已有同名条目模板「' + nm + '」。';
+        return () => {
+          const r2 = itplLoadLib();
+          const t2 = itplFind(r2.lib, name);
+          if (!t2) return;
+          t2.name = nm;
+          if (!itplSaveLib(r2.lib)) { toast('error', '保存失败（全局存储写入被拒绝）。'); return; }
+          toast('success', '条目模板已改名为《' + nm + '》。');
+          doTemplates();
+        };
+      },
+    });
   }
   function itplDelete(name) {
     const w = hostWin();

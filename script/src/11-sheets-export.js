@@ -249,7 +249,7 @@
       const oab = decodeURIComponent(parts[3] || '');
       const oba = decodeURIComponent(parts[4] || '');
       const base = readBase();
-      const selfId0 = UI.itemId || a;
+      const selfId0 = parts[5] || UI.itemId || a;
       const isA0 = selfId0 === a;
       const otherId0 = isA0 ? b : a;
       const selfName0 = titleOf(base, selfId0) || '';
@@ -280,19 +280,27 @@
     }
     const selfId = parts[1] || '', otherId = parts[2] || '';
     if (kind !== 'affil') { toast('info', '这一种关系请删掉后重加（称谓是双向的）。'); return; }
-    const w = hostWin();
-    if (!w || typeof w.prompt !== 'function') { toast('warning', '当前环境不支持输入框。'); return; }
     const base = readBase();
     const cur = relIndex(base).affilBy[selfId] || [];
     const row = cur.find((x) => x.id === otherId);
-    const v = w.prompt('身份 / 职位（必填）', row ? (row.label || '') : '');
-    if (v == null) return;
-    const label = String(v).trim();
-    if (!label) { toast('warning', '身份/职位必填，如 学生'); return; }
-    const r = relUpsert(base, 'affil', selfId, otherId, label, '');
-    if (!r.ok) { toast('warning', r.why || '没保存成功'); return; }
-    writeBase(base); inject(); rerender();
-    toast('success', '已更新身份 / 职位。');
+    openPromptSheet({
+      title: '身份 / 职位',
+      label: '身份 / 职位',
+      value: row ? (row.label || '') : '',
+      placeholder: '如 学生 / 成员',
+      okText: '保存',
+      onOk: (v) => {
+        const label = String(v || '').trim();
+        if (!label) return '身份/职位必填，如 学生';
+        return () => {
+          const b2 = readBase();
+          const r = relUpsert(b2, 'affil', selfId, otherId, label, '');
+          if (!r.ok) { toast('warning', r.why || '没保存成功'); return; }
+          writeBase(b2); inject(); rerender();
+          toast('success', '已更新身份 / 职位。');
+        };
+      },
+    });
   }
 
 
@@ -425,7 +433,7 @@
     if (!nm) return 0;
     const c = ((readBase().cats) || []).find((x) => String(x.name || '').trim() === nm);
     if (!c) return 0;
-    let items = (c.items || []).filter((it) => it && !it.rel);
+    let items = (c.items || []).filter((it) => it && !it.rel && !isPlayerItem(it));
     const sn = String(subName || '').trim();
     /* 地理环境按整类（含各级子条目）计；其余按 (分类, 二级)。 */
     if (sn && nm !== '地理环境') items = items.filter((it) => String(it.sub || '') === sn);
@@ -660,8 +668,19 @@
     const c = findCat(base, catId);
     if (!c) return;
     const arr = c.items || [];
-    const i = arr.findIndex((x) => x.id === itemId);
-    if (i < 0 || !moveInArray(arr, i, i + dir)) return;
+    const it = arr.find((x) => x && x.id === itemId);
+    if (!it || isPlayerItem(it)) return;
+    const def = catDef(c.name);
+    /* v6.5.0：同 sub 组内移动，并跳过玩家条目（玩家条目固定不动） */
+    const groupKey = (x) => (def && def.subs ? String(x.sub || '') : '');
+    const peers = arr.filter((x) => x && !x.rel && !isPlayerItem(x) && groupKey(x) === groupKey(it));
+    const pi = peers.indexOf(it);
+    const pj = pi + dir;
+    if (pi < 0 || pj < 0 || pj >= peers.length) return;
+    const other = peers[pj];
+    const i = arr.indexOf(it), j = arr.indexOf(other);
+    if (i < 0 || j < 0) return;
+    arr[i] = other; arr[j] = it;
     writeBase(base); inject(); rerender();
   }
 
@@ -720,6 +739,8 @@
       const k = fd.k;
       if (obj[k] != null && String(obj[k]) !== '') fields[k] = String(obj[k]);
     }
+    /* v6.5.0：兼容旧便携键「当前状态」→ 归一到「当前动作」 */
+    if (obj.当前状态 != null && String(obj.当前状态) !== '' && !fields['当前动作']) fields['当前动作'] = String(obj.当前状态);
     const ext = emptyPlayerExt();
     const moneyIn = (obj.金钱 && typeof obj.金钱 === 'object') ? obj.金钱 : null;
     const curByName = {};
@@ -812,6 +833,9 @@
           if (def && def.tree) {
             const anc = geoAncestors(base, it);
             if (it.parent && anc.length) o.上级 = anc.map((x) => String(x.title || '').trim()).join('/');
+            /* v6.5.0：导出完整地理路径（含自身），导入按路径消歧 */
+            const gp = geoPathTitles(base, it).join('/');
+            if (gp) o.路径 = gp;
           }
           const f = {};
           for (const fd of fieldsOf(c.name, it.sub)) {
@@ -832,6 +856,12 @@
     });
     const R = relIndex(base);
     const nm = (id) => titleOf(base, id) || '';
+    /* v6.5.0：地理端点导出完整路径（同名地理可消歧） */
+    const nmRel = (id) => {
+      const loc = findItemById(base, id);
+      if (loc && loc.cat === '地理环境' && loc.item) return geoPathTitles(base, loc.item).join('/');
+      return nm(id);
+    };
     const rels = [];
     for (const r of (R.role || [])) {
       const o = { 类型: '角色关系', 甲: nm(r.a), 乙: nm(r.b) };
@@ -841,7 +871,7 @@
     }
     for (const aId of Object.keys(R.addrBy || {})) {
       const e = R.addrBy[aId];
-      if (e) rels.push({ 类型: '常住地址', 角色: nm(aId), 地点: nm(e.id) });
+      if (e) rels.push({ 类型: '常住地址', 角色: nm(aId), 地点: nmRel(e.id) });
     }
     for (const aId of Object.keys(R.ownerOf || {})) {
       const e = R.ownerOf[aId];
@@ -858,7 +888,7 @@
     }
     for (const aId of Object.keys(R.placeBy || {})) {
       for (const e of (R.placeBy[aId] || [])) {
-        const o = { 类型: '位置', 势力: nm(aId), 地点: nm(e.id) };
+        const o = { 类型: '位置', 势力: nm(aId), 地点: nmRel(e.id) };
         if (e.label) o.称谓 = e.label;
         rels.push(o);
       }
@@ -868,7 +898,7 @@
       if (e) rels.push({ 类型: '主人', 角色: nm(e.id), 动物: nm(aId) });
     }
     for (const aId of Object.keys(R.aboutOf || {})) {
-      for (const e of (R.aboutOf[aId] || [])) rels.push({ 类型: '关联', 历史: nm(aId), 对象: nm(e.id) });
+      for (const e of (R.aboutOf[aId] || [])) rels.push({ 类型: '关联', 历史: nm(aId), 对象: nmRel(e.id) });
     }
     const out = { 版本: 2, 分类: cats, 关系: rels };
     const pl = playerOf(base);
@@ -1039,11 +1069,18 @@
     }
     /* 关系：按名字解析两端；组合 / 数目 / 必填称谓全部走 relUpsert 校验 */
     const rels = Array.isArray(port.关系) ? port.关系 : [];
-    const findOne = (name, where) => {
-      const n0 = String(name == null ? '' : name).trim();
+    const findOne = (name, where, wantCat) => {
+      let n0 = String(name == null ? '' : name).trim();
       if (!n0) { errors.push('[' + where + '] 缺条目名'); return null; }
+      /* v6.5.0：支持「类型｜路径/标题」写法，并可按期望分类（wantCat）过滤查找 */
+      let onlyCat = wantCat ? String(wantCat).trim() : '';
+      const bar = n0.match(/^([^｜|]{1,12})\s*[｜|]\s*(.+)$/);
+      if (bar) {
+        const rc = weResolveCat(bar[1].trim());
+        if (rc && rc.cat) { onlyCat = rc.cat; n0 = String(bar[2] || '').trim(); }
+      }
       /* v5.0.0 修：玩家名可能是 `<user>` 宏（带 `>`，别当地理路径）—— 宏名不走地理路径分支，按标题 / 玩家别名找 */
-      if (/[\/／>＞›]/.test(n0) && !isUserMacroName(n0)) {
+      if (/[\/／>＞›]/.test(n0) && !isUserMacroName(n0) && (!onlyCat || onlyCat === '地理环境')) {
         const h = weFindGeoByPath(base, weGeoPathSegs(n0));
         if (h.ok) return { cat: '地理环境', item: h.item };
         errors.push('[' + where + '] 找不到地理路径「' + n0 + '」');
@@ -1052,10 +1089,11 @@
       const hits = [];
       for (const c of base.cats) {
         if (c.name === REL_CAT_NAME) continue;
+        if (onlyCat && c.name !== onlyCat) continue;
         for (const it of (c.items || [])) if (!it.rel && titleHitsItem(it, n0)) hits.push({ cat: c.name, item: it });
       }
       if (hits.length === 1) return hits[0];
-      if (!hits.length) errors.push('[' + where + '] 找不到「' + n0 + '」');
+      if (!hits.length) errors.push('[' + where + '] 找不到「' + n0 + '」' + (onlyCat ? ('（限定分类：' + onlyCat + '）') : ''));
       else errors.push('[' + where + '] 「' + n0 + '」重名（' + hits.map((x) => x.cat + (x.item.sub ? '·' + x.item.sub : '')).join('、') + '），无法按名字绑定');
       return null;
     };
@@ -1075,7 +1113,11 @@
       else if (kind === 'place') { aName = r.势力; bName = r.地点; ab = String(r.称谓 != null ? r.称谓 : (r.甲称 || '')).trim(); }
       else if (kind === 'master') { aName = r.动物; bName = r.角色; }
       else if (kind === 'about') { aName = r.历史; }
-      const A = findOne(aName, where);
+      const wantA = (kind === 'addr' || kind === 'affil' || kind === 'role' || kind === 'master') ? '角色'
+        : (kind === 'own') ? '器物' : (kind === 'place' || kind === 'orgrel') ? '势力组织' : (kind === 'about') ? '历史' : '';
+      const wantB = (kind === 'addr' || kind === 'place') ? '地理环境'
+        : (kind === 'own' || kind === 'master') ? '角色' : (kind === 'affil' || kind === 'orgrel') ? '势力组织' : (kind === 'role') ? '角色' : '';
+      const A = findOne(aName, where, wantA);
       if (!A) continue;
       let targets = [];
       if (kind === 'about') {
@@ -1083,7 +1125,7 @@
         if (!targets.length) { errors.push('[' + where + '] 关联缺「对象」'); continue; }
       } else targets = [bName];
       for (const t of targets) {
-        const B = findOne(t, where);
+        const B = findOne(t, where, wantB);
         if (!B) continue;
         if (A.item.id === B.item.id) { errors.push('[' + where + '] 关系两端不能是同一条'); continue; }
         const up = relUpsert(base, kind, A.item.id, B.item.id, ab, ba);
@@ -1094,9 +1136,20 @@
       const head = '导入校验未通过（' + errors.length + ' 处）：\n';
       return { ok: false, error: head + errors.slice(0, 30).map((x, i) => (i + 1) + '. ' + x).join('\n') + (errors.length > 30 ? '\n…还有 ' + (errors.length - 30) + ' 处' : '') };
     }
+    /* v6.5.0：可选附带项（分类配置 / 叙事视角 / 剧情事件）—— 只解析不落盘，由 doImportCommit 应用 */
+    const extra = {};
+    if (port.分类配置 && typeof port.分类配置 === 'object' && !Array.isArray(port.分类配置)) {
+      const cm = normCatsMapE(port.分类配置);
+      if (Object.keys(cm).length) extra.catsCfg = { v: 1, cats: cm };
+    }
+    if (typeof port.叙事视角 === 'string' && PLAY_MODES.indexOf(port.叙事视角) >= 0) extra.playMode = port.叙事视角;
+    if (Array.isArray(port.剧情事件)) {
+      const evs = port.剧情事件.filter((x) => x && typeof x === 'object' && !Array.isArray(x));
+      if (evs.length) extra.plotEvents = evs;
+    }
     /* v4.0.14：导入 / 合并后按地理树归一位置关系（只留最具体的一处；不写回收站）。 */
     try { placeNormalize(base, { noFx: true }); } catch (e) {}
-    return { ok: true, base: normBase(base), report: { addedItems: countItems(base), addedCats: [], skipped: [], conflicts: [], errors: [] } };
+    return { ok: true, base: normBase(base), report: { addedItems: countItems(base), addedCats: [], skipped: [], conflicts: [], errors: [] }, extra: extra };
   }
 
   // UTF-8 字节数（用于导出体积显示）
@@ -1201,6 +1254,39 @@
     return s;
   }
 
+  /* v6.5.0：面板内浮层输入对话框（替代 window.prompt —— 手机 WebView / 部分 ST 容器里 prompt 不可用或被拦）。
+   * opts: { title, label, value, placeholder, note, hint, okText, onOk(v) }
+   * onOk 返回 string = 校验错误（浮层不关，错误显示在浮层内）；返回函数 = 关闭浮层后执行；返回其它 = 直接关闭。 */
+  let promptSheetCb = null;
+  function openPromptSheet(opts) {
+    opts = opts || {};
+    promptSheetCb = (typeof opts.onOk === 'function') ? opts.onOk : null;
+    openSheet({
+      title: opts.title || '输入',
+      body: (opts.note ? '<div class="sjda-sheetnote" style="margin-top:0">' + opts.note + '</div>' : '')
+        + '<div class="sjda-field"><label class="sjda-flabel">' + esc(opts.label || '') + '<span class="sjda-freq">*</span></label>'
+        + '<input class="sjda-input" data-sjda-ps-input="1" value="' + esc(opts.value == null ? '' : String(opts.value)) + '" placeholder="' + esc(opts.placeholder || '') + '"></div>'
+        + (opts.hint ? '<div class="sjda-formhint">' + opts.hint + '</div>' : '')
+        + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-psok="1">' + esc(opts.okText || '确定') + '</button>',
+    });
+    const sh = sheetEl();
+    const inp = sh && sh.querySelector('[data-sjda-ps-input]');
+    if (inp && inp.focus) { try { inp.focus(); } catch (e) {} }
+  }
+  function promptSheetOk() {
+    const sh = sheetEl(); if (!sh) return;
+    const inp = sh.querySelector('[data-sjda-ps-input]');
+    const v = inp ? String(inp.value == null ? '' : inp.value) : '';
+    const cb = promptSheetCb;
+    if (!cb) { closeSheet(); return; }
+    const r = cb(v);
+    if (typeof r === 'string') { relLabelErr(r); return; }
+    promptSheetCb = null;
+    closeSheet();
+    if (typeof r === 'function') { try { r(); } catch (e) { warn('输入确认后执行失败', e); } }
+  }
+
   /* ---------- 8.7 人物关系配置器（v1.12）----------
    * 形态：浮层里列关系 → 「＋ 新建」→ 选 A / B（可搜索、可按分类筛）→ 选「关系类型」
    * （可搜索；类型库全局可扩）→ 保存成普通条目（带 rel:{a,b,ab,ba}，落在保留分类「人物关系」里）。
@@ -1286,7 +1372,7 @@
     openSheet({
       title: '最近删除',
       body: trashSheetBodyHtml(),
-      foot: '<button class="sjda-btn" data-sjda-cleartrash="1" style="color:#b3261e;border-color:#e8c9c6">清空记录</button>'
+      foot: '<button class="sjda-btn" data-sjda-cleartrash="1" style="color:var(--sjda-danger)">清空记录</button>'
         + '<button class="sjda-btn" data-sjda-sheetclose="1">关闭</button>',
     });
   }
@@ -1345,7 +1431,7 @@
       body: diagSheetBodyHtml(),
       foot: '<button class="sjda-btn" data-sjda-logcopy="1">复制日志</button>'
         + '<button class="sjda-btn" data-sjda-logexport="1">保存为文件</button>'
-        + '<button class="sjda-btn" data-sjda-logclear="1" style="color:#b3261e;border-color:#e8c9c6">清空</button>'
+        + '<button class="sjda-btn" data-sjda-logclear="1" style="color:var(--sjda-danger)">清空</button>'
         + '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
     });
   }
@@ -1371,6 +1457,19 @@
     else { box.textContent = ''; box.style.display = 'none'; }
   }
 
+  /* v6.5.0：导出可选附带项（分类配置 / 叙事视角 / 剧情事件） */
+  const exportInc = { cats: false, play: false, story: false };
+  function buildExportText(base) {
+    const port = portableOfBase(base);
+    if (exportInc.cats) {
+      try { const cc = readCatsCfg(); if (Object.keys(cc.cats || {}).length) port.分类配置 = cc; } catch (e) {}
+    }
+    if (exportInc.play) { try { port.叙事视角 = readPlayMode(); } catch (e) {} }
+    if (exportInc.story) {
+      try { const evs = (readPlot().events || []); if (evs.length) port.剧情事件 = JSON.parse(JSON.stringify(evs)); } catch (e) {}
+    }
+    return JSON.stringify(port, null, 2);
+  }
   function doExport() {
     const info = readBaseInfo();
     let text = '', n = 0, cats = 0, legacy = false;
@@ -1385,17 +1484,26 @@
     } else {
       const base = readBase();
       n = countItems(base);
-      if (!n) { toast('warning', '还没有任何设定，无需导出。'); return exportText(); }
-      text = exportText();
+      /* v6.5.0：只有玩家条目也允许导出（仅玩家导出） */
+      if (!n && !playerOf(base)) { toast('warning', '还没有任何设定，无需导出。'); return exportText(); }
+      text = buildExportText(base);
       cats = (base.cats || []).filter((c) => c.name !== REL_CAT_NAME).length;
     }
     const bytes = byteLen(text);
     sheetSaveName = legacy ? ('世界基底-自动-旧结构-v1-' + stamp() + '.json') : ('世界基底-自动-设定-v2-' + stamp() + '.json');
     const copied = copyText(text);          // 仍先自动复制一次（老习惯，最省事）
+    const incRow = legacy ? '' :
+      '<div class="sjda-sheetnote" style="margin-top:4px">可选附带（勾选后重新生成导出内容）：</div>'
+      + '<div class="sjda-itemrelacts" style="margin-top:2px;flex-wrap:wrap">'
+      + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="cats"' + (exportInc.cats ? ' checked' : '') + '> 分类配置</label>'
+      + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="play"' + (exportInc.play ? ' checked' : '') + '> 叙事视角</label>'
+      + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="story"' + (exportInc.story ? ' checked' : '') + '> 剧情事件</label>'
+      + '</div>';
     openSheet({
       title: legacy ? '导出旧结构（版本 1）' : '导出设定（版本 2）',
       body: (legacy ? '<div class="sjda-sheetnote">当前是旧结构（只读）。请导出后用<b>桌面编辑器</b>迁移成版本 2，再导入新结构。</div>' : '')
         + '<div class="sjda-stat"><span>分类 <b>' + cats + '</b></span><span>条目 <b>' + n + '</b></span><span>体积 <b>' + bytes + '</b> 字节</span></div>'
+        + incRow
         + '<div class="sjda-sheetnote ' + (copied ? 'sjda-sheetok">✓ 已复制到剪贴板，可直接去目标聊天粘贴' : 'sjda-sheetbad">✗ 复制到剪贴板失败 —— 请点下面的文本框全选后手动复制') + '</div>'
         + '<textarea class="sjda-sheetarea" data-sjda-exporttext="1" readonly>' + esc(text) + '</textarea>',
       foot: '<button class="sjda-btn" data-sjda-sheetcopy="1">再复制一次</button>'
@@ -1541,6 +1649,35 @@
 
   /* v1.9.0：名词库 / 「转为引用」/ 正文纯文字扫描 一并删除（[[ ]] 机制整体下线）。 */
 
+  /* v6.5.0：应用导入文件里的可选附带项（分类配置 / 叙事视角 / 剧情事件） */
+  function applyImportExtra(extra, merge) {
+    if (!extra || typeof extra !== 'object') return;
+    if (extra.catsCfg) {
+      try { writeCatsCfg(extra.catsCfg); applyCatsRuntime(); } catch (e) {}
+    }
+    if (extra.playMode) { try { writePlayMode(extra.playMode); } catch (e) {} }
+    if (Array.isArray(extra.plotEvents) && extra.plotEvents.length) {
+      try {
+        const st = readPlot();
+        const cur = Array.isArray(st.events) ? st.events : [];
+        const have = {};
+        for (const e of cur) if (e && e.id) have[String(e.id)] = 1;
+        for (const raw of extra.plotEvents) {
+          const ev = (typeof plotEventNorm === 'function') ? plotEventNorm(raw) : raw;
+          if (!ev) continue;
+          if (ev.id && have[String(ev.id)]) {
+            if (merge) continue;
+            ev.id = (typeof plotNewId === 'function') ? plotNewId() : ('pl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5));
+          }
+          cur.push(ev);
+          if (ev.id) have[String(ev.id)] = 1;
+        }
+        st.events = cur;
+        writePlot(st);
+      } catch (e) {}
+    }
+  }
+
   /* 提交导入（v2）。merge=true → 合并（同键且字段全同才跳过；同名不同字段两条都留）；
    * merge=false → 整体替换（原来的全没，先存快照）。旧结构聊天只能用替换方式迁移。 */
   function doImportCommit(merge) {
@@ -1570,6 +1707,7 @@
       writeBase(r.base, { replaceLegacy: true });
       /* 导入即新基线：旧楼层回退历史不延续（basis 重置、补丁清空）。 */
       try { weMarkBasis(); } catch (e) {}
+      try { applyImportExtra(r.extra, false); } catch (e) {}
       tplUsedWrite(null);
       inject(); closeSheet(); rerender();
       toast('success', '已导入 ' + n + ' 条设定（版本 2）。'
@@ -1593,7 +1731,9 @@
     if (w.confirm && !w.confirm(preview)) return;
 
     UI.catId = null; UI.itemId = null; UI.mode = 'read';
-    writeBase(mg.base); inject(); closeSheet(); rerender();
+    writeBase(mg.base);
+    try { applyImportExtra(r.extra, true); } catch (e) {}
+    inject(); closeSheet(); rerender();
     toast('success', '已合并：新增 ' + rep.addedItems + ' 条设定' + (rep.addedRels ? '、' + rep.addedRels + ' 条关系' : '') + ' / 跳过 ' + rep.skipped.length + ' 条重复。');
     if (rep.conflicts.length) {
       toast('warning', '同名但字段不同、两条都保留了：' + rep.conflicts.slice(0, 3)
@@ -1716,6 +1856,8 @@
       const pfk = t.getAttribute('data-sjda-pf');
       if (pfk != null && playerDraft && playerDraft.cur) {
         if (pfk === '名称') playerDraft.cur.title = String(t.value || '');
+        else if (pfk === '触发词') playerDraft.cur.trigger = String(t.value || '');
+        else if (pfk === '粘性') playerDraft.cur.sticky = String(t.value || '');
         else if (Object.prototype.hasOwnProperty.call(playerDraft.cur.f, pfk)) playerDraft.cur.f[pfk] = String(t.value || '');
         return;
       }
@@ -1765,6 +1907,13 @@
       }
       if (t.getAttribute('data-sjda-orgtimeout') != null) {
         orgCfgSave({ timeoutSec: Number(t.value) });
+        return;
+      }
+      /* v6.5.0：导出可选附带项（分类配置 / 叙事视角 / 剧情事件）→ 切换后重开导出浮层刷新文本 */
+      if (t.getAttribute('data-sjda-expinc') != null) {
+        const k = String(t.getAttribute('data-sjda-expinc') || '');
+        if (Object.prototype.hasOwnProperty.call(exportInc, k)) exportInc[k] = !!t.checked;
+        try { doExport(); } catch (e) {}
         return;
       }
       /* v5.2.0：设定维护模式（主 API / 副 API）+ 最近对话轮数 */
@@ -1984,6 +2133,7 @@
        *    否则点浮层里的按钮会连带把整个面板关掉。 */
       const SHEET_ACTIONS = {
         'data-sjda-sheetclose': () => closeSheet(),
+        'data-sjda-psok':       () => promptSheetOk(),
         'data-sjda-tploldexp':  (v) => tplOldExport(tplLoadLib().lib, v),
         'data-sjda-itploldexp': (v) => tplOldExport(itplLoadLib().lib, v),
         'data-sjda-trash':      () => { closeSheet(); openTrashSheet(); },
@@ -2149,6 +2299,8 @@
           const nx = (TAB_IDS.indexOf(v) >= 0) ? v : 'cur';
           if (nx === UI.tab) return;
           UI.tab = nx;
+          UI.itemId = null;
+          UI.prefill = null;
           searchQuery = '';             // 搜索是「当前设定」页的临时状态，切走就清
           plotEdit = null;              // 切页时退出方向的编辑态，避免下次进来停在半截表单
           UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
@@ -2328,10 +2480,8 @@
         searchQuery = '';
         UI.catId = v.slice(0, k);
         UI.itemId = v.slice(k + 1) || null;   // 有 item 部 → 直接打开编辑页
-        rerender();
-        const d2 = hostDoc();
-        const ta = d2 ? d2.querySelector('#' + PANEL_ID + ' .sjda-textarea') : null;
-        if (ta && ta.focus) ta.focus();
+        rerender({ top: true });
+        /* v6.5.0：不再强制 autofocus（移动端会立刻弹键盘把面板压成半屏） */
         return;
       }
       if (hitBtn('data-sjda-saveitem')) {

@@ -47,7 +47,10 @@
       }
       if (at != null && hits[it.id] !== at) { hits[it.id] = at; changed = true; }
     }
-    for (const k of Object.keys(hits)) if (!alive[k]) { delete hits[k]; changed = true; }
+    for (const k of Object.keys(hits)) {
+      const v = Number(hits[k]);
+      if (!alive[k] || !(v >= 0 && v < chatLen)) { delete hits[k]; changed = true; }
+    }
     return { hits, changed };
   }
 
@@ -58,7 +61,10 @@
   function stripWorldEditForScan(text) {
     const raw = String(text == null ? '' : text);
     if (!raw || !/[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i.test(raw)) return raw;
-    return raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
+    let out = raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
+    /* v6.5.0：未闭合 <world_edit> 尾兜底（保留行内代码片段不被误剥） */
+    out = out.replace(/(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i, (m, code) => (code ? m : ''));
+    return out;
   }
 
   /* ---------- v5.3.3 强制注入（本轮点名）----------
@@ -127,6 +133,7 @@
       forceSlot.write(st.ids.length ? st : { ids: [], at: -1 });
       toast('info', '已取消强制注入：' + title + '。');
     } else {
+      st.at = aiDepth();
       st.ids.push(id);
       forceSlot.write(st);
       toast('success', '已强制注入：' + title + '（本轮生效，重新生成仍有效；发下一条消息后自动撤销）。');
@@ -363,7 +370,7 @@
           const r = storyResolvePresent(base, rawNames);
           /* 全部名字都不认识（如模型误把玩家名写进在场）→ 不覆盖原名单，只提示 */
           if (r.ids.length) sc.present = r.ids;
-          for (const nm of r.unknown) warns.push('在场角色「' + nm + '」不在「角色 · 人物」里（已忽略；玩家天然在场，不写进在场）');
+          for (const nm of r.unknown) warns.push('在场角色「' + nm + '」不在「角色 · 人物」里（已忽略；' + (isGodMode() ? '上帝模式主角也要照条目标题写' : '玩家天然在场，不写进在场') + '）');
         } else if (k === '时间') sc.time = String(fs[k] || '').slice(0, 40);
         else if (k === '地点') sc.place = String(fs[k] || '').slice(0, 40);
         else if (k === '备注') sc.note = String(fs[k] || '').slice(0, 60);
@@ -644,6 +651,7 @@
     const items = relCat.items;
     const na = titleOf(base, aId), nb = titleOf(base, bId);
     const setLabels = (e) => {
+      if (e.on === false) delete e.on;   // v6.5.0：upsert 重激活被停用的关系边
       if (e.rel.a === aId) {
         if (x) e.rel.ab = x; else delete e.rel.ab;
         if (y) e.rel.ba = y; else delete e.rel.ba;
@@ -668,13 +676,23 @@
       }
       const rawList = items.filter((e) => e && e.rel && e.rel.kind === 'place' && isItemOn(e)
           && String(e.rel.a || '') === aId && e.rel.b
-          && findItemById(base, e.rel.b) && relEndsOk('place', la, findItemById(base, e.rel.b)))
+          && findItemById(base, e.rel.b) && isItemOn(findItemById(base, e.rel.b).item) && relEndsOk('place', la, findItemById(base, e.rel.b)))
         .map((e) => ({ edgeId: e.id, b: String(e.rel.b), label: String(e.rel.ab || '') }));
       const fold = foldPlaceEdges(base, rawList.concat([{ edgeId: '__new__', b: bId, label: x }]));
       const keptNew = (fold.keep || []).find((k) => k.edgeId === '__new__');
       if (!keptNew) {
         const into = (fold.dropped || []).find((d) => d.edgeId === '__new__');
-        const tgt = into ? (fold.keep || []).find((k) => k.b === into.into) : null;
+        /* v6.5.0：3 级及以上折叠时 into.into 可能自己也被吸收 → 沿 dropped 链找到最终保留的边（标签不丢） */
+        let targetB = into ? into.into : '';
+        const seenT = {};
+        while (targetB) {
+          if (seenT[targetB]) break;
+          seenT[targetB] = 1;
+          const d2 = (fold.dropped || []).find((d) => d.b === targetB);
+          if (!d2) break;
+          targetB = d2.into;
+        }
+        const tgt = targetB ? (fold.keep || []).find((k) => k.b === targetB) : null;
         if (tgt) {
           const e = items.find((it2) => it2 && it2.id === tgt.edgeId);
           const tk = (fold.keep || []).find((k) => k.edgeId === tgt.edgeId);
@@ -684,7 +702,7 @@
           }
         }
         return { ok: true, id: tgt ? tgt.edgeId : '', existed: true, absorbed: true,
-          names: into ? [{ from: nb, to: titleOf(base, into.into) }] : [] };
+          names: into ? [{ from: nb, to: titleOf(base, targetB) }] : [] };
       }
       x = String(keptNew.label || ''); y = '';
       const id = opts.id || newId();
@@ -714,7 +732,7 @@
         }
         return true;      // about：同对去重
       });
-      if (dup) return { ok: true, id: dup.id, existed: true };
+      if (dup) { if (dup.on === false) delete dup.on; return { ok: true, id: dup.id, existed: true }; }
     }
     const id = opts.id || newId();
     const rec = { id, title: relTitle(na, nb, x, y), rel: { kind, a: aId, b: bId } };
@@ -738,6 +756,8 @@
    * 未命中返回 { ok:false, why:'没有这条关系' }。 */
   function relDelete(base, kind, aId, bId, ab, ba, opts) {
     opts = opts || {};
+    if (!aId || !bId) return { ok: false, why: '关系两端必须都存在' };
+    if (aId === bId) return { ok: false, why: '关系两端不能是同一条' };
     const relCat = relCatOf(base);
     if (!relCat || !relCat.items || !relCat.items.length) return { ok: false, why: '没有这条关系' };
     const x = String(ab == null ? '' : ab).trim();
@@ -750,8 +770,10 @@
       if (!same) continue;
       if (labelSensitive) {
         const eab = e.rel.ab || '', eba = e.rel.ba || '';
-        const fwd = (e.rel.a === aId) ? (eab === x && eba === y) : (eab === y && eba === x);
-        if (!fwd) continue;
+        const eX = (e.rel.a === aId) ? eab : eba;
+        const eY = (e.rel.a === aId) ? eba : eab;
+        if (x && eX !== x) continue;
+        if (y && eY !== y) continue;
       }
       hits.push(e);
     }
@@ -829,6 +851,7 @@
     const forceSet = {};
     for (const id of forcedIds) forceSet[id] = 1;
 
+    const trigPicked = [];
     (base.cats || []).forEach((c, ci) => {
       if (c.name === REL_CAT_NAME) return;
       for (const it of (c.items || [])) {
@@ -837,13 +860,23 @@
         if (!isForced && !isEntryActive(it, hits, len)) continue;
         const tr = Array.isArray(it.trigger) ? it.trigger : [];
         if (tr.length && !isForced) {
-          if (left <= 0) continue;      // 命中太多 → 截断（防把注入撑爆；强注不占这个配额）
-          left--;
+          const at = (typeof hits[it.id] === 'number') ? hits[it.id] : -1;
+          trigPicked.push({ it: it, ci: ci, at: at });
+          continue;
         }
         cats[ci].items.push(it);
         keep[it.id] = 1;
       }
     });
+    /* v6.5.0：触发命中按最近命中楼层倒序，再截 MAX_INJECT_HIT 条（最近提到的优先）。 */
+    trigPicked.sort((x, y) => (y.at - x.at) || (x.ci - y.ci));
+    for (const p of trigPicked) {
+      if (left <= 0) break;
+      if (keep[p.it.id]) continue;
+      cats[p.ci].items.push(p.it);
+      keep[p.it.id] = 1;
+      left--;
+    }
 
     /* 强注补齐：触发词没命中 / 被 20 条截掉的强制条目，在这里直接进注入（不占任何配额）。 */
     for (const id of forcedIds) {
@@ -917,12 +950,18 @@
       for (const it of (c.items || [])) if (it && keep[it.id]) addGeoAncestors(it);
     });
 
-    /* 历史连带注入：历史在场 → 关联目标（只一跳、不占配额）；目标为地理再补祖先。 */
+    /* 历史连带注入：历史在场 → 关联目标（只一跳、不占配额）；目标为地理再补祖先。
+     * v6.5.0：只处理「初始就在场」的历史条目，防止被连带唤醒的历史再连锁唤醒（2-hop）。 */
     const R = relIndex(base);
+    const histInit = {};
+    for (const c of (base.cats || [])) {
+      if (c.name !== '历史') continue;
+      for (const it of (c.items || [])) if (it && keep[it.id]) histInit[it.id] = 1;
+    }
     for (const c of (base.cats || [])) {
       if (c.name !== '历史') continue;
       for (const it of (c.items || [])) {
-        if (!it || !keep[it.id]) continue;
+        if (!it || !histInit[it.id]) continue;
         for (const t of (R.aboutOf[it.id] || [])) {
           const loc = findItemById(base, t.id);
           if (!loc || !isItemOn(loc.item)) continue;
@@ -1238,7 +1277,19 @@
   /* 删楼 / 编辑消息（v1.9.0）：这两个事件以前**根本没监听**，所以删掉几轮之后
    * 设定停在删除前的状态，用户只能手动删条目。现在按现存楼层重放即可自动回退。 */
   hookSave('MESSAGE_DELETED', () => { rebuildFromChat(); inject(); rerender(); });
-  hookSave('MESSAGE_EDITED', () => {
+  hookSave('MESSAGE_EDITED', (mesId) => {
+    let arr0 = [];
+    try { arr0 = ctx().chat || []; } catch (e) { arr0 = []; }
+    const idx0 = (typeof mesId === 'number' && mesId >= 0 && mesId < arr0.length) ? mesId : (arr0.length - 1);
+    const nonLast = idx0 >= 0 && idx0 < arr0.length - 1;
+    /* v6.5.0：非末楼被编辑 → 清理失效补丁并重扫该楼 <world_edit>（末楼走原流程） */
+    if (nonLast) {
+      rebuildFromChat();
+      try { if (typeof rescanFloorEdit === 'function') rescanFloorEdit(idx0); } catch (e) {}
+      try { rebuildFromChat(); } catch (e) {}
+      inject(); rerender();
+      return;
+    }
     rebuildFromChat(); consumeWorldEdit(); inject(); rerender();
     if (mgrIsSub()) { try { const a = ctx().chat || []; const last = a[a.length - 1]; if (last && !last.is_user) mgrAfterMessage(); } catch (e) {} }
   });

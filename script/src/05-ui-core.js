@@ -441,6 +441,7 @@
           ${(on && forcedNow) ? '<span class="sjda-kind sjda-forcebadge" title="本轮强制注入：这一轮一定注入（不占 20 条上限）；重新生成 / swipe 仍有效；发下一条消息后自动撤销">强注</span>' : ''}
           ${on ? hitBadge(it, hits, len) : ''}
           <span class="sjda-grow"></span>
+          <button class="sjda-mini${on ? ' sjda-tgl-on' : ''}" data-sjda-itemtoggle="${esc(it.id)}" title="${on ? '这一条会注入给 AI。点一下停用（内容保留，随时开回来）' : '已停用：不注入给 AI。点一下启用'}">${on ? '开' : '关'}</button>
           <button class="sjda-mini" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起' : '看位置 / 介绍'}">${open ? '收起' : '⋯'}</button>
           <button class="sjda-mini" data-sjda-addchild="${esc(it.id)}" title="在「${esc(it.title || '')}」下面新建子条目">＋子</button>
           <button class="sjda-mini${forcedNow ? ' sjda-tgl-on' : ''}" data-sjda-forceitem="${esc(it.id)}" title="强制注入本轮：这一轮 AI 生成一定带上它，不占 20 条上限；重新生成 / swipe 仍有效；发下一条消息后自动撤销${forcedNow ? '（点一下取消）' : ''}">${forcedNow ? '已强注' : '强制注入'}</button>
@@ -679,7 +680,7 @@
         /* v4.0.2：只显示本方向的称谓（关系不是同词，不拿另一方向的词冒充）；空了就明说「未写称谓」。 */
         const myRole = isA ? (e.rel.ba || '') : (e.rel.ab || '');
         const role = myRole || '未写称谓';
-        const edgeAttr = esc([kind, e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || '')].join('|'));
+        const edgeAttr = esc([kind, e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || ''), editing.id].join('|'));
         return '<div class="sjda-relrow"><span>' + esc(other) + '（' + esc(role) + '）</span><span class="sjda-grow"></span>'
           + '<button class="sjda-mini" data-sjda-reledge="' + edgeAttr + '">改</button>'
           + '<button class="sjda-mini sjda-mini-danger" data-sjda-reldelr="' + edgeAttr + '">删</button></div>';
@@ -854,6 +855,20 @@
       if (nv) F[k] = nv; else delete F[k];
       changed = true;
     }
+    if (isGodMode()) {
+      const trigRaw = val('触发词');
+      if (trigRaw !== String(snap.trigger || '')) {
+        const trig = normTriggerList(trigRaw);
+        if (trig.length) pl.trigger = trig; else delete pl.trigger;
+        changed = true;
+      }
+      const stickyRaw = val('粘性');
+      if (stickyRaw !== String(snap.sticky || '')) {
+        const n = Math.floor(Number(stickyRaw));
+        if (stickyRaw !== '' && Number.isFinite(n) && n >= 0) pl.sticky = Math.min(n, 9); else delete pl.sticky;
+        changed = true;
+      }
+    }
     if (!changed) { playerEditExit(); rerender({ top: true }); return true; }
     pl.fields = F;
     writeBase(base); inject();
@@ -949,6 +964,11 @@
     else if (after === 'debt') openPlayerDebtSheet('');
   }
   function playerCurDel(id) {
+    const base0 = readBase(); const pl0 = playerOf(base0);
+    if (!pl0) { toast('warning', '还没有玩家。'); return; }
+    const ext0 = normPlayerExt(pl0.playerExt);
+    if (ext0.money.currencies.length <= 1) { toast('warning', '至少保留 1 个币种。'); return; }
+    if (!ext0.money.currencies.some((c) => c.id === id)) { toast('warning', '找不到这个币种。'); return; }
     const w = hostWin();
     if (w && typeof w.confirm === 'function' && !w.confirm('删除这个币种？（用它记的账户 / 负债会一起删除）')) return;
     playerMutate((base, pl, ext) => {
@@ -958,14 +978,41 @@
       ext.money.currencies = ext.money.currencies.filter((c) => c.id !== id);
       ext.money.accounts = ext.money.accounts.filter((a) => a.cur !== id);
       ext.money.debts = ext.money.debts.filter((d) => d.cur !== id);
-      if (ext.money.base === id) { ext.money.base = ext.money.currencies[0].id; ext.money.currencies[0].rate = 1; }
+      if (ext.money.base === id) {
+        const nb = ext.money.currencies[0];
+        const oldRate = Number(nb.rate) > 0 ? Number(nb.rate) : 1;
+        if (oldRate !== 1) {
+          for (const c of ext.money.currencies) {
+            if (c.id === nb.id) continue;
+            const r = Number(c.rate) > 0 ? Number(c.rate) : 1;
+            c.rate = Math.round((r / oldRate) * 1e6) / 1e6;
+          }
+        }
+        ext.money.base = nb.id; nb.rate = 1;
+      }
       return { ok: true };
     }, '已删除币种。');
   }
   function playerCurSetBase(id) {
+    const base0 = readBase(); const pl0 = playerOf(base0);
+    if (!pl0) { toast('warning', '还没有玩家。'); return; }
+    const ext0 = normPlayerExt(pl0.playerExt);
+    if (ext0.money.currencies.length <= 1) { toast('warning', '至少保留 1 个币种。'); return; }
+    const cur0 = ext0.money.currencies.find((c) => c.id === id);
+    if (!cur0) { toast('warning', '找不到这个币种。'); return; }
+    if (ext0.money.base === id) { toast('info', '这已经是基准币种。'); return; }
+    const w = hostWin();
+    if (w && typeof w.confirm === 'function' && !w.confirm('把「' + cur0.name + '」设为基准币种？其余币种的汇率会按比例重算。')) return;
     playerMutate((base, pl, ext) => {
       const cur = ext.money.currencies.find((c) => c.id === id);
       if (!cur) return { ok: false, why: '找不到这个币种。' };
+      if (ext.money.currencies.length <= 1) return { ok: false, why: '至少保留 1 个币种。' };
+      const oldRate = Number(cur.rate) > 0 ? Number(cur.rate) : 1;
+      for (const c of ext.money.currencies) {
+        if (c.id === id) continue;
+        const r = Number(c.rate) > 0 ? Number(c.rate) : 1;
+        c.rate = Math.round((r / oldRate) * 1e6) / 1e6;
+      }
       ext.money.base = id; cur.rate = 1;
       return { ok: true };
     }, '已设为基准币种。');
@@ -1017,8 +1064,24 @@
     const acct0 = ext0.money.accounts.find((a) => a.id === id);
     if (!acct0) { toast('warning', '找不到这个账户。'); return; }
     const cur0 = curOf(ext0, acct0.cur);
+    const doDel = (targetName) => {
+      let okMsg = '已删除账户。';
+      const ok = playerMutate((base, pl, ext) => {
+        const a = ext.money.accounts.find((x) => x.id === id);
+        if (!a) return { ok: false, why: '找不到这个账户。' };
+        if (a.balance > 0) {
+          const t = ext.money.accounts.find((x) => x.id !== id && x.name === targetName && x.cur === a.cur);
+          if (!t) return { ok: false, why: '找不到可用于转入的同币种账户「' + targetName + '」。' };
+          t.balance += a.balance;
+          const c = curOf(ext, a.cur);
+          okMsg = '已删除账户，余额 ' + (c ? fmtMoney(c, a.balance) : String(a.balance)) + ' 已转入「' + t.name + '」。';
+        }
+        ext.money.accounts = ext.money.accounts.filter((x) => x.id !== id);
+        return { ok: true };
+      }, null);
+      if (ok) toast('success', okMsg);
+    };
     /* v5.2.0 优化 3：删除账户不能虚空删 —— 有余额时必须选一个同币种账户接收全部余额（与 AI `$ 金钱｜- 账户｜转入:…` 同规则）。 */
-    let targetName = '';
     if (acct0.balance > 0) {
       const cands = ext0.money.accounts.filter((a) => a.id !== acct0.id && a.cur === acct0.cur);
       const balTxt = cur0 ? fmtMoney(cur0, acct0.balance) : String(acct0.balance);
@@ -1026,32 +1089,25 @@
         toast('warning', '账户「' + acct0.name + '」还有 ' + balTxt + '，没有其他同币种账户可接收余额；先添加一个同币种账户，或把余额清零后再删（不能虚空删）。');
         return;
       }
-      if (!w || typeof w.prompt !== 'function') { toast('warning', '账户还有 ' + balTxt + '，不能直接删除；请先把余额转走或清零。'); return; }
-      const tip = '账户「' + acct0.name + '」还有 ' + balTxt + '。\n删除前把余额全额转入哪个同币种账户？\n可用：'
-        + cands.map((a) => a.name + '（' + (cur0 ? fmtMoney(cur0, a.balance) : String(a.balance)) + '）').join('、')
-        + '\n输入账户名（留空取消）';
-      const ans = w.prompt(tip, cands[0].name);
-      if (ans == null) return;
-      targetName = String(ans).trim();
-      if (!targetName) return;
-      if (targetName === acct0.name) { toast('warning', '不能转入被删除的账户本身。'); return; }
-      if (!cands.some((a) => a.name === targetName)) { toast('warning', '找不到可用于转入的同币种账户「' + targetName + '」。'); return; }
-    } else if (w && typeof w.confirm === 'function' && !w.confirm('删除这个账户？')) return;
-    let okMsg = '已删除账户。';
-    const ok = playerMutate((base, pl, ext) => {
-      const a = ext.money.accounts.find((x) => x.id === id);
-      if (!a) return { ok: false, why: '找不到这个账户。' };
-      if (a.balance > 0) {
-        const t = ext.money.accounts.find((x) => x.id !== id && x.name === targetName && x.cur === a.cur);
-        if (!t) return { ok: false, why: '找不到可用于转入的同币种账户「' + targetName + '」。' };
-        t.balance += a.balance;
-        const c = curOf(ext, a.cur);
-        okMsg = '已删除账户，余额 ' + (c ? fmtMoney(c, a.balance) : String(a.balance)) + ' 已转入「' + t.name + '」。';
-      }
-      ext.money.accounts = ext.money.accounts.filter((x) => x.id !== id);
-      return { ok: true };
-    }, null);
-    if (ok) toast('success', okMsg);
+      openPromptSheet({
+        title: '删除账户 · 转入余额',
+        note: '账户「' + esc(acct0.name) + '」还有 ' + esc(balTxt) + '。删除前把余额全额转入一个同币种账户。可用：'
+          + esc(cands.map((a) => a.name + '（' + (cur0 ? fmtMoney(cur0, a.balance) : String(a.balance)) + '）').join('、')),
+        label: '转入账户名',
+        value: cands[0].name,
+        okText: '转入并删除',
+        onOk: (ans) => {
+          const targetName = String(ans || '').trim();
+          if (!targetName) return '请填写转入账户名。';
+          if (targetName === acct0.name) return '不能转入被删除的账户本身。';
+          if (!cands.some((a) => a.name === targetName)) return '找不到可用于转入的同币种账户「' + targetName + '」。';
+          return () => doDel(targetName);
+        },
+      });
+      return;
+    }
+    if (w && typeof w.confirm === 'function' && !w.confirm('删除这个账户？')) return;
+    doDel('');
   }
   function openPlayerDebtSheet(id) {
     const base = readBase(); const pl = playerOf(base);
@@ -1146,6 +1202,8 @@
     const item = id ? ext.items.find((x) => x.id === id) : null;
     if (id && !item) { relLabelErr('找不到这个物品。'); return; }
     if (item) {
+      const dup = ext.items.find((x) => x.id !== item.id && x.name === name && (x.loc || '') === loc);
+      if (dup) { relLabelErr('已有同名同位置的物品「' + name + '」；改数量或换个位置再保存。'); return; }
       item.name = name; item.qty = qty; item.loc = loc;
       if (note) item.note = note; else delete item.note;
       if (relic) item.relic = relic; else delete item.relic;
@@ -1193,7 +1251,9 @@
     const F = (pl && pl.fields) || {};
     const f = {};
     for (const k of playerEditFields()) f[k] = String(F[k] == null ? '' : F[k]);
-    return { title: String((pl && pl.title) || ''), f: f };
+    const trig = Array.isArray(pl && pl.trigger) ? pl.trigger.join(',') : '';
+    const sticky = (pl && pl.sticky != null) ? String(pl.sticky) : '';
+    return { title: String((pl && pl.title) || ''), f: f, trigger: trig, sticky: sticky };
   }
   function playerEditStart() {
     const base = readBase(); const pl = playerOf(base);
@@ -1223,6 +1283,16 @@
   function setPlayMode(m) {
     const mode = PLAY_MODES.indexOf(String(m)) >= 0 ? String(m) : 'player';
     if (readPlayMode() === mode) return;
+    if (UI.playerEdit && playerDraft && playerDraft.base && playerDraft.cur) {
+      const b = playerDraft.base, c = playerDraft.cur;
+      const dirty = (String(c.title || '') !== String(b.title || ''))
+        || Object.keys(b.f || {}).some((k) => String((c.f || {})[k] || '') !== String(b.f[k] || ''))
+        || (isGodMode() && (String(c.trigger || '') !== String(b.trigger || '') || String(c.sticky || '') !== String(b.sticky || '')));
+      if (dirty) {
+        const w = hostWin();
+        if (w && typeof w.confirm === 'function' && !w.confirm('玩家资料有未保存的修改，切换叙事视角会丢弃这些修改。继续切换？')) return;
+      }
+    }
     writePlayMode(mode);
     try { playerEditExit(); } catch (e) {}
     inject(); rerender({ top: true });
@@ -1273,7 +1343,7 @@
       const otherId = isA ? e.rel.b : e.rel.a;
       const other = playerTagged(base, otherId, titleOf(base, otherId) || '（已删除）');
       const myRole = isA ? (e.rel.ba || '') : (e.rel.ab || '');
-      const edgeAttr = esc(['role', e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || '')].join('|'));
+      const edgeAttr = esc(['role', e.rel.a, e.rel.b, encodeURIComponent(e.rel.ab || ''), encodeURIComponent(e.rel.ba || ''), pl.id].join('|'));
       return playerRow(esc(other) + '（' + esc(myRole || '未写称谓') + '）',
         '<button class="sjda-mini" data-sjda-reledge="' + edgeAttr + '">改</button>'
         + '<button class="sjda-mini sjda-mini-danger" data-sjda-reldelr="' + edgeAttr + '">删</button>');
@@ -1293,7 +1363,7 @@
       : '<div class="sjda-formhint">还没有币种。点下面「＋ 币种」添加（如 人民币：元,角:10,分:10）。</div>';
     const curRows = mny.currencies.map((c) => {
       const isBase = c.id === mny.base;
-      const txt = esc(c.name) + (c.symbol ? '（' + esc(c.symbol) + '）' : '') + ' · 单位链：' + esc(c.units.map((u, i) => (i === 0 ? u.name : (u.name + '=' + u.step + '×' + c.units[i - 1].name))).join('、')) + (isBase ? ' · 基准' : (' · 汇率 1:' + c.rate));
+      const txt = esc(c.name) + (c.symbol ? '（' + esc(c.symbol) + '）' : '') + ' · 单位链：' + esc(c.units.map((u, i) => (i === 0 ? u.name : ('1 ' + c.units[i - 1].name + ' = ' + u.step + ' ' + u.name))).join('、')) + (isBase ? ' · 基准' : (' · 汇率 1:' + c.rate));
       return playerRow(txt,
         (isBase ? '' : '<button class="sjda-mini" data-sjda-pcurbase="' + esc(c.id) + '">设为基准</button>')
         + '<button class="sjda-mini" data-sjda-pcutedit="' + esc(c.id) + '">改</button>'
@@ -1366,6 +1436,10 @@
       for (const k of playerEditFields()) {
         if (String(now.f[k] || '') !== String(playerDraft.base.f[k] || '')) chg.push(k + '：' + (playerDraft.base.f[k] || '（空）') + ' → ' + (now.f[k] || '（空）'));
       }
+      if (isGodMode()) {
+        if (String(now.trigger || '') !== String(playerDraft.base.trigger || '')) chg.push('触发词：' + (playerDraft.base.trigger || '（空）') + ' → ' + (now.trigger || '（空）'));
+        if (String(now.sticky || '') !== String(playerDraft.base.sticky || '')) chg.push('粘性：' + (playerDraft.base.sticky || '（空）') + ' → ' + (now.sticky || '（空）'));
+      }
       if (chg.length) aiNote = '<div class="sjda-formhint sjda-pfainote">设定已被 AI 更新（' + esc(chg.join('；')) + '）；保存时只写回你改过的字段，其余保留 AI 的最新值。</div>';
     }
     return '<div class="sjda-form sjda-formpage sjda-playerpage sjda-playeredit" data-sjda-player="1" data-sjda-pmode="edit">'
@@ -1376,6 +1450,10 @@
       + aiNote
       + nameField + fld('性别') + fld('年龄') + fld('性格') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('习惯') + fld('性癖') + fld('补充') + fld('当前动作')
       + (isGodMode() ? fld('内心想法') : '')
+      + (isGodMode()
+        ? '<div class="sjda-field" data-sjda-pfield="触发词"><label class="sjda-flabel">触发词<span class="sjda-formnote">逗号分隔；留空 = 常驻</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="触发词" value="' + esc(cur.trigger || '') + '"></div>'
+          + '<div class="sjda-field" data-sjda-pfield="粘性"><label class="sjda-flabel">粘性<span class="sjda-formnote">触发后继续注入的轮数（0–9，可空）</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="粘性" value="' + esc(cur.sticky || '') + '"></div>'
+        : '')
       + '<div class="sjda-formhint">只写回你改过的字段（含当前动作）；AI 修改的资料会自动保存，不需要点这里。</div>'
       + '</div>';
   }
@@ -1437,7 +1515,8 @@
     const base = readBase();
     const sc = readStory().scene || storySceneNorm(null);
     const c = (base.cats || []).find((x) => x.name === '角色');
-    const people = ((c && c.items) || []).filter((it) => it && !it.rel && String(it.sub || '') === '人物' && !isPlayerItem(it));
+    const godSc = isGodMode();
+    const people = ((c && c.items) || []).filter((it) => it && !it.rel && String(it.sub || '') === '人物' && (godSc || !isPlayerItem(it)));
     const onIds = sc.present || [];
     const plist = people.length
       ? people.map((it) => '<label class="sjda-mgrpick" style="margin:2px 0"><input type="checkbox" data-sjda-scenep="' + esc(it.id) + '"' + (onIds.indexOf(it.id) >= 0 ? ' checked' : '') + '><span>' + esc(String(it.title || '').trim() || '（未命名）') + '</span></label>').join('')
@@ -1451,7 +1530,7 @@
       + '<input class="sjda-input" data-sjda-scenetime="1" value="' + esc(sc.time) + '" placeholder="如 第三天 傍晚 18:20"></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">当前地点<span class="sjda-formnote">建议 ≤40 字（可填地理环境条目名）</span></label>'
       + '<input class="sjda-input" data-sjda-sceneplace="1" value="' + esc(sc.place) + '" placeholder="如 城南钟楼顶层"></div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">在场角色<span class="sjda-formnote">角色·人物（可多选；玩家天然在场，不列；动物不列）</span></label>'
+      + '<div class="sjda-field"><label class="sjda-flabel">在场角色<span class="sjda-formnote">角色·人物（可多选；' + (godSc ? '上帝模式主角按普通角色列' : '玩家天然在场，不列') + '；动物不列）</span></label>'
       + '<div class="sjda-scenelist">' + plist + '</div></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">场景备注<span class="sjda-formnote">氛围 / 天气 / 特殊状况，可选（建议 ≤60 字）</span></label>'
       + '<input class="sjda-input" data-sjda-scenenote="1" value="' + esc(sc.note) + '" placeholder="如 暴雨夜，钟楼顶层只有一盏油灯"></div>'
@@ -1514,6 +1593,12 @@
     toast('success', id ? '事件已更新。' : '已记一条事件。');
   }
   function eventDel(id) {
+    const w = hostWin();
+    const st0 = readStory();
+    const ev0 = (st0.events || []).find((e) => e && e.id === String(id));
+    if (w && typeof w.confirm === 'function') {
+      if (!w.confirm('删除这条事件流水？' + (ev0 && ev0.text ? ('\n「' + String(ev0.text).slice(0, 60) + '」') : ''))) return;
+    }
     const st = readStory();
     const before = (st.events || []).length;
     st.events = (st.events || []).filter((e) => !(e && e.id === String(id)));

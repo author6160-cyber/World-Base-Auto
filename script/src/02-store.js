@@ -160,7 +160,7 @@
       seen[cur.id] = 1;
       const p = findItemById(base, cur.parent);
       if (!p || !p.item || p.cat !== '地理环境') break;
-      out.unshift(p.item);
+      if (isItemOn(p.item)) out.unshift(p.item);
       cur = p.item;
     }
     return out;
@@ -203,7 +203,11 @@
    * 输入 list: [{ edgeId, b, label }]；返回 { keep, dropped }（keep 保持原顺序，label 为归一后的标签）。 */
   function foldPlaceEdges(base, list) {
     const g = geoTreeIndex(base);
-    const work = (list || []).map((x) => ({ edgeId: x.edgeId, b: String(x.b || ''), label: String(x.label || '') }));
+    /* v6.5.0：跳过停用子地理（on:false 的地理节点不参与折叠，也不作为继承目标） */
+    const work = (list || []).filter((x) => {
+      const loc = g.byId[String(x.b || '')];
+      return !loc || isItemOn(loc);
+    }).map((x) => ({ edgeId: x.edgeId, b: String(x.b || ''), label: String(x.label || '') }));
     const dropped = [];
     let changed = true;
     while (changed) {
@@ -650,14 +654,15 @@
       return {
         ok: true,
         msg: '已整体换回「' + String(rec.reason || '覆盖前') + '」的设定（'
-          + (snap.cats || []).length + ' 个分类 / ' + countItems(snap) + ' 条）。'
+          + (snap.cats || []).length + ' 个分类 / ' + countRenderItems(snap) + ' 条）。'
           + (keep ? '换之前的这份也留了一份，可以再换回来。' : ''),
       };
     }
 
     if (rec.kind === 'item' && rec.group) {
       /* 组恢复：先父后子 / 先端点后关系 —— 插入顺序按原 idx 升序（parent 的 idx 通常在前）；
-       * parent 与 rel.a/b 指向的都是 id，同组条目都在一次恢复里重建，天然重绑。 */
+       * parent 与 rel.a/b 指向的都是 id，同组条目都在一次恢复里重建，天然重绑。
+       * v6.5.0：恢复时逐条归一化（normItem / normRelItem），坏记录跳过。 */
       const gid = rec.group;
       const group = list.filter((x) => x && x.group === gid)
         .slice().sort((a, b) => (Number(a.idx) || 0) - (Number(b.idx) || 0));
@@ -668,16 +673,24 @@
         if (!it) continue;
         let c;
         if (it.rel) {
+          const rit = normRelItem(it);
+          if (!rit) continue;
           c = ensureRelCat(base);
-        } else {
-          c = findCat(base, g.catId) || (base.cats || []).find((x) => x.name === String(g.catName || '').trim());
-          if (!c) continue;
+          c.items = c.items || [];
+          if (c.items.some((x) => x && x.id === rit.id)) continue;
+          c.items.push(JSON.parse(JSON.stringify(rit)));
+          rels++;
+          continue;
         }
+        c = findCat(base, g.catId) || (base.cats || []).find((x) => x.name === String(g.catName || '').trim());
+        if (!c) continue;
+        const nit = normItem(it, String(c.name || g.catName || '').trim());
+        if (!nit) continue;
         c.items = c.items || [];
-        if (c.items.some((x) => x && x.id === it.id)) continue;
+        if (c.items.some((x) => x && x.id === nit.id)) continue;
         const at = Math.max(0, Math.min(Number(g.idx) || 0, c.items.length));
-        c.items.splice(at, 0, JSON.parse(JSON.stringify(it)));
-        if (it.rel) rels++; else added++;
+        c.items.splice(at, 0, nit);
+        added++;
       }
       writeTrash(rest);
       if (!added && !rels) return { ok: false, msg: '这些条目已经在设定里了，无需恢复。' };

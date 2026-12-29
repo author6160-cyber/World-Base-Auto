@@ -70,6 +70,8 @@
   function summaryClear() {
     const st = readStory();
     if (!(st.summaries || []).length) return;
+    const w = hostWin();
+    if (w && typeof w.confirm === 'function' && !w.confirm('清空大总结？（事件流水会保留，可重新生成）')) return;
     st.summaries = [];
     writeStory(st);
     inject(); rerender();
@@ -319,20 +321,23 @@
       const loc = x.itemId ? findItemById(base, x.itemId) : null;
       const dead = !!x.itemId && !loc;
       const isRel = !!(loc && loc.item && loc.item.rel);
+      const resolved = !!x.state && x.state !== 'open';
       const acts = [];
       /* 未生效的记录：解析规则补强后，原样再跑一次 —— 不让用户手抄那一大段。
        * 只有存了完整原文的项才给这个按钮（老数据没有 raw，点了也建不出整条）。 */
-      if (x.raw && String(x.title || '') === '未生效的记录') {
+      if (!resolved && x.raw && String(x.title || '') === '未生效的记录') {
         acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbretry="' + esc(x.id) + '"'
           + ' title="用补好的解析规则把原文再跑一次">重试</button>');
       }
-      if (x.itemId && !dead) {
-        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbgoto="' + esc(x.id) + '">' + (isRel ? '看关系' : '去这条') + ' ›</button>');
-      } else {
-        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbnew="' + esc(x.id) + '">新建条目</button>');
+      if (!resolved) {
+        if (x.itemId && !dead) {
+          acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbgoto="' + esc(x.id) + '">' + (isRel ? '看关系' : '去这条') + ' ›</button>');
+        } else {
+          acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbnew="' + esc(x.id) + '">新建条目</button>');
+        }
+        acts.push('<button class="sjda-mini" data-sjda-fbdone="' + esc(x.id) + '">已处理</button>');
+        acts.push('<button class="sjda-mini" data-sjda-fbignore="' + esc(x.id) + '">忽略</button>');
       }
-      acts.push('<button class="sjda-mini" data-sjda-fbdone="' + esc(x.id) + '">已处理</button>');
-      acts.push('<button class="sjda-mini" data-sjda-fbignore="' + esc(x.id) + '">忽略</button>');
       return '<div class="sjda-fbitem">'
         + '<div class="sjda-fbitop">'
         + '<span class="sjda-fbtag sjda-fbtag-' + cls + '">' + esc(kindShow) + '</span>'
@@ -343,7 +348,7 @@
         + '</div>'
         + (x.problem ? '<div class="sjda-fbline sjda-fbp">' + esc(x.problem) + '</div>' : '')
         + (x.advice ? '<div class="sjda-fbline sjda-fba">建议：' + esc(x.advice) + '</div>' : '')
-        + '<div class="sjda-fbacts">' + acts.join('') + '</div>'
+        + (acts.length ? '<div class="sjda-fbacts">' + acts.join('') + '</div>' : '')
         + '</div>';
     }).join('');
   }
@@ -402,7 +407,9 @@
     UI.catId = cat ? cat.id : null;
     UI.itemId = '';
     UI.mode = 'edit';
-    UI.prefill = { title: x.title || '', advice: x.advice || '' };
+    /* v6.5.0：占位标题「未生效的记录」不预填 */
+    const preTitle = (String(x.title || '') === '未生效的记录') ? '' : (x.title || '');
+    UI.prefill = { title: preTitle, advice: x.advice || '' };
     searchQuery = '';
     rerender({ top: true });
   }
@@ -444,20 +451,20 @@
       if (op) ops.push(op);
     }
     if (!ops.length) { toast('warning', '区块里没有可识别的行。'); return; }
-    const r = weApply(ops, { allowAdd: goalActive(), manual: true, layerKey: weKey(arr[idx]), floor: idx + 1, fbMkey: weKey(arr[idx]) });
-    /* 重扫过了 → 旧的「挡」记录全部结案（它们描述的就是这一批）。
-     * 仍然失败的项会在下面被重新写进来（skip 会走 consumeWorldEdit 那条路？不会 ——
-     * 这里不经过 consumeWorldEdit，所以手动补一次）。 */
+    const mkey = weKey(arr[idx]);
+    const r = weApply(ops, { allowAdd: goalActive(), manual: true, layerKey: mkey, floor: idx + 1, fbMkey: mkey });
+    /* 重扫过了 → 当前楼的旧「挡」记录结案（它们描述的就是这一批；其他楼的记录不动）。 */
     const o = readFb();
     for (const it of o.items) {
       if (it && it.state === 'open'
-        && (it.kind === '挡' || String(it.title || '') === '未生效的记录')) it.state = 'done';
+        && (it.kind === '挡' || String(it.title || '') === '未生效的记录')
+        && String(it.mkey || '') === mkey) it.state = 'done';
     }
     for (const sk of r.skip) {
       o.items.push(fbNewItem({
         kind: '挡', title: '未生效的记录', raw: String(sk.raw || ''),
         problem: sk.why + ' ｜ 原文：' + String(sk.raw || '').slice(0, 120), at: chatLen(),
-        floor: idx + 1, mkey: weKey(arr[idx]),
+        floor: idx + 1, mkey: mkey,
       }));
     }
     writeFb(o);
@@ -476,11 +483,44 @@
     const it = o.items.find((x) => x && x.id === id);
     if (!it) return;
     if (!it.raw) { toast('warning', '这一条没存原文，只能点「新建条目」手动落。'); return; }
+    /* v6.5.0：@ 行（场景 / 事件 / 剧情引擎）单独走 @ 行入口 */
+    if (isAtLine(it.raw)) {
+      const baseNow = readBase();
+      let applied = false, why = '';
+      const pp = (typeof storyAtParse === 'function') ? storyAtParse(it.raw) : null;
+      if (pp) {
+        const res = storyApplyAt(baseNow, it.raw, { floor: it.floor, mkey: it.mkey });
+        applied = !!(res && res.applied); why = (res && res.why) || '';
+      } else if (typeof plotAtParse === 'function' && plotAtParse(it.raw)) {
+        let resP;
+        try { resP = plotApplyAt(baseNow, it.raw, { floor: String(it.floor || ''), mkey: it.mkey || '' }); }
+        catch (e) { resP = { applied: false, why: String((e && e.message) || e) }; }
+        applied = !!(resP && resP.applied); why = (resP && resP.why) || '';
+      } else {
+        why = '不认识的 @ 行（只认 @ 场景 / @ 事件 / 剧情引擎 @ 行）';
+      }
+      if (applied) {
+        it.state = 'done';
+        o.items = o.items.filter((x) => x === it || !(x && x.state === 'open' && String(x.raw || '') === String(it.raw || '')));
+        writeFb(o);
+        try { inject(); } catch (e) {}
+        rerender();
+        toast('success', '已重试并写入：' + it.raw.slice(0, 40));
+      } else {
+        it.problem = (why || '仍然没成功') + ' ｜ 原文：' + String(it.raw).slice(0, 120);
+        writeFb(o);
+        rerender();
+        toast('warning', '还是没成功：' + (why || '未知原因'));
+      }
+      return;
+    }
     const op = weParseLine(it.raw);
-    if (!op) { toast('warning', '这一行还是解析不出来（不是 + ~ - = & # ? 开头）。'); return; }
-    const r = weApply([op], { allowAdd: goalActive(), manual: true, layerKey: weLastKey() });
+    if (!op) { toast('warning', '这一行还是解析不出来（不是 + ~ - = & # ? 开头的行）。'); return; }
+    const r = weApply([op], { allowAdd: true, manual: true, layerKey: weLastKey(), floor: it.floor, fbMkey: it.mkey });
     if (r.done.length) {
       it.state = 'done';
+      /* v6.5.0：同原文的旧 open 提示一并清理，避免重复堆积 */
+      o.items = o.items.filter((x) => x === it || !(x && x.state === 'open' && String(x.raw || '') === String(it.raw || '')));
       writeFb(o);
       try { inject(); } catch (e) {}
       rerender();
@@ -593,9 +633,9 @@
       + '<span class="sjda-dirtxt">' + esc(text) + '</span>'
       + '</div>'
       + '<div class="sjda-diracts">'
-      + '<button class="sjda-mini" data-sjda-plottoggle="' + esc(key) + '"'
-      + ' title="' + (alive ? '停用：不注入（内容留着）' : '启用：重新注入') + '">'
-      + (alive ? '关' : '开') + '</button>'
+      + (isDone ? '' : '<button class="sjda-mini" data-sjda-plottoggle="' + esc(key) + '"'
+        + ' title="' + (alive ? '停用：不注入（内容留着）' : '启用：重新注入') + '">'
+        + (alive ? '关' : '开') + '</button>')
       + '<button class="sjda-mini" data-sjda-plotedit="' + esc(key) + '">改</button>'
       + '<button class="sjda-mini sjda-mini-danger" data-sjda-plotdel="' + esc(key) + '">删</button>'
       + '</div>'
@@ -652,7 +692,7 @@
 
       + '<div data-sjda-onlymodify style="display:' + (kind !== 'build' ? '' : 'none') + '">'
       + '<div class="sjda-formtitle" style="margin-top:12px">目标条目<span class="sjda-formnote">修改类必填；自动判断类可留空</span></div>'
-      + '<input class="sjda-input" data-sjda-goaltarget value="' + esc(target) + '"'
+      + '<input class="sjda-input" data-sjda-goaltarget maxlength="60" value="' + esc(target) + '"'
       + ' placeholder="如：老陈（<world_auto> 里那条的标题；自动判断类留空由 AI 自己找）">'
       + '</div>'
 
@@ -711,7 +751,7 @@
       : '';
     const lastHtml = dl
       ? '<div class="sjda-formhint" data-sjda-dirlast="1" style="margin-bottom:8px">上次立即执行：' + esc(agoText(dl.at))
-        + (dl.floor ? (' · 第 ' + dl.floor + ' 楼前') : '')
+        + (dl.floor ? (' · 第 ' + dl.floor + ' 楼后') : '')
         + (dl.err ? (' · <b style="color:var(--sjda-danger)">失败：' + esc(String(dl.err).slice(0, 100)) + '</b>')
           : (' · 生效 ' + (dl.n || 0) + ' 条' + (dl.skipN ? (' · 跳过 ' + dl.skipN + ' 条（反馈页可查）') : '')))
         + (dl.model ? (' · ' + esc(String(dl.model))) : '') + '</div>'
@@ -772,17 +812,26 @@
         + '按常驻的「设定写入协议」在正文最末写 <world_edit> 区块（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；'
         + '正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史；'
         + '**都没有就不写**，符号照抄常驻协议、别自造。';
-    return '\n' + [
+    /* v6.5.0：遵守 isCatOff() —— 停用分类不出现在示例 / 关系提示里 */
+    const relExs = [];
+    if (!isCatOff('角色')) relExs.push('= 沈砚｜林知夏｜甲称:同学｜乙称:同桌');
+    if (!isCatOff('角色') && !isCatOff('地理环境')) relExs.push('= 林知夏｜北京｜常住地址');
+    if (!isCatOff('器物') && !isCatOff('角色')) relExs.push('= 青锋剑｜林知夏｜归属');
+    if (!isCatOff('角色') && !isCatOff('势力组织')) relExs.push('= 林知夏｜青龙会｜甲称:学生');
+    if (!isCatOff('势力组织') && !isCatOff('地理环境')) relExs.push('= 青藤中学｜北京｜位置｜甲称:主校区');
+    if (!isCatOff('历史') && !isCatOff('角色')) relExs.push('= 三年前的大火｜林知夏｜关联');
+    const lines = [
       '<world_edit_rule>',
       firstLine,
-      '关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：= 沈砚｜林知夏｜甲称:同学｜乙称:同桌；= 林知夏｜北京｜常住地址；= 青锋剑｜林知夏｜归属；= 林知夏｜青龙会｜甲称:学生；= 青藤中学｜北京｜位置｜甲称:主校区；= 三年前的大火｜林知夏｜关联。',
-      '位置只挂最具体一处（有下级就别再挂上级）；多校区各一条、甲称写校区名。',
-      '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。',
+      relExs.length ? ('关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：' + relExs.join('；') + '。') : '',
+      (!isCatOff('势力组织') && !isCatOff('地理环境')) ? '位置只挂最具体一处（有下级就别再挂上级）；多校区各一条、甲称写校区名。' : '',
+      !isCatOff('地理环境') ? '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。' : '',
       '· 本轮最多 ' + cap + ' 条新增（字段键照常驻协议；正文写明的照抄，不许用「不详」盖掉已有值；+ 只新建，改已有用 ~）；'
         + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 ' + WE_MAX_NEW + ' 条）；改、关系、删、提问不限')
         + '。',
       '</world_edit_rule>',
-    ].join('\n');
+    ].filter(Boolean);
+    return '\n' + lines.join('\n');
   }
 
   function weLastInfo() {
@@ -1068,7 +1117,7 @@
         kind = kv === 'modify' ? 'modify' : (kv === 'build' ? 'build' : 'auto');
       }
       if (kind !== 'build') {
-        target = String((root.querySelector('[data-sjda-goaltarget]') || {}).value || '').trim().slice(0, 24);
+        target = String((root.querySelector('[data-sjda-goaltarget]') || {}).value || '').trim().slice(0, 60);
         if (kind === 'modify' && !target) { toast('warning', '修改类方向要填「目标条目」（改哪一条）。'); return; }
       }
       if (plotEdit.id) {
@@ -1097,6 +1146,7 @@
       writeGoals(d);
     }
     plotEdit = null;
+    try { inject(); } catch (e) {}
     rerender({ top: true });
     toast('success', '已保存。');
   }
@@ -1107,6 +1157,7 @@
     if (!it) return;
     it.on = (it.on === false);
     writeGoals(d);
+    try { inject(); } catch (e) {}
     rerender();
   }
 
@@ -1119,6 +1170,7 @@
     d.list = d.list.filter((x) => x.id !== id);
     writeGoals(d);
     plotEdit = null;
+    try { inject(); } catch (e) {}
     rerender({ top: true });
   }
 
@@ -1154,6 +1206,7 @@
     for (const c of (readBase().cats || [])) {
       for (const it of (c.items || [])) {
         if (!it || it.rel || !isItemOn(it)) continue;
+        if (isPlayerItem(it) && !isGodMode()) continue;
         if (Array.isArray(it.trigger) && it.trigger.length) continue;
         const n = fieldsText(it, c.name, it.sub).length;
         if (n >= 30) bigConst.push({ id: String(it.id || ''), t: String(it.title || '（无标题）'), n: n });
@@ -1208,11 +1261,16 @@
         + '<pre class="sjda-injtext sjda-injstorytext">' + esc(storyInj) + '</pre></div></div>'
       : '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">无</span></div>'
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';
-    /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息） */
-    const playInj = playPerspectiveText();
+    /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息）
+     * v6.5.0：与 injectCore 同源 —— 没有任何可注入内容（空设定 / 无下一步剧情 / 无剧情简报）时不注入视角块 */
+    const hasAnyWorld = !!(injectBody(ab) || nextStoryBlock() || plotBriefBlock());
+    const playInj = hasAnyWorld ? playPerspectiveText() : '';
     const playInjBlock = '<div class="sjda-injblock" data-sjda-injplaymode="1"><div class="sjda-injhead">叙事视角<span class="sjda-injmeta">' + esc(PLAY_MODE_LABEL[readPlayMode()]) + ' · ' + playInj.length + ' 字</span></div>'
       + '<div class="sjda-injbody"><div class="sjda-injtip">由玩家页最顶上的「叙事视角」三选一决定（每局独立，默认玩家模式）；附在注入最末，靠近用户输入。与预设里旧的玩家主导权条目二选一，别同时开。</div>'
-      + '<pre class="sjda-injtext sjda-injstorytext">' + esc(playInj) + '</pre></div></div>';
+      + (playInj
+        ? '<pre class="sjda-injtext sjda-injstorytext">' + esc(playInj) + '</pre>'
+        : '<div class="sjda-formhint">当前没有任何可注入内容（空设定且无下一步剧情 / 剧情简报），视角块本轮不注入。</div>')
+      + '</div></div>';
 
     return weDiagCardHtml()
       + `

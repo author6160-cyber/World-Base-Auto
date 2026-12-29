@@ -175,6 +175,7 @@ function wrapIifeAsModule(rawSrc, srcLabel, exportName) {
   return [
     '/* 由 ext/build-ext.mjs 从 ' + srcLabel + ' 自动生成，请勿手改。 */',
     header,
+    'export const EDITOR_VERSION = \'' + ((rawSrc.match(/const VERSION\s*=\s*'([\d.]+)'/) || [])[1] || '') + '\';',
     'export function ' + exportName + '() {',
     '  \'use strict\';',
     body,
