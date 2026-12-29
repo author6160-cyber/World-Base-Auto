@@ -333,10 +333,13 @@
     const ids = [], unknown = [];
     if (!names.length) return { ids, unknown };
     const c = (base.cats || []).find((x) => x.name === '角色');
-    const people = ((c && c.items) || []).filter((it) => it && !it.rel && String(it.sub || '') === '人物' && !isPlayerItem(it));
+    const people = ((c && c.items) || []).filter((it) => it && !it.rel && String(it.sub || '') === '人物' && (isGodMode() || !isPlayerItem(it)));
     for (const nm of names) {
       const hit = people.find((it) => String(it.title || '').trim() === nm)
-        || people.find((it) => Array.isArray(it.trigger) && it.trigger.indexOf(nm) >= 0);
+        || people.find((it) => Array.isArray(it.trigger) && it.trigger.indexOf(nm) >= 0)
+        || (isGodMode() && (nm === PLAYER_DEFAULT_NAME || nm === PLAYER_LEGACY_NAME || (String(ctx().name1 || '').trim() && nm === String(ctx().name1 || '').trim()))
+          ? people.find((it) => isPlayerItem(it))
+          : null);
       if (hit) { if (ids.indexOf(hit.id) < 0) ids.push(hit.id); }
       else unknown.push(nm);
     }
@@ -1057,8 +1060,16 @@
     ].join('\n'),
   };
   function playPerspectiveText() {
-    const txt = PLAY_MODE_PROMPT[readPlayMode()] || PLAY_MODE_PROMPT.player;
-    return txt || '';
+    let txt = PLAY_MODE_PROMPT[readPlayMode()] || PLAY_MODE_PROMPT.player;
+    if (!txt) return '';
+    try {
+      const pl = playerOf(readBase());
+      const t = pl ? String(pl.title || '').trim() : '';
+      if (t && t !== PLAYER_DEFAULT_NAME && t !== PLAYER_LEGACY_NAME) {
+        txt = txt.replace(/<user>/g, t);
+      }
+    } catch (e) {}
+    return txt;
   }
   function playPerspectiveBlock() {
     if (isLegacyChat()) return '';
@@ -1071,13 +1082,14 @@
     const body = injectBody(base);
     const nextBlk = nextStoryBlock();
     const plotBlk = plotBriefBlock();       // v6.2.0：剧情驱动简报（不含后台真相；下一步剧情优先级更高）
-    const playBlk = body ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入（保持「空设定 = 空注入」）
+    const hasAnyWorldContent = !!(body || nextBlk || plotBlk);
+    const playBlk = hasAnyWorldContent ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
     if (mgrIsSub()) return body + nextBlk + plotBlk + playBlk;
     /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
      * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
      * 设定方向就永远建不出来。 */
-    return body + nextBlk + plotBlk + recordBlock(!!body || goalActive()) + playBlk;
+    return body + nextBlk + plotBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */

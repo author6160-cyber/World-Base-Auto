@@ -1759,6 +1759,14 @@
         orgCfgSave({ model: String(t.value || '') });
         return;
       }
+      if (t.getAttribute('data-sjda-orgmaxtok') != null) {
+        orgCfgSave({ maxTokens: Number(t.value) });
+        return;
+      }
+      if (t.getAttribute('data-sjda-orgtimeout') != null) {
+        orgCfgSave({ timeoutSec: Number(t.value) });
+        return;
+      }
       /* v5.2.0：设定维护模式（主 API / 副 API）+ 最近对话轮数 */
       if (t.getAttribute('data-sjda-mgrmode') != null) {
         if (!t.checked) return;
@@ -1849,7 +1857,7 @@
           const ps = orgChatPresetGet(c0.preset);
           const ents = ps ? orgChatPresetEntries(ps) : [];
           const n = ents.filter((e) => set[e.identifier]).length;
-          cnt.innerHTML = orgPresetCountLine(n, ents.length);
+          cnt.innerHTML = orgPresetCountLine(n, ents.length, mgrIsSub());
         }
         return;
       }
@@ -2230,6 +2238,7 @@
         /* ---- v6.0.0 P5 整库维护 ---- */
         'data-sjda-maint':      () => openMaintSheet(),
         'data-sjda-maintprev':  () => maintPreviewRun(),
+        'data-sjda-maintcancel': () => maintCancelPreview(),
         'data-sjda-maintback':  () => openMaintSheet(),
         'data-sjda-maintapply': () => maintApply(),
         'data-sjda-maintundo':  () => maintUndo(),

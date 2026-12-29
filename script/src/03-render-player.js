@@ -232,6 +232,22 @@
       for (let i = 1; i < parts.length; i++) lines.push(cont + '  ' + parts[i]);
     }
     for (const ln of ((hang && hang[it.id]) || [])) lines.push(cont + ln);
+    if (isGodMode() && isPlayerItem(it) && it.playerExt) {
+      const extG = normPlayerExt(it.playerExt);
+      const curByIdG = {}; for (const cu of extG.money.currencies) curByIdG[cu.id] = cu;
+      const acctParts = extG.money.accounts.map((a) => {
+        const cu = curByIdG[a.cur];
+        return cu ? (a.name + ' ' + fmtMoney(cu, a.balance)) : '';
+      }).filter(Boolean);
+      if (acctParts.length) lines.push(cont + '金钱：' + acctParts.join('、'));
+      const debtParts = extG.money.debts.map((d) => {
+        const cu = curByIdG[d.cur];
+        return cu ? ('欠' + creditorName(full, d) + ' ' + fmtMoney(cu, d.amount) + (d.note ? '（' + d.note + '）' : '')) : '';
+      }).filter(Boolean);
+      if (debtParts.length) lines.push(cont + '负债：' + debtParts.join('、'));
+      const carryParts = extG.items.filter((x) => !x.loc).map((x) => x.name + (x.qty > 1 ? '×' + x.qty : ''));
+      if (carryParts.length) lines.push(cont + '随身物品：' + carryParts.join('、'));
+    }
     return lines;
   }
 
@@ -405,7 +421,17 @@
       if (v == null || v === '') continue;
       fields[f.k] = stripRefs(v);
     }
-    return { id: PLAYER_ID, title, sub: '人物', player: true, fields, playerExt: normPlayerExt(it && it.playerExt) };
+    const out = { id: PLAYER_ID, title, sub: '人物', player: true, fields, playerExt: normPlayerExt(it && it.playerExt) };
+    if (it && Array.isArray(it.trigger) && it.trigger.length) {
+      const tr = it.trigger.map((x) => String(x == null ? '' : x).trim()).filter(Boolean).slice(0, 12);
+      if (tr.length) out.trigger = tr;
+    }
+    if (it && it.sticky != null && Number.isFinite(Number(it.sticky))) out.sticky = Math.max(0, Math.min(9, Math.floor(Number(it.sticky))));
+    if (it && it.follow === true) out.follow = true;
+    if (it && it.lock === true) out.lock = true;
+    if (it && it.orgLock === true) out.orgLock = true;
+    if (it && it.on === false) out.on = false;
+    return out;
   }
   /* 首次打开玩家页且本聊天无玩家 → 建条目。名称固定写 <user> 宏，注入时由 ST 换成当前用户角色名。读路径绝不调用。 */
   function ensurePlayer(base) {
@@ -455,11 +481,12 @@
     }
     return parts.length ? parts.join(' ') : '0' + cur.units[0].name;
   }
-  /* 金额表达式 → 最小单位整数（失败 null）：`320`、`12.5`、`3银西可`、`2金加隆 3银西可`。 */
+  /* 金额表达式 → 最小单位整数（失败 null）：`320`、`10,000元`、`12.5`、`3银西可`、`2金加隆 3银西可`。 */
   function parseMoneyExpr(cur, expr) {
     if (!cur) return null;
     let s = String(expr == null ? '' : expr).trim();
     if (!s) return null;
+    s = s.replace(/(\d),(?=\d{3}(?!\d))/g, '$1').replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
     s = s.replace(/[，,]/g, ' ').replace(/＋/g, '+').replace(/－/g, '-');
     if (/^[+-]/.test(s)) s = s.slice(1).trim();
     if (!s) return null;

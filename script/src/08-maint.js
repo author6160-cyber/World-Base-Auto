@@ -74,6 +74,7 @@
           const kv = weKV(parts[i]);
           if (!kv) continue;
           const k = String(kv.k || '').trim();
+          if (k === '锁定') return '整理不能修改「锁定」状态';
           if (ctrl.indexOf(k) < 0) return '整理只改控制项（触发 / 粘性 / 停用 / 跟随 / 标题 / 上级），不改内容字段「' + k + '」';
         }
       } else if (mode === '简化') {
@@ -185,10 +186,13 @@
     for (let i = 0; i < trItems.length; i++) {
       for (let j = 0; j < trItems.length; j++) {
         for (const w1 of trItems[i].it.trigger) for (const w2 of trItems[j].it.trigger) {
-          if (String(w1) === String(w2)) continue;
-          if (!orgWordContains(String(w1), String(w2))) continue;
-          if (i === j) pairs.push('触发词冗余：「' + trItems[i].title + '」的「' + w1 + '」包含「' + w2 + '」（短词会先触发，长词多余）');
-          else pairs.push('触发词包含：「' + trItems[i].title + '」的「' + w1 + '」包含「' + trItems[j].title + '」的「' + w2 + '」（长词多余）');
+          if (i === j) {
+            if (String(w1) !== String(w2) && orgWordContains(String(w1), String(w2))) {
+              pairs.push('触发词冗余：「' + trItems[i].title + '」的「' + w1 + '」包含「' + w2 + '」（短词会先触发，长词多余）');
+            }
+          } else if (i < j && String(w1) === String(w2)) {
+            pairs.push('触发词重词：「' + trItems[i].title + '」与「' + trItems[j].title + '」共享触发词「' + w1 + '」');
+          }
         }
       }
     }
@@ -291,9 +295,28 @@
     for (const [k, v] of rb) if (!ra.has(k)) relsRemoved.push(v);
     return { changed, added, removed, relsAdded, relsRemoved };
   }
-  async function maintBuildPreview(form) {
+  let maintAbortCtrl = null;
+  function maintCancelPreview() {
+    if (maintAbortCtrl) {
+      try { maintAbortCtrl.abort(); } catch (e) {}
+    }
+    maintBusy = false;
+    maintPreview = null;
+    toast('info', '已取消整库维护预览。');
+    try { openMaintSheet(); } catch (e) {}
+  }
+  function maintAbortErr() {
+    const err = new Error('维护预览已取消');
+    err.name = 'AbortError';
+    return err;
+  }
+  async function maintBuildPreview(form, opts) {
+    opts = opts || {};
+    const signal = opts.signal || null;
+    const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
     const mode = form.mode;
     const base0 = normBase(readBase());
+    const chatKey0 = (typeof orgChatKey === 'function') ? orgChatKey() : '';
     const catsWant = (Array.isArray(form.cats) && form.cats.length) ? form.cats : CAT_NAMES.slice();
     const targetCats = CAT_NAMES.filter((n) => catsWant.indexOf(n) >= 0).filter((n) => {
       const c = (base0.cats || []).find((x) => x.name === n);
@@ -307,9 +330,22 @@
     const sys = maintSystemPrompt(mode);
     const modelLbl = orgModelLabel();
     for (let bi = 0; bi < targetCats.length; bi++) {
+      if (signal && signal.aborted) throw maintAbortErr();
+      if (chatKey0 && typeof orgChatKey === 'function' && orgChatKey() !== chatKey0) throw new Error('聊天已切换，已中止维护预览。');
       const cat = targetCats[bi];
+      if (onProgress) onProgress(bi + 1, targetCats.length, cat);
       const usr = maintUserPrompt(mode, work, cat, form.add || '', bi + 1, targetCats.length);
-      const rawTxt = await orgCallModel(sys, usr);
+      let rawTxt = '';
+      try {
+        rawTxt = await orgCallModel(sys, usr, signal ? { signal } : undefined);
+      } catch (e) {
+        if ((signal && signal.aborted) || (e && e.name === 'AbortError')) throw maintAbortErr();
+        skips.push({ raw: '', why: '分类「' + cat + '」调用失败：' + String((e && e.message) || e).slice(0, 120) });
+        batches.push({ cat: cat, layerKey: 'maint|' + mode + '|' + cat + '|' + bi, ops: [] });
+        continue;
+      }
+      if (signal && signal.aborted) throw maintAbortErr();
+      if (chatKey0 && typeof orgChatKey === 'function' && orgChatKey() !== chatKey0) throw new Error('聊天已切换，已中止维护预览。');
       const body = mgrExtractBody(rawTxt);
       const layerKey = 'maint|' + mode + '|' + cat + '|' + bi;
       if (body == null) {
@@ -319,6 +355,7 @@
       }
       const lines = [];
       const ops = [];
+      const delOpsThisBatch = [];
       for (const ln of String(body || '').split(/\r?\n/)) {
         const s = String(ln || '').trim();
         if (!s) continue;
@@ -342,7 +379,10 @@
           if (!probeR || !probeR.done.length) {
             const why = (probeR && probeR.skip && probeR.skip[0] && probeR.skip[0].why) || '无法删除该条目';
             skips.push({ raw: s, why: why });
-          } else pendingDels.push({ raw: s, cat: cat });
+          } else {
+            pendingDels.push({ raw: s, cat: cat });
+            delOpsThisBatch.push(op);
+          }
           continue;
         }
         lines.push(s);
@@ -356,16 +396,48 @@
         });
         doneLines = r.done.map((x) => x.raw).filter(Boolean);
         for (const s of r.skip) skips.push({ raw: s.raw, why: s.why });
+        /* 修复模式：检测到成对 `- 旧分类｜标题` + `+ 新分类｜标题` 迁移时，自动生成关系迁移预览行（仅合法关系） */
+        if (mode === '修复' && delOpsThisBatch.length) {
+          const rc = relCatOf(work);
+          const migRels = [];
+          for (const dop of delOpsThisBatch) {
+            const oldCat = String((dop.parts || [])[0] || '').trim();
+            const migTitle = String((dop.parts || [])[1] || '').trim();
+            if (!oldCat || !migTitle) continue;
+            const addedMatch = ops.find((aop) => aop.sym === '+' && String((aop.parts || [])[1] || '').trim() === migTitle && String((aop.parts || [])[0] || '').trim() !== oldCat);
+            if (!addedMatch) continue;
+            const oldLoc = weLocateItem(work, oldCat, migTitle);
+            const newLoc = weLocateItem(work, String((addedMatch.parts || [])[0] || '').trim(), migTitle);
+            if (!oldLoc || !oldLoc.ok || !newLoc || !newLoc.ok || !rc) continue;
+            for (const e of (rc.items || [])) {
+              if (!e || !e.rel) continue;
+              const isA = String(e.rel.a) === String(oldLoc.item.id);
+              const isB = String(e.rel.b) === String(oldLoc.item.id);
+              if (!isA && !isB) continue;
+              const na = isA ? newLoc.item.id : e.rel.a;
+              const nb = isB ? newLoc.item.id : e.rel.b;
+              const resRel = relUpsert(work, e.rel.kind, na, nb, e.rel.ab, e.rel.ba, { dry: true, noFx: true });
+              if (resRel && resRel.ok) {
+                const ta = maintFindTitle(work, na), tb = maintFindTitle(work, nb);
+                const def = REL_DEFS[e.rel.kind];
+                const relLine = '= ' + ta + '｜' + tb + (e.rel.ab ? ('｜甲称:' + e.rel.ab) : '') + (e.rel.ba ? ('｜乙称:' + e.rel.ba) : '') + (def && def.labelMode === 'none' ? ('｜' + def.label) : '');
+                migRels.push(relLine);
+              }
+            }
+          }
+          if (migRels.length) doneLines = doneLines.concat(migRels);
+        }
       }
       batches.push({ cat: cat, layerKey: layerKey, ops: doneLines });
     }
     const diff = maintDiff(base0, work);
     const report = (mode === '整理') ? maintReportTidy(base0) : [];
+    const remainReport = (mode === '整理') ? maintReportTidy(work) : [];
     const canApply = (diff.changed.length + diff.added.length + diff.relsAdded.length + diff.relsRemoved.length + pendingDels.length) > 0;
     return {
       mode: mode, cats: form.cats || [], add: form.add || '', model: modelLbl,
       catsDone: targetCats, batches: batches, pendingDels: pendingDels, skips: skips,
-      diff: diff, report: report, canApply: canApply, beforeSnap: base0, beforeRaw: String(meta()[KEY] || ''),
+      diff: diff, report: report, remainReport: remainReport, canApply: canApply, beforeSnap: base0, beforeRaw: String(meta()[KEY] || ''),
     };
   }
   function openMaintSheet(errMsg) {
@@ -399,6 +471,10 @@
   }
   async function maintPreviewRun() {
     if (maintBusy) { toast('info', '维护正在生成预览，稍等…'); return; }
+    if ((typeof orgBusy !== 'undefined' && orgBusy) || (typeof mgrBusy !== 'undefined' && mgrBusy)) {
+      toast('info', '副 API 任务正在运行中，请稍候再试。');
+      return;
+    }
     if (isLegacyChat()) { toast('warning', '旧结构（只读）不参与整库维护。'); return; }
     const sh = sheetEl(); if (!sh) return;
     const modeEl = sh.querySelector('[data-sjda-maintmode]:checked');
@@ -412,19 +488,31 @@
     if (mode === '重建' && cats.length >= CAT_NAMES.length) { relLabelErr('「重建」请按分类进行（不要一次选全部 8 类），可分次重建。'); return; }
     maintForm = { mode: mode, cats: cats, add: add };
     maintBusy = true;
+    maintAbortCtrl = (typeof AbortController === 'function') ? new AbortController() : null;
     openSheet({
       title: '整库维护 · 生成预览…',
-      body: '<div class="sjda-formhint" data-sjda-maintloading="1">正在按分类调用副 API 模型分析设定库（' + esc(mode) + '，' + (cats.length ? esc(cats.join('、')) : '全库') + '）…稍等</div>',
-      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>',
+      body: '<div class="sjda-formhint" data-sjda-maintloading="1">正在准备按分类调用副 API 模型（' + esc(mode) + '，' + (cats.length ? esc(cats.join('、')) : '全库') + '）…</div>',
+      foot: '<button class="sjda-btn" data-sjda-maintcancel="1">取消生成</button>',
     });
     try {
-      const pv = await maintBuildPreview({ mode: mode, cats: cats, add: add });
+      const pv = await maintBuildPreview({ mode: mode, cats: cats, add: add }, {
+        signal: maintAbortCtrl ? maintAbortCtrl.signal : null,
+        onProgress(cur, total, cat) {
+          const sNow = sheetEl();
+          const ld = sNow && sNow.querySelector ? sNow.querySelector('[data-sjda-maintloading]') : null;
+          if (ld) ld.textContent = '正在处理第 ' + cur + ' / ' + total + ' 批：' + cat + '（' + mode + '）…';
+        },
+      });
       maintBusy = false;
+      maintAbortCtrl = null;
       if (!sheetEl()) { maintPreview = null; return; }
       maintPreview = pv;
       openMaintPreviewSheet();
     } catch (e) {
+      const aborted = (e && e.name === 'AbortError');
       maintBusy = false;
+      maintAbortCtrl = null;
+      if (aborted) return;
       const msg = String((e && e.message) || e).slice(0, 180);
       try { if (sheetEl()) openMaintSheet(msg); } catch (e2) {}
       toast('warning', '生成维护预览失败：' + msg);
@@ -435,6 +523,14 @@
     const d = pv.diff || { changed: [], added: [], removed: [], relsAdded: [], relsRemoved: [] };
     const clip = (s, n) => { const t = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return t.length > n ? (t.slice(0, n) + '…') : t; };
     const val = (s) => { const t = clip(s, 50); return t ? esc(t) : '<span class="sjda-pfempty">（空）</span>'; };
+    const diffLine = (k, oldV, newV) => {
+      const oS = String(oldV == null ? '' : oldV), nS = String(newV == null ? '' : newV);
+      if (oS.length > 50 || nS.length > 50) {
+        return '<details class="sjda-fold" style="margin:2px 0"><summary><span class="sjda-k">' + esc(k) + '</span> <span class="sjda-maintold">' + val(oS) + '</span> → <span class="sjda-maintnew">' + val(nS) + '</span></summary>'
+          + '<div class="sjda-maintline" style="white-space:pre-wrap"><b>旧：</b>' + (oS ? esc(oS) : '（空）') + '\n<b>新：</b>' + (nS ? esc(nS) : '（空）') + '</div></details>';
+      }
+      return '<div class="sjda-maintline"><span class="sjda-k">' + esc(k) + '</span> <span class="sjda-maintold">' + val(oS) + '</span> → <span class="sjda-maintnew">' + val(nS) + '</span></div>';
+    };
     const sec = (key, title, inner) => '<div class="sjda-maintgrp" data-sjda-maintgrp="' + key + '"><div class="sjda-subhead"><span>' + esc(title) + '</span></div>' + inner + '</div>';
     let html = '<div class="sjda-sheetnote" style="margin-top:0">模式：<b>' + esc(pv.mode) + '</b> · 范围：' + esc((pv.cats && pv.cats.length) ? pv.cats.join('、') : '全库')
       + (pv.catsDone && pv.catsDone.length ? ('（实际处理分类：' + esc(pv.catsDone.join('、')) + '）') : '')
@@ -442,8 +538,8 @@
     if (!pv.canApply) html += '<div class="sjda-formhint" data-sjda-maintnochg="1" style="margin-top:6px">预览里没有可应用的改动（模型没有提出有效修改）。</div>';
     if (d.changed.length) {
       const rows = d.changed.map((c) => '<div class="sjda-maintitem" data-sjda-maintchg="1"><div class="sjda-maintname">' + esc(c.cat) + '｜' + esc(c.title) + '</div>'
-        + c.ctrls.map((x) => '<div class="sjda-maintline"><span class="sjda-k">' + esc(x.k) + '</span> <span class="sjda-maintold">' + val(x.old) + '</span> → <span class="sjda-maintnew">' + val(x.new) + '</span></div>').join('')
-        + c.fields.map((f) => '<div class="sjda-maintline"><span class="sjda-k">' + esc(f.k) + '</span> <span class="sjda-maintold">' + val(f.old) + '</span> → <span class="sjda-maintnew">' + val(f.new) + '</span></div>').join('')
+        + c.ctrls.map((x) => diffLine(x.k, x.old, x.new)).join('')
+        + c.fields.map((f) => diffLine(f.k, f.old, f.new)).join('')
         + '</div>').join('');
       html += sec('chg', '改（' + d.changed.length + '）', rows);
     }
@@ -464,6 +560,9 @@
     }
     if (pv.report && pv.report.length) {
       html += sec('report', '整理报告（' + pv.report.length + '）', pv.report.map((x) => '<div class="sjda-maintline">· ' + esc(x) + '</div>').join(''));
+    }
+    if (pv.remainReport && pv.remainReport.length) {
+      html += sec('remain', '应用后仍需关注（' + pv.remainReport.length + '）', pv.remainReport.map((x) => '<div class="sjda-maintline">· ' + esc(x) + '</div>').join(''));
     }
     if (pv.skips && pv.skips.length) {
       html += sec('skip', '跳过（' + pv.skips.length + '）', pv.skips.map((x) => '<div class="sjda-maintline" data-sjda-maintskip="1">' + (x.raw ? (esc(clip(x.raw, 80)) + ' — ') : '') + esc(String(x.why || '').slice(0, 160)) + '</div>').join(''));

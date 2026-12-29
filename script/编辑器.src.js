@@ -1495,6 +1495,22 @@
       for (let i = 1; i < parts.length; i++) lines.push(cont + '  ' + parts[i]);
     }
     for (const ln of ((hang && hang[it.id]) || [])) lines.push(cont + ln);
+    if (isGodMode() && isPlayerItem(it) && it.playerExt) {
+      const extG = normPlayerExt(it.playerExt);
+      const curByIdG = {}; for (const cu of extG.money.currencies) curByIdG[cu.id] = cu;
+      const acctParts = extG.money.accounts.map((a) => {
+        const cu = curByIdG[a.cur];
+        return cu ? (a.name + ' ' + fmtMoney(cu, a.balance)) : '';
+      }).filter(Boolean);
+      if (acctParts.length) lines.push(cont + '金钱：' + acctParts.join('、'));
+      const debtParts = extG.money.debts.map((d) => {
+        const cu = curByIdG[d.cur];
+        return cu ? ('欠' + creditorName(full, d) + ' ' + fmtMoney(cu, d.amount) + (d.note ? '（' + d.note + '）' : '')) : '';
+      }).filter(Boolean);
+      if (debtParts.length) lines.push(cont + '负债：' + debtParts.join('、'));
+      const carryParts = extG.items.filter((x) => !x.loc).map((x) => x.name + (x.qty > 1 ? '×' + x.qty : ''));
+      if (carryParts.length) lines.push(cont + '随身物品：' + carryParts.join('、'));
+    }
     return lines;
   }
 
@@ -1668,7 +1684,17 @@
       if (v == null || v === '') continue;
       fields[f.k] = stripRefs(v);
     }
-    return { id: PLAYER_ID, title, sub: '人物', player: true, fields, playerExt: normPlayerExt(it && it.playerExt) };
+    const out = { id: PLAYER_ID, title, sub: '人物', player: true, fields, playerExt: normPlayerExt(it && it.playerExt) };
+    if (it && Array.isArray(it.trigger) && it.trigger.length) {
+      const tr = it.trigger.map((x) => String(x == null ? '' : x).trim()).filter(Boolean).slice(0, 12);
+      if (tr.length) out.trigger = tr;
+    }
+    if (it && it.sticky != null && Number.isFinite(Number(it.sticky))) out.sticky = Math.max(0, Math.min(9, Math.floor(Number(it.sticky))));
+    if (it && it.follow === true) out.follow = true;
+    if (it && it.lock === true) out.lock = true;
+    if (it && it.orgLock === true) out.orgLock = true;
+    if (it && it.on === false) out.on = false;
+    return out;
   }
   /* 首次打开玩家页且本聊天无玩家 → 建条目。名称固定写 <user> 宏，注入时由 ST 换成当前用户角色名。读路径绝不调用。 */
   function ensurePlayer(base) {
@@ -1718,11 +1744,12 @@
     }
     return parts.length ? parts.join(' ') : '0' + cur.units[0].name;
   }
-  /* 金额表达式 → 最小单位整数（失败 null）：`320`、`12.5`、`3银西可`、`2金加隆 3银西可`。 */
+  /* 金额表达式 → 最小单位整数（失败 null）：`320`、`10,000元`、`12.5`、`3银西可`、`2金加隆 3银西可`。 */
   function parseMoneyExpr(cur, expr) {
     if (!cur) return null;
     let s = String(expr == null ? '' : expr).trim();
     if (!s) return null;
+    s = s.replace(/(\d),(?=\d{3}(?!\d))/g, '$1').replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
     s = s.replace(/[，,]/g, ' ').replace(/＋/g, '+').replace(/－/g, '-');
     if (/^[+-]/.test(s)) s = s.slice(1).trim();
     if (!s) return null;
@@ -2287,10 +2314,13 @@
     const ids = [], unknown = [];
     if (!names.length) return { ids, unknown };
     const c = (base.cats || []).find((x) => x.name === '角色');
-    const people = ((c && c.items) || []).filter((it) => it && !it.rel && String(it.sub || '') === '人物' && !isPlayerItem(it));
+    const people = ((c && c.items) || []).filter((it) => it && !it.rel && String(it.sub || '') === '人物' && (isGodMode() || !isPlayerItem(it)));
     for (const nm of names) {
       const hit = people.find((it) => String(it.title || '').trim() === nm)
-        || people.find((it) => Array.isArray(it.trigger) && it.trigger.indexOf(nm) >= 0);
+        || people.find((it) => Array.isArray(it.trigger) && it.trigger.indexOf(nm) >= 0)
+        || (isGodMode() && (nm === PLAYER_DEFAULT_NAME || nm === PLAYER_LEGACY_NAME || (String(ctx().name1 || '').trim() && nm === String(ctx().name1 || '').trim()))
+          ? people.find((it) => isPlayerItem(it))
+          : null);
       if (hit) { if (ids.indexOf(hit.id) < 0) ids.push(hit.id); }
       else unknown.push(nm);
     }
@@ -3011,8 +3041,16 @@
     ].join('\n'),
   };
   function playPerspectiveText() {
-    const txt = PLAY_MODE_PROMPT[readPlayMode()] || PLAY_MODE_PROMPT.player;
-    return txt || '';
+    let txt = PLAY_MODE_PROMPT[readPlayMode()] || PLAY_MODE_PROMPT.player;
+    if (!txt) return '';
+    try {
+      const pl = playerOf(readBase());
+      const t = pl ? String(pl.title || '').trim() : '';
+      if (t && t !== PLAYER_DEFAULT_NAME && t !== PLAYER_LEGACY_NAME) {
+        txt = txt.replace(/<user>/g, t);
+      }
+    } catch (e) {}
+    return txt;
   }
   function playPerspectiveBlock() {
     if (isLegacyChat()) return '';
@@ -3025,13 +3063,14 @@
     const body = injectBody(base);
     const nextBlk = nextStoryBlock();
     const plotBlk = plotBriefBlock();       // v6.2.0：剧情驱动简报（不含后台真相；下一步剧情优先级更高）
-    const playBlk = body ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入（保持「空设定 = 空注入」）
+    const hasAnyWorldContent = !!(body || nextBlk || plotBlk);
+    const playBlk = hasAnyWorldContent ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
     if (mgrIsSub()) return body + nextBlk + plotBlk + playBlk;
     /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
      * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
      * 设定方向就永远建不出来。 */
-    return body + nextBlk + plotBlk + recordBlock(!!body || goalActive()) + playBlk;
+    return body + nextBlk + plotBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
@@ -7673,6 +7712,7 @@
           const kv = weKV(parts[i]);
           if (!kv) continue;
           const k = String(kv.k || '').trim();
+          if (k === '锁定') return '整理不能修改「锁定」状态';
           if (ctrl.indexOf(k) < 0) return '整理只改控制项（触发 / 粘性 / 停用 / 跟随 / 标题 / 上级），不改内容字段「' + k + '」';
         }
       } else if (mode === '简化') {
@@ -7784,10 +7824,13 @@
     for (let i = 0; i < trItems.length; i++) {
       for (let j = 0; j < trItems.length; j++) {
         for (const w1 of trItems[i].it.trigger) for (const w2 of trItems[j].it.trigger) {
-          if (String(w1) === String(w2)) continue;
-          if (!orgWordContains(String(w1), String(w2))) continue;
-          if (i === j) pairs.push('触发词冗余：「' + trItems[i].title + '」的「' + w1 + '」包含「' + w2 + '」（短词会先触发，长词多余）');
-          else pairs.push('触发词包含：「' + trItems[i].title + '」的「' + w1 + '」包含「' + trItems[j].title + '」的「' + w2 + '」（长词多余）');
+          if (i === j) {
+            if (String(w1) !== String(w2) && orgWordContains(String(w1), String(w2))) {
+              pairs.push('触发词冗余：「' + trItems[i].title + '」的「' + w1 + '」包含「' + w2 + '」（短词会先触发，长词多余）');
+            }
+          } else if (i < j && String(w1) === String(w2)) {
+            pairs.push('触发词重词：「' + trItems[i].title + '」与「' + trItems[j].title + '」共享触发词「' + w1 + '」');
+          }
         }
       }
     }
@@ -7890,9 +7933,28 @@
     for (const [k, v] of rb) if (!ra.has(k)) relsRemoved.push(v);
     return { changed, added, removed, relsAdded, relsRemoved };
   }
-  async function maintBuildPreview(form) {
+  let maintAbortCtrl = null;
+  function maintCancelPreview() {
+    if (maintAbortCtrl) {
+      try { maintAbortCtrl.abort(); } catch (e) {}
+    }
+    maintBusy = false;
+    maintPreview = null;
+    toast('info', '已取消整库维护预览。');
+    try { openMaintSheet(); } catch (e) {}
+  }
+  function maintAbortErr() {
+    const err = new Error('维护预览已取消');
+    err.name = 'AbortError';
+    return err;
+  }
+  async function maintBuildPreview(form, opts) {
+    opts = opts || {};
+    const signal = opts.signal || null;
+    const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
     const mode = form.mode;
     const base0 = normBase(readBase());
+    const chatKey0 = (typeof orgChatKey === 'function') ? orgChatKey() : '';
     const catsWant = (Array.isArray(form.cats) && form.cats.length) ? form.cats : CAT_NAMES.slice();
     const targetCats = CAT_NAMES.filter((n) => catsWant.indexOf(n) >= 0).filter((n) => {
       const c = (base0.cats || []).find((x) => x.name === n);
@@ -7906,9 +7968,22 @@
     const sys = maintSystemPrompt(mode);
     const modelLbl = orgModelLabel();
     for (let bi = 0; bi < targetCats.length; bi++) {
+      if (signal && signal.aborted) throw maintAbortErr();
+      if (chatKey0 && typeof orgChatKey === 'function' && orgChatKey() !== chatKey0) throw new Error('聊天已切换，已中止维护预览。');
       const cat = targetCats[bi];
+      if (onProgress) onProgress(bi + 1, targetCats.length, cat);
       const usr = maintUserPrompt(mode, work, cat, form.add || '', bi + 1, targetCats.length);
-      const rawTxt = await orgCallModel(sys, usr);
+      let rawTxt = '';
+      try {
+        rawTxt = await orgCallModel(sys, usr, signal ? { signal } : undefined);
+      } catch (e) {
+        if ((signal && signal.aborted) || (e && e.name === 'AbortError')) throw maintAbortErr();
+        skips.push({ raw: '', why: '分类「' + cat + '」调用失败：' + String((e && e.message) || e).slice(0, 120) });
+        batches.push({ cat: cat, layerKey: 'maint|' + mode + '|' + cat + '|' + bi, ops: [] });
+        continue;
+      }
+      if (signal && signal.aborted) throw maintAbortErr();
+      if (chatKey0 && typeof orgChatKey === 'function' && orgChatKey() !== chatKey0) throw new Error('聊天已切换，已中止维护预览。');
       const body = mgrExtractBody(rawTxt);
       const layerKey = 'maint|' + mode + '|' + cat + '|' + bi;
       if (body == null) {
@@ -7918,6 +7993,7 @@
       }
       const lines = [];
       const ops = [];
+      const delOpsThisBatch = [];
       for (const ln of String(body || '').split(/\r?\n/)) {
         const s = String(ln || '').trim();
         if (!s) continue;
@@ -7941,7 +8017,10 @@
           if (!probeR || !probeR.done.length) {
             const why = (probeR && probeR.skip && probeR.skip[0] && probeR.skip[0].why) || '无法删除该条目';
             skips.push({ raw: s, why: why });
-          } else pendingDels.push({ raw: s, cat: cat });
+          } else {
+            pendingDels.push({ raw: s, cat: cat });
+            delOpsThisBatch.push(op);
+          }
           continue;
         }
         lines.push(s);
@@ -7955,16 +8034,48 @@
         });
         doneLines = r.done.map((x) => x.raw).filter(Boolean);
         for (const s of r.skip) skips.push({ raw: s.raw, why: s.why });
+        /* 修复模式：检测到成对 `- 旧分类｜标题` + `+ 新分类｜标题` 迁移时，自动生成关系迁移预览行（仅合法关系） */
+        if (mode === '修复' && delOpsThisBatch.length) {
+          const rc = relCatOf(work);
+          const migRels = [];
+          for (const dop of delOpsThisBatch) {
+            const oldCat = String((dop.parts || [])[0] || '').trim();
+            const migTitle = String((dop.parts || [])[1] || '').trim();
+            if (!oldCat || !migTitle) continue;
+            const addedMatch = ops.find((aop) => aop.sym === '+' && String((aop.parts || [])[1] || '').trim() === migTitle && String((aop.parts || [])[0] || '').trim() !== oldCat);
+            if (!addedMatch) continue;
+            const oldLoc = weLocateItem(work, oldCat, migTitle);
+            const newLoc = weLocateItem(work, String((addedMatch.parts || [])[0] || '').trim(), migTitle);
+            if (!oldLoc || !oldLoc.ok || !newLoc || !newLoc.ok || !rc) continue;
+            for (const e of (rc.items || [])) {
+              if (!e || !e.rel) continue;
+              const isA = String(e.rel.a) === String(oldLoc.item.id);
+              const isB = String(e.rel.b) === String(oldLoc.item.id);
+              if (!isA && !isB) continue;
+              const na = isA ? newLoc.item.id : e.rel.a;
+              const nb = isB ? newLoc.item.id : e.rel.b;
+              const resRel = relUpsert(work, e.rel.kind, na, nb, e.rel.ab, e.rel.ba, { dry: true, noFx: true });
+              if (resRel && resRel.ok) {
+                const ta = maintFindTitle(work, na), tb = maintFindTitle(work, nb);
+                const def = REL_DEFS[e.rel.kind];
+                const relLine = '= ' + ta + '｜' + tb + (e.rel.ab ? ('｜甲称:' + e.rel.ab) : '') + (e.rel.ba ? ('｜乙称:' + e.rel.ba) : '') + (def && def.labelMode === 'none' ? ('｜' + def.label) : '');
+                migRels.push(relLine);
+              }
+            }
+          }
+          if (migRels.length) doneLines = doneLines.concat(migRels);
+        }
       }
       batches.push({ cat: cat, layerKey: layerKey, ops: doneLines });
     }
     const diff = maintDiff(base0, work);
     const report = (mode === '整理') ? maintReportTidy(base0) : [];
+    const remainReport = (mode === '整理') ? maintReportTidy(work) : [];
     const canApply = (diff.changed.length + diff.added.length + diff.relsAdded.length + diff.relsRemoved.length + pendingDels.length) > 0;
     return {
       mode: mode, cats: form.cats || [], add: form.add || '', model: modelLbl,
       catsDone: targetCats, batches: batches, pendingDels: pendingDels, skips: skips,
-      diff: diff, report: report, canApply: canApply, beforeSnap: base0, beforeRaw: String(meta()[KEY] || ''),
+      diff: diff, report: report, remainReport: remainReport, canApply: canApply, beforeSnap: base0, beforeRaw: String(meta()[KEY] || ''),
     };
   }
   function openMaintSheet(errMsg) {
@@ -7998,6 +8109,10 @@
   }
   async function maintPreviewRun() {
     if (maintBusy) { toast('info', '维护正在生成预览，稍等…'); return; }
+    if ((typeof orgBusy !== 'undefined' && orgBusy) || (typeof mgrBusy !== 'undefined' && mgrBusy)) {
+      toast('info', '副 API 任务正在运行中，请稍候再试。');
+      return;
+    }
     if (isLegacyChat()) { toast('warning', '旧结构（只读）不参与整库维护。'); return; }
     const sh = sheetEl(); if (!sh) return;
     const modeEl = sh.querySelector('[data-sjda-maintmode]:checked');
@@ -8011,19 +8126,31 @@
     if (mode === '重建' && cats.length >= CAT_NAMES.length) { relLabelErr('「重建」请按分类进行（不要一次选全部 8 类），可分次重建。'); return; }
     maintForm = { mode: mode, cats: cats, add: add };
     maintBusy = true;
+    maintAbortCtrl = (typeof AbortController === 'function') ? new AbortController() : null;
     openSheet({
       title: '整库维护 · 生成预览…',
-      body: '<div class="sjda-formhint" data-sjda-maintloading="1">正在按分类调用副 API 模型分析设定库（' + esc(mode) + '，' + (cats.length ? esc(cats.join('、')) : '全库') + '）…稍等</div>',
-      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>',
+      body: '<div class="sjda-formhint" data-sjda-maintloading="1">正在准备按分类调用副 API 模型（' + esc(mode) + '，' + (cats.length ? esc(cats.join('、')) : '全库') + '）…</div>',
+      foot: '<button class="sjda-btn" data-sjda-maintcancel="1">取消生成</button>',
     });
     try {
-      const pv = await maintBuildPreview({ mode: mode, cats: cats, add: add });
+      const pv = await maintBuildPreview({ mode: mode, cats: cats, add: add }, {
+        signal: maintAbortCtrl ? maintAbortCtrl.signal : null,
+        onProgress(cur, total, cat) {
+          const sNow = sheetEl();
+          const ld = sNow && sNow.querySelector ? sNow.querySelector('[data-sjda-maintloading]') : null;
+          if (ld) ld.textContent = '正在处理第 ' + cur + ' / ' + total + ' 批：' + cat + '（' + mode + '）…';
+        },
+      });
       maintBusy = false;
+      maintAbortCtrl = null;
       if (!sheetEl()) { maintPreview = null; return; }
       maintPreview = pv;
       openMaintPreviewSheet();
     } catch (e) {
+      const aborted = (e && e.name === 'AbortError');
       maintBusy = false;
+      maintAbortCtrl = null;
+      if (aborted) return;
       const msg = String((e && e.message) || e).slice(0, 180);
       try { if (sheetEl()) openMaintSheet(msg); } catch (e2) {}
       toast('warning', '生成维护预览失败：' + msg);
@@ -8034,6 +8161,14 @@
     const d = pv.diff || { changed: [], added: [], removed: [], relsAdded: [], relsRemoved: [] };
     const clip = (s, n) => { const t = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return t.length > n ? (t.slice(0, n) + '…') : t; };
     const val = (s) => { const t = clip(s, 50); return t ? esc(t) : '<span class="sjda-pfempty">（空）</span>'; };
+    const diffLine = (k, oldV, newV) => {
+      const oS = String(oldV == null ? '' : oldV), nS = String(newV == null ? '' : newV);
+      if (oS.length > 50 || nS.length > 50) {
+        return '<details class="sjda-fold" style="margin:2px 0"><summary><span class="sjda-k">' + esc(k) + '</span> <span class="sjda-maintold">' + val(oS) + '</span> → <span class="sjda-maintnew">' + val(nS) + '</span></summary>'
+          + '<div class="sjda-maintline" style="white-space:pre-wrap"><b>旧：</b>' + (oS ? esc(oS) : '（空）') + '\n<b>新：</b>' + (nS ? esc(nS) : '（空）') + '</div></details>';
+      }
+      return '<div class="sjda-maintline"><span class="sjda-k">' + esc(k) + '</span> <span class="sjda-maintold">' + val(oS) + '</span> → <span class="sjda-maintnew">' + val(nS) + '</span></div>';
+    };
     const sec = (key, title, inner) => '<div class="sjda-maintgrp" data-sjda-maintgrp="' + key + '"><div class="sjda-subhead"><span>' + esc(title) + '</span></div>' + inner + '</div>';
     let html = '<div class="sjda-sheetnote" style="margin-top:0">模式：<b>' + esc(pv.mode) + '</b> · 范围：' + esc((pv.cats && pv.cats.length) ? pv.cats.join('、') : '全库')
       + (pv.catsDone && pv.catsDone.length ? ('（实际处理分类：' + esc(pv.catsDone.join('、')) + '）') : '')
@@ -8041,8 +8176,8 @@
     if (!pv.canApply) html += '<div class="sjda-formhint" data-sjda-maintnochg="1" style="margin-top:6px">预览里没有可应用的改动（模型没有提出有效修改）。</div>';
     if (d.changed.length) {
       const rows = d.changed.map((c) => '<div class="sjda-maintitem" data-sjda-maintchg="1"><div class="sjda-maintname">' + esc(c.cat) + '｜' + esc(c.title) + '</div>'
-        + c.ctrls.map((x) => '<div class="sjda-maintline"><span class="sjda-k">' + esc(x.k) + '</span> <span class="sjda-maintold">' + val(x.old) + '</span> → <span class="sjda-maintnew">' + val(x.new) + '</span></div>').join('')
-        + c.fields.map((f) => '<div class="sjda-maintline"><span class="sjda-k">' + esc(f.k) + '</span> <span class="sjda-maintold">' + val(f.old) + '</span> → <span class="sjda-maintnew">' + val(f.new) + '</span></div>').join('')
+        + c.ctrls.map((x) => diffLine(x.k, x.old, x.new)).join('')
+        + c.fields.map((f) => diffLine(f.k, f.old, f.new)).join('')
         + '</div>').join('');
       html += sec('chg', '改（' + d.changed.length + '）', rows);
     }
@@ -8063,6 +8198,9 @@
     }
     if (pv.report && pv.report.length) {
       html += sec('report', '整理报告（' + pv.report.length + '）', pv.report.map((x) => '<div class="sjda-maintline">· ' + esc(x) + '</div>').join(''));
+    }
+    if (pv.remainReport && pv.remainReport.length) {
+      html += sec('remain', '应用后仍需关注（' + pv.remainReport.length + '）', pv.remainReport.map((x) => '<div class="sjda-maintline">· ' + esc(x) + '</div>').join(''));
     }
     if (pv.skips && pv.skips.length) {
       html += sec('skip', '跳过（' + pv.skips.length + '）', pv.skips.map((x) => '<div class="sjda-maintline" data-sjda-maintskip="1">' + (x.raw ? (esc(clip(x.raw, 80)) + ' — ') : '') + esc(String(x.why || '').slice(0, 160)) + '</div>').join(''));
@@ -9075,7 +9213,7 @@
   let orgSchedTimer = null;
 
   function orgCfg() {
-    const def = { on: false, every: 10, profile: '', model: '', preset: '', picks: [] };
+    const def = { on: false, every: 10, profile: '', model: '', preset: '', picks: [], maxTokens: 8192, timeoutSec: 60 };
     try {
       const gs = globalStore();
       if (!gs) return def;
@@ -9083,6 +9221,8 @@
       if (!raw) return def;
       const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
       const every = Math.floor(Number(o && o.every));
+      const mtRaw = Math.floor(Number(o && o.maxTokens));
+      const toRaw = Math.floor(Number(o && o.timeoutSec));
       return {
         on: !!(o && o.on === true),
         every: ORG_EVERY_OPTS.indexOf(every) >= 0 ? every : 10,
@@ -9094,11 +9234,15 @@
          * picks = 手动勾选的 prompt 条目 identifier（只取非标记、有内容的条目）。 */
         preset: String((o && o.preset) || '').trim().slice(0, 120),
         picks: Array.isArray(o && o.picks) ? o.picks.map((x) => String(x == null ? '' : x).trim().slice(0, 80)).filter(Boolean).slice(0, 120) : [],
+        maxTokens: (Number.isFinite(mtRaw) && mtRaw >= 512) ? Math.min(32768, mtRaw) : 8192,
+        timeoutSec: (Number.isFinite(toRaw) && toRaw >= 15) ? Math.min(300, toRaw) : 60,
       };
     } catch (e) { return def; }
   }
   function orgCfgSave(patch) {
     const cur = orgCfg();
+    const mtPatch = (patch && Object.prototype.hasOwnProperty.call(patch, 'maxTokens')) ? Math.floor(Number(patch.maxTokens)) : cur.maxTokens;
+    const toPatch = (patch && Object.prototype.hasOwnProperty.call(patch, 'timeoutSec')) ? Math.floor(Number(patch.timeoutSec)) : cur.timeoutSec;
     const next = {
       on: (patch && Object.prototype.hasOwnProperty.call(patch, 'on')) ? !!patch.on : cur.on,
       every: (patch && Object.prototype.hasOwnProperty.call(patch, 'every')) ? (ORG_EVERY_OPTS.indexOf(Math.floor(Number(patch.every))) >= 0 ? Math.floor(Number(patch.every)) : cur.every) : cur.every,
@@ -9108,6 +9252,8 @@
       picks: (patch && Object.prototype.hasOwnProperty.call(patch, 'picks'))
         ? (Array.isArray(patch.picks) ? patch.picks.map((x) => String(x == null ? '' : x).trim().slice(0, 80)).filter(Boolean).slice(0, 120) : [])
         : cur.picks,
+      maxTokens: (Number.isFinite(mtPatch) && mtPatch >= 512) ? Math.min(32768, mtPatch) : cur.maxTokens,
+      timeoutSec: (Number.isFinite(toPatch) && toPatch >= 15) ? Math.min(300, toPatch) : cur.timeoutSec,
     };
     try { const gs = globalStore(); if (gs) gs.set(ORG_CFG_KEY, JSON.stringify(next)); } catch (e) {}
     return next;
@@ -9345,19 +9491,48 @@
   }
 
   function orgStripThink(s) {
-    return String(s == null ? '' : s).replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+    let t = String(s == null ? '' : s);
+    t = t.replace(/<(think(?:ing)?|thought)>[\s\S]*?<\/\1>/gi, '');
+    t = t.replace(/<(think(?:ing)?|thought)>[\s\S]*$/gi, '');
+    return t.trim();
   }
-  /* 从模型文本里抠出第一个 JSON 对象（容忍 ```json 围栏 / 前后废话 / 思考块）。 */
+  function orgExtractBalancedJson(str) {
+    const s = String(str || '');
+    for (let start = s.indexOf('{'); start >= 0; start = s.indexOf('{', start + 1)) {
+      let depth = 0, inStr = false, escNext = false;
+      for (let i = start; i < s.length; i++) {
+        const ch = s[i];
+        if (inStr) {
+          if (escNext) escNext = false;
+          else if (ch === '\\') escNext = true;
+          else if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') { inStr = true; continue; }
+        if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            try {
+              const o = JSON.parse(s.slice(start, i + 1));
+              if (o && typeof o === 'object' && !Array.isArray(o)) return o;
+            } catch (e) { break; }
+          }
+        }
+      }
+    }
+    return null;
+  }
+  /* 从模型文本里抠出第一个合法 JSON 对象（容忍 ```json 围栏 / 前后废话 / 思考块与未闭合思考块）。 */
   function orgParseJson(text) {
     let s = orgStripThink(text).trim();
     if (!s) return null;
-    s = s.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
-    const a = s.indexOf('{'), b = s.lastIndexOf('}');
-    if (a < 0 || b <= a) return null;
-    try {
-      const o = JSON.parse(s.slice(a, b + 1));
-      return (o && typeof o === 'object' && !Array.isArray(o)) ? o : null;
-    } catch (e) { return null; }
+    const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fence && fence[1]) {
+      const fObj = orgExtractBalancedJson(fence[1]);
+      if (fObj) return fObj;
+    }
+    return orgExtractBalancedJson(s);
   }
 
   function orgCleanWord(w) {
@@ -9426,6 +9601,7 @@
       if (ent.orgLock) { dropped('触发词：' + ent.title + ' 标了「禁止整理」'); continue; }
       const loc = findItemById(base, ent.id);
       if (!loc || !loc.item || isPlayerItem(loc.item)) { dropped('触发词：条目已不存在（' + ent.title + '）'); continue; }
+      if (loc.item.lock === true) { dropped('触发词：' + ent.title + ' 已锁定'); continue; }
       const it = loc.item;
       const cur = Array.isArray(it.trigger) ? it.trigger.slice() : [];
       const kind = String((op && op.op) || 'add').trim().toLowerCase();
@@ -9511,6 +9687,11 @@
         const ea = findEnt(op.a), eb = findEnt(op.b);
         if (!ea || !eb) { dropped('关系：端点编号不存在（a=' + String(op.a == null ? '' : op.a).slice(0, 10) + ' b=' + String(op.b == null ? '' : op.b).slice(0, 10) + '）'); continue; }
         if (ea.orgLock || eb.orgLock) { dropped('关系：端点标了「禁止整理」（' + (ea.orgLock ? ea.title : eb.title) + '）'); continue; }
+        const la0 = findItemById(base, ea.id), lb0 = findItemById(base, eb.id);
+        if ((la0 && la0.item && la0.item.lock === true) || (lb0 && lb0.item && lb0.item.lock === true)) {
+          dropped('关系：端点已锁定（' + ((la0 && la0.item && la0.item.lock) ? ea.title : eb.title) + '）');
+          continue;
+        }
         const k = String(op.kind || '').trim();
         if (!REL_DEFS[k]) { dropped('关系：未知类型「' + k.slice(0, 12) + '」'); continue; }
         const r = relUpsert(base, k, ea.id, eb.id, op.ab, op.ba, { noFx: true });
@@ -9528,6 +9709,10 @@
           dropped('关系：这条边的端点标了「禁止整理」（' + (la && orgLockOf(la.item) ? la.item.title : (lb && lb.item ? lb.item.title : '')) + '）');
           continue;
         }
+        if ((la && la.item && la.item.lock === true) || (lb && lb.item && lb.item.lock === true)) {
+          dropped('关系：这条边的端点已锁定（' + ((la && la.item && la.item.lock) ? la.item.title : (lb && lb.item ? lb.item.title : '')) + '）');
+          continue;
+        }
         rc.items = (rc.items || []).filter((x) => x !== e);
         orgCollectRelDiff(before, base, why, batch.rels);
         if (batch.rels.length === n0) dropped('关系：删除未生效');
@@ -9539,6 +9724,7 @@
         if (!e) { dropped('关系：找不到关系编号「' + ridRaw.slice(0, 14) + '」'); continue; }
         const la = findItemById(base, String(e.rel.a || '')), lb = findItemById(base, String(e.rel.b || ''));
         if ((la && orgLockOf(la.item)) || (lb && orgLockOf(lb.item))) { dropped('关系：这条边的端点标了「禁止整理」'); continue; }
+        if ((la && la.item && la.item.lock === true) || (lb && lb.item && lb.item.lock === true)) { dropped('关系：这条边的端点已锁定'); continue; }
         const def = REL_DEFS[String(e.rel.kind || '')];
         if (!def) { dropped('关系：这条边的类型不认识'); continue; }
         if (def.labelMode === 'none') { dropped('关系：' + def.label + ' 没有称谓可改'); continue; }
@@ -9680,6 +9866,11 @@
     if (typeof res === 'string') return res;
     if (Array.isArray(res)) return res.map(orgExtractText).filter(Boolean).join('\n');
     if (typeof res === 'object') {
+      if (Array.isArray(res.choices) && res.choices[0]) {
+        const ch0 = res.choices[0];
+        if (ch0.message && typeof ch0.message.content === 'string') return ch0.message.content;
+        if (typeof ch0.text === 'string') return ch0.text;
+      }
       if (typeof res.content === 'string') return res.content;
       if (typeof res.text === 'string') return res.text;
       if (typeof res.message === 'string') return res.message;
@@ -9698,11 +9889,54 @@
     }
     return (mdl ? ('主 API 同配置 · ' + mdl) : '主 API（当前模型）') + suf;
   }
+  function orgIsTransientErr(e) {
+    if (!e || e.name === 'AbortError') return false;
+    const st = Number(e.status || e.statusCode || (e.response && e.response.status) || 0);
+    if (st === 429 || (st >= 500 && st < 600)) return true;
+    if (st >= 400 && st < 500) return false;
+    const m = String((e && e.message) || e || '');
+    if (/\b(400|401|403|404|422)\b/.test(m)) return false;
+    return /\b(429|500|502|503|504)\b|timeout|timed out|network|fetch failed|ECONNRESET|rate.?limit/i.test(m);
+  }
+  async function orgWithTimeout(fn, timeoutMs, extSignal) {
+    if (extSignal && extSignal.aborted) {
+      const ae = new Error('请求已取消'); ae.name = 'AbortError'; throw ae;
+    }
+    let timer = null;
+    let onExtAbort = null;
+    const ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+    if (ctrl && extSignal && typeof extSignal.addEventListener === 'function') {
+      onExtAbort = () => { try { ctrl.abort(); } catch (e) {} };
+      extSignal.addEventListener('abort', onExtAbort, { once: true });
+    }
+    const ms = Math.max(1000, Number(timeoutMs) || 60000);
+    try {
+      const racePromise = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          if (ctrl) { try { ctrl.abort(); } catch (e) {} }
+          const te = new Error('副 API 请求超时（' + Math.round(ms / 1000) + ' 秒）');
+          te.name = 'TimeoutError';
+          reject(te);
+        }, ms);
+        if (extSignal && typeof extSignal.addEventListener === 'function') {
+          extSignal.addEventListener('abort', () => {
+            const ae = new Error('请求已取消'); ae.name = 'AbortError'; reject(ae);
+          }, { once: true });
+        }
+      });
+      return await Promise.race([Promise.resolve().then(() => fn(ctrl ? ctrl.signal : undefined)), racePromise]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (ctrl && extSignal && onExtAbort && typeof extSignal.removeEventListener === 'function') {
+        try { extSignal.removeEventListener('abort', onExtAbort); } catch (e) {}
+      }
+    }
+  }
   /* 用当前主 API 连接配置组装请求体（只换 model / messages）：沿用 chat_completion_source、代理、
    * 自定义端点、secret_id 等；**不套整份主预设、不带角色卡/聊天历史/世界书**，也不触发
    * CHAT_COMPLETION_PROMPT_READY 等事件（Prompt Template / 记忆表格等扩展插不上手）。
    * 唯一会附带的预设内容是用户自己在「破限 / 预设片段」里手动勾选的条目（orgPresetFragments）。 */
-  function orgMainPayload(messages, model) {
+  function orgMainPayload(messages, model, maxTok) {
     const c = ctx();
     const st = c.chatCompletionSettings || {};
     const src = String(st.chat_completion_source || '');
@@ -9710,7 +9944,7 @@
       type: 'quiet', stream: false, messages,
       model: String(model),
       chat_completion_source: src,
-      max_tokens: 4096, temperature: 0.2,
+      max_tokens: Number(maxTok) || 8192, temperature: 0.2,
       use_sysprompt: true,
     };
     if (st.custom_prompt_post_processing) p.custom_prompt_post_processing = st.custom_prompt_post_processing;
@@ -9726,13 +9960,9 @@
     return p;
   }
   /* 调整理模型：
-   *   ① 选了连接配置（profile）：ConnectionManagerRequestService.sendRequest（includePreset/includeInstruct=false，
-   *      不带 ST 整份主预设）；若还填了「模型名」→ 用 overridePayload 只换模型（同配置换轻量模型）。
-   *   ② 没选 profile：走当前主 API 同配置 —— 直接 ChatCompletionService.processRequest（options={}，无预设、无事件）；
-   *      填了「模型名」→ 只替换 payload.model（同 API 配置调用 flash 轻量模型）；没填 → 用当前主模型。
-   *   ③ 兜底：ChatCompletionService 不可用/非 chat 主 API → generateRaw（仍不带主预设/历史/角色卡）。
-   * 消息顺序：整理规则(system) → 用户勾选的预设片段（破限等，role 照预设条目）→ 条目目录(user)。
-   * 显式指定了 profile 或模型名时失败直接报错（不悄悄回退到主模型，免得用户以为在用轻量模型、实际烧了重模型）。 */
+   *   ① 选了连接配置（profile）：ConnectionManagerRequestService.sendRequest（includePreset/includeInstruct=false）；
+   *   ② 没选 profile：走当前主 API 同配置 —— ChatCompletionService.processRequest；
+   *   ③ 兜底：ChatCompletionService 不可用/非 chat 主 API → generateRaw（指定 customModel 时直接报错，不悄悄烧主模型）。 */
   async function orgCallModel(sys, user, opts) {
     opts = opts || {};
     const c = ctx();
@@ -9743,58 +9973,89 @@
       .concat([{ role: 'user', content: user }]);
     const useProfile = (opts.profile != null && String(opts.profile).trim() !== '') ? String(opts.profile).trim() : String(cfg.profile || '').trim();
     const customModel = (opts.model != null && String(opts.model).trim() !== '') ? String(opts.model).trim() : String(cfg.model || '').trim();
-    const maxTok = Number.isFinite(Number(opts.maxTokens)) ? Math.max(256, Math.floor(Number(opts.maxTokens))) : 4096;
-    if (useProfile) {
-      const svc = c.ConnectionManagerRequestService;
-      if (!svc || typeof svc.sendRequest !== 'function') throw new Error('当前酒馆没有连接配置服务（Connection Manager）');
-      const override = customModel ? { model: customModel } : undefined;
-      let res;
-      try {
-        res = await svc.sendRequest(useProfile, msgs, maxTok,
-          { stream: false, includePreset: false, includeInstruct: false }, override);
-      } catch (e) {
-        throw new Error('连接配置「' + String(useProfile) + '」调用失败：' + String((e && e.message) || e).slice(0, 120));
-      }
-      const txt = orgExtractText(res);
-      if (!txt || !txt.trim()) throw new Error('连接配置「' + String(useProfile) + '」没有返回内容');
-      return txt;
-    }
-    const ccs = c.ChatCompletionService;
-    const isChatApi = (!c.mainApi || c.mainApi === 'openai');
-    if (ccs && typeof ccs.processRequest === 'function' && isChatApi) {
-      let modelNow = '';
-      try { modelNow = (typeof c.getChatCompletionModel === 'function') ? String(c.getChatCompletionModel(c.chatCompletionSettings || null) || '') : ''; } catch (e) { modelNow = ''; }
-      const model = customModel || modelNow;
-      if (model) {
+    const maxTok = Number.isFinite(Number(opts.maxTokens)) ? Math.max(256, Math.floor(Number(opts.maxTokens))) : (Number(cfg.maxTokens) || 8192);
+    const timeoutMs = (Number(opts.timeoutSec) || Number(cfg.timeoutSec) || 60) * 1000;
+    const extSignal = opts.signal || null;
+
+    const callOnce = async (sig) => {
+      if (useProfile) {
+        const svc = c.ConnectionManagerRequestService;
+        if (!svc || typeof svc.sendRequest !== 'function') throw new Error('当前酒馆没有连接配置服务（Connection Manager）');
+        const override = customModel ? { model: customModel } : undefined;
+        let res;
         try {
-          const payload = orgMainPayload(msgs, model);
-          if (payload && maxTok !== 4096) payload.max_tokens = maxTok;
-          const res = await ccs.processRequest(payload, {}, true);
-          const txt = orgExtractText(res);
-          if (txt && txt.trim()) return txt;
-          throw new Error('没有返回内容');
+          res = await svc.sendRequest(useProfile, msgs, maxTok,
+            { stream: false, includePreset: false, includeInstruct: false, ...(sig ? { signal: sig } : {}) }, override);
         } catch (e) {
-          if (customModel) throw new Error('模型「' + model + '」调用失败：' + String((e && e.message) || e).slice(0, 140));
-          warn('整理：主 API 同配置调用失败（' + String((e && e.message) || e).slice(0, 80) + '），回退 generateRaw');
+          if (e && e.name === 'AbortError') throw e;
+          const err = new Error('连接配置「' + String(useProfile) + '」调用失败：' + String((e && e.message) || e).slice(0, 120));
+          err.status = e && (e.status || e.statusCode);
+          throw err;
         }
-      } else if (customModel) {
-        throw new Error('拿不到主 API 当前模型名，无法定位要替换的模型');
+        const txt = orgExtractText(res);
+        if (!txt || !txt.trim()) throw new Error('连接配置「' + String(useProfile) + '」没有返回内容');
+        return txt;
       }
+      const ccs = c.ChatCompletionService;
+      const isChatApi = (!c.mainApi || c.mainApi === 'openai');
+      if (ccs && typeof ccs.processRequest === 'function' && isChatApi) {
+        let modelNow = '';
+        try { modelNow = (typeof c.getChatCompletionModel === 'function') ? String(c.getChatCompletionModel(c.chatCompletionSettings || null) || '') : ''; } catch (e) { modelNow = ''; }
+        const model = customModel || modelNow;
+        if (model) {
+          try {
+            const payload = orgMainPayload(msgs, model, maxTok);
+            if (sig) payload.signal = sig;
+            const res = await ccs.processRequest(payload, {}, true);
+            const txt = orgExtractText(res);
+            if (txt && txt.trim()) return txt;
+            throw new Error('没有返回内容');
+          } catch (e) {
+            if (e && e.name === 'AbortError') throw e;
+            if (customModel) {
+              const err = new Error('模型「' + model + '」调用失败：' + String((e && e.message) || e).slice(0, 140));
+              err.status = e && (e.status || e.statusCode);
+              throw err;
+            }
+            warn('整理：主 API 同配置调用失败（' + String((e && e.message) || e).slice(0, 80) + '），回退 generateRaw');
+          }
+        } else if (customModel) {
+          throw new Error('拿不到主 API 当前模型名，无法定位要替换的模型');
+        }
+      }
+      if (typeof c.generateRaw === 'function') {
+        if (customModel) {
+          throw new Error('当前通道仅支持 generateRaw，无法覆盖指定模型「' + customModel + '」（请改用聊天补全 API 或配置连接配置 profile）');
+        }
+        /* generateRaw 只有 systemPrompt + prompt 两个槽：勾选的预设片段按顺序并在 systemPrompt 末尾 */
+        const rawSys = extras.length ? [sys].concat(extras.map((e) => e.content)).join('\n\n') : sys;
+        const r = await c.generateRaw({ systemPrompt: rawSys, prompt: user, responseLength: maxTok });
+        return String(r == null ? '' : r);
+      }
+      throw new Error('当前酒馆没有可用的对话接口（ChatCompletionService / generateRaw 均不可用）');
+    };
+
+    try {
+      return await orgWithTimeout(callOnce, timeoutMs, extSignal);
+    } catch (e1) {
+      if (extSignal && extSignal.aborted) throw e1;
+      if (!orgIsTransientErr(e1)) throw e1;
+      await new Promise((r) => setTimeout(r, 800));
+      if (extSignal && extSignal.aborted) {
+        const ae = new Error('请求已取消'); ae.name = 'AbortError'; throw ae;
+      }
+      return await orgWithTimeout(callOnce, timeoutMs, extSignal);
     }
-    if (typeof c.generateRaw === 'function') {
-      /* generateRaw 只有 systemPrompt + prompt 两个槽：勾选的预设片段按顺序并在 systemPrompt 末尾 */
-      const rawSys = extras.length ? [sys].concat(extras.map((e) => e.content)).join('\n\n') : sys;
-      const r = await c.generateRaw({ systemPrompt: rawSys, prompt: user, responseLength: maxTok });
-      return String(r == null ? '' : r);
-    }
-    throw new Error('当前酒馆没有可用的对话接口（ChatCompletionService / generateRaw 均不可用）');
   }
 
   /* 跑一次整理。mode='manual' 忽略开关/轮数；自动模式由 orgAfterMessage 调度。 */
   async function orgRun(mode) {
     const manual = (mode === 'manual');
     if (mgrIsSub()) { if (manual) toast('info', '当前是「副 API 接管」模式：请用「管理本层」或配置页里的入口。'); return { ok: false, why: 'sub_mode' }; }
-    if (orgBusy) { if (manual) toast('info', '正在整理，稍等…'); return { ok: false, why: 'busy' }; }
+    if (orgBusy || (typeof mgrBusy !== 'undefined' && mgrBusy) || (typeof maintBusy !== 'undefined' && maintBusy)) {
+      if (manual) toast('info', '副 API 任务正在运行，稍等…');
+      return { ok: false, why: 'busy' };
+    }
     if (isLegacyChat()) { if (manual) toast('warning', '旧结构（只读）不参与自动整理。'); return { ok: false, why: 'legacy' }; }
     orgBusy = true;
     const chatKey0 = orgChatKey();
@@ -9842,8 +10103,6 @@
       }
       let orgNext = (Array.isArray(o.org) ? o.org : []).concat([batch]);
       if (orgNext.length > ORG_MAX_BATCH) {
-        /* 超出可撤销批次上限：最老的批次不再参与重放 → 以当前（已含旧批次效果）为新基线。
-         * 剩下的批次都是快照式改动（重复套用幂等），重放仍与当前设定一致。 */
         orgNext = orgNext.slice(-ORG_MAX_BATCH);
         o.basis = { base: JSON.parse(JSON.stringify(curBase)), at: Date.now(), n: chatLen() };
         o.patches = {};
@@ -9865,7 +10124,8 @@
       const m = String((e && e.message) || e).slice(0, 160);
       try {
         const o = readOps();
-        o.orgState = { n: chatLen(), at: Date.now(), err: m };
+        const prevN = (o.orgState && Number.isFinite(Number(o.orgState.n))) ? Number(o.orgState.n) : 0;
+        o.orgState = { n: prevN, at: Date.now(), err: m };
         writeOps(o);
       } catch (e2) {}
       warn('[自动整理] 失败：' + m);
@@ -9916,7 +10176,9 @@
         if (c.after.rel.ab || c.after.rel.ba) detail += '（' + (c.after.rel.ab ? '甲称:' + c.after.rel.ab : '') + (c.after.rel.ab && c.after.rel.ba ? '；' : '') + (c.after.rel.ba ? '乙称:' + c.after.rel.ba : '') + '）';
       } else if (c.before && c.before.rel) {
         const d = REL_DEFS[String(c.before.rel.kind || '')];
-        detail = (d ? d.label : '') + '：原关系已删';
+        const ta = String(titleOf(baseNow, String(c.before.rel.a || '')) || c.before.rel.a || '');
+        const tb = String(titleOf(baseNow, String(c.before.rel.b || '')) || c.before.rel.b || '');
+        detail = (d ? d.label : '') + '：' + ta + ' — ' + tb + '（已删）';
       }
       rows.push('<div class="sjda-formhint" style="margin-top:4px">关系 · <b>' + esc(String(rec.title || c.id)) + '</b>：' + what + (detail ? (' · ' + esc(detail)) : '')
         + (c.why ? '<br>理由：' + esc(c.why) : '') + '</div>');
@@ -12677,6 +12939,14 @@
         orgCfgSave({ model: String(t.value || '') });
         return;
       }
+      if (t.getAttribute('data-sjda-orgmaxtok') != null) {
+        orgCfgSave({ maxTokens: Number(t.value) });
+        return;
+      }
+      if (t.getAttribute('data-sjda-orgtimeout') != null) {
+        orgCfgSave({ timeoutSec: Number(t.value) });
+        return;
+      }
       /* v5.2.0：设定维护模式（主 API / 副 API）+ 最近对话轮数 */
       if (t.getAttribute('data-sjda-mgrmode') != null) {
         if (!t.checked) return;
@@ -12767,7 +13037,7 @@
           const ps = orgChatPresetGet(c0.preset);
           const ents = ps ? orgChatPresetEntries(ps) : [];
           const n = ents.filter((e) => set[e.identifier]).length;
-          cnt.innerHTML = orgPresetCountLine(n, ents.length);
+          cnt.innerHTML = orgPresetCountLine(n, ents.length, mgrIsSub());
         }
         return;
       }
@@ -13148,6 +13418,7 @@
         /* ---- v6.0.0 P5 整库维护 ---- */
         'data-sjda-maint':      () => openMaintSheet(),
         'data-sjda-maintprev':  () => maintPreviewRun(),
+        'data-sjda-maintcancel': () => maintCancelPreview(),
         'data-sjda-maintback':  () => openMaintSheet(),
         'data-sjda-maintapply': () => maintApply(),
         'data-sjda-maintundo':  () => maintUndo(),
