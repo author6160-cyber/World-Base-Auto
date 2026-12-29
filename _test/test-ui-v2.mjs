@@ -2439,6 +2439,46 @@ console.log('\n=== 5z. v6.3.0 玩家页顶部「叙事视角」三模式 + 性�
   closeP();
 }
 
+console.log('\n=== 6a. v6.3.1 线索板「发现者」列往返（引擎页） ===');
+{
+  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_cats; delete meta.sjda_story; delete meta.sjda_plot;
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1', trigger: ['林知夏'] })] }]);
+  meta.sjda_plot = JSON.stringify({
+    events: [{
+      id: 'p1', title: '钟楼图纸', kind: '悬念', leadKind: '环境', agency: 'world', stage: '延展',
+      desc: '缺角图纸', next: '查钟楼', onstage: ['翻旧档案'], secret: '缺角在钟楼地下',
+      clues: [
+        { id: 'c1', text: '旧图纸缺了一角', key: true, status: '已理解', source: '藏宝图', note: '林知夏核对过', by: '林知夏' },
+        { id: 'c2', text: '老管理员提过钟楼', key: false, status: '已发现', source: '传闻', by: '沈砚' },
+      ],
+      reveal: { minRounds: 3, needKeyClues: 2, needVerify: true },
+      progress: { rounds: 1, steps: 0, cooldown: 2, lastStepFloor: 0, lastStep: '', verify: 'none', verifyBy: '', verifyNote: '', verifyFailed: 0 },
+      stall: false, blockWhy: '', resumeWhen: '', outcome: '', pin: false,
+      createdAt: Date.now(), updatedAt: Date.now(), closedAt: 0, reason: '',
+    }],
+    director: { injectLevel: '中', maxActive: 3 }, lastBrief: '', history: [], snaps: {},
+  });
+  openCur();
+  click(P().querySelector('[data-sjda-tab="eng"]'));
+  click(P().querySelector('[data-sjda-drvev="p1"] [data-sjda-drvedit]'));
+  const shC = P().querySelector('.sjda-sheet');
+  const taC = shC && shC.querySelector('[data-sjda-drv-clues]');
+  check('编辑表单回显发现者列：有原因 → 状态|关键|内容|来源|原因|发现者；无原因 → 状态|关键|内容|来源||发现者',
+    !!shC && !!taC
+    && taC.value.indexOf('已理解|关键|旧图纸缺了一角|藏宝图|林知夏核对过|林知夏') >= 0
+    && taC.value.indexOf('已发现|普通|老管理员提过钟楼|传闻||沈砚') >= 0, taC ? taC.value : 'no textarea');
+  if (taC) taC.value = '已理解|关键|旧图纸缺了一角|藏宝图|林知夏核对过|林知夏\n已发现|普通|老管理员提过钟楼|传闻||沈砚';
+  if (shC && shC.querySelector('[data-sjda-drvok]')) click(shC.querySelector('[data-sjda-drvok]'));
+  {
+    const e = JSON.parse(meta.sjda_plot).events[0];
+    check('保存后 发现者（第 6 列 by）与 原因（第 5 列 note）均保留；有发现者无原因时按空原因解析',
+      e.clues[0].by === '林知夏' && e.clues[0].note === '林知夏核对过'
+      && e.clues[1].by === '沈砚' && e.clues[1].note === '', JSON.stringify(e.clues));
+  }
+  closeP();
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

@@ -3355,6 +3355,82 @@ console.log('\n=== 29. v6.3.0 叙事视角三模式（玩家 / 观察 / 上帝�
   }
 }
 
+console.log('\n=== 30. v6.3.1 剧情简报 / 线索与人设一致（发现者 · 验证者 · 提示词硬约束） ===');
+{
+  const mkEnv = () => {
+    const h = makeHarness();
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+    h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+    h.ctx.mainApi = 'openai';
+    h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h.ctx.getChatCompletionModel = () => 'mgr-model';
+    run(h);
+    h.ctx.chat = [{ is_user: true, mes: '开始。' }, { is_user: false, mes: '沈砚在城里走动。' }];
+    h.meta.sjda_base = v2Seed([{ name: '角色', items: [
+      roleSpec('沈砚', {}, { id: 'r1', trigger: ['沈砚'] }),
+      roleSpec('林知夏', {}, { id: 'r2', trigger: ['林知夏'] }),
+    ] }]);
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    return h;
+  };
+  const pstate = (h) => { try { return JSON.parse(h.meta.sjda_plot || '{}'); } catch (e) { return {}; } };
+  const evP = (h, t) => (pstate(h).events || []).find((e) => e.title === t);
+  let fn = 2;
+  const floor = (h, reply, cap) => {
+    h.ctx.chat.push({ is_user: false, mes: '第 ' + (fn++) + ' 楼剧情。' });
+    h.ctx.ChatCompletionService = { async processRequest(p) { if (cap) cap.push(JSON.parse(JSON.stringify(p.messages || []))); return { content: reply }; } };
+    return h.win.__sjdaMgrNow();
+  };
+  const h = mkEnv();
+  h.meta.sjda_story = JSON.stringify({ scene: { time: '', place: '', present: ['r1'], note: '', at: Date.now() }, events: [], summaries: [] });
+  h.win.__sjdaPlotEventSave({
+    title: '钟楼图纸', kind: '悬念', leadKind: '人物', leadId: 'r1', leadName: '沈砚', agency: 'world', stage: '延展',
+    desc: '缺角图纸', next: '查钟楼', onstage: ['沈砚翻旧档案'], secret: '缺角在钟楼地下',
+    clues: [
+      { text: '旧图纸缺了一角', key: true, status: '已发现', source: '藏宝图', by: '林知夏' },
+      { text: '老管理员提过钟楼', key: true, status: '未投放', source: '传闻' },
+    ],
+  });
+  const ev0 = evP(h, '钟楼图纸');
+  check('线索归一保存 发现者（by）：有关联记录，未写者为空串',
+    ev0.clues[0].by === '林知夏' && ev0.clues[1].by === '', JSON.stringify(ev0.clues));
+
+  const b0 = h.win.__sjdaPlotBrief();
+  check('简报（v6.3.1）：事件主角在场不再写「可由其自然主动开口/行动」；改「只按其性格、能力与身份自然行动」+ 导语「不得默认安在事件主角或不符合人设的人身上」',
+    !/可由其自然主动开口\/行动/.test(b0) && /只按其性格、能力与身份自然行动/.test(b0)
+    && /线索由谁发现 \/ 想通须符合在场人物的性格与能力/.test(b0) && /不得默认安在事件主角或不符合人设的人身上/.test(b0), b0);
+
+  const cap = [];
+  await floor(h, '<world_edit>\n@ 线索｜钟楼图纸｜旧图纸缺了一角｜状态:已理解｜关键:是｜发现者:林知夏\n@ 线索｜钟楼图纸｜老管理员提过钟楼｜状态:已发现｜关键:是｜发现者:林知夏\n@ 验证｜钟楼图纸｜通过｜验证者:林知夏｜说明:林知夏核对旧档案确认\n</world_edit>', cap);
+  const ev1 = evP(h, '钟楼图纸');
+  check('@ 线索 发现者 / @ 验证 验证者 落库：clue.by / progress.verifyBy',
+    ev1.clues.every((c) => c.by === '林知夏') && ev1.progress.verifyBy === '林知夏' && ev1.progress.verify === 'passed',
+    JSON.stringify({ clues: ev1.clues, pr: ev1.progress }));
+
+  const sys = String(((cap[0] || {})[0] || {}).content || '');
+  const usr = String(((cap[0] || {})[1] || {}).content || '');
+  check('管理员上下文：线索板显示「·发现:林知夏」（本轮落库前的状态：已发现）',
+    /\[已发现·关键·发现:林知夏\] 旧图纸缺了一角/.test(usr), usr.slice(0, 900));
+  const cap2 = [];
+  await floor(h, '<world_edit>\n</world_edit>', cap2);
+  const usr2 = String(((cap2[0] || {})[1] || {}).content || '');
+  check('管理员上下文（下一轮）：线索板显示「[已理解·关键·发现:林知夏]」、验证显示「验证:通过（验证者:林知夏）」',
+    /\[已理解·关键·发现:林知夏\] 旧图纸缺了一角/.test(usr2) && /验证:通过（验证者:林知夏）/.test(usr2), usr2.slice(0, 900));
+  check('管理员提示词（v6.3.1）：@ 线索 带 发现者 / @ 验证 带 验证者；含「线索与人设一致（硬规则）」「不得把发现默认安在事件主角头上」「性格、智力、知识与身份」',
+    /@ 线索｜事件标题｜线索内容｜状态:已发现｜关键:是\/否｜来源:…｜发现者:角色名/.test(sys)
+    && /@ 验证｜事件标题｜通过\/失败｜验证者:角色名｜说明:…/.test(sys)
+    && /线索与人设一致（硬规则）/.test(sys) && /不得把发现默认安在事件主角头上/.test(sys)
+    && /性格、智力、知识与身份/.test(sys) && /笨拙 \/ 不擅推理/.test(sys), sys.slice(0, 700));
+  check('管理员提示词：@ 主角小步 增加「符合主角的性格、能力与身份」约束；@ 台前切口 加「不要写成某角色已发现/已想通」',
+    /小步必须符合主角的性格、能力与身份/.test(sys) && /不能让笨拙\/迟钝的角色突然做出精明的推断/.test(sys)
+    && /不要写成「某角色已发现 \/ 已想通」/.test(sys), sys.slice(0, 700));
+  const usrPrompt = String(((cap[0] || {})[1] || {}).content || '');
+  check('轻同步上下文规则：带 发现者 / 验证者 格式与「线索与人设一致」硬约束',
+    /@ 线索｜事件标题｜内容｜状态:已发现\/已理解\/已验证\/已失效｜关键:是\/否｜来源:…｜发现者:角色名｜原因:…/.test(usrPrompt)
+    && /线索与人设一致\*\*/.test(usrPrompt) && /正文没写谁发现就停在 已投放 或保持原状/.test(usrPrompt)
+    && /@ 验证｜事件标题｜通过\/失败｜验证者:角色名｜说明:…/.test(usrPrompt), usrPrompt.slice(-900));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

@@ -40,7 +40,7 @@ export function bootEditor() {
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION    = '6.3.0';
+  const VERSION    = '6.3.1';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -4651,6 +4651,7 @@ export function bootEditor() {
       source: String(o.source == null ? '' : o.source).trim().slice(0, 60),
       key: o.key === true || /^(?:关键|核心|key|true|是)$/i.test(String(o.key == null ? '' : o.key).trim()),
       status: PLOT_CLUE_STATUS.indexOf(st) >= 0 ? st : '未投放',
+      by: String(o.by == null ? '' : o.by).trim().slice(0, 30),
       note: String(o.note == null ? '' : o.note).trim().slice(0, 120),
       redHerring: o.redHerring === true,
     };
@@ -4695,6 +4696,7 @@ export function bootEditor() {
         lastStepFloor: (pr.lastStepFloor == null || pr.lastStepFloor === '') ? 0 : Math.floor(Number(pr.lastStepFloor) || 0),
         lastStep: String(pr.lastStep || '').trim().slice(0, 200),
         verify: (st === 'passed' || st === 'failed') ? st : 'none',
+        verifyBy: String(pr.verifyBy == null ? '' : pr.verifyBy).trim().slice(0, 30),
         verifyNote: String(pr.verifyNote || '').trim().slice(0, 200),
         verifyFailed: plotNum(pr.verifyFailed, 0, 0, 9999),
       },
@@ -4809,7 +4811,7 @@ export function bootEditor() {
         const cut = cutFor(ev);
         if (cut) bits.push('本轮可呈现的台前切口：' + cut);
         if (ev.progress && ev.progress.lastStep && ev.stage !== '收束') bits.push('事件主角近期动向（背景，不要直接写成完整场景）：' + String(ev.progress.lastStep).slice(0, 80));
-        if (ev.stage === '收束' && ev.secret) bits.push('已达揭晓阶段：可结合以下真相写验证 / 揭晓（仅本轮）：' + String(ev.secret).slice(0, 240));
+        if (ev.stage === '收束' && ev.secret) bits.push('已达揭晓阶段：可结合以下真相写验证 / 揭晓（仅本轮；由符合人设且已介入调查的人完成，别让不擅推理的角色凭空想通）：' + String(ev.secret).slice(0, 240));
         if (ev.agency === 'player' && ev.stage !== '收束') {
           const pm = readPlayMode();
           bits.push(pm === 'god'
@@ -4820,14 +4822,14 @@ export function bootEditor() {
         }
         if (ev.leadKind === '人物' && ev.leadId) {
           const inScene = scenePresent.indexOf(ev.leadId) >= 0;
-          if (inScene) bits.push('事件主角当前在场：可由其自然主动开口/行动');
+          if (inScene) bits.push('事件主角当前在场：只按其性格、能力与身份自然行动，不要赋予其超出人设的洞察');
           else bits.push('事件主角当前不在场：不要切去写别处的完整场景，只写迹象、消息、转述或结果');
         }
         return '- ' + bits.join('｜');
       };
       const pmBrief = readPlayMode();
       const guardTxt = pmBrief === 'god' ? '' : (pmBrief === 'observer' ? '不要替 <user> 做重大决定、不要用 <user> 的决定强推剧情；' : '不要替玩家做决定/回应；');
-      const lines = ['【剧情驱动 · 本轮简报】', '（仅供本轮演绎参考：不要照抄简报；' + guardTxt + '未到揭晓阶段不要宣布结论。）'];
+      const lines = ['【剧情驱动 · 本轮简报】', '（仅供本轮演绎参考：不要照抄简报；' + guardTxt + '线索由谁发现 / 想通须符合在场人物的性格与能力，不得默认安在事件主角或不符合人设的人身上；未到揭晓阶段不要宣布结论。）'];
       lines.push(lineFor(active[0], '主事件'));
       if (level !== '轻' && active[1]) {
         const cut2 = cutFor(active[1]);
@@ -4859,10 +4861,10 @@ export function bootEditor() {
       const fields = {}, rest = [];
       for (const p of parts) {
         const q = weKV(p);
-        if (q && /^(状态|关键|来源|内容|线索|原因|备注)$/.test(q.k)) fields[q.k] = q.v;
+        if (q && /^(状态|关键|来源|内容|线索|原因|备注|发现者|发现人|发现)$/.test(q.k)) fields[q.k] = q.v;
         else if (p) rest.push(p);
       }
-      return { kind: 'clue', title, text: String(fields['内容'] || fields['线索'] || rest.join('｜')).trim(), status: String(fields['状态'] || '').trim(), keyRaw: fields['关键'], source: String(fields['来源'] || '').trim(), note: String(fields['原因'] || fields['备注'] || '').trim(), raw: line };
+      return { kind: 'clue', title, text: String(fields['内容'] || fields['线索'] || rest.join('｜')).trim(), status: String(fields['状态'] || '').trim(), keyRaw: fields['关键'], source: String(fields['来源'] || '').trim(), by: String(fields['发现者'] || fields['发现人'] || fields['发现'] || '').trim(), note: String(fields['原因'] || fields['备注'] || '').trim(), raw: line };
     }
     if (head === '主角小步' || head === '主角动向') {
       const title = parts.shift() || '';
@@ -4877,11 +4879,12 @@ export function bootEditor() {
     }
     if (head === '验证') {
       const title = parts.shift() || '';
-      let result = '', note = '';
+      let result = '', note = '', by = '';
       const rest = [];
       for (const p of parts) {
         const q = weKV(p);
-        if (q && /^(说明|原因|备注|结果)$/.test(q.k)) { if (q.k === '结果') result = q.v; else note = q.v; }
+        if (q && /^(验证者|验证人|谁验证)$/.test(q.k)) by = q.v;
+        else if (q && /^(说明|原因|备注|结果)$/.test(q.k)) { if (q.k === '结果') result = q.v; else note = q.v; }
         else rest.push(p);
       }
       if (!result) {
@@ -4891,7 +4894,7 @@ export function bootEditor() {
         else if (r0) note = [r0].concat(rest).join('｜');
       }
       if (rest.length && !note) note = rest.join('｜');
-      return { kind: 'verify', title, result: result === 'failed' ? 'failed' : (result === 'passed' ? 'passed' : ''), note, raw: line };
+      return { kind: 'verify', title, result: result === 'failed' ? 'failed' : (result === 'passed' ? 'passed' : ''), by: String(by || '').trim(), note, raw: line };
     }
     if (head === '剧情收束' || head === '收束' || head === '淡出' || head === '悬案') {
       const title = parts.shift() || '';
@@ -4961,9 +4964,10 @@ export function bootEditor() {
         cl.status = st;
         if (p.source) cl.source = p.source.slice(0, 60);
         if (p.keyRaw != null) cl.key = plotBool(p.keyRaw);
+        if (p.by) cl.by = String(p.by).slice(0, 30);
         if (p.note) cl.note = String(p.note).slice(0, 120);
       } else {
-        cl = plotClueNorm({ id: plotClueNewId(), text: p.text, status: st, key: p.keyRaw != null ? plotBool(p.keyRaw) : false, source: p.source, note: p.note });
+        cl = plotClueNorm({ id: plotClueNewId(), text: p.text, status: st, key: p.keyRaw != null ? plotBool(p.keyRaw) : false, source: p.source, by: p.by, note: p.note });
         ev.clues = (ev.clues || []).concat([cl]);
       }
       if (st === '已验证') ev.progress.verify = 'passed';
@@ -4987,6 +4991,7 @@ export function bootEditor() {
       mutated = true;
     } else if (p.kind === 'verify') {
       if (!p.result) return { applied: false, why: '@ 验证 行缺少结果（通过 / 失败）' };
+      if (p.by) ev.progress.verifyBy = String(p.by).slice(0, 30);
       if (p.result === 'failed') {
         ev.progress.verify = 'failed';
         ev.progress.verifyFailed = (Number(ev.progress.verifyFailed) || 0) + 1;
@@ -5099,6 +5104,7 @@ export function bootEditor() {
           + '｜已同步轮数:' + (Number(pr.rounds) || 0) + '｜主角小步:' + (Number(pr.steps) || 0) + '｜冷却:' + (pr.cooldown == null ? 2 : pr.cooldown)
           + (pr.lastStepFloor ? '｜上次小步楼层:' + pr.lastStepFloor : '')
           + '｜验证:' + (pr.verify === 'passed' ? '通过' : (pr.verify === 'failed' ? '失败（可重新调查）' : '未验证'))
+          + (pr.verifyBy ? '（验证者:' + pr.verifyBy + '）' : '')
           + (e.pin ? '｜🔒已锁线(不可改)' : '')
           + (e.outcome === '悬案' ? '｜结局:悬案（终态，不要写 @ 行；只有作者可重开）' : '')
           + (e.stall ? ('｜⏸受阻:' + (e.blockWhy || '未写原因') + (e.resumeWhen ? '（恢复:' + e.resumeWhen + '）' : '')) : ''),
@@ -5106,7 +5112,7 @@ export function bootEditor() {
         '  Next: ' + (e.next || '（空）'),
         '  台前切口: ' + ((e.onstage || []).join(' ／ ') || '（空）'),
         '  后台真相（主 AI 不可见）: ' + (e.secret || '（空）'),
-        '  线索板: ' + ((e.clues || []).map((c) => '[' + c.status + (c.key ? '·关键' : '') + '] ' + c.text + (c.source ? '（' + c.source + '）' : '') + (c.note ? '（' + c.note + '）' : '')).join(' ｜ ') || '（暂无）'),
+        '  线索板: ' + ((e.clues || []).map((c) => '[' + c.status + (c.key ? '·关键' : '') + (c.by ? '·发现:' + c.by : '') + '] ' + c.text + (c.source ? '（' + c.source + '）' : '') + (c.note ? '（' + c.note + '）' : '')).join(' ｜ ') || '（暂无）'),
         '  揭晓门槛: 最少轮数=' + rv.minRounds + '；关键线索=' + rv.needKeyClues + '；需验证=' + (rv.needVerify ? '是' : '否')
           + (plotEventNeedsGate(e) ? ('（当前：' + (g.ok ? '已满足，可进入收束/揭晓' : '未满足：' + g.why) + '）') : ''),
       ];
@@ -5117,9 +5123,10 @@ export function bootEditor() {
     }
     return '【活跃剧情事件（含后台真相；仅你与作者可见，主 AI 永远看不到 secret）】\n' + lines.join('\n')
       + '\n（轻同步规则：只根据本轮正文与事件既有 Desc/Next 证据写 @ 行；无变化不要写。'
-      + ' @ 剧情进展｜事件标题｜阶段:…｜状态:…｜下一步:…｜受阻:原因｜恢复:条件；@ 线索｜事件标题｜内容｜状态:已发现/已理解/已验证/已失效｜关键:是/否｜来源:…｜原因:…；'
-      + ' @ 主角小步｜事件标题｜…（仅 world/co 事件，玩家没参与且符合时机/冷却时，主角做的一小步：准备/打探/写信/赶路/托人/试探；不结算关键结果、不替玩家回应、不跳过验证）；'
-      + ' @ 台前切口｜事件标题｜…（给主 AI 的可见迹象，不含真相）；@ 验证｜事件标题｜通过/失败｜说明:…；@ 剧情收束｜事件标题｜收束/淡出/悬案｜原因:…。'
+      + ' @ 剧情进展｜事件标题｜阶段:…｜状态:…｜下一步:…｜受阻:原因｜恢复:条件；@ 线索｜事件标题｜内容｜状态:已发现/已理解/已验证/已失效｜关键:是/否｜来源:…｜发现者:角色名｜原因:…；'
+      + ' @ 主角小步｜事件标题｜…（仅 world/co 事件，玩家没参与且符合时机/冷却时，主角做的一小步：准备/打探/写信/赶路/托人/试探；须符合主角性格、能力与身份；不结算关键结果、不替玩家回应、不跳过验证）；'
+      + ' @ 台前切口｜事件标题｜…（给主 AI 的可见迹象，不含真相）；@ 验证｜事件标题｜通过/失败｜验证者:角色名｜说明:…；@ 剧情收束｜事件标题｜收束/淡出/悬案｜原因:…。'
+      + ' **线索与人设一致**：@ 线索 的 已发现/已理解/已验证 与 @ 验证 必须对应正文实际写出的人（写 发现者:角色名 / 验证者:角色名）；正文没写谁发现就停在 已投放 或保持原状，不得默认安在事件主角头上，且须符合该人物性格、能力与知识范围（笨拙 / 不擅推理者不能无依据地想通关键线索）。'
       + ' 悬念未达门槛时 @ 剧情进展 阶段:收束 会被挡下；验证失败会退回成形并允许重新调查，此时可补线索/改下一步。'
       + ' 暂时不具备调查条件（人物外出 / 等时间 / 不在场）写 @ 剧情进展｜标题｜受阻:原因｜恢复:条件，不要当悬案；悬案只在明确无法继续调查（证据被毁 / 关键人已死 / 线索全断）时写 @ 剧情收束｜标题｜悬案｜原因:…，须先把可查线索标 已失效。锁线事件一律不要写。）';
   }
@@ -5142,7 +5149,7 @@ export function bootEditor() {
       '1. 保留目标事件给定的「事件主角 / 推进权 / 类型」不随意更改；把作者的想法具体化为可探索的线索、阶段门槛与小步，不许一步揭晓，不要每轮都同一种套路。',
       '2. 台前切口与后台真相必须严格分离：Onstage 里不能出现 Secret 的内容或「真相是…」的暗示句；Secret 写给后台看。',
       '3. 主角应能主动推进（准备、打探、联系、赶路等小步），但不得替玩家做决定/回应、不得直接结算关键结果；悬念必须靠线索汇聚 + 验证才可揭晓。',
-      '4. 线索要分散在物件、环境、他人言行、矛盾点等不同来源，允许误导但不要编造新人物/超自然转折；需要至少一条可供验证的关键线索。',
+      '4. 线索要分散在物件、环境、他人言行、矛盾点等不同来源，允许误导但不要编造新人物/超自然转折；需要至少一条可供验证的关键线索；线索要设计成可由合理的人物发现（不要都设成只能靠事件主角或明显不擅推理的人发现）。',
       '5. 设计成可失手的路线而非固定流程：关键线索可被销毁/丢失（失效），要预留可替代的来源或替代验证；不要设计「必须拿到唯一某个物品才能推进、丢了就无解」的线性流程。',
       '6. 未知字段保持简短；宁缺勿滥；不要输出 <world_edit> 或设定条目改动。',
     ].join('\n');
@@ -5325,7 +5332,11 @@ export function bootEditor() {
     return { leadKind: typ === 'org' ? '势力' : '人物', leadId: id, leadName: nm };
   }
   function plotClueLines(clues) {
-    return (clues || []).map((c) => [c.status, c.key ? '关键' : '普通', c.text, c.source].join('|') + (c.note ? ('|' + c.note) : '')).join('\n');
+    return (clues || []).map((c) => {
+      const head = [c.status, c.key ? '关键' : '普通', c.text, c.source].join('|');
+      if (!c.by) return head + (c.note ? ('|' + c.note) : '');
+      return head + '|' + (c.note || '') + '|' + c.by;
+    }).join('\n');
   }
   function plotParseClueLines(txt) {
     const out = [];
@@ -5339,8 +5350,9 @@ export function bootEditor() {
       const text = String(parts[idx] || '').trim();
       const source = String(parts[idx + 1] || '').trim();
       const note = String(parts[idx + 2] || '').trim();
+      const by = String(parts[idx + 3] || '').trim();
       if (!text) continue;
-      out.push(plotClueNorm({ id: plotClueNewId(), status, key, text, source, note }));
+      out.push(plotClueNorm({ id: plotClueNewId(), status, key, text, source, note, by }));
     }
     return out.slice(0, 30);
   }
@@ -5372,7 +5384,7 @@ export function bootEditor() {
       + '<div class="sjda-field"><label class="sjda-flabel">时机 / 触发条件<span class="sjda-formnote">可选，如 每 2 轮 / 玩家到钟楼后 / 收到回信时</span></label><input class="sjda-input" data-sjda-drv-when="1" value="' + esc(e.when) + '"></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">下一步 Next<span class="sjda-formnote">有依据的下一步 / 恢复条件；不要写成计划结局</span></label><textarea class="sjda-textarea" data-sjda-drv-next="1" rows="2">' + esc(e.next) + '</textarea></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">台前切口<span class="sjda-formnote">每行一条（最多 3 条）；给主 AI 的可见迹象 / 线索苗头，<b>绝不能写后台真相</b></span></label><textarea class="sjda-textarea" data-sjda-drv-onstage="1" rows="3">' + esc((e.onstage || []).join('\n')) + '</textarea></div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">线索板<span class="sjda-formnote">每行：状态|关键/普通|线索内容|来源|原因（最后一列可选；状态：未投放/已投放/已发现/已理解/已验证/已失效）</span></label><textarea class="sjda-textarea" data-sjda-drv-clues="1" rows="4" placeholder="未投放|关键|钟楼图纸缺了一角|老管理员">' + esc(plotClueLines(e.clues)) + '</textarea></div>'
+      + '<div class="sjda-field"><label class="sjda-flabel">线索板<span class="sjda-formnote">每行：状态|关键/普通|线索内容|来源|原因（可空）|发现者（可空，自动记录谁发现的）；状态：未投放/已投放/已发现/已理解/已验证/已失效</span></label><textarea class="sjda-textarea" data-sjda-drv-clues="1" rows="4" placeholder="已发现|关键|钟楼图纸缺了一角|老管理员||林知夏">' + esc(plotClueLines(e.clues)) + '</textarea></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">揭晓门槛<span class="sjda-formnote">悬念默认：最少 3 个有效回复、2 条关键线索已理解、需 1 次验证；验证失败可重新调查</span></label>'
       + '<div class="sjda-itemrelacts" style="flex-wrap:wrap">最少轮数 <input class="sjda-input" style="width:64px" type="number" min="0" max="50" data-sjda-drv-minr="1" value="' + e.reveal.minRounds + '"> 关键线索 <input class="sjda-input" style="width:64px" type="number" min="0" max="20" data-sjda-drv-keys="1" value="' + e.reveal.needKeyClues + '">'
       + '<label><input type="checkbox" data-sjda-drv-needv="1"' + (e.reveal.needVerify ? ' checked' : '') + '> 需验证</label></div></div>'
@@ -9466,10 +9478,10 @@ export function bootEditor() {
       '@ 场景｜时间:…｜地点:…｜在场:…｜备注:…（更新当前场景：只写有变化的字段，未写的字段保留；在场写 角色·人物 标题，、分隔）',
       '@ 事件｜时间｜地点｜事件内容          （记本轮正文已演、会影响后续的 1–2 条大事；没有就不写）',
       '@ 剧情进展｜事件标题｜阶段:…｜状态:…｜下一步:…｜时机:…｜受阻:原因｜恢复:条件  （更新已有剧情事件；阶段只可选 起线/延展/成形/收束/淡出；悬念未达揭晓门槛写 收束 会被挡下；受阻=暂时不具备调查条件如某人外出/等时间，事件暂不注入不推进，解除写 受阻:无）',
-      '@ 线索｜事件标题｜线索内容｜状态:已发现｜关键:是/否｜来源:…｜原因:… （记录线索被发现/理解/验证/已失效；新线索也这样写；状态：未投放/已投放/已发现/已理解/已验证/已失效；证据被毁/丢失等写 状态:已失效 并写 原因:…，已失效线索不计入门槛）',
-      '@ 主角小步｜事件标题｜主角做了什么       （仅推进权 world/co 的事件：玩家没参与且符合时机/冷却时，事件主角做的一小步：准备/打探/写信/赶路/托人/试探；不结算关键结果、不替玩家回应；player 事件不能写）',
+      '@ 线索｜事件标题｜线索内容｜状态:已发现｜关键:是/否｜来源:…｜发现者:角色名｜原因:… （记录线索被发现/理解/验证/已失效；新线索也这样写；状态：未投放/已投放/已发现/已理解/已验证/已失效；发现者写正文里实际发现它的人，正文没写谁发现时状态停在 已投放 或保持原状（未投放/已投放 不用写发现者）；不得把发现默认安在事件主角头上；证据被毁/丢失等写 状态:已失效 并写 原因:…，已失效线索不计入门槛）',
+      '@ 主角小步｜事件标题｜主角做了什么       （仅推进权 world/co 的事件：玩家没参与且符合时机/冷却时，事件主角做的一小步：准备/打探/写信/赶路/托人/试探；须符合主角的性格、能力与身份，不能让笨拙/迟钝的角色突然做出精明的推断或打探成果；不结算关键结果、不替玩家回应；player 事件不能写）',
       '@ 台前切口｜事件标题｜可见迹象…        （给主 AI 的本轮可见迹象/切口，1 条，绝不含后台真相）',
-      '@ 验证｜事件标题｜通过/失败｜说明:…     （悬念验证结果；失败会退回成形、允许重新调查，此时可补线索/改下一步）',
+      '@ 验证｜事件标题｜通过/失败｜验证者:角色名｜说明:…     （悬念验证结果；验证者写正文里实际完成验证的人，说明写依据；不得让不擅推理/缺乏相关知识的角色凭空想通；失败会退回成形、允许重新调查，此时可补线索/改下一步）',
       '@ 剧情收束｜事件标题｜收束/淡出/悬案｜原因:…  （事件结束；悬念进入 收束/揭晓 仍需满足门槛；**悬案**只在明确无法继续调查时用：证据被毁 / 关键人已死 / 所有线索已失效 / 追诉期已过，且须先把可查线索标 已失效；暂态理由与还有可查线索时会被挡下）',
       '（除以上符号外不要写别的行，也不要写 # 行。）',
       '',
@@ -9544,8 +9556,9 @@ export function bootEditor() {
       '',
       '【剧情驱动 · 每轮轻同步（副 API 短任务）】',
       '  - 只依据本轮正文与既有事件证据更新剧情事件；无新依据就保持原状，不脑补、不把 Next 自动兑现、不复述没变化的事件（不写 @ 行即可）。',
-      '  - 事件主角小步（@ 主角小步）：只用于 推进权 world/co 且玩家本轮没参与的事件；只在符合时机/冷却（默认隔 2 轮）时做一步小步，不结算关键结果、不替玩家决定/回应、不跳过验证、不凭空造新人物/超自然转折。',
-      '  - 后台真相（事件 Secret）绝不要写进 @ 台前切口 或任何给主 AI 的可见内容；@ 台前切口 只写正文可自然出现的迹象/消息/他人转述。',
+      '  - 事件主角小步（@ 主角小步）：只用于 推进权 world/co 且玩家本轮没参与的事件；只在符合时机/冷却（默认隔 2 轮）时做一步小步，不结算关键结果、不替玩家决定/回应、不跳过验证、不凭空造新人物/超自然转折；小步必须符合主角的性格、能力与身份（笨拙 / 迟钝 / 缺乏相关知识的角色不能突然做出精明的推断或打探到关键信息）。',
+      '  - **线索与人设一致（硬规则）**：@ 线索 的 已发现 / 已理解 / 已验证 与 @ 验证 必须对应本轮正文**实际写出**的发现者 / 验证者（写 发现者:角色名 / 验证者:角色名，并写入线索板与验证记录）；正文没写谁发现，就停在 已投放 或保持原状，不要凭空升级；**不得把发现默认安在事件主角头上**；发现、推断、验证必须符合该人物的性格、智力、知识与身份——笨拙 / 不擅推理 / 缺乏相关知识的角色不能无依据地想通关键线索，改由正文里更合理的人或偶然的外部条件完成。',
+      '  - 后台真相（事件 Secret）绝不要写进 @ 台前切口 或任何给主 AI 的可见内容；@ 台前切口 只写正文可自然出现的迹象/消息/他人转述，不要写成「某角色已发现 / 已想通」，也不要点名让事件主角去发现。',
       '  - 悬念揭晓门槛：有效回复轮数 / 关键线索已理解数 / 验证至少满足要求后，才能把阶段推进到 收束 或写 @ 剧情收束；未满足时不要硬收束，继续探索或给线索。验证失败后用 @ 验证｜标题｜失败 记录并允许重新调查，再补新线索/改下一步。',
       '  - 线索失效：证据被毁 / 丢失 / 被改 / 作伪 → @ 线索｜标题｜内容｜状态:已失效｜原因:…；已失效线索不计入门槛。若关键线索失效导致门槛达不到：补替代线索（@ 线索 新线索）或把剩余可查线索也标 已失效 后按悬案收尾，不要硬收束。',
       '  - **暂时无法调查 ≠ 悬案**：某人外出 / 旅行 / 外出办事 / 等时间 / 暂时不在场等只写 @ 剧情进展｜标题｜受阻:原因｜恢复:条件（事件暂不注入、不推进，条件满足后写 受阻:无 解除）；不要因此写悬案。',
