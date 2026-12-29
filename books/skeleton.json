@@ -91,7 +91,7 @@
       "automationId": "",
       "role": 0,
       "vectorized": false,
-      "displayIndex": 0,
+      "displayIndex": 1,
       "cooldown": 0,
       "delay": 0,
       "ignoreBudget": true,

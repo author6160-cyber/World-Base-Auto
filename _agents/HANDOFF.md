@@ -3,22 +3,13 @@
 > 规范见 [_agents/PROTOCOL.md](./PROTOCOL.md)。本文件严格控制在 **40 行以内**，每次 `wip` 提交顺手更新；合回 `main` 前重置为空闲状态。
 
 - **活跃分支**：dev（`main` 已发布 `v6.1.1` 并保持禁推；新需求从 `dev` 继续）
-- **当前目标**：**v6.4.0（半自动剧情事件）已实现，待用户酒馆验收**（连同 v6.3.0 与 v6.2.0–v6.2.2 一并验收；需求：`_docs/需求-半自动剧情事件.md`）
-- **当前状态**：**空闲 · v6.4.0 开发完成（未推送 main；等用户验收 + 解禁）**
+- **当前目标**：推进 **v6.5.0**（M0 模块化拆解 + Phase 0 P0 修复 + Phase 1 剧情引擎重构 + Phase 2 全插件 P1 治理 + Phase 3 性能/守卫/收尾）；上帝模式要求把 `<user>` 当普通角色对待
+- **当前状态**：**进行中 · M0 已完成（26 支测试 + `--check` 全过），准备进入 Phase 0（P0 修复）**
 - **最近更新**：2026-12-29
 
-## v6.4.0 增量（dev）
-- **半自动模式**：作者锁定三要素 —— `seed`（想法种子，AI 只读）/ `clues`（线索清单：type 物品·言语·其他、itemId 关联器物、itemName 待建立、hintWho 建议经手、key 仅提示）/ `secret`（真相，收束前不进简报）；`desc` 变为副 API 维护的「当前进展」（`@ 剧情进展 状态:` 只改它）
-- 线索「物品」从设定库「器物」下拉关联（存 id，改名跟随；删除提示）；未建的选「待建立」记名，建好后回事件改选关联（引擎不自动建条目）
-- 拆除线索板状态机 / 揭晓门槛 / 验证 / `@ 线索` / `@ 验证`（AI 仍写 → 明确拒绝并进反馈）；收束时机交副 API（无轮数/线索/验证门槛；进入收束后简报才给真相）
-- 提示词：管理员上下文分块 Seed / 线索清单 / 真相；硬规则「三要素只读、不要写 @ 线索/@ 验证、线索只随切口或小步带出、符合人物性格智力知识（建议经手优先、不默认安在事件主角头上）、收束时机由你决定」；AI 策划改**过程策划**（Stage/When/Next/Onstage，先预览再应用，不碰三要素）
-- 悬案只查「原因必填 + 非暂态词」（去掉线索状态检查）；作者中途改线索 → `clueRev+1`，副 API 下轮上下文提示检查台前切口；本轮同步后 `seenClueRev` 追平
-- 旧数据自动迁移：无 seed 用旧 desc；旧线索 type 默认 其他、`by → hintWho`、status 丢弃；旧 reveal / verify 字段清除
-- 版本 **6.4.0**；全量 **26 支 1469 项 0 失败**（test-v2 486 / test-ui-v2 335；重写 §27/§28/§30 与 5w，删旧 5x/5y/6a）
-
-## 下一步（等用户）
-1. 酒馆（分支 dev）验收 v6.4.0：三要素写入 / 线索关联器物与待建立 / 中途加线索后副 API 是否更新台前切口 / 收束揭晓 / AI 策划只改过程
-2. 验收通过 + 用户明确解禁后：`git checkout main && git merge --ff-only dev` → 打附注 tag → 推 `main` 与 tag（`main` 之后仍保持禁推）
+## v6.5.0 进度（dev）
+- **M0 模块化拆解**（已完成）：`script/编辑器.src.js` 按原序零字节差异拆为 `script/src/00-header.js`–`13-templates-boot.js`（含 `09-panel.css`）；`ext/build-ext.mjs` 支持多产物组装与 `--check`（含 `RULES_TOKEN_BUDGET` 与 `books/世界基底-自动-世界书.json`）；`books/skeleton.json` 修复重复 `displayIndex: 0→1`；`books/build.mjs` 支持 `--check`
+- **待做**：M1 Phase 0（P0 修复）→ M2 Phase 1（独立导演管线/6 态完结/线索露出/切口核销让戏/三档侵入度/联动唤醒/可编辑重策划）→ M3 Phase 2（副 API 底座/完整上帝模式/货币玩家/注入解析/维护/UI/index.js/桌面编辑器 P1 治理）→ M4 Phase 3（性能/死代码/守卫/v6.5.0 文档与收尾）
 
 ## 每阶段闸门
-`node ext/build-ext.mjs --check` + 全量 `_test/test-*.mjs` + `test-drift` 0 失败 → `relay.mjs checkpoint` → 按 `_docs/GitHub推送方案.md` 推 `dev`。
+`node ext/build-ext.mjs && node ext/build-ext.mjs --check` + 全量 `_test/test-*.mjs` + `node _test/audit-injection.mjs` 0 失败 → `relay.mjs checkpoint` → 推 `dev`。

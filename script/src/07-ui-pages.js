@@ -1,0 +1,1305 @@
+  /* ---- 大总结 ---- */
+  function storySummaryCardHtml() {
+    const st = readStory();
+    const arr = st.summaries || [];
+    const last = storyLatestSummary(st);
+    const unsum = storyUnsummarizedEvents(st, last).length;
+    const stale = storySummaryStale(st);
+    const meta = [];
+    if (last) {
+      if (last.fromFloor || last.toFloor) {
+        meta.push('覆盖 ' + (last.fromFloor ? ('第 ' + last.fromFloor + ' 楼') : '?')
+          + (last.toFloor && String(last.toFloor) !== String(last.fromFloor) ? (' – 第 ' + last.toFloor + ' 楼') : ''));
+      }
+      meta.push('共 ' + arr.length + ' 版（保留最近 2 版）');
+      if (last.at) meta.push(agoText(last.at));
+      if (last.model) meta.push(last.model);
+    }
+    const older = arr.length > 1 ? arr.slice(0, -1) : [];
+    return '<div class="sjda-pfcard" data-sjda-sumcard="1">'
+      + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">大总结</span><span class="sjda-pftag">长程记忆 · 滚动压缩</span>'
+      + '<span class="sjda-grow"></span>'
+      + (last ? '<button class="sjda-mini" data-sjda-sumedit="1">编辑</button><button class="sjda-mini sjda-mini-danger" data-sjda-sumclear="1">清空</button>' : '')
+      + '</div>'
+      + (last
+        ? '<div class="sjda-pfkv"><span class="sjda-pfkv-v sjda-storysum" data-sjda-sumview="1">' + bodyHtml(last.text) + '</span></div>'
+          + '<div class="sjda-formhint" data-sjda-summeta="1">' + esc(meta.join(' · ')) + '</div>'
+          + (stale ? '<div class="sjda-pfainote" data-sjda-sumstale="1" style="margin-top:6px">大总结可能包含已删除的楼层 / 事件，可点「重生成」。</div>' : '')
+          + (older.length && UI.sumOld ? '<div class="sjda-formhint" data-sjda-sumoldbox="1">上一版：' + esc(older[older.length - 1].text) + '</div>' : '')
+        : '<div class="sjda-formhint" data-sjda-sumempty="1">还没有大总结。积累事件后点「生成大总结」：用上一版总结 + 其后的未总结事件压缩成一段（≤' + STORY_SUMMARY_MAX + ' 字）存为新版本；保留上一版可查看。</div>')
+      + '<div class="sjda-field" style="margin-top:6px"><label class="sjda-flabel">追加要求<span class="sjda-formnote">可选（只影响这一次生成）</span></label>'
+      + '<input class="sjda-input" data-sjda-sumadd="1" placeholder="如 重点保留与钟楼有关的线索；压缩到 200 字内"></div>'
+      + '<div class="sjda-itemrelacts">'
+      + '<button class="sjda-btn sjda-btn-primary" data-sjda-sumgen="1" title="用最后一版大总结 + 之后未总结的事件生成新版本（保留上一版）">生成大总结</button>'
+      + (last ? '<button class="sjda-btn" data-sjda-sumregen="1" title="以更早的版本为底，把最新一版连同新事件重新总结（旧版仍保留可查）">重生成</button>' : '')
+      + (older.length ? '<button class="sjda-btn" data-sjda-sumold="1">' + (UI.sumOld ? '收起旧版' : '看上一版') + '</button>' : '')
+      + '</div>'
+      + '<div class="sjda-formhint" data-sjda-sumunsum="1">未总结事件：' + unsum + ' 条。' + (mgrIsSub() ? '' : '主模式不自动记事件（可手动记）；') + '</div>'
+      + '<label class="sjda-mgrpick" style="margin-top:6px"><input type="checkbox" data-sjda-sumauto="1"' + (st.autoSum ? ' checked' : '') + '>'
+      + '<span>每 ' + STORY_AUTO_SUM_ROUNDS + ' 轮自动生成大总结（默认关；副 API 管理员完成后触发）</span></label>'
+      + '</div>';
+  }
+  function summaryEditSheet() {
+    const st = readStory();
+    const last = storyLatestSummary(st);
+    if (!last) { toast('info', '还没有大总结。'); return; }
+    openSheet({
+      title: '编辑大总结',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">直接修改最新版大总结正文（≤' + STORY_SUMMARY_MAX + ' 字）。要清空请用卡片上的「清空」。</div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">大总结正文</label>'
+        + '<textarea class="sjda-textarea" data-sjda-sumedit="1" rows="8">' + esc(last.text) + '</textarea></div>'
+        + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-sumeditok="1">保存</button>',
+    });
+  }
+  function summaryEditOk() {
+    const sh = sheetEl(); if (!sh) return;
+    const el = sh.querySelector('[data-sjda-sumedit]');
+    const txt = String(el ? el.value : '').replace(/\r\n?/g, '\n').trim().slice(0, STORY_SUMMARY_MAX);
+    if (!txt) { relLabelErr('大总结正文不能为空（要清空请用卡片上的「清空」）。'); return; }
+    const st = readStory();
+    const arr = (st.summaries || []).slice();
+    if (!arr.length) { relLabelErr('还没有大总结。'); return; }
+    arr[arr.length - 1] = storySumNorm(Object.assign({}, arr[arr.length - 1], { text: txt, at: Date.now(), model: '作者手改' }));
+    st.summaries = arr;
+    writeStory(st);
+    closeSheet();
+    inject(); rerender();
+    toast('success', '大总结已更新。');
+  }
+  function summaryClear() {
+    const st = readStory();
+    if (!(st.summaries || []).length) return;
+    st.summaries = [];
+    writeStory(st);
+    inject(); rerender();
+    toast('info', '大总结已清空（事件保留，可重新生成）。');
+  }
+  function mgrSummarySystemPrompt() {
+    return [
+      '你是「世界基底」的剧情纪要整理员。任务：把此前的「大总结」和之后新增的「事件流水」压缩成一段新的「大总结」。',
+      '要求：',
+      '1. 严格依据给定材料，不编造未出现的情节、人物或设定；只做归纳，不写评论或猜测。',
+      '2. 按时间顺序，保留对后续剧情有影响的关键事实：人物去向 / 处境变化、关系变化、承诺或约定、目标与计划、重要物品与线索、未解悬念；略去日常寒暄与重复描述。',
+      '3. 写成紧凑的段落（可少量分句），不要分点列表、不要标题、不要 XML / 标签 / 代码块。',
+      '4. 总字数控制在 ' + STORY_SUMMARY_MAX + ' 字以内（越紧凑越好）。',
+      '5. 只输出大总结正文本身，不要任何解释或前后缀。',
+    ].join('\n');
+  }
+  function mgrSummaryUserPrompt(prev, evs, addendum, st) {
+    const secs = [];
+    secs.push('【上一版大总结】\n' + ((prev && prev.text) ? prev.text : '（无）'));
+    const lines = evs.map((e, i) => {
+      const tm = [e.time, e.place].filter(Boolean).join(' · ');
+      const fl = e.floor ? ('第' + e.floor + '楼 ') : '';
+      return (i + 1) + '. ' + fl + (tm ? ('[' + tm + '] ') : '') + String(e.text || '');
+    });
+    secs.push('【之后新增的事件（按时间先后）】\n' + (lines.join('\n') || '（无）'));
+    const sc = (st && st.scene) || null;
+    if (sc && (sc.time || sc.place)) {
+      secs.push('【当前场景】\n' + [sc.time ? ('时间：' + sc.time) : '', sc.place ? ('地点：' + sc.place) : ''].filter(Boolean).join(' ｜ '));
+    }
+    if (addendum) secs.push('【作者追加要求】\n' + addendum);
+    secs.push('【任务】\n请输出新的「大总结」正文（≤' + STORY_SUMMARY_MAX + ' 字，只输出正文）。');
+    return secs.join('\n\n');
+  }
+  let sumBusy = false;
+  /* 生成 / 重生成大总结：输入 = 底版总结 + 其后的未总结事件（+ 可选追加要求）→ 副 API 模型 → 新版本（保留最近 2 版）。 */
+  async function storyGenSummary(opts) {
+    opts = opts || {};
+    const regen = !!opts.regen;
+    const auto = !!opts.auto;
+    if (sumBusy) { if (!auto) toast('info', '大总结正在生成，稍等…'); return { ok: false, why: 'busy' }; }
+    if (isLegacyChat()) { if (!auto) toast('warning', '旧结构（只读）不参与大总结。'); return { ok: false, why: 'legacy' }; }
+    const chkKey = orgChatKey();
+    const st0 = readStory();
+    const list = st0.summaries || [];
+    const prevLatest = list.length ? list[list.length - 1] : null;
+    const baseSum = regen ? (list.length >= 2 ? list[list.length - 2] : null) : prevLatest;
+    const evs = storyUnsummarizedEvents(st0, baseSum);
+    if (!evs.length) {
+      if (!auto) toast('info', regen ? '没有可用来重生成的事件。' : '没有新的未总结事件（可点「重生成」）。');
+      return { ok: false, why: 'no_events' };
+    }
+    let addendum = '';
+    if (!auto) {
+      try {
+        const root = panelRoot();
+        const el = root && root.querySelector('[data-sjda-sumadd]');
+        addendum = el ? String(el.value || '').trim().slice(0, 200) : '';
+      } catch (e) {}
+    }
+    let raw = '';
+    sumBusy = true;
+    try {
+      raw = await orgCallModel(mgrSummarySystemPrompt(), mgrSummaryUserPrompt(baseSum, evs, addendum, st0));
+    } catch (e) {
+      sumBusy = false;
+      const msg = String((e && e.message) || e).slice(0, 140);
+      if (auto) log('[大总结] 自动生成失败：' + msg); else toast('warning', '生成大总结失败：' + msg);
+      return { ok: false, why: msg };
+    }
+    sumBusy = false;
+    if (chkKey && orgChatKey() !== chkKey) return { ok: false, why: 'chat_changed' };
+    let txt = String(raw == null ? '' : raw).replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+    txt = txt.replace(/^```[a-zA-Z]*\s*/, '').replace(/```$/, '').trim();
+    if (!txt) { if (auto) log('[大总结] 自动生成返回为空'); else toast('warning', '生成大总结失败：返回为空'); return { ok: false, why: 'empty' }; }
+    if (txt.length > STORY_SUMMARY_MAX) txt = txt.slice(0, STORY_SUMMARY_MAX);
+    const st = readStory();
+    const curIds = (st.events || []).map((e) => e.id);
+    const incIds = evs.map((e) => e.id).filter((id) => curIds.indexOf(id) >= 0);
+    const baseIds = (baseSum && Array.isArray(baseSum.eventIds)) ? baseSum.eventIds : [];
+    const eventIds = Array.from(new Set(baseIds.concat(incIds)));
+    const floors = incIds.map((id) => {
+      const e = (st.events || []).find((x) => x && x.id === id);
+      const n = Number(e && e.floor);
+      return (e && e.floor !== '' && Number.isFinite(n) && n > 0) ? n : 0;
+    }).filter((n) => n > 0);
+    let fromFloor = (baseSum && baseSum.fromFloor) ? String(baseSum.fromFloor) : (floors.length ? String(Math.min.apply(null, floors)) : '');
+    let toFloor = '';
+    if (floors.length) toFloor = String(Math.max.apply(null, floors.concat((baseSum && baseSum.toFloor && Number.isFinite(Number(baseSum.toFloor))) ? [Number(baseSum.toFloor)] : [])));
+    else if (baseSum && baseSum.toFloor) toFloor = String(baseSum.toFloor);
+    const sum = storySumNorm({ id: storyNewId('sm'), text: txt, fromFloor, toFloor, eventIds, at: Date.now(), model: orgModelLabel() });
+    st.summaries = (st.summaries || []).concat([sum]).slice(-2);
+    writeStory(st);
+    UI.sumOld = false;
+    try { inject(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    if (auto) log('[大总结] 已自动生成（覆盖到第 ' + (toFloor || '?') + ' 楼）');
+    else toast('success', '大总结已生成（基于 ' + evs.length + ' 条事件）。');
+    return { ok: true, sum };
+  }
+  /* 自动大总结：默认关；开启后每 20 轮（AI 回复数）在管理员完成后触发一次（同一轮不重复触发）。 */
+  async function storyMaybeAutoSummary() {
+    const st = readStory();
+    if (!st.autoSum) return { ok: false, why: 'off' };
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const aiN = arr.filter((m) => m && !m.is_user).length;
+    if (aiN <= 0 || aiN % STORY_AUTO_SUM_ROUNDS !== 0) return { ok: false, why: 'not_now' };
+    if (Number(st.autoSumAt) === aiN) return { ok: false, why: 'done' };
+    if (!storyUnsummarizedEvents(st, storyLatestSummary(st)).length) return { ok: false, why: 'no_events' };
+    st.autoSumAt = aiN;
+    writeStory(st);
+    return await storyGenSummary({ auto: true });
+  }
+
+  /* ---------- v6.0.0 角色状态页浮层：当前动作 / 内心想法（两格）----------
+   * 入口：设定页 · 角色分类条目卡片「改」旁「状态」按钮 → 浮层（玩家不再有状态浮层：当前动作并入玩家资料编辑）。
+   * 两项全非必填；留空 = 清空。保存写 base 字段（作者手改路径：writeBase → inject → rerender，不产生 AI 补丁）。
+   * 「下一步计划」已取消（改为全局「下一步剧情」，在「剧情」页顶部，仅作者）。 */
+  function stateSheetPlaceholder(k) {
+    if (k === '内心想法') return '此刻心里的念头（AI 会随正文更新）';
+    return '此刻正在做的事 / 处境（AI 会随正文更新）';
+  }
+  function openStateSheet(kind, id) {
+    const base = readBase();
+    const loc = findItemById(base, id);
+    if (!loc || !loc.item || loc.item.rel || loc.cat !== '角色' || isPlayerItem(loc.item)) { toast('warning', '找不到这个角色条目。'); return; }
+    const it = loc.item;
+    const keys = ROLE_STATE_FIELDS;
+    const title = '当前状态 · ' + (String(it.title || '').trim() || '（未命名）');
+    const F = it.fields || {};
+    const body = keys.map((k) => {
+      const v = String(F[k] == null ? '' : F[k]);
+      const lim = STATE_FIELD_LIMIT[k] || 30;
+      return '<div class="sjda-field"><label class="sjda-flabel">' + esc(k) + '<span class="sjda-formnote">非必填 · 建议 ' + lim + ' 字以内</span></label>'
+        + '<textarea class="sjda-textarea sjda-sinput" data-sjda-st="' + esc(k) + '" rows="2" placeholder="' + esc(stateSheetPlaceholder(k)) + '">' + esc(v) + '</textarea></div>';
+    }).join('')
+      + '<div class="sjda-sheetnote" style="margin-top:0">两项都<b>非必填</b>，留空 = 清空该字段。当前动作 / 内心想法会随正文由 AI 更新，你也可以在这里手动改。</div>'
+      + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>';
+    openSheet({
+      title: title,
+      body: body,
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-stateok="' + esc('role|' + String(id || '')) + '">保存</button>',
+    });
+  }
+  function stateSheetOk(kind, id) {
+    const sh = sheetEl(); if (!sh) return;
+    const base = readBase();
+    const loc = findItemById(base, id);
+    const it = (loc && loc.item && !loc.item.rel && loc.cat === '角色' && !isPlayerItem(loc.item)) ? loc.item : null;
+    const keys = ROLE_STATE_FIELDS;
+    if (!it) { relLabelErr('找不到条目（可能已被删除）。'); return; }
+    const F = Object.assign({}, it.fields || {});
+    let changed = false;
+    const els = sh.querySelectorAll('[data-sjda-st]');
+    for (let i = 0; i < els.length; i++) {
+      const el = els[i];
+      const k = String(el.getAttribute('data-sjda-st') || '');
+      if (keys.indexOf(k) < 0) continue;
+      const nv = String(el.value || '').replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+      const ov = String(F[k] == null ? '' : F[k]).replace(/\s+$/, '');
+      if (nv === ov) continue;
+      if (nv) F[k] = nv; else delete F[k];
+      changed = true;
+    }
+    if (!changed) { closeSheet(); return; }
+    it.fields = F;
+    writeBase(base); inject(); closeSheet(); rerender();
+    toast('success', '已保存当前状态。');
+  }
+
+  function buildPanelHtml() {
+    const dark = isDarkTheme();
+    if (isLegacyChat()) {
+      return `
+<div class="sjda-mask">
+  <div class="sjda-box" role="dialog" aria-label="世界基底（自动）">
+    <div class="sjda-head">
+      <div class="sjda-title">世界基底（自动）<span class="sjda-ver">v${VERSION}</span></div>
+      <div class="sjda-actions"><button class="sjda-btn sjda-btn-close" data-sjda-close="1">关闭</button></div>
+    </div>
+    <div class="sjda-body-wrap" data-sjda-body="1">${legacyNoticeHtml()}</div>
+  </div>
+</div>`;
+    }
+    const base = readBase();
+    const ab = activeBase();                 // 只取一次（内部会刷新命中记录，有副作用）
+    const injText = macroResolve(coreText(ab, base, !mgrIsSub()));
+    const nChars = injText.length;
+    const nInj = countRenderItems(ab);
+    const injHint = '本轮真正会发给 AI 的设定正文：' + nInj + ' 条 · ' + nChars + ' 字符'
+      + '（只算设定，不含 <world_auto> 外壳与每轮固定的记录规则）' +
+      (nChars > SIZE_WARN ? '。偏大：只在特定情境才相关的条目，建议加触发词' : '');
+    const nFb = fbOpenItems().length;
+    const on = (v) => (UI.tab === v ? ' sjda-tabon' : '');
+    /* v5.1.0：手动整理入口（标题栏，显眼可见）——跑完弹「整理结果」可立即撤销；有可撤销批次时才显示「撤销」。
+     * v5.2.0：副 API 模式下改为「管理本层」（立即让管理员处理最后一条 AI 回复）+「撤销」（撤掉本层管理补丁）。 */
+    const mgrSubNow = mgrIsSub();
+    const orgHdrBtns = mgrSubNow
+      ? '<button class="sjda-gear sjda-gear-pri" data-sjda-mgrnow="1" title="副 API 管理员立即重新管理最后一条 AI 回复">管理本层</button>'
+        + ((readOps().patches && Object.keys(readOps().patches).length) ? '<button class="sjda-gear" data-sjda-mgrundo="1" title="撤销最后一条 AI 回复的管理结果（回到本层之前的设定）">撤销</button>' : '')
+      : '<button class="sjda-gear sjda-gear-pri" data-sjda-orgnow="1" title="手动整理一次（副 API）：只改关系与触发词、不改内容；结果可立即撤销">整理</button>'
+        + ((readOps().org || []).length ? '<button class="sjda-gear" data-sjda-orgundo="1" title="撤销最近一次整理（按整理前快照恢复触发词与关系）">撤销</button>' : '');
+    return `
+<div class="sjda-mask">
+  <div class="sjda-box" role="dialog" aria-label="世界基底（自动）">
+    <div class="sjda-head">
+      <div class="sjda-title">世界基底（自动）<span class="sjda-ver">v${VERSION}</span><span class="sjda-count sjda-count-inj${nChars > SIZE_WARN ? ' sjda-count-warn' : ''}" title="${esc(injHint)}">注入 ${nInj} 条 · ${nChars} 字</span></div>
+      <div class="sjda-actions">${orgHdrBtns}<button class="sjda-gear" data-sjda-settings="1" title="设置（模板备份 / 最近删除）" aria-label="设置">⚙</button><button class="sjda-gear sjda-themebt" data-sjda-theme="1" title="${dark ? '切换为浅色主题' : '切换为深色主题'}" aria-label="切换主题">${dark ? '☀' : '☾'}</button><button class="sjda-btn sjda-btn-close" data-sjda-close="1">关闭</button></div>
+    </div>
+    <div class="sjda-tabs" role="tablist">
+      <button class="sjda-tab${on('player')}" data-sjda-tab="player" role="tab" aria-selected="${UI.tab === 'player'}">玩家</button>
+      <button class="sjda-tab${on('cur')}" data-sjda-tab="cur" role="tab" aria-selected="${UI.tab === 'cur'}">设定</button>
+      <button class="sjda-tab${on('story')}" data-sjda-tab="story" role="tab" aria-selected="${UI.tab === 'story'}">剧情${storyNextText() ? '<span class="sjda-tabbadge sjda-tabbadge-gray" title="有未消费的下一步剧情">1</span>' : ''}</button>
+      <button class="sjda-tab${on('eng')}" data-sjda-tab="eng" role="tab" aria-selected="${UI.tab === 'eng'}">引擎</button>
+      <button class="sjda-tab${on('dirs')}" data-sjda-tab="dirs" role="tab" aria-selected="${UI.tab === 'dirs'}">设定方向</button>
+      <button class="sjda-tab${on('fb')}" data-sjda-tab="fb" role="tab" aria-selected="${UI.tab === 'fb'}">反馈${nFb ? '<span class="sjda-tabbadge">' + nFb + '</span>' : ''}</button>
+      <button class="sjda-tab${on('inj')}" data-sjda-tab="inj" role="tab" aria-selected="${UI.tab === 'inj'}">注入</button>
+      <button class="sjda-tab${on('cfg')}" data-sjda-tab="cfg" role="tab" aria-selected="${UI.tab === 'cfg'}">配置</button>
+    </div>
+    ${UI.tab === 'cur' ? searchBarHtml() : ''}
+    <div class="sjda-body-wrap" data-sjda-body="1">${bodyInnerHtml()}</div>
+  </div>
+</div>`;
+  }
+
+  /* ---------- 页 3：当前注入（v1.12）----------
+   * 把原来折叠在「设定共建」底下的自检拆出来，做成**不用展开**的一页：
+   *   注入原文（全量，就是真正发出去的那段）
+   *   → 体量分布（常驻/触发、按分类、关系配额）
+   *   → 副 API（状态 / 模型 / 上次调用）
+   *   → 命中记录（哪一楼提到、粘性还剩几轮）
+   * 为什么不做折叠：核对注入这件事，用户要的是"一眼看全"；
+   * 折叠只会让"我到底发了什么"重新变成一个需要点开的问题。 */
+  /* ---------- 页 4：反馈（v2.0）----------
+   * 只做三件事：跑一次评价、看结果、点一下把问题变成动作。
+   * 为什么不做自动 / 角标：这是**阶段性的活** —— 设定补齐后就不再需要它。
+   * 常驻提醒会变成噪声，而噪声会让人连真的提醒一起忽略。 */
+  function fbCardsHtml(items) {
+    if (!items.length) return '';
+    return items.map((x) => {
+      /* 「挡」= 脚本校验没过，跟 AI 主动提问（「问」）不是一回事，用不同色标分开。
+       * ⚠️ v1.7.1 之前这类记录写成 kind='问'（用户截图里就显示成「问」）——
+       *    按 title 认回来，否则老数据看起来像"AI 在问我"，而且按钮也不会出现。 */
+      const kindShow = (String(x.title || '') === '未生效的记录') ? '挡' : x.kind;
+      const cls = ({ 缺: 'ms', 薄: 'th', 冲: 'cf', 断: 'bk', 繁: 'ft', 变: 'ch', 挡: 'bk' })[kindShow] || 'ms';
+      const base = readBase();
+      const loc = x.itemId ? findItemById(base, x.itemId) : null;
+      const dead = !!x.itemId && !loc;
+      const isRel = !!(loc && loc.item && loc.item.rel);
+      const acts = [];
+      /* 未生效的记录：解析规则补强后，原样再跑一次 —— 不让用户手抄那一大段。
+       * 只有存了完整原文的项才给这个按钮（老数据没有 raw，点了也建不出整条）。 */
+      if (x.raw && String(x.title || '') === '未生效的记录') {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbretry="' + esc(x.id) + '"'
+          + ' title="用补好的解析规则把原文再跑一次">重试</button>');
+      }
+      if (x.itemId && !dead) {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbgoto="' + esc(x.id) + '">' + (isRel ? '看关系' : '去这条') + ' ›</button>');
+      } else {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbnew="' + esc(x.id) + '">新建条目</button>');
+      }
+      acts.push('<button class="sjda-mini" data-sjda-fbdone="' + esc(x.id) + '">已处理</button>');
+      acts.push('<button class="sjda-mini" data-sjda-fbignore="' + esc(x.id) + '">忽略</button>');
+      return '<div class="sjda-fbitem">'
+        + '<div class="sjda-fbitop">'
+        + '<span class="sjda-fbtag sjda-fbtag-' + cls + '">' + esc(kindShow) + '</span>'
+        + '<b class="sjda-fbtitle">' + esc(x.title || '（未命名）') + '</b>'
+        + (x.cat ? '<span class="sjda-fbcat">' + esc(x.cat) + '</span>' : '')
+        + (x.floor ? '<span class="sjda-fbfloor">第 ' + esc(x.floor) + ' 楼</span>' : '')
+        + (dead ? '<span class="sjda-fbdead">条目已删</span>' : '')
+        + '</div>'
+        + (x.problem ? '<div class="sjda-fbline sjda-fbp">' + esc(x.problem) + '</div>' : '')
+        + (x.advice ? '<div class="sjda-fbline sjda-fba">建议：' + esc(x.advice) + '</div>' : '')
+        + '<div class="sjda-fbacts">' + acts.join('') + '</div>'
+        + '</div>';
+    }).join('');
+  }
+
+  function fbFindItemById(id) {
+    for (const x of readFb().items) if (x && x.id === id) return x;
+    return null;
+  }
+
+  /* 「去这条 / 看关系」：直接进编辑页，而不是滚到列表里高亮。
+   * 理由：点这个按钮的意图是"我要改它"，编辑页就是这一条的详情；
+   * 列表滚动只是"让我看它在哪"，还得多点一次。 */
+  function fbGoto(id) {
+    const x = fbFindItemById(id);
+    if (!x) return;
+    const base = readBase();
+    const loc = x.itemId ? findItemById(base, x.itemId) : null;
+    if (!loc) { toast('warning', '这条已经不在了（可能刚被删）。'); return; }
+    if (loc.item && loc.item.rel) { toast('info', '这是关系条目，请在两端条目里编辑关系。'); return; }
+    const cat = (base.cats || []).find((c) => (c.items || []).some((it) => it && it.id === x.itemId));
+    if (cat) UI.catOpen[cat.id] = 1;
+    UI.tab = 'cur';
+    UI.mode = 'edit';
+    UI.itemId = x.itemId;
+    UI.catId = cat ? cat.id : UI.catId;
+    searchQuery = '';
+    rerender({ top: true });
+  }
+
+  /* 「去改这条」（v2.1.0 · U3）：注入页「常驻大户」的直达按钮，模式同 fbGoto ——
+   * 直接进条目编辑页（点它的意图就是"我要改它"，典型动作是去填触发词、收体量）。 */
+  function gotoItem(itemId) {
+    const base = readBase();
+    const loc = findItemById(base, itemId);
+    if (!loc) { toast('warning', '这条已经不在了（可能刚被删）。'); return; }
+    if (loc.item && loc.item.rel) { toast('info', '这是关系条目，请在两端条目里编辑关系。'); return; }
+    const cat = (base.cats || []).find((c) => (c.items || []).some((it) => it && it.id === itemId));
+    if (cat) UI.catOpen[cat.id] = 1;
+    UI.tab = 'cur';
+    UI.mode = 'edit';
+    UI.itemId = itemId;
+    UI.catId = cat ? cat.id : UI.catId;
+    searchQuery = '';
+    rerender({ top: true });
+  }
+
+  /* 「新建条目」：进新建表单，标题按 AI 建议预填，并把「建议」挂在表单顶部当提示。
+   * 不预填正文 —— AI 只给了"要建什么"，正文该由你或主 API 的记录规则来写。 */
+  function fbNewFrom(id) {
+    const x = fbFindItemById(id);
+    if (!x) return;
+    const base = readBase();
+    const cat = (base.cats || []).find((c) => String(c.name || '').trim() === String(x.cat || '').trim())
+      || (base.cats || []).find((c) => c.name !== REL_CAT_NAME);
+    UI.tab = 'cur';
+    UI.catId = cat ? cat.id : null;
+    UI.itemId = '';
+    UI.mode = 'edit';
+    UI.prefill = { title: x.title || '', advice: x.advice || '' };
+    searchQuery = '';
+    rerender({ top: true });
+  }
+
+  function fbMark(id, st) {
+    fbSetState(id, st);
+    rerender();
+  }
+
+  /* 重试一条被挡下的记录（2026-12-04）。
+   * 为什么需要它：模型写歪一行，原文可能有一两百字（人物外貌、关系、背景），
+   * 让用户手抄一遍等于把功能退回手工。解析补强之后，点一下就能落盘。
+   * ⚠️ 只跑**这一条**：闸门照常（allowAdd 看设定方向），但不受"每轮 3 条"的批量额度影响 ——
+   *    这是用户手动补救，不是 AI 批量写入。 */
+  /* 重扫最后一条 AI 回复（2026-12-04）。
+   *
+   * 场景：模型写了三条人物，全被解析挡下，反馈箱里只剩 120 字摘要 ——
+   * 用户既不想手抄，也不想重生成整段正文。
+   * 做法：把最后一条 AI 消息里的 <world_edit> 重新解析一遍再应用。
+   *
+   * ⚠️ 重复应用是安全的：同一批里已经生效的 + 会报"已存在"，~ 写的是同一个值，
+   *    - 会报"找不到"。所以不会把设定搞坏，最多在提问箱里多几条无害提示。
+   * ⚠️ 重扫走的是"用户手动补救"这条路：写入会推进基线（README 已知限制 3），
+   *    也就是说**重扫那一刻的状态成为新起点**，之前的楼层不再可回退。
+   *    这是刻意的 —— 补救产生的改动必须算作"事实"，不能被下一次删楼抹掉。
+   */
+  function fbRescanLast() {
+    const arr = ctx().chat || [];
+    let idx = -1;
+    for (let i = arr.length - 1; i >= 0; i--) {
+      if (arr[i] && !arr[i].is_user) { idx = i; break; }
+    }
+    if (idx < 0) { toast('warning', '没有可重扫的 AI 回复。'); return; }
+    const body = weExtract(arr[idx].mes);
+    if (body == null) { toast('warning', '最后一条 AI 回复里没有 <world_edit> 区块。'); return; }
+    const ops = [];
+    for (const ln of String(body).split(/\r?\n/)) {
+      const op = weParseLine(ln);
+      if (op) ops.push(op);
+    }
+    if (!ops.length) { toast('warning', '区块里没有可识别的行。'); return; }
+    const r = weApply(ops, { allowAdd: goalActive(), manual: true, layerKey: weKey(arr[idx]), floor: idx + 1, fbMkey: weKey(arr[idx]) });
+    /* 重扫过了 → 旧的「挡」记录全部结案（它们描述的就是这一批）。
+     * 仍然失败的项会在下面被重新写进来（skip 会走 consumeWorldEdit 那条路？不会 ——
+     * 这里不经过 consumeWorldEdit，所以手动补一次）。 */
+    const o = readFb();
+    for (const it of o.items) {
+      if (it && it.state === 'open'
+        && (it.kind === '挡' || String(it.title || '') === '未生效的记录')) it.state = 'done';
+    }
+    for (const sk of r.skip) {
+      o.items.push(fbNewItem({
+        kind: '挡', title: '未生效的记录', raw: String(sk.raw || ''),
+        problem: sk.why + ' ｜ 原文：' + String(sk.raw || '').slice(0, 120), at: chatLen(),
+        floor: idx + 1, mkey: weKey(arr[idx]),
+      }));
+    }
+    writeFb(o);
+    try { inject(); } catch (e) {}
+    rerender();
+    if (r.done.length) {
+      toast('success', '重扫完成：写入 ' + r.done.length + ' 条'
+        + (r.skip.length ? ('，仍有 ' + r.skip.length + ' 条没过（原因见下方）') : ''));
+    } else {
+      toast('warning', '重扫了 ' + ops.length + ' 行，一条都没过 —— 看下方原因。');
+    }
+  }
+
+  function fbRetry(id) {
+    const o = readFb();
+    const it = o.items.find((x) => x && x.id === id);
+    if (!it) return;
+    if (!it.raw) { toast('warning', '这一条没存原文，只能点「新建条目」手动落。'); return; }
+    const op = weParseLine(it.raw);
+    if (!op) { toast('warning', '这一行还是解析不出来（不是 + ~ - = & # ? 开头）。'); return; }
+    const r = weApply([op], { allowAdd: goalActive(), manual: true, layerKey: weLastKey() });
+    if (r.done.length) {
+      it.state = 'done';
+      writeFb(o);
+      try { inject(); } catch (e) {}
+      rerender();
+      toast('success', '已重试并写入：' + (r.done[0].title || '（无标题）'));
+    } else {
+      it.problem = ((r.skip[0] && r.skip[0].why) || '仍然没成功')
+        + ' ｜ 原文：' + String(it.raw).slice(0, 120);
+      writeFb(o);
+      rerender();
+      toast('warning', '还是没成功：' + ((r.skip[0] && r.skip[0].why) || '未知原因'));
+    }
+  }
+
+
+  /* ---------- 页 4：反馈 = AI 提问箱（2026-12-02 重构）----------
+   * 副 API 下线后，反馈不再是"AI 跑一次评价"，而是 AI 在 <world_edit> 里
+   * 用 `?` 行提交它拿不准的判断（这条和正文冲突 / 缺依据 / 该不该删）。
+   * 裁决在用户手里：去这条（看或改）→ 已处理；忽略 → 不再出现。
+   *
+   * 为什么保留这一页：主 API 现在能直接写设定，最危险的不是"没写"，
+   * 而是"写错了没人知道"。把不确定项单独摘出来，比让它硬改安全得多。 */
+  function fbPageHtml() {
+    const fb = readFb();
+    const open = fb.items.filter((x) => x && x.state === 'open');
+    const done = fb.items.filter((x) => x && x.state === 'done').length;
+    const ign = fb.items.filter((x) => x && x.state === 'ignored').length;
+
+    /* 有「挡」类记录时才出现：它的用途单一 —— 把上一条回复里被挡下的操作重跑一次。 */
+    /* 旧数据的 kind 是「问」，所以不能只看 kind —— 一并按 title 认。 */
+    const isBlocked = (x) => !!x && (x.kind === '挡' || String(x.title || '') === '未生效的记录');
+    /* v5.3.4：副 API 模式下主 AI 正文没有 <world_edit>（也不解析），「重扫上一条」永远会失败 → 不显示；
+     * 管理员挡下的记录用卡片上的「重试 / 新建条目」处理。 */
+    const canRescan = !mgrIsSub() && open.some(isBlocked);
+    const head = '<div class="sjda-fbhead">'
+      + '<span class="sjda-fbsum">' + (open.length
+        ? ('<b>' + open.length + '</b> 条待裁决')
+        : 'AI 提问箱') + '</span>'
+      + (canRescan
+        ? '<button class="sjda-mini sjda-mini-ai" data-sjda-fbrescan="1"'
+          + ' title="把上一条 AI 回复里的 <world_edit> 重新解析并应用">重扫上一条</button>'
+        : '')
+      + '</div>';
+
+    const note = '<div class="sjda-fbnote">'
+      + '<b>问</b> = AI 拿不准来问你；<b>挡</b> = AI 写的操作被校验挡下（可「重试」或「新建条目」）。<b>你裁决</b>。'
+      + '</div>';
+
+    const list = open.length
+      ? '<div class="sjda-fblist">' + fbCardsHtml(open) + '</div>'
+      : '<div class="sjda-fbempty">'
+        + '<div class="sjda-fbemptyi">◌</div>'
+        + '<div class="sjda-fbemptyt">没有待裁决的问题</div>'
+        + '<div class="sjda-fbemptyb">AI 拿不准时会在这里提问。<br>'
+        + '空着是好事。</div>'
+        + '</div>';
+
+    const more = (done || ign)
+      ? '<div class="sjda-fbmore" data-sjda-fbmore="1">已处理 ' + done + ' 条 · 已忽略 ' + ign + ' 条 › </div>'
+        + (UI.fbMore ? '<div class="sjda-fblist sjda-fblist-old">'
+          + fbCardsHtml(fb.items.filter((x) => x && x.state !== 'open')) + '</div>' : '')
+      : '';
+
+    /* 说明块只在真有卡片时出现 —— 空态正文已经解释过同一件事。
+     * v5.2.0 迁移：「最近 AI 设定变更」明细卡从「注入」页移到本页底部（撤销本楼 / 锁定条目的入口与 AI 提问同页）。 */
+    return head + (open.length ? note : '') + list + more + weRecentHtml();
+  }
+
+
+  /* ---------- 页 2：设定方向（2026-12-04 由"剧情方向"改造）----------
+   * 方向 = 作者要**预先建好**的设定，是前瞻性的规划，不是这一轮的剧情任务。
+   * 不要求 AI 在正文里"演出来"：它只影响记录时补哪些条目。
+   *
+   * 与旧版的差别（别把零件加回来）：
+   *   · 删掉「时效」—— 目标是"建成为止"，不是"推几轮就停"；
+   *   · 删掉「阶段」—— 那是剧情节奏的拆法；
+   *   · 删掉「长设定」开关 —— 整页就是长设定，再挂一个开关只会自相矛盾。
+   * 完成由作者勾「已达成」：脚本没有语义判断力，不猜"够没够"。
+   */
+  const DIR_CAT = { name: '设定方向', note: '本聊天 · 建完勾「已达成」', add: '新增设定方向' };
+  const DIR_PH = '如：城南医院需要 2 名外科医生，要求女性；或：搭出城南医院的人员架构（院长 / 科室主任 / 主治 / 护士长）';
+  let plotEdit = null;                 // null = 列表；{ cat, id }（id 为空 = 新建）
+  /* 一行：状态徽标 + 文本 + 开/关 + 改 + 删。 */
+  function plotRowHtml(cat, x, depth) {
+    const alive = goalAlive(x);
+    const isDone = x.done === true || goalAutoDone(x);
+    const text = (x.kind === 'modify')
+      ? ('改「' + (x.target || '未填目标') + '」：' + x.text)
+      : (x.kind === 'auto'
+        ? ('自动' + (x.target ? ('「' + x.target + '」') : '') + '：' + x.text)
+        : x.text);
+    let label;
+    if (x.done === true) label = '已达成';
+    else if (x.on === false) label = '已停用';
+    else if (goalAutoDone(x)) label = '已达成';
+    else if (x.kind === 'modify') label = '待改';
+    else if (x.kind === 'auto') label = '待判断';
+    else if (x.need) {
+      /* 有分类才数得出来；没分类就只能说"要几条"。v3.1.1：进度 = 该方向新增了几条（原有条目不算）。 */
+      const pr = x.cat ? goalProgress(x) : null;
+      label = (pr ? pr.added : 0) + '/' + x.need + ' 条';
+    } else label = '待建';
+    const badgeCls = alive ? ' sjda-hkind-live' : (isDone ? ' sjda-hkind-done' : ' sjda-hkind-thorn');
+    const key = cat + ':' + x.id;
+    return '<div class="sjda-dirrow' + (alive ? ' sjda-dirlive' : ' sjda-dirdead') + '">'
+      + '<div class="sjda-dirmain">'
+      + '<div class="sjda-dirhead">'
+      + '<span class="sjda-hkind' + badgeCls + '">' + esc(label) + '</span>'
+      + (x.cat ? '<span class="sjda-dircat">' + esc(x.cat) + '</span>' : '')
+      + '</div>'
+      + '<span class="sjda-dirtxt">' + esc(text) + '</span>'
+      + '</div>'
+      + '<div class="sjda-diracts">'
+      + '<button class="sjda-mini" data-sjda-plottoggle="' + esc(key) + '"'
+      + ' title="' + (alive ? '停用：不注入（内容留着）' : '启用：重新注入') + '">'
+      + (alive ? '关' : '开') + '</button>'
+      + '<button class="sjda-mini" data-sjda-plotedit="' + esc(key) + '">改</button>'
+      + '<button class="sjda-mini sjda-mini-danger" data-sjda-plotdel="' + esc(key) + '">删</button>'
+      + '</div>'
+      + '</div>';
+  }
+
+  /* ---------- 设定方向页 ----------
+   * 2026-12-04：语义从"这几轮往哪走"改成"设定要长成什么样"。
+   * 页面结构照旧（列表 + 表单），去掉时效 / 阶段 / 长设定开关
+   * —— 它们都是剧情方向的零件，留着只会让新语义读起来自相矛盾。 */
+  function dirFormHtml() {
+    const d = readGoals();
+    const editing = plotEdit.id ? (d.list.find((x) => x.id === plotEdit.id) || null) : null;
+    const curOn = editing ? (editing.on !== false) : true;
+    const curDone = editing ? (editing.done === true) : false;
+    /* v2.2.0 / v3.2.0：建设 / 修改 / 自动判断三类。编辑态类型锁定（要换类型 = 删了重建，成本极低），
+     * 免得 build↔modify↔auto 切换时 need/target 字段语义互相踩踏。 */
+    const kind = editing
+      ? (editing.kind === 'modify' ? 'modify' : (editing.kind === 'auto' ? 'auto' : 'build'))
+      : ((plotEdit && plotEdit.kind === 'build') ? 'build'
+        : ((plotEdit && plotEdit.kind === 'modify') ? 'modify' : 'auto'));
+    const need = editing ? (editing.need || 0) : 0;
+    const cat = editing ? (editing.cat || '') : '';
+    const sub = editing ? (editing.sub || '') : '';
+    const target = editing ? (editing.target || '') : '';
+    const delKey = 'dirs:' + (editing ? editing.id : '');
+
+    return '\n'
+      + '<div class="sjda-detailhead sjda-detailhead-edit">'
+      + '<button class="sjda-mini" data-sjda-plotback="1">‹ 返回</button>'
+      + '<span class="sjda-detailname">' + (editing ? '改设定方向' : DIR_CAT.add) + '</span>'
+      + '<span class="sjda-grow"></span>'
+      + '<button class="sjda-btn sjda-btn-primary" data-sjda-plotsave="1">'
+      + (editing ? '保存' : '添加') + '</button>'
+      + '</div>'
+      + '<div class="sjda-form sjda-formpage">'
+      + '<div class="sjda-formtitle">类型<span class="sjda-formnote">自动判断 = AI 自己决定新建还是修改；建设 = 建新条目；修改 = 改写已有条目</span></div>'
+      + '<div class="sjda-goalkinds">'
+      + '<label class="sjda-goalkind' + (kind === 'auto' ? ' sjda-goalkind-on' : '') + (editing ? ' sjda-goalkind-lock' : '') + '">'
+      + '<input type="radio" name="sjda-goalkind" data-sjda-goalkind="auto"'
+      + (kind === 'auto' ? ' checked' : '') + (editing ? ' disabled' : '') + '><span>自动判断</span></label>'
+      + '<label class="sjda-goalkind' + (kind === 'build' ? ' sjda-goalkind-on' : '') + (editing ? ' sjda-goalkind-lock' : '') + '">'
+      + '<input type="radio" name="sjda-goalkind" data-sjda-goalkind="build"'
+      + (kind === 'build' ? ' checked' : '') + (editing ? ' disabled' : '') + '><span>建设</span></label>'
+      + '<label class="sjda-goalkind' + (kind === 'modify' ? ' sjda-goalkind-on' : '') + (editing ? ' sjda-goalkind-lock' : '') + '">'
+      + '<input type="radio" name="sjda-goalkind" data-sjda-goalkind="modify"'
+      + (kind === 'modify' ? ' checked' : '') + (editing ? ' disabled' : '') + '><span>修改</span></label>'
+      + '</div>'
+
+      + '<div class="sjda-formtitle" style="margin-top:12px">要求<span class="sjda-formnote">写成可核对的一句话</span></div>'
+      + '<textarea class="sjda-input sjda-plotta" data-sjda-plottext style="min-height:72px"'
+      + ' placeholder="' + esc(DIR_PH) + '">' + (editing ? esc(editing.text) : '') + '</textarea>'
+      + '<div class="sjda-formhint">写「要建成 / 改成什么样」（如「城南医院需要 2 名外科医生」）；不写剧情（如「让主角去医院」）。</div>'
+
+      + '<div data-sjda-onlymodify style="display:' + (kind !== 'build' ? '' : 'none') + '">'
+      + '<div class="sjda-formtitle" style="margin-top:12px">目标条目<span class="sjda-formnote">修改类必填；自动判断类可留空</span></div>'
+      + '<input class="sjda-input" data-sjda-goaltarget value="' + esc(target) + '"'
+      + ' placeholder="如：老陈（<world_auto> 里那条的标题；自动判断类留空由 AI 自己找）">'
+      + '</div>'
+
+      + '<div class="sjda-formtitle" style="margin-top:12px">落到分类<span class="sjda-formnote">可留空（由 AI 判断）</span></div>'
+      + '<select class="sjda-input" data-sjda-goalcat>'
+      + '<option value="">（由 AI 判断）</option>'
+      + CAT_DEFS.map((d) => '<option value="' + esc(d.name) + '"' + (d.name === cat ? ' selected' : '') + '>' + esc(d.name) + '</option>').join('')
+      + '</select>'
+      + '<div data-sjda-goalsubbox>' + (() => {
+        const def = catDef(cat);
+        if (!def || !def.subs) return '';
+        return '<div class="sjda-formtitle" style="margin-top:12px">二级<span class="sjda-formnote">可留空</span></div>'
+          + '<select class="sjda-input" data-sjda-goalsub><option value="">（不限）</option>'
+          + def.subs.map((sv) => '<option value="' + esc(sv) + '"' + (sv === sub ? ' selected' : '') + '>' + esc(sv) + '</option>').join('')
+          + '</select>';
+      })() + '</div>'
+
+      + '<div data-sjda-onlybuild style="display:' + (kind === 'build' ? '' : 'none') + '">'
+      + '<div class="sjda-formtitle" style="margin-top:12px">要新增几条<span class="sjda-formnote">0 = 不限；原有条目不算进度</span></div>'
+      + '<input class="sjda-input" type="number" min="0" max="99" inputmode="numeric"'
+      + ' data-sjda-goalneed value="' + (need || '') + '" placeholder="如：2（要新增 2 条；0 或留空 = 不限条数）">'
+      + '</div>'
+
+      + '<label class="sjda-secrow" style="margin-top:10px"><input type="checkbox" data-sjda-ploton'
+      + (curOn ? ' checked' : '') + '> 启用'
+      + '<span>关掉不注入（留着）。</span></label>'
+      + (editing
+        ? '<label class="sjda-secrow"><input type="checkbox" data-sjda-goaldone'
+          + (curDone ? ' checked' : '') + '> 已达成'
+          + '<span>勾上不再注入；条数够 / 目标条目已改写会自动标记，也可手动勾。</span></label>'
+        : '')
+      + (editing
+        ? '<button class="sjda-btn sjda-formdel" data-sjda-plotdel="' + esc(delKey) + '">删除这一条</button>'
+        : '')
+      + '</div>';
+  }
+
+  function dirListHtml() {
+    const d = readGoals();
+    const n = d.list.length;
+    const alive = d.list.filter(goalAlive).length;
+    const subMode = mgrIsSub();
+    const o = readOps();
+    const dl = subMode ? (o.dirLast || null) : null;
+    const rows = n
+      ? '<div class="sjda-dirstate">' + d.list.map((x) => plotRowHtml('dirs', x, 0)).join('') + '</div>'
+      : '<div class="sjda-relempty">还没有设定方向。点下面「＋ 新增设定方向」加一条。</div>';
+    /* v5.2.0 优化 4：副 API 模式下给活跃方向一个「立即执行」入口（否则要等下一轮 AI 回复后才由管理员执行 → 晚一轮）。 */
+    const canRun = subMode && alive > 0;
+    const runBtn = canRun
+      ? '<button class="sjda-btn sjda-btn-primary" data-sjda-dirrun="1" title="让副 API 管理员现在按跟踪中的方向建 / 改设定（不用等下一轮回复；只执行方向，不处理正文其它新信息、不整理）">立即执行</button>'
+      : '';
+    const newBtnCls = canRun ? 'sjda-btn' : 'sjda-btn sjda-btn-primary';
+    const subHint = subMode
+      ? '<div class="sjda-formhint" style="margin-bottom:8px">副 API 托管中：设定方向随每轮管理员执行；点上方「立即执行」可让管理员现在只按方向建 / 改设定（不用等下一轮回复）。结果挂在最近一条 AI 楼层上，随删楼 / 撤销本层回退。</div>'
+      : '';
+    const lastHtml = dl
+      ? '<div class="sjda-formhint" data-sjda-dirlast="1" style="margin-bottom:8px">上次立即执行：' + esc(agoText(dl.at))
+        + (dl.floor ? (' · 第 ' + dl.floor + ' 楼前') : '')
+        + (dl.err ? (' · <b style="color:var(--sjda-danger)">失败：' + esc(String(dl.err).slice(0, 100)) + '</b>')
+          : (' · 生效 ' + (dl.n || 0) + ' 条' + (dl.skipN ? (' · 跳过 ' + dl.skipN + ' 条（反馈页可查）') : '')))
+        + (dl.model ? (' · ' + esc(String(dl.model))) : '') + '</div>'
+      : '';
+    return '<div class="sjda-secthead">'
+      + '<span class="sjda-secttitle">' + esc(DIR_CAT.name)
+      + (n ? (' · 跟踪 ' + alive + '/' + n + ' 条') : '') + '</span>'
+      + '<span class="sjda-grow"></span>'
+      + runBtn
+      + '<button class="' + newBtnCls + '" data-sjda-plotnew="dirs">＋ '
+      + esc(DIR_CAT.add) + '</button>'
+      + '</div>'
+      + subHint + lastHtml + rows
+      + '<details class="sjda-helpbox"' + (n ? '' : ' open') + '>'
+      + '<summary>用法说明与示例</summary>'
+      + '<div class="sjda-sheetnote" style="margin-top:6px">'
+      + '<b>设定方向</b> = 你要 AI 预先建好 / 改好的设定（不是剧情任务）：'
+      + '<b>自动判断（默认）</b>只写要求，AI 自己看现有条目决定新建还是修改（做完报 ! 行自动达成）；'
+      + '<b>建设</b>写要建成什么样（每轮补 1~3 条，够数停）；<b>修改</b>指定已有条目 + 要改成什么样。'
+      + '不要求正文使用；条数够 / 目标条目已改写 / AI 报达成会<b>自动标记「已达成」</b>（也可手动勾）。'
+      + '</div>'
+      + '<div class="sjda-sheetnote">执行方式：<b>主 API 写入</b>模式 → 随你下一轮发送由主 AI 按 &lt;setting_goal&gt; 补设定；<b>副 API 接管</b>模式 → 默认随每轮管理员执行，也可点上方「<b>立即执行</b>」马上只执行跟踪中的方向（不用等下一轮回复）。</div>'
+      + '<div class="sjda-sheetnote">例：自动判断「老陈其实是主角的叔叔」或「世界规则：所有人到午夜忘记名字」；'
+      + '建设「城南医院需要 2 名外科医生，女性」；修改「把『老陈』改成：其实是码头帮的暗桩」。</div>'
+      + '</details>';
+  }
+
+  function dirsPageHtml() {
+    return (plotEdit && plotEdit.cat === 'dirs') ? dirFormHtml() : dirListHtml();
+  }
+
+  /* 记录规则（2026-12-03：从世界书搬到这里）。
+   *
+   * 为什么搬：世界书那条在 `position: 0`（角色卡之前），离生成隔着一整段设定与历史，
+   * 模型常把它当背景资料读过去 —— 真机表现就是"正文压根不记录"。
+   * 现在放在 IN_CHAT d1 的**最后一块**（比 <world_auto> 更贴近生成），
+   * 并且每轮动态告诉它「这一轮新增允不允许」，免得它白写一堆会被拒的 +。
+   *
+   * 写法遵循项目里验证过的四条：祈使句 + 触发器（三种情况）+ 完成态（区块在正文最后）
+   * + 一行示例（示例才照抄；只给行格式模型会自造标签）。
+   */
+  function recordBlock(hasBody) {
+    /* 空设定不注入：没有条目时 AI 也没有可改的东西，规则只会白占体量。 */
+    if (!hasBody) return '';
+    const allowAdd = goalActive();
+    const cap = allowAdd ? WE_MAX_NEW : WE_BASE_NEW;
+    /* 动态块只负责「轮到这一步了 + 本轮变量 + 历史例外 / 关系短示例 / 地理归位」；
+     * 键表、完整示例、关系规范表、历史口径都在常驻世界书「写入协议」里（不重复键表）。
+     * 示例全部用中性名（沈砚 / 林知夏 / 青锋剑 / 青龙会 / 三年前的大火 / 北京），
+     * 不用分类名当占位（防模型照抄 `= 角色｜角色｜…`）。 */
+    const firstLine = allowAdd
+      ? '【这轮写完后，最后一步】**本轮有「设定方向」在跟踪（见 <setting_goal>）—— 必须按它更新设定后再写 <world_edit>**：'
+        + '缺的用 + 新建（本轮最多 ' + cap + ' 条），要改的用 ~ 改写；'
+        + '**即使正文没有出现新名字 / 没有变化，也必须在正文最末写 <world_edit>**。'
+        + '若正文另有新名字 / 已有条目的新信息（把「不详」补成正文写明的值、处境变化），照常一并记录（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史。'
+        + '符号照抄常驻协议、别自造。'
+      : '【这轮写完后，最后一步】这一轮出现新名字、已有条目有了新信息（把「不详」补成正文写明的值，或处境变了）、或上一轮记的和正文对不上时，'
+        + '按常驻的「设定写入协议」在正文最末写 <world_edit> 区块（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；'
+        + '正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史；'
+        + '**都没有就不写**，符号照抄常驻协议、别自造。';
+    return '\n' + [
+      '<world_edit_rule>',
+      firstLine,
+      '关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：= 沈砚｜林知夏｜甲称:同学｜乙称:同桌；= 林知夏｜北京｜常住地址；= 青锋剑｜林知夏｜归属；= 林知夏｜青龙会｜甲称:学生；= 青藤中学｜北京｜位置｜甲称:主校区；= 三年前的大火｜林知夏｜关联。',
+      '位置只挂最具体一处（有下级就别再挂上级）；多校区各一条、甲称写校区名。',
+      '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。',
+      '· 本轮最多 ' + cap + ' 条新增（字段键照常驻协议；正文写明的照抄，不许用「不详」盖掉已有值；+ 只新建，改已有用 ~）；'
+        + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 ' + WE_MAX_NEW + ' 条）；改、关系、删、提问不限')
+        + '。',
+      '</world_edit_rule>',
+    ].join('\n');
+  }
+
+  function weLastInfo() {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { /* 没聊天 */ }
+    const lastIdx = arr.length - 1;
+    const o = readOps();
+    const last = o.last;
+    if (!last) return { state: 'none' };
+    const at = Number(last.mesId);
+    if (at !== lastIdx) return { state: 'stale', at: at + 1, cur: lastIdx + 1 };
+    const raw = Number(last.raw) || 0;
+    if (!raw) return { state: 'empty' };
+    return { state: 'ok', n: Number(last.n) || 0, skip: Number(last.skipN) || 0, raw: raw };
+  }
+
+  /* 「最近一次设定维护」四分诊卡（v2.1.0 U5：从作弊页挪到**注入页顶部** ——
+   * 它是"看状态"的分诊台，不是作弊能力；想确认"这轮记了没"去注入页看，与注入原文同页核对。
+   * 三态：没写区块（none）/ 区块在旧楼（stale）/ 区块没可识别行（empty）/ 正常（计数）。 */
+  function weDiagCardHtml() {
+    /* v5.2.0：副 API 接管模式 —— 维护结果看管理员状态，不提示主 AI 写区块 / 新增额度。 */
+    if (mgrIsSub()) {
+      const o = readOps();
+      const ml = o.mgrLast || null;
+      let diag;
+      if (!ml) {
+        diag = '还没有管理员管理记录：主 AI 回复落定后会自动调用副 API 管理员；也可点标题栏「管理本层」。';
+      } else if (ml.err) {
+        diag = '最近一次管理（第 ' + (ml.floor || '?') + ' 楼）失败：' + String(ml.err);
+      } else {
+        diag = '最近一次管理：第 ' + (ml.floor || '?') + ' 楼 · 生效 ' + (ml.n || 0) + ' 条'
+          + (ml.skipN ? '，跳过 ' + ml.skipN + ' 条（原因见「反馈」页）' : '')
+          + (ml.undo ? ' · 已撤销本层' : '') + '。';
+      }
+      return '<div class="sjda-sheetnote" style="margin-top:0">'
+        + '<b>最近一次设定维护 · 副 API 管理员</b><br>' + esc(diag)
+        + '<br>管理员单批上限：<b>' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增</b>'
+        + '（主 AI 只写正文：不注入 &lt;world_edit_rule&gt; / 设定方向 / 玩家维护提示；记录与整理由管理员一次完成，改动明细见「反馈」页）'
+        + '</div>';
+    }
+    const info = weLastInfo();
+    let diag;
+    if (info.state === 'none') {
+      diag = '还没读到过记录区块。若 AI 一直写正文却从不记录，先看下面注入原文里有没有 <world_edit_rule>；'
+        + '有的话说明规则没被遵守（换更强的模型，或把这一步写进方向页）。';
+    } else if (info.state === 'stale') {
+      diag = '最近一次记录在第 ' + info.at + ' 楼；当前最后一条（第 ' + info.cur + ' 楼）里没有区块。';
+    } else if (info.state === 'empty') {
+      diag = '最后一条 AI 回复里有 <world_edit> 区块，但里面没有可识别的行 —— 格式写歪了。';
+    } else {
+      diag = '最后一条 AI 回复：读到 ' + info.raw + ' 行，生效 ' + info.n + ' 条'
+        + (info.skip ? '，挡下 ' + info.skip + ' 条（原因见「反馈」页）' : '') + '。';
+    }
+    return '<div class="sjda-sheetnote" style="margin-top:0">'
+      + '<b>最近一次设定维护</b><br>' + esc(diag)
+      + '<br>新增额度：<b>' + (goalActive()
+        ? WE_MAX_NEW + ' 条/轮（有设定方向在跟踪）'
+        : WE_BASE_NEW + ' 条/轮 —— 想放宽到 ' + WE_MAX_NEW + ' 条，去「设定方向」页加一条目标')
+      + '</b>'
+      + '</div>';
+  }
+
+  /* 3B：把一条 <world_edit> 原文整理成可读摘要（供 toast 与「最近 AI 设定变更」明细复用）。 */
+  function weFormatOpLabel(raw, fallbackTitle, updated) {
+    const op = weParseLine(raw);
+    if (!op) {
+      const t = String(fallbackTitle || raw || '').trim().slice(0, 32);
+      return { sym: '·', cat: '', title: t, brief: t || '设定变更', body: '' };
+    }
+    const p = op.parts || [];
+    const symShow = (op.sym === '+' && updated) ? '~' : op.sym;
+    if (op.sym === '+' || op.sym === '~' || op.sym === '-') {
+      const cat = String(p[0] || '').trim();
+      const title = String(p[1] || fallbackTitle || '').trim();
+      const rest = (op.parts || []).slice(2).map((x) => String(x == null ? '' : x).trim()).filter(Boolean).join('｜');
+      const brief = symShow + ' ' + (cat ? (cat + '「' + (title || '无标题') + '」') : (title || '无标题'));
+      return { sym: symShow, cat: cat, title: title, brief: brief, body: rest };
+    }
+    if (op.sym === '=') {
+      const title = (String(p[0] || '').trim() || '?') + ' ↔ ' + (String(p[1] || '').trim() || '?');
+      return { sym: '=', cat: '', title: title, brief: (op.del ? '- = 解除关系「' : '= 关系「') + title + '」', body: p.slice(2).join('｜') };
+    }
+    if (op.sym === '!') {
+      const t = String(p[1] || p[0] || fallbackTitle || '').trim();
+      return { sym: '!', cat: '', title: t, brief: '! 达成「' + t.slice(0, 18) + '」', body: '' };
+    }
+    if (op.sym === '?') {
+      const obj = String(p[0] || '').trim();
+      const q = String(p[1] || '').trim();
+      return { sym: '?', cat: '', title: obj || '提问', brief: '? ' + (obj || '提问') + (q ? ('：' + q.slice(0, 18)) : ''), body: q };
+    }
+    if (op.sym === '#') {
+      const t = p.join(' ').trim();
+      return { sym: '#', cat: '', title: t, brief: '# 分类 ' + t, body: '' };
+    }
+    if (op.sym === '$') {
+      const k = String(p[0] || '').trim();
+      const t = p.slice(1).join('｜');
+      return { sym: '$', cat: '', title: t || k, brief: '$ 玩家·' + k + ' ' + t.slice(0, 24), body: t };
+    }
+    return { sym: op.sym || '·', cat: '', title: String(fallbackTitle || ''), brief: String(raw || '').slice(0, 32), body: '' };
+  }
+
+  function weFindLiveItem(base, catName, title) {
+    const t = String(title || '').trim();
+    if (!t || !base) return null;
+    const rc = weResolveCat(catName || '');
+    if (rc && !rc.badSub) {
+      const loc = weLocateItem(base, rc.cat, t, rc.sub);
+      if (loc.ok) return loc.item;
+    }
+    for (const c of (base.cats || [])) {
+      if (!c || c.name === REL_CAT_NAME) continue;
+      const hit = (c.items || []).find((it) => it && !it.rel && String(it.title || '').trim() === t);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /* 3B：撤销某一楼层的 AI 设定改动（把该楼 patch 置空并标 undone=true → 幂等防重复应用，再重放现存楼层）。 */
+  function weUndoFloor(key) {
+    const k = String(key || '');
+    if (!k) return false;
+    if (isLegacyChat()) { toast('warning', '旧结构为只读，请先迁移后再操作。'); return false; }
+    const o = readOps();
+    const p = o.patches && o.patches[k];
+    if (!p || !Array.isArray(p.lines) || !p.lines.length) {
+      toast('warning', '这一楼已没有可撤销的 AI 改动。');
+      return false;
+    }
+    const w = hostWin();
+    if (w && w.confirm && !w.confirm('撤销这一楼 AI 写进设定的全部改动？（不影响聊天正文）')) return false;
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const before = weRebuild(arr.length, o);
+    let cur = null;
+    try { cur = normBase(readBase()); } catch (e) { cur = null; }
+    if (!before || !cur || weStable(before.base) !== weStable(cur)) {
+      toast('warning', '当前设定已与历史基线不一致，为防误删已取消自动撤销（请手动调整条目）。');
+      return false;
+    }
+    o.patches[k] = { fp: p.fp || '', lines: [], undone: true, at: Date.now() };
+    /* v5.2.0 优化 4：挂在这一楼的「设定方向立即执行」批次也一起撤销（它们可能依赖本楼补丁建出的内容，留着会回放出残结果） */
+    if (o.dirPatches && o.dirPatches[k]) delete o.dirPatches[k];
+    if (o.last && o.last.fp && p.fp && o.last.fp === p.fp) o.last.undone = true;
+    const st = weRebuild(arr.length, o);
+    if (!st) {
+      toast('warning', '当前没有基线快照，无法自动撤销。');
+      return false;
+    }
+    weCommit(st);
+    writeOps(o);
+    try { inject(); } catch (e) {}
+    rerender();
+    toast('success', '已撤销该楼层的 AI 设定改动。');
+    return true;
+  }
+
+  /* 3B：在变更明细里一键锁定 / 解锁条目（防 AI 后续再改歪或误删）。 */
+  function weToggleLock(itemId) {
+    const base = readBase();
+    const loc = findItemById(base, itemId);
+    if (!loc || !loc.item || loc.item.rel) {
+      toast('warning', '找不到这条设定（可能已被删除）。');
+      return false;
+    }
+    const next = !(loc.item.lock === true);
+    if (next) loc.item.lock = true; else delete loc.item.lock;
+    writeBase(base);
+    rerender();
+    toast('success', next
+      ? ('已锁定「' + (loc.item.title || '无标题') + '」：AI 以后不能改或删')
+      : ('已解锁「' + (loc.item.title || '无标题') + '」'));
+    return true;
+  }
+
+  /* 3B：「最近 AI 设定变更」明细卡（仅展示最近 5 层有生效改动的楼层，绝不挂到聊天每楼层）。
+   * v5.2.0：挂在「反馈」页底部（不再放注入页）。 */
+  function weRecentHtml() {
+    const o = readOps();
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const floors = [];
+    for (let i = arr.length - 1; i >= 0 && floors.length < 5; i--) {
+      const msg = arr[i];
+      if (!msg || msg.is_user) continue;
+      const k = weKey(msg);
+      const p = o.patches && o.patches[k];
+      if (!p || p.undone || !Array.isArray(p.lines) || !p.lines.length) continue;
+      floors.push({ floor: i + 1, key: k, at: p.at || 0, lines: p.lines, canUndo: true });
+    }
+    /* 若用户刚手动锁定/修改过条目（推进了基线清空了 patches），仍保留最近一次变更记录供查看与锁定 */
+    if (!floors.length && o.last && !o.last.undone && Array.isArray(o.last.lines) && o.last.lines.length) {
+      floors.push({
+        floor: (Number(o.last.mesId) >= 0 ? Number(o.last.mesId) + 1 : 0),
+        key: '',
+        at: o.last.at || 0,
+        lines: o.last.lines,
+        canUndo: false,
+      });
+    }
+    if (!floors.length) return '';
+    const base = readBase();
+    const symCls = (s) => (s === '+' ? 'add' : (s === '~' ? 'upd' : (s === '-' ? 'del' : (s === '=' ? 'rel' : 'other'))));
+    const blocks = floors.map((fl) => {
+      const seenRaw = new Set();
+      const rows = [];
+      for (const raw of fl.lines) {
+        if (!raw || seenRaw.has(raw)) continue;
+        seenRaw.add(raw);
+        const info = weFormatOpLabel(raw);
+        const live = (info.sym === '+' || info.sym === '~') ? weFindLiveItem(base, info.cat, info.title) : null;
+        const snip = info.body ? info.body.replace(/\s+/g, ' ').slice(0, 54) + (info.body.length > 54 ? '…' : '') : '';
+        const acts = live
+          ? ('<div class="sjda-weacts">'
+            + '<button class="sjda-mini" data-sjda-gotoitem="' + esc(live.id) + '">查看</button>'
+            + '<button class="sjda-mini' + (live.lock ? ' sjda-tgl-on' : '') + '" data-sjda-welock="' + esc(live.id) + '"'
+            + ' title="' + (live.lock ? '已锁定：AI 不能改或删。点一下解锁' : '锁定这一条：AI 以后不能改或删') + '">'
+            + (live.lock ? '🔒 已锁' : '🔒 锁定') + '</button>'
+            + '</div>')
+          : '';
+        rows.push('<div class="sjda-werow">'
+          + '<span class="sjda-wesym sjda-wesym-' + symCls(info.sym) + '">' + esc(info.sym) + '</span>'
+          + '<div class="sjda-wemain">'
+          + '<div class="sjda-wetitle">' + esc(info.cat ? (info.cat + ' · ' + (info.title || '无标题')) : (info.title || info.brief)) + '</div>'
+          + (snip ? '<div class="sjda-wesnip">' + esc(snip) + '</div>' : '')
+          + '</div>'
+          + acts
+          + '</div>');
+      }
+      const headLeft = (fl.floor ? ('第 ' + fl.floor + ' 楼') : '最近一次')
+        + (fl.at ? (' · ' + agoText(fl.at)) : '');
+      const undoBtn = fl.canUndo
+        ? '<button class="sjda-mini sjda-mini-danger" data-sjda-weundo="' + esc(fl.key) + '" title="撤销这一楼 AI 写进设定的全部改动（不影响聊天正文）">撤销本楼</button>'
+        : '<span class="sjda-weflag">已手动更新基线</span>';
+      return '<div class="sjda-wefloor">'
+        + '<div class="sjda-wefhead"><span>' + esc(headLeft) + '</span>' + undoBtn + '</div>'
+        + rows.join('')
+        + '</div>';
+    }).join('');
+    return '<div class="sjda-injblock" data-sjda-werecent="1">'
+      + '<div class="sjda-injhead">最近 AI 设定变更<span class="sjda-injmeta">近 ' + floors.length + ' 轮</span></div>'
+      + '<div class="sjda-injbody">' + blocks + '</div>'
+      + '</div>';
+  }
+
+  /* 解析 "cat:id" 这种键。只切第一个冒号 —— id 理论上可能带冒号。 */
+  function plotKey(k) {
+    const s = String(k == null ? '' : k);
+    const i = s.indexOf(':');
+    if (i < 0) return null;
+    const cat = s.slice(0, i);
+    if (cat !== 'dirs') return null;
+    return { cat: cat, id: s.slice(i + 1) };
+  }
+
+  /* 保存当前表单。方向：文本或轮数变了 → 重新计时（改了方向就该从这一刻重新数）。 */
+  function plotSaveForm() {
+    const root = panelRoot();
+    if (!root || !plotEdit) return;
+    const cat = plotEdit.cat;
+    const txt = String((root.querySelector('[data-sjda-plottext]') || {}).value || '').trim();
+    if (!txt) { toast('warning', '写一句话再保存。'); return; }
+    const on = !!(root.querySelector('[data-sjda-ploton]') || {}).checked;
+
+    if (cat === 'dirs') {
+      const catName = String((root.querySelector('[data-sjda-goalcat]') || {}).value || '').trim().slice(0, 24);
+      const subName = String((root.querySelector('[data-sjda-goalsub]') || {}).value || '').trim().slice(0, 24);
+      const need = Math.max(0, Math.min(99,
+        parseInt((root.querySelector('[data-sjda-goalneed]') || {}).value, 10) || 0));
+      const doneEl = root.querySelector('[data-sjda-goaldone]');
+      const done = !!(doneEl && doneEl.checked);
+      const d = readGoals();
+      /* v2.2.0 / v3.2.0：类型。编辑态类型锁定 → 沿用存储里的 kind；新建默认自动判断，读单选。 */
+      let kind = 'auto', target = '';
+      if (plotEdit.id) {
+        const old = d.list.find((x) => x.id === plotEdit.id);
+        kind = old && old.kind === 'modify' ? 'modify' : (old && old.kind === 'auto' ? 'auto' : 'build');
+      } else {
+        const kEl = root.querySelector('[data-sjda-goalkind]:checked')
+          || root.querySelector('[data-sjda-goalkind]');
+        const kv = kEl ? kEl.getAttribute('data-sjda-goalkind') : '';
+        kind = kv === 'modify' ? 'modify' : (kv === 'build' ? 'build' : 'auto');
+      }
+      if (kind !== 'build') {
+        target = String((root.querySelector('[data-sjda-goaltarget]') || {}).value || '').trim().slice(0, 24);
+        if (kind === 'modify' && !target) { toast('warning', '修改类方向要填「目标条目」（改哪一条）。'); return; }
+      }
+      if (plotEdit.id) {
+        const it = d.list.find((x) => x.id === plotEdit.id);
+        if (it) {
+          const oldKind = it.kind === 'modify' ? 'modify' : (it.kind === 'auto' ? 'auto' : 'build');
+          const oldTarget = String(it.target || '');
+          const dirChanged = (it.text !== txt || String(it.cat || '') !== catName || String(it.sub || '') !== subName
+            || oldKind !== kind || oldTarget !== (kind !== 'build' ? target : ''));
+          it.text = txt; it.cat = catName; it.kind = kind;
+          if (subName) it.sub = subName; else delete it.sub;
+          it.target = (kind !== 'build') ? target : '';
+          it.need = (kind === 'build') ? need : 0; it.on = on; it.done = done;
+          /* v3.1.1：改了方向内容 / 分类 → 计数基线重取当前分类条数（进度重新从 0 开始）；
+           * 只改条数 / 启停 → 保留原基线，已有进度不清零。自动判断 / 修改类不需要基线。 */
+          if (kind !== 'build') it.base = 0;
+          else if (dirChanged || typeof it.base !== 'number' || it.base < 0) it.base = goalCatCount(catName, subName);
+        }
+      } else {
+        d.list.push({ id: newId(), kind: kind, target: (kind !== 'build') ? target : '', text: txt, cat: catName,
+          sub: subName || undefined,
+          need: (kind === 'build') ? need : 0,
+          base: (kind === 'build') ? goalCatCount(catName, subName) : 0,
+          on: on, done: done, from: aiDepth() });
+      }
+      writeGoals(d);
+    }
+    plotEdit = null;
+    rerender({ top: true });
+    toast('success', '已保存。');
+  }
+
+  function plotToggleItem(cat, id) {
+    const d = readGoals();
+    const it = d.list.find((x) => x.id === id);
+    if (!it) return;
+    it.on = (it.on === false);
+    writeGoals(d);
+    rerender();
+  }
+
+  function plotDelItem(cat, id) {
+    const w = hostWin();
+    const d = readGoals();
+    const one = d.list.find((x) => x.id === id);
+    if (!one) return;
+    if (w.confirm && !w.confirm('删掉这条设定方向？\n「' + one.text + '」\n（建好的条目不会跟着删）')) return;
+    d.list = d.list.filter((x) => x.id !== id);
+    writeGoals(d);
+    plotEdit = null;
+    rerender({ top: true });
+  }
+
+  function injPageHtml() {
+    const v = injectView();                        // 与真正注入**同源**（v2.6.1）
+    const ab = v.base;
+    const body = macroResolve(injectFullText(v));
+    const nInj = countRenderItems(ab);
+    let nConst = 0, nTrig = 0;
+    for (const c of (ab.cats || [])) for (const it of (c.items || [])) {
+      if (it.rel) continue;                                   // 关系不是独立条目
+      if (Array.isArray(it.trigger) && it.trigger.length) nTrig++; else nConst++;
+    }
+    const sz = sizeReport(ab, readBase());
+    const maxCat = sz.cats.length ? sz.cats[0].chars : 0;
+    const distRows = sz.cats.map((x) => {
+      const pct = maxCat ? Math.max(4, Math.round(x.chars / maxCat * 100)) : 0;
+      return '<div class="sjda-distrow">'
+        + '<span class="sjda-distname">' + esc(x.name) + '</span>'
+        + '<span class="sjda-distbar"><i style="width:' + pct + '%"></i></span>'
+        + '<span class="sjda-distnum">' + x.chars + ' 字' + (sz.sumCats ? ' · ' + Math.round(x.chars / sz.sumCats * 100) + '%' : '') + '</span>'
+        + '</div>';
+    }).join('');
+
+    const relTotal = relItems(readBase()).length;   // 全部关系条数
+    const szTip = sz.total > SIZE_WARN
+      ? '<div class="sjda-injtip sjda-injtip-warn">总字数 ' + sz.total + '，超过建议上限 ' + SIZE_WARN + ' —— 偏大的多是常驻条目，建议给只在特定情境才相关的加触发词。</div>'
+      : '<div class="sjda-injtip">总字数 ' + sz.total + '，在建议上限 ' + SIZE_WARN + ' 以内。</div>';
+
+    /* 常驻大户（2026-12-04）：用户反馈"设定基本都是常驻" —— 光说总字数没用，
+     * 要指出**具体是哪几条**在吃体量。只算没有触发词、且正文 ≥30 字的（太短的提醒也没意义）。 */
+    const bigConst = [];
+    for (const c of (readBase().cats || [])) {
+      for (const it of (c.items || [])) {
+        if (!it || it.rel || !isItemOn(it)) continue;
+        if (Array.isArray(it.trigger) && it.trigger.length) continue;
+        const n = fieldsText(it, c.name, it.sub).length;
+        if (n >= 30) bigConst.push({ id: String(it.id || ''), t: String(it.title || '（无标题）'), n: n });
+      }
+    }
+    bigConst.sort((a, b) => b.n - a.n);
+    const topConst = bigConst.slice(0, 3);
+    /* v2.1.0（U3）：大户名字做成直达按钮 —— 原提示只说"去条目里填"，用户还得自己翻分类找。 */
+    const constTip = topConst.length
+      ? '<div class="sjda-injtip">常驻大户：'
+        + topConst.map((x) => '<button class="sjda-mini" data-sjda-gotoitem="' + esc(x.id) + '">' + esc(x.t) + '</button>（' + x.n + ' 字）').join('、')
+        + ' —— 点名字直达条目，给它填「触发词」，就能把它从每轮注入里省掉。</div>'
+      : '';
+
+    /* 命中记录：与注入同一套口径（readHits 存的就是"第几楼提到"）。 */
+    const hits = readHits();
+    const len = chatLen();
+    const hitRows = [];
+    for (const c of (ab.cats || [])) for (const it of (c.items || [])) {
+      const at = (hits && typeof hits[it.id] === 'number') ? hits[it.id] : null;
+      if (at != null && isEntryActive(it, hits, len)) {
+        const sticky = (it.sticky != null) ? it.sticky : 1;
+        const left = Math.max(0, sticky - (len - 1 - at));
+        hitRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(it.title || '（无标题）')) + '</span>'
+          + '<span class="sjda-v">第 ' + (at + 1) + ' 楼 · 粘性剩 ' + left + ' 轮'
+          + (it.rel ? ' · 关系' : '') + '</span></div>');
+      }
+    }
+    const hitHtml = hitRows.length
+      ? hitRows.join('')
+      : '<div class="sjda-injtip">本轮没有靠触发词命中的条目（常驻条目不需要命中）。</div>';
+
+    /* v6.1.1：剧情块（当前场景 / 大总结 / 未总结事件）不在条目里、也不进体量分布，单独标出来让作者看得到 */
+    const storyInj = storyInjectText(readBase());
+    const plotBriefInj = plotBriefText();
+    const plotInjBlock = plotBriefInj
+      ? '<div class="sjda-injblock" data-sjda-injplot="1"><div class="sjda-injhead">剧情驱动简报<span class="sjda-injmeta">' + plotBriefInj.length + ' 字 · 不占条目配额</span></div>'
+        + '<div class="sjda-injbody"><div class="sjda-injtip">来自「引擎」页的活跃事件（1 主切口 + 可选 1 微痕）；<b>不含后台真相</b>，位于 <b>&lt;world_auto&gt;</b> 之后、<b>下一步剧情</b>之后；<b>下一步剧情</b>优先级最高。</div>'
+        + '<pre class="sjda-injtext sjda-injstorytext">' + esc(plotBriefInj) + '</pre></div></div>'
+      : '';
+    const storyBlock = storyInj
+      ? '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">场景 / 纪事 · ' + storyInj.length + ' 字</span></div>'
+        + '<div class="sjda-injbody"><div class="sjda-injtip">当前场景 / 大总结 / 未总结事件会拼进注入原文 <b>&lt;world_auto&gt;</b> 顶部的 <b>【当前场景】</b> / <b>【剧情纪事】</b>（在【玩家】之后、分类条目之前）；<b>不占 20 触发 / 7 跟随配额，也不计入上方「N 条」的条目数</b>，字数计入总字数。当前拼出来的内容：</div>'
+        + '<pre class="sjda-injtext sjda-injstorytext">' + esc(storyInj) + '</pre></div></div>'
+      : '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">无</span></div>'
+        + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';
+    /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息） */
+    const playInj = playPerspectiveText();
+    const playInjBlock = '<div class="sjda-injblock" data-sjda-injplaymode="1"><div class="sjda-injhead">叙事视角<span class="sjda-injmeta">' + esc(PLAY_MODE_LABEL[readPlayMode()]) + ' · ' + playInj.length + ' 字</span></div>'
+      + '<div class="sjda-injbody"><div class="sjda-injtip">由玩家页最顶上的「叙事视角」三选一决定（每局独立，默认玩家模式）；附在注入最末，靠近用户输入。与预设里旧的玩家主导权条目二选一，别同时开。</div>'
+      + '<pre class="sjda-injtext sjda-injstorytext">' + esc(playInj) + '</pre></div></div>';
+
+    return weDiagCardHtml()
+      + `
+      <div class="sjda-injblock">
+        <div class="sjda-injhead">注入原文<span class="sjda-injmeta">${nInj} 条 · ${sz.total} 字</span></div>
+        ${body ? '<pre class="sjda-injtext">' + esc(body) + '</pre>' : '<div class="sjda-injbody sjda-injtip">当前没有启用的设定 —— 不会注入任何内容。</div>'}
+      </div>
+
+      <div class="sjda-injblock">
+        <div class="sjda-injhead">体量分布<span class="sjda-injmeta">常驻 ${nConst} · 触发 ${nTrig}</span></div>
+        <div class="sjda-injbody">
+          ${distRows || '<div class="sjda-injtip">没有内容可分。</div>'}
+          ${szTip}
+          ${constTip}
+          <div class="sjda-injtip">关系：共 ${relTotal} 条（关系随两端条目带出，不单独占块；历史被注入时连带关联目标）。</div>
+        </div>
+      </div>
+
+      ${storyBlock}
+      ${plotInjBlock}
+      ${playInjBlock}
+
+      <div class="sjda-injblock">
+        <div class="sjda-injhead">命中记录<span class="sjda-injmeta">${hitRows.length} 条</span></div>
+        <div class="sjda-injbody">${hitHtml}</div>
+      </div>
+
+      <div class="sjda-footnote">这一页就是本轮真正发出去的东西，<b>没有折叠、没有下拉</b> —— 要核对就一次看全。</div>`;
+  }
+
+  /* ---------- 页 2 的顶部工具行（v1.9.0）----------
+   * 模板 / 导入 / 导出 / 补齐默认分类，原来全塞在「⋯」菜单里（手机上要先点开菜单再点，
+   * 两个动作、还容易点错）。它们都是**低频但对整份设定生效**的操作，摊成一行四个正合适。
+   * 「补齐默认分类」写成「补齐分类」：390px 下四个按钮平分一行，六个字会被挤成两行。 */
+  function curToolbarHtml() {
+    return `
+      <div class="sjda-toolrow">
+        <button class="sjda-tool" data-sjda-tpl="1" title="设定模板：存在 ST 全局，新聊天会自动带上；本聊天的修改不会回写模板">模板</button>
+        <button class="sjda-tool" data-sjda-import="1" title="从 JSON 文本 / 文件导入（版本 2；整体替换前会先存一份快照，可换回）">导入</button>
+        <button class="sjda-tool" data-sjda-export="1" title="把本聊天的全部设定导出为 JSON 文本">导出</button>
+        <button class="sjda-tool" data-sjda-catcfg="1" title="分类提示词与停用（本聊天）：停用的分类不注入提示词、AI 不能写；已有条目仍注入">分类</button>
+        <button class="sjda-tool" data-sjda-maint="1" title="整库维护：整理 / 修复 / 简化 / 按分类重建（先预览再应用，可撤销）">维护</button>
+        <button class="sjda-tool" data-sjda-restorecats="1" title="校验并恢复 8 个固定分类（不动已有分类与条目）">恢复 8 类</button>
+      </div>`;
+  }
+  /* v6.0.0 分类配置浮层：启用开关 + 提示词（默认显示生效文本，可改写 / 恢复默认） */
+  function openCatCfgSheet() {
+    const cfg = readCatsCfg().cats;
+    const rows = CAT_DEFS.map((def) => {
+      const one = cfg[def.name] || {};
+      const off = one.off === true;
+      const cur = one.prompt || CAT_DEFAULT_PROMPTS[def.name] || '';
+      return '<div class="sjda-catcfgrow" data-sjda-catcfgrow="' + esc(def.name) + '">'
+        + '<label class="sjda-catcfghead"><input type="checkbox" data-sjda-catoff="' + esc(def.name) + '"' + (off ? ' checked' : '') + '>'
+        + '<b>' + esc(def.name) + '</b><span class="sjda-formnote">停用：提示词不注入、AI 不能写这类（已有条目仍照常注入）</span></label>'
+        + '<textarea class="sjda-textarea" data-sjda-catprompt="' + esc(def.name) + '" rows="3">' + esc(cur) + '</textarea>'
+        + '<div class="sjda-itemrelacts"><span class="sjda-formnote"><span data-sjda-catcnt="' + esc(def.name) + '">' + cur.length + '</span> 字 · 留空 = 使用默认</span><span class="sjda-grow"></span>'
+        + '<button type="button" class="sjda-mini" data-sjda-catreset="' + esc(def.name) + '">恢复默认</button></div>'
+        + '</div>';
+    }).join('');
+    openSheet({
+      title: '分类提示词与停用（本聊天）',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">默认提示词来自写入协议 03 里的分类段（字段键 + 该类写法）。改写保存后仅对本聊天的 AI 写入说明生效；<b>停用</b> = 该类提示词不注入、引擎挡下 AI 对该类的写入（含涉及它的关系），但已有条目仍照常注入、作者仍可手动编辑。设置属于本聊天，可随设定模板导出 / 导入。</div>'
+        + rows
+        + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-catcfgok="1">保存</button>',
+    });
+  }
+  function catCfgCountRow(row, cat) {
+    const ta = row && row.querySelector('[data-sjda-catprompt]');
+    const cnt = row && row.querySelector('[data-sjda-catcnt]');
+    if (ta && cnt) cnt.textContent = String(String(ta.value || '').replace(/\r\n?/g, '\n').trim().length);
+  }
+  function catCfgSave() {
+    const sh = sheetEl(); if (!sh) return;
+    const cfg = { v: 1, cats: {} };
+    let nOff = 0, nPrompt = 0;
+    const rows = Array.from(sh.querySelectorAll('[data-sjda-catcfgrow]'));
+    for (const row of rows) {
+      const cat = String(row.getAttribute('data-sjda-catcfgrow') || '');
+      if (CAT_NAMES.indexOf(cat) < 0) continue;
+      const offEl = row.querySelector('[data-sjda-catoff]');
+      const off = !!(offEl && offEl.checked);
+      const ta = row.querySelector('[data-sjda-catprompt]');
+      let p = String(ta ? ta.value : '').replace(/\r\n?/g, '\n').trim().slice(0, 2000);
+      const def = String(CAT_DEFAULT_PROMPTS[cat] || '').trim();
+      if (!p || p === def) p = '';
+      const one = {};
+      if (off) { one.off = true; nOff++; }
+      if (p) { one.prompt = p; nPrompt++; }
+      if (one.off || one.prompt) cfg.cats[cat] = one;
+    }
+    writeCatsCfg(cfg);
+    closeSheet();
+    applyCatsRuntime();
+    inject(); rerender({ top: true });
+    toast('success', '分类设置已保存' + (nOff ? '（停用 ' + nOff + ' 类）' : '') + (nPrompt ? '（自定义提示词 ' + nPrompt + ' 类）' : '') + '。');
+  }

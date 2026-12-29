@@ -1,6 +1,7 @@
 /* 由 ext/build-ext.mjs 从 books/frag/*.md + books/skeleton.json 自动生成，请勿手改。 */
 export const RULES_BOOK_NAME = "【世界基底（自动）】";
 export const RULES_TOTAL_CHARS = 2803;
+export const RULES_TOKEN_BUDGET = 7200;
 export const BUILTIN_RULES = [
   {
     "uid": 0,

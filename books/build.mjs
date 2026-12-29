@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const 本目录 = dirname(fileURLToPath(import.meta.url));
-const 基底目录 = join(本目录, '..');
+const check = process.argv.includes('--check');
 
 const 读 = (p) => {
   if (!existsSync(p)) throw new Error('源文件不存在：' + p);
@@ -63,5 +63,17 @@ for (const [k, val] of Object.entries(骨架)) {
 书.entries = entries;
 
 const 输出 = '世界基底-自动-世界书.json';
-writeFileSync(join(本目录, 输出), JSON.stringify(书, null, 2) + '\n', 'utf8');
-console.log(`books/${输出}  →  ${i} 条 · 正文 ${字数} 字  ·  ${骨架.name}`);
+const 输出路径 = join(本目录, 输出);
+const 新内容 = JSON.stringify(书, null, 2) + '\n';
+if (check) {
+  const 旧内容 = existsSync(输出路径) ? readFileSync(输出路径, 'utf8') : null;
+  if (旧内容 === 新内容) {
+    console.log(`books/${输出}：产物 = 源（${i} 条 · 正文 ${字数} 字）`);
+  } else {
+    console.error(`✗ books/${输出} 与源不一致（请运行 node books/build.mjs）`);
+    process.exit(1);
+  }
+} else {
+  writeFileSync(输出路径, 新内容, 'utf8');
+  console.log(`books/${输出}  →  ${i} 条 · 正文 ${字数} 字  ·  ${骨架.name}`);
+}

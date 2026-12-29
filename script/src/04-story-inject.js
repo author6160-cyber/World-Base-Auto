@@ -1,0 +1,1213 @@
+  /* ---------- 3. 注入 ---------- */
+  /* 触发分流判据（纯函数）。只依赖传入的参数、不碰任何全局状态 —— 这样手机脚本与桌面编辑器
+   * 能用**同一份实现**，测试也才能喂"历史"来复现。
+   *   it      条目
+   *   texts   **最近 SCAN_DEPTH 条**消息的正文（调用方切好传进来，索引 0 = 最旧那条）
+   *   hits    { 条目id: 最后一次命中的消息索引 }
+   *   chatLen 当前消息总数（= ctx.chat.length）
+   * 三条语义：
+   *   ① 没填触发词 → 常驻，永远注入；
+   *   ② 窗口内出现任一触发词 → 注入；
+   *   ③ 距「最后一次命中」不超过 sticky 轮 → 仍注入（避免话题刚移开、这条就整条消失）。
+   * ⚠️ 粘性**不用递减计数器**：swipe / 重新生成会重放事件，减法会漂移且无法自愈；
+   *    这里只读「最后一次命中的索引」，是当前聊天状态的纯函数 → 天然自愈。
+   */
+  function isEntryActive(it, hits, chatLen) {
+    const tr = (it && Array.isArray(it.trigger)) ? it.trigger : [];
+    if (!tr.length) return true;
+    const at = (hits && typeof hits[it.id] === 'number') ? hits[it.id] : null;
+    if (at == null) return false;
+    const sticky = (it.sticky != null) ? it.sticky : 1;   // 默认：命中后再多保持 1 轮
+    return (chatLen - 1 - at) <= sticky;
+  }
+
+  /* 扫描窗口 → 算出新的命中记录（纯函数，不碰任何全局状态）。
+   *   base    全部设定
+   *   texts   **最近 SCAN_DEPTH 条**消息的正文（索引 0 = 最旧那条）
+   *   chatLen 当前消息总数（于是 texts[0] 对应的消息索引 = chatLen - texts.length）
+   *   prev    上一轮的命中记录
+   * 返回 { hits, changed }。changed=false 时调用方**不要写盘**（避免每轮都触发一次落盘）。
+   * 顺手清理已删除条目的脏键，否则改设定后 hits 会无限堆积。 */
+  function computeHits(base, texts, chatLen, prev) {
+    const hits = Object.assign({}, prev || {});
+    const alive = {};
+    const from = chatLen - ((texts || []).length);
+    let changed = false;
+    for (const c of ((base && base.cats) || [])) for (const it of (c.items || [])) {
+      if (!isItemOn(it)) continue;
+      const tr = Array.isArray(it.trigger) ? it.trigger : [];
+      if (!tr.length) continue;                       // 常驻条目不需要命中记录
+      alive[it.id] = 1;
+      let at = null;
+      for (let k = (texts || []).length - 1; k >= 0; k--) {
+        const s = String(texts[k] == null ? '' : texts[k]);
+        let hit = false;
+        for (const kw of tr) if (kw && s.indexOf(kw) >= 0) { hit = true; break; }
+        if (hit) { at = from + k; break; }            // 记「最靠近当前」的那条命中消息
+      }
+      if (at != null && hits[it.id] !== at) { hits[it.id] = at; changed = true; }
+    }
+    for (const k of Object.keys(hits)) if (!alive[k]) { delete hits[k]; changed = true; }
+    return { hits, changed };
+  }
+
+  /* 3A-1：触发词扫描前先剥离 <world_edit> 区块（只改临时扫描副本，绝不改动 chat[i].mes 原文），
+   * 避免 AI 后台静默建/改未出场条目时把名字留在原始 mes 里导致下一轮自触发。 */
+  const WE_SCAN_FENCE_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n[ \t]*```[ \t]*(?=\n|$)/gi;
+  const WE_SCAN_BLOCK_RE = /(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
+  function stripWorldEditForScan(text) {
+    const raw = String(text == null ? '' : text);
+    if (!raw || !/[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i.test(raw)) return raw;
+    return raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
+  }
+
+  /* ---------- v5.3.3 强制注入（本轮点名）----------
+   * 作者在条目卡点「强制注入」→ 本轮（含重新生成 / swipe）注入一定带上该条目，
+   * 不占触发 20 / 跟随 7 任何配额，也不写 sjda_hits（不产生粘性）。
+   * 状态存本聊天元数据：{ ids: [...], at: aiDepth() }（at = 点击时的 AI 回复数）。
+   * 生效判定（同 aiDepth 规则）：
+   *   aiDepth() === at               → 还没回复：本轮生成必带；
+   *   aiDepth() === at + 1 且末条是 AI → 已回复，仍属同一轮：swipe / 重新生成 / 删回复重发继续有效；
+   *   其余（发出下一条用户消息后）→ 失效。读取时顺手删键，避免删楼后 aiDepth 回退让旧强注复活。 */
+  const forceSlot = kvSlot(FORCE_KEY, () => ({ ids: [], at: -1 }),
+    (o) => (o && typeof o === 'object' && Array.isArray(o.ids))
+      ? { ids: Array.from(new Set(o.ids.filter((x) => typeof x === 'string' && x))).slice(0, 80),
+          at: Number.isFinite(Number(o.at)) ? Number(o.at) : -1 }
+      : null,
+    (v) => !v || !Array.isArray(v.ids) || !v.ids.length);
+  function forceStateAlive(st) {
+    if (!st || !Array.isArray(st.ids) || !st.ids.length) return false;
+    const at = Number.isFinite(Number(st.at)) ? Number(st.at) : -1;
+    if (at < 0) return false;
+    const now = aiDepth();
+    if (at === now) return true;
+    if (at === now - 1) {
+      const arr = ctx().chat;
+      const last = (Array.isArray(arr) && arr.length) ? arr[arr.length - 1] : null;
+      return !!(last && !last.is_user);
+    }
+    return false;
+  }
+  function readForceState() {
+    const st = forceSlot.read();
+    if (st.ids.length && !forceStateAlive(st)) { forceSlot.write({ ids: [], at: -1 }); return { ids: [], at: -1 }; }
+    return st;
+  }
+  /* 本轮生效的强制条目 id：剔除不存在 / 关系 / 玩家 / 已停用（停用 = 当它不在场）。 */
+  function activeForceIds(base) {
+    const st = readForceState();
+    if (!st.ids.length) return [];
+    const b = base || readBase();
+    const out = [];
+    for (const id of st.ids) {
+      const oi = findItemById(b, id);
+      if (!oi || !oi.item || oi.item.rel || oi.cat === REL_CAT_NAME || oi.cat === '人物关系') continue;
+      if (isPlayerItem(oi.item) || !isItemOn(oi.item)) continue;
+      out.push(id);
+    }
+    return out;
+  }
+  function forceSetNow(base) {
+    const set = {};
+    for (const id of activeForceIds(base)) set[id] = 1;
+    return set;
+  }
+  function toggleForce(id) {
+    const base = readBase();
+    const oi = findItemById(base, id);
+    if (!oi || !oi.item || oi.item.rel || oi.cat === REL_CAT_NAME || oi.cat === '人物关系') return;
+    if (isPlayerItem(oi.item)) return;
+    const title = String(oi.item.title || '（无标题）');
+    if (!isItemOn(oi.item)) { toast('warning', '「' + title + '」已停用，先启用再强制注入。'); return; }
+    let st = readForceState();
+    if (!st.ids.length) st = { ids: [], at: aiDepth() };
+    const k = st.ids.indexOf(id);
+    if (k >= 0) {
+      st.ids.splice(k, 1);
+      forceSlot.write(st.ids.length ? st : { ids: [], at: -1 });
+      toast('info', '已取消强制注入：' + title + '。');
+    } else {
+      st.ids.push(id);
+      forceSlot.write(st);
+      toast('success', '已强制注入：' + title + '（本轮生效，重新生成仍有效；发下一条消息后自动撤销）。');
+    }
+    inject(); rerender();
+  }
+
+  /* ---------- v6.0.0 剧情数据（本聊天 sjda_story：场景 / 下一步剧情 / 事件流水 / 大总结）----------
+   * 不进 base、不进楼层补丁；P2 先接入 next（下一步剧情：仅作者、一次性、AI 回复落地后清空）。
+   * scene / events / summaries 由 P4 使用，这里保留归一结构以免后续改槽格式。 */
+  const STORY_KEY = 'sjda_story';
+  function storySceneNorm(sc) {
+    const o = (sc && typeof sc === 'object' && !Array.isArray(sc)) ? sc : {};
+    return {
+      time: String(o.time == null ? '' : o.time).trim(),
+      place: String(o.place == null ? '' : o.place).trim(),
+      present: Array.isArray(o.present) ? Array.from(new Set(o.present.filter((x) => typeof x === 'string' && x))).slice(0, 60) : [],
+      note: String(o.note == null ? '' : o.note).trim(),
+      at: Number(o.at) || 0,
+    };
+  }
+  function storyNextNorm(nx) {
+    const o = (nx && typeof nx === 'object' && !Array.isArray(nx)) ? nx : {};
+    return { text: String(o.text == null ? '' : o.text).replace(/\r\n?/g, '\n').trim(), at: Number(o.at) || 0 };
+  }
+  /* v6.0.0 P4：场景 / 事件流水 / 大总结（都在同一个聊天槽 sjda_story，不进 base、不进补丁）。
+   * 事件：{ id, floor, mkey, time, place, text, at }；mkey = weKey(msg) 绑楼层（删楼/编辑/swipe 自动清）。
+   * 大总结：{ id, text, fromFloor, toFloor, eventIds[], at, model }（保留最近 2 版）。 */
+  const STORY_SCENE_FIELDS = ['时间', '地点', '在场', '备注'];
+  const STORY_EVENT_MAX_INJECT = 8;
+  const STORY_EVENT_TEXT_CLIP = 40;     // 注入里每条事件最多 40 字（超出截断加 …）
+  const STORY_EVENT_TEXT_MAX = 100;     // 存的事件正文上限（给总结用，留足原文）
+  const STORY_SUMMARY_MAX = 400;        // 大总结 ≤400 字
+  const STORY_AUTO_SUM_ROUNDS = 20;     // 自动大总结：每 20 轮（固定）
+  function storyNewId(prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
+  function storyEventNorm(e) {
+    const o = (e && typeof e === 'object') ? e : {};
+    return {
+      id: String(o.id || ''),
+      floor: (o.floor == null || o.floor === '') ? '' : String(o.floor),
+      mkey: String(o.mkey || ''),
+      time: String(o.time == null ? '' : o.time).trim().slice(0, 40),
+      place: String(o.place == null ? '' : o.place).trim().slice(0, 40),
+      text: String(o.text == null ? '' : o.text).replace(/\r\n?/g, '\n').trim().slice(0, STORY_EVENT_TEXT_MAX),
+      at: Number(o.at) || 0,
+    };
+  }
+  function storySumNorm(s) {
+    const o = (s && typeof s === 'object') ? s : {};
+    const ids = Array.isArray(o.eventIds) ? Array.from(new Set(o.eventIds.map((x) => String(x || '')).filter(Boolean))) : [];
+    return {
+      id: String(o.id || ''),
+      text: String(o.text == null ? '' : o.text).trim().slice(0, STORY_SUMMARY_MAX),
+      fromFloor: (o.fromFloor == null || o.fromFloor === '') ? '' : String(o.fromFloor),
+      toFloor: (o.toFloor == null || o.toFloor === '') ? '' : String(o.toFloor),
+      eventIds: ids,
+      at: Number(o.at) || 0,
+      model: String(o.model || ''),
+    };
+  }
+  const storySlot = kvSlot(STORY_KEY,
+    () => ({ scene: storySceneNorm(null), next: { text: '', at: 0 }, events: [], summaries: [], autoSum: false, autoSumAt: 0 }),
+    (o) => {
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+      return {
+        scene: storySceneNorm(o.scene),
+        next: storyNextNorm(o.next),
+        events: Array.isArray(o.events) ? o.events.filter((x) => x && typeof x === 'object').map(storyEventNorm).filter((x) => x.id) : [],
+        summaries: Array.isArray(o.summaries) ? o.summaries.filter((x) => x && typeof x === 'object').map(storySumNorm).filter((x) => x.text).slice(-2) : [],
+        autoSum: o.autoSum === true,
+        autoSumAt: Number(o.autoSumAt) || 0,
+      };
+    },
+    (v) => {
+      if (!v) return true;
+      if (v.autoSum === true) return false;      // 自动大总结开关是配置，开着的聊天不能把槽删掉
+      if (String((v.next && v.next.text) || '').trim()) return false;
+      if ((v.events || []).length || (v.summaries || []).length) return false;
+      const sc = v.scene || {};
+      return !String(sc.time || '').trim() && !String(sc.place || '').trim() && !String(sc.note || '').trim() && !(sc.present || []).length;
+    });
+  function readStory() { return storySlot.read(); }
+  function writeStory(st) { storySlot.write(st); }
+  function storyNextText() { return String(readStory().next.text || '').trim(); }
+  function setStoryNext(text) {
+    const st = readStory();
+    st.next = { text: String(text == null ? '' : text).replace(/\r\n?/g, '\n').trim(), at: Date.now() };
+    writeStory(st);
+  }
+  function clearConsumedNextStory() {
+    const st = readStory();
+    if (!String(st.next.text || '').trim()) return 0;
+    st.next = { text: '', at: 0 };
+    writeStory(st);
+    return 1;
+  }
+  /* ---- 场景 / 事件 / 大总结 派生与注入 ---- */
+  function storyLatestSummary(st) {
+    const arr = (st && st.summaries) || [];
+    return arr.length ? arr[arr.length - 1] : null;
+  }
+  function storyUnsummarizedEvents(st, baseSum) {
+    const all = ((st && st.events) || []).slice();
+    const ref = baseSum || storyLatestSummary(st);
+    const cov = {};
+    if (ref && Array.isArray(ref.eventIds)) for (const id of ref.eventIds) cov[id] = 1;
+    return all.filter((e) => e && e.id && !cov[e.id]);
+  }
+  function storySummaryStale(st) {
+    const last = storyLatestSummary(st);
+    if (!last || !Array.isArray(last.eventIds) || !last.eventIds.length) return false;
+    const have = {};
+    for (const e of (st.events || [])) if (e && e.id) have[e.id] = 1;
+    return last.eventIds.some((id) => !have[id]);
+  }
+  function storySceneNames(base, ids) {
+    return (ids || []).map((id) => {
+      const loc = findItemById(base, id);
+      return (loc && loc.item && !loc.item.rel) ? String(loc.item.title || '').trim() : '';
+    }).filter(Boolean);
+  }
+  function storySceneInject(st, full) {
+    const sc = (st && st.scene) || storySceneNorm(null);
+    const bits = [];
+    if (sc.time) bits.push('时间：' + sc.time);
+    if (sc.place) bits.push('地点：' + sc.place);
+    const names = storySceneNames(full, sc.present);
+    if (names.length) bits.push('在场：' + names.join('、'));
+    if (sc.note) bits.push('备注：' + sc.note);
+    if (!bits.length) return '';
+    return '【当前场景】' + bits.join(' ｜ ');
+  }
+  function storyEventLine(e, idx) {
+    const tm = [e.time, e.place].filter(Boolean).join(' · ');
+    let tx = String(e.text || '').replace(/\s+/g, ' ').trim();
+    if (tx.length > STORY_EVENT_TEXT_CLIP) tx = tx.slice(0, STORY_EVENT_TEXT_CLIP - 1) + '…';
+    return (idx + 1) + ') ' + (tm ? ('[' + tm + '] ') : '') + tx;
+  }
+  function storyChronicleInject(st) {
+    const last = storyLatestSummary(st);
+    const evs = storyUnsummarizedEvents(st, last).slice(-STORY_EVENT_MAX_INJECT);
+    const parts = [];
+    if (last && last.text) parts.push('大总结：' + last.text);
+    if (evs.length) parts.push('最近事件：\n' + evs.map((e, i) => storyEventLine(e, i)).join('\n'));
+    if (!parts.length) return '';
+    return '【剧情纪事】\n' + parts.join('\n');
+  }
+  function storyInjectText(full) {
+    if (isLegacyChat()) return '';
+    const st = readStory();
+    return [storySceneInject(st, full), storyChronicleInject(st)].filter(Boolean).join('\n\n');
+  }
+  /* 楼层清理：删楼 / 编辑 / swipe → 该层事件一并清（与反馈同口径，mkey 为空的老/手记事件不动）。 */
+  function storyPruneDeadEvents() {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const alive = {};
+    for (const m of arr) if (m && !m.is_user) alive[weKey(m)] = 1;
+    const st = readStory();
+    const before = st.events.length;
+    st.events = st.events.filter((e) => !(e && e.mkey && !alive[String(e.mkey)]));
+    if (st.events.length !== before) writeStory(st);
+    return before - st.events.length;
+  }
+  function storyDropFloorKeys(keys) {
+    const kill = {};
+    for (const k of (Array.isArray(keys) ? keys : [keys])) if (k) kill[String(k)] = 1;
+    if (!Object.keys(kill).length) return 0;
+    const st = readStory();
+    const before = st.events.length;
+    st.events = st.events.filter((e) => !(e && e.mkey && kill[String(e.mkey)]));
+    const n = before - st.events.length;
+    if (n) writeStory(st);
+    return n;
+  }
+  /* ---- `@ 场景` / `@ 事件` 语义行（副 API 管理员同一次调用输出；主 AI 协议 / weApply 不碰它们） ---- */
+  function isAtLine(raw) { return /^[@＠]\s*\S/.test(String(raw == null ? '' : raw).trim()); }
+  function storyAtParse(raw) {
+    const line = String(raw == null ? '' : raw).trim();
+    const m = line.match(/^[@＠]\s*(.*)$/);
+    if (!m) return null;
+    let parts = String(m[1] || '').split(/\s*[｜|丨∣¦│‖]\s*/).map((x) => String(x || '').trim());
+    parts = parts.filter((x, i) => i === 0 || x !== '');
+    const kind = parts.shift() || '';
+    if (kind === '场景') {
+      const alias = { '当前时间': '时间', '当前地点': '地点', '在场角色': '在场', '角色': '在场', '人物': '在场', '时间点': '时间', '地点位置': '地点' };
+      const out = {};
+      for (const p of parts) {
+        const q = weKV(p);
+        if (!q) continue;
+        const kk = alias[q.k] || q.k;
+        if (STORY_SCENE_FIELDS.indexOf(kk) >= 0) out[kk] = String(q.v == null ? '' : q.v).trim();
+      }
+      return { kind: 'scene', fields: out, raw: line };
+    }
+    if (kind === '事件') {
+      const time = parts[0] || '', place = parts[1] || '', text = parts.slice(2).join('｜').trim();
+      return { kind: 'event', time, place, text, raw: line };
+    }
+    return null;
+  }
+  function storyResolvePresent(base, raw) {
+    const names = String(raw == null ? '' : raw).split(/[,，、;；\/]/).map((x) => x.trim()).filter(Boolean);
+    const ids = [], unknown = [];
+    if (!names.length) return { ids, unknown };
+    const c = (base.cats || []).find((x) => x.name === '角色');
+    const people = ((c && c.items) || []).filter((it) => it && !it.rel && String(it.sub || '') === '人物' && !isPlayerItem(it));
+    for (const nm of names) {
+      const hit = people.find((it) => String(it.title || '').trim() === nm)
+        || people.find((it) => Array.isArray(it.trigger) && it.trigger.indexOf(nm) >= 0);
+      if (hit) { if (ids.indexOf(hit.id) < 0) ids.push(hit.id); }
+      else unknown.push(nm);
+    }
+    return { ids, unknown };
+  }
+  /* 应用一条 @ 行（返回 { applied, kind, warns, why }）。layer = { floor, mkey }（手动记事件为空）。 */
+  function storyApplyAt(base, raw, layer) {
+    const p = storyAtParse(raw);
+    if (!p) return { applied: false, why: '不认识的 @ 行（只认 @ 场景 / @ 事件）' };
+    const st = readStory();
+    if (p.kind === 'scene') {
+      const fs = p.fields || {};
+      const keys = Object.keys(fs);
+      if (!keys.length) return { applied: false, why: '@ 场景 行没带任何字段（时间 / 地点 / 在场 / 备注）' };
+      const sc = Object.assign({}, st.scene);
+      const warns = [];
+      for (const k of keys) {
+        if (k === '在场') {
+          const rawNames = String(fs[k] == null ? '' : fs[k]).trim();
+          if (!rawNames) { sc.present = []; continue; }       // 写空 = 明确清空
+          const r = storyResolvePresent(base, rawNames);
+          /* 全部名字都不认识（如模型误把玩家名写进在场）→ 不覆盖原名单，只提示 */
+          if (r.ids.length) sc.present = r.ids;
+          for (const nm of r.unknown) warns.push('在场角色「' + nm + '」不在「角色 · 人物」里（已忽略；玩家天然在场，不写进在场）');
+        } else if (k === '时间') sc.time = String(fs[k] || '').slice(0, 40);
+        else if (k === '地点') sc.place = String(fs[k] || '').slice(0, 40);
+        else if (k === '备注') sc.note = String(fs[k] || '').slice(0, 60);
+      }
+      sc.at = Date.now();
+      st.scene = storySceneNorm(sc);
+      writeStory(st);
+      return { applied: true, kind: 'scene', warns };
+    }
+    if (p.kind === 'event') {
+      const text = String(p.text || '').replace(/\r\n?/g, '\n').trim().slice(0, STORY_EVENT_TEXT_MAX);
+      if (!text) return { applied: false, why: '@ 事件 行缺少事件内容（写法：@ 事件｜时间｜地点｜事件内容）' };
+      const lay = layer || {};
+      /* 同层已有同样事件 → 忽略（防止模型复述） */
+      if (lay.mkey && (st.events || []).some((e) => e && e.mkey === lay.mkey && e.text === text)) return { applied: false, why: '本轮已记过同样的事件（忽略重复）' };
+      const last3 = (st.events || []).slice(-3);
+      if (last3.some((e) => e && e.text === text)) return { applied: false, why: '最近已记过同样的事件（忽略重复）' };
+      st.events = (st.events || []).concat([storyEventNorm({
+        id: storyNewId('ev'), floor: lay.floor || '', mkey: lay.mkey || '', time: p.time, place: p.place, text, at: Date.now(),
+      })]);
+      writeStory(st);
+      return { applied: true, kind: 'event' };
+    }
+    return { applied: false, why: '不认识的 @ 行（只认 @ 场景 / @ 事件）' };
+  }
+
+  // 最近 SCAN_DEPTH 条消息的正文（索引 0 = 最旧那条；已剥离 <world_edit> 区块）
+  function scanTexts() {
+    const arr = ctx().chat;
+    const chat = Array.isArray(arr) ? arr : [];
+    const out = [];
+    for (let i = Math.max(0, chat.length - SCAN_DEPTH); i < chat.length; i++) {
+      const raw = (chat[i] && typeof chat[i].mes === 'string') ? chat[i].mes : '';
+      out.push(stripWorldEditForScan(raw));
+    }
+    return out;
+  }
+  function chatLen() { const a = ctx().chat; return Array.isArray(a) ? a.length : 0; }
+
+  const hitsSlot = kvSlot(HITS_KEY, () => ({}),
+    (o) => (o && typeof o === 'object' && !Array.isArray(o)) ? o : null,
+    (v) => !v || !Object.keys(v).length);
+  function readHits() { return hitsSlot.read(); }
+
+  /* ---------- 反馈（v2.0）----------
+   * 一条反馈 = 「哪一类问题 + 指向谁 + 问题是什么 + 建议怎么做」。
+   * 2026-12-02：副 API 下线后，反馈只来自 AI 在 <world_edit> 里的 `?` 行；
+   *    不再有"照建议改"（没有第二模型来改写），要改就点「去这条」自己改。
+   *
+   * state 三态：open（待处理）/ done（已采纳）/ ignored（不打算管）。
+   * 重跑评价时**只替换 open**，done/ignored 作为历史保留 —— 否则你忽略过的问题会反复冒出来。 */
+  const fbSlot = kvSlot(FB_KEY, () => ({ v: 1, at: 0, runs: 0, items: [] }),
+    (o) => (o && typeof o === 'object' && Array.isArray(o.items)) ? o : null,
+    (v) => !v || !(v.items || []).length);
+  function readFb() {
+    const o = fbSlot.read();
+    return { v: 1, at: Number(o.at) || 0, runs: Number(o.runs) || 0, items: Array.isArray(o.items) ? o.items : [] };
+  }
+  function writeFb(o) { fbSlot.write(o); }
+
+  /* ---------- 诊断日志（v4.0.7）----------
+   * 出问题时用户只能口述/截图，脚本内部「读到了什么 / 哪行被挡 / 注入了多少字」看不到。
+   * 存本聊天 meta（ring buffer，最多 DIAG_MAX 条）；条目三类：
+   *   { k:'r', f 楼层, n 读到行数, ok 生效, sk 跳过, ch 是否有改动, rb 回退标记, d:[生效简述], s:[{r 原文,w 原因}] }
+   *   { k:'i', c 注入字数, n 条数, g 是否有设定方向 }
+   *   { k:'w', m 警告文本 } */
+  const diagSlot = kvSlot(DIAG_KEY, () => ({ v: 1, list: [] }),
+    (o) => (o && typeof o === 'object' && Array.isArray(o.list)) ? o : null,
+    (v) => !v || !(v.list || []).length);
+  function readDiag() {
+    const o = diagSlot.read();
+    return { v: 1, list: Array.isArray(o.list) ? o.list : [] };
+  }
+  function diagPush(entry) {
+    try {
+      const d = readDiag();
+      d.list.push(Object.assign({ t: Date.now() }, entry));
+      if (d.list.length > DIAG_MAX) d.list = d.list.slice(d.list.length - DIAG_MAX);
+      diagSlot.write(d);
+    } catch (e) {}
+  }
+  let diagWarnLast = { m: '', at: 0 };
+  function diagPushWarn(msg) {
+    const m = String(msg || '').slice(0, 200);
+    if (!m) return;
+    const now = Date.now();
+    if (m === diagWarnLast.m && now - diagWarnLast.at < 3000) return;
+    diagWarnLast = { m: m, at: now };
+    diagPush({ k: 'w', m: m });
+  }
+  let diagInjSig = '';
+  function diagPushInject(chars, n, goal) {
+    const sig = chars + '|' + n + '|' + (goal ? 1 : 0);
+    if (sig === diagInjSig) return;
+    diagInjSig = sig;
+    diagPush({ k: 'i', c: Number(chars) || 0, n: Number(n) || 0, g: goal ? 1 : 0 });
+  }
+  function clearDiag() {
+    try { const m = meta(); delete m[DIAG_KEY]; schedulePersist(); } catch (e) {}
+  }
+  function fbOpenItems() { return readFb().items.filter((x) => x && x.state === 'open'); }
+  function fbKeyOf(x) { return String(x && x.kind || '') + '|' + String(x && x.title || ''); }
+  function fbSetState(id, st) {
+    const o = readFb();
+    for (const it of o.items) if (it && it.id === id) it.state = st;
+    writeFb(o);
+  }
+  /* 合并新一轮结果：同 kind+title 的老项若已处理/已忽略 → 保留判断，不再翻出来。
+   * 这条是「忽略」有意义的前提 —— 否则每跑一次评价，你忽略过的东西都会回来。 */
+  function fbMerge(oldItems, fresh) {
+    const decided = {};
+    for (const it of (oldItems || [])) {
+      if (it && it.state && it.state !== 'open') decided[fbKeyOf(it)] = it.state;
+    }
+    const out = (oldItems || []).filter((it) => it && it.state && it.state !== 'open');
+    for (const it of fresh) {
+      const k = fbKeyOf(it);
+      if (decided[k]) { it.state = decided[k]; }   // 保留"已忽略/已处理"，但内容按最新一次更新
+      out.push(it);
+    }
+    return out;
+  }
+  function fbNewItem(o) {
+    return {
+      id: 'fb_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+      kind: String(o.kind || '').trim() || FB_KIND_DEFAULT,
+      cat: String(o.cat || '').trim(),
+      title: String(o.title || '').trim(),
+      itemId: String(o.itemId || '').trim(),
+      problem: String(o.problem || '').trim(),
+      advice: String(o.advice || '').trim(),
+      /* 未生效记录的**完整原文**（2026-12-04）。只留 120 字摘要的话，
+       * 「重试」建出来的会是半条设定 —— 比不让它重试更糟。 */
+      raw: String(o.raw || '').trim().slice(0, 2000),
+      floor: (o.floor == null || o.floor === '') ? '' : String(o.floor),
+      /* v5.3.4：产生这条反馈的 AI 楼层键（weKey(msg)）。楼层被删 / 编辑 / swipe 换掉 → 它留下的反馈一并清掉；
+       * 老数据没有 mkey（空串）→ 不动。 */
+      mkey: String(o.mkey || ''),
+      state: 'open',
+      at: Number(o.at) || 0,
+    };
+  }
+  /* v5.3.4：反馈挂楼层 —— 删除 / 编辑 / swipe AI 楼层时，把该楼层当时留下的「未生效的记录 / 提问」一并清掉
+   * （否则删楼回退了设定改动，反馈页却还挂着「1 条待裁决」的旧失败记录）。 */
+  function fbFloorTag(m, idx) {
+    const fk = m ? String(weKey(m) || '') : '';
+    const fl = (idx != null && Number.isFinite(Number(idx)) && Number(idx) >= 0) ? (Number(idx) + 1) : '';
+    return { floor: fl, mkey: fk };
+  }
+  function fbDropFloorKeys(keys) {
+    const kill = {};
+    for (const k of (Array.isArray(keys) ? keys : [keys])) if (k) kill[String(k)] = 1;
+    if (!Object.keys(kill).length) return 0;
+    const o = readFb();
+    const before = o.items.length;
+    o.items = o.items.filter((x) => !(x && x.mkey && kill[String(x.mkey)]));
+    const n = before - o.items.length;
+    if (n) writeFb(o);
+    return n;
+  }
+  function fbPruneDeadFloors() {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const alive = {};
+    for (const m of arr) if (m && !m.is_user) alive[weKey(m)] = 1;
+    const o = readFb();
+    const before = o.items.length;
+    o.items = o.items.filter((x) => !(x && x.mkey && !alive[String(x.mkey)]));
+    const n = before - o.items.length;
+    if (n) writeFb(o);
+    return n;
+  }
+
+  function writeHits(h) { hitsSlot.write(h); }
+  /* 每轮生成前刷新命中记录：
+   *   ① 窗口内命中的条目 → 记下「最后一条消息」的索引（= chat.length - 1）；
+   *   ② 顺手清理已删除条目的脏键（否则改设定后 hits 会无限堆积）。
+   * 只在**真的变了**时才写盘，避免每轮都触发一次落盘。 */
+  function refreshHits() {
+    const r = computeHits(readBase(), scanTexts(), chatLen(), readHits());
+    if (r.changed) writeHits(r.hits);
+    return r.hits;
+  }
+
+  /* ---------- 注入视图 = 分流后的 base ----------
+   * v2.6.1 曾在这里叠一层「想法里提到的人 / 物」（想法不进聊天记录，
+   * 触发分流扫不到，模型看到「关系：沈砚（仇人）」却读不到沈砚是谁）。
+   * v2.22.0 想法整套删除 → 这个补丁失去了来源，一并删掉。
+   * 形状收敛成 `{ base }`：读的人不用再猜 minds / added 是什么、也不用防御性判空。 */
+  function injectView() {
+    return { base: activeBase() };
+  }
+
+  /* 分流后的 base：常驻全留，触发条目按 isEntryActive 取舍。
+   * ⚠️ 面板 / 导出 / 桌面编辑器仍然用**全部**设定（readBase），只有注入走这里 ——
+   *    否则用户会发现"我刚写的条目在面板里不见了"。 */
+  /* ---------- 固定关系 R1–R7（v4.0.0：边存隐藏分类「人物关系」，关系定义见 REL_DEFS） ----------
+   * 关系条目：{ id, title, rel:{ kind, a, b, ab?, ba? } }（隐藏分类，不进 8 类列表、不单独注入）。
+   * 称谓全部自由填写（不再有关系类型库）。 */
+
+  function relCatOf(base) {
+    return ((base && base.cats) || []).find((c) => String(c.name || '') === REL_CAT_NAME) || null;
+  }
+  function ensureRelCat(base) {
+    let c = relCatOf(base);
+    if (!c) {
+      c = { id: newId('cat|' + REL_CAT_NAME), name: REL_CAT_NAME, items: [] };
+      base.cats.push(c);
+    }
+    if (!Array.isArray(c.items)) c.items = [];
+    return c;
+  }
+  // 所有带 rel 的条目（含所属分类）—— 面板关系清单用它列清单
+  function relItems(base) {
+    const out = [];
+    for (const c of ((base && base.cats) || [])) for (const it of (c.items || [])) {
+      if (it && it.rel) out.push({ cat: c, item: it });
+    }
+    return out;
+  }
+  /* 本轮真正会被渲染的条目数（关系折进端点，不算独立条目）。 */
+  function countRenderItems(base) {
+    let n = 0;
+    for (const c of ((base && base.cats) || [])) {
+      if (c.name === REL_CAT_NAME) continue;
+      for (const it of (c.items || [])) { if (it && !it.rel) n++; }   // 含玩家条目（注入时占【玩家】块一项）
+    }
+    return n;
+  }
+
+  /* 关系条目的标题：跟着两端名字 + 称谓走（只用于面板清单与回收站辨认）。 */
+  function relTitle(na, nb, ab, ba) {
+    const x = String(ab == null ? '' : ab).trim();
+    const y = String(ba == null ? '' : ba).trim();
+    const label = (x && y && x !== y) ? (x + '/' + y) : (x || y);
+    return String(na || '?') + ' ↔ ' + String(nb || '?') + (label ? '（' + label + '）' : '');
+  }
+
+  /* 打开面板时同步一次关系标题（改名是低频事件；有一端不存在则不动）。
+   * v2：关系条目没有 body/trigger/sticky，不再清理旧字段。 */
+  function syncRels(base) {
+    let changed = false;
+    for (const c of ((base && base.cats) || [])) {
+      if (c.name !== REL_CAT_NAME) continue;
+      for (const it of (c.items || [])) {
+        if (!it || !it.rel) continue;
+        const na = titleOf(base, it.rel.a), nb = titleOf(base, it.rel.b);
+        if (na && nb) {
+          const want = relTitle(na, nb, it.rel.ab, it.rel.ba);
+          if (String(it.title || '') !== want) { it.title = want; changed = true; }
+        }
+      }
+    }
+    if (changed) writeBase(base);
+    return changed;
+  }
+
+  /* 建 / 更新一条固定关系。返回 { ok, id?, why?, created?, updated?, existed? }。
+   * opts: { dry, noFx, id }（dry/noFx 时不写回收站、不进反馈） */
+  function relUpsert(base, kind, aId, bId, ab, ba, opts) {
+    opts = opts || {};
+    const def = REL_DEFS[kind];
+    if (!def) return { ok: false, why: '未知的关系类型' };
+    if (!aId || !bId) return { ok: false, why: '关系两端必须都存在' };
+    if (aId === bId) return { ok: false, why: '不能与自己建立关系' };
+    const la = findItemById(base, aId), lb = findItemById(base, bId);
+    if (!la || !lb) return { ok: false, why: '关系端点条目不存在' };
+    if (!relEndsOk(kind, la, lb)) {
+      return { ok: false, why: '「' + String(la.item.title || '') + '」与「' + String(lb.item.title || '') + '」之间不允许「' + def.label + '」关系（可用：' + relAllowedHint(la, lb) + '）' };
+    }
+    let x = String(ab == null ? '' : ab).trim();
+    let y = String(ba == null ? '' : ba).trim();
+    if (def.labelMode === 'none') { x = ''; y = ''; }
+    else if (def.labelMode === 'a') { y = ''; if (!x) return { ok: false, why: '身份/职位必填，如 甲称:学生' }; }
+    else if (def.labelMode === 'a?') { y = ''; }
+    else if (!x && !y) return { ok: false, why: '称谓必填：写 甲称:称谓（甲是乙的X）' };
+    const relCat = ensureRelCat(base);
+    const items = relCat.items;
+    const na = titleOf(base, aId), nb = titleOf(base, bId);
+    const setLabels = (e) => {
+      if (e.rel.a === aId) {
+        if (x) e.rel.ab = x; else delete e.rel.ab;
+        if (y) e.rel.ba = y; else delete e.rel.ba;
+      } else {
+        if (y) e.rel.ab = y; else delete e.rel.ab;
+        if (x) e.rel.ba = x; else delete e.rel.ba;
+      }
+      e.rel.b = e.rel.a === aId ? bId : e.rel.a;   // perA 替换时 b 可能变了
+      e.title = relTitle(titleOf(base, aId), titleOf(base, bId), e.rel.ab, e.rel.ba);
+    };
+    /* v4.0.14：R8 位置的写时归一 —— 同一势力同一地理链只保留最具体的一处（规则见 foldPlaceEdges）：
+     *   · 同一 (势力, 地点) 已存在 → 改标签，再按树归一；
+     *   · 新边会被已有更具体地点吸收 → 不新建（后代无标签时把标签传给它）；
+     *   · 新边更具体 → 用归一后的标签（可继承自祖先）新建，再删掉被吸收的祖先边（进回收站，可恢复）。 */
+    if (kind === 'place') {
+      const ex0 = items.find((e) => e && e.rel && e.rel.kind === 'place'
+        && ((e.rel.a === aId && e.rel.b === bId) || (e.rel.a === bId && e.rel.b === aId)));
+      if (ex0) {
+        setLabels(ex0);
+        const pn0 = placeNormalize(base, { aId: aId, dry: opts.dry || opts.noFx });
+        return { ok: true, id: ex0.id, updated: true, names: pn0.names };
+      }
+      const rawList = items.filter((e) => e && e.rel && e.rel.kind === 'place' && isItemOn(e)
+          && String(e.rel.a || '') === aId && e.rel.b
+          && findItemById(base, e.rel.b) && relEndsOk('place', la, findItemById(base, e.rel.b)))
+        .map((e) => ({ edgeId: e.id, b: String(e.rel.b), label: String(e.rel.ab || '') }));
+      const fold = foldPlaceEdges(base, rawList.concat([{ edgeId: '__new__', b: bId, label: x }]));
+      const keptNew = (fold.keep || []).find((k) => k.edgeId === '__new__');
+      if (!keptNew) {
+        const into = (fold.dropped || []).find((d) => d.edgeId === '__new__');
+        const tgt = into ? (fold.keep || []).find((k) => k.b === into.into) : null;
+        if (tgt) {
+          const e = items.find((it2) => it2 && it2.id === tgt.edgeId);
+          const tk = (fold.keep || []).find((k) => k.edgeId === tgt.edgeId);
+          if (e && e.rel && tk && String(tk.label || '') !== String(e.rel.ab || '')) {
+            if (tk.label) e.rel.ab = tk.label; else delete e.rel.ab;
+            e.title = relTitle(titleOf(base, e.rel.a), titleOf(base, e.rel.b), e.rel.ab || '', e.rel.ba || '');
+          }
+        }
+        return { ok: true, id: tgt ? tgt.edgeId : '', existed: true, absorbed: true,
+          names: into ? [{ from: nb, to: titleOf(base, into.into) }] : [] };
+      }
+      x = String(keptNew.label || ''); y = '';
+      const id = opts.id || newId();
+      const rec = { id: id, title: relTitle(na, nb, x, y), rel: { kind: kind, a: aId, b: bId } };
+      if (x) rec.rel.ab = x;
+      items.push(rec);
+      const pn = placeNormalize(base, { aId: aId, dry: opts.dry || opts.noFx });
+      return { ok: true, id: id, created: true, names: pn.names };
+    }
+    if (def.perA) {
+      const ex = items.find((e) => e && e.rel && e.rel.kind === kind && e.rel.a === aId);
+      if (ex) { ex.rel.b = bId; setLabels(ex); return { ok: true, id: ex.id, updated: true }; }
+    }
+    if (def.perPair) {
+      const ex = items.find((e) => e && e.rel && e.rel.kind === kind
+        && ((e.rel.a === aId && e.rel.b === bId) || (e.rel.a === bId && e.rel.b === aId)));
+      if (ex) { setLabels(ex); return { ok: true, id: ex.id, updated: true }; }
+    }
+    if (def.multi) {
+      const dup = items.find((e) => {
+        if (!e || !e.rel || e.rel.kind !== kind) return false;
+        const same = (e.rel.a === aId && e.rel.b === bId) || (e.rel.a === bId && e.rel.b === aId);
+        if (!same) return false;
+        if (kind === 'role' || kind === 'orgrel') {
+          const eab = e.rel.ab || '', eba = e.rel.ba || '';
+          return (e.rel.a === aId) ? (eab === x && eba === y) : (eab === y && eba === x);
+        }
+        return true;      // about：同对去重
+      });
+      if (dup) return { ok: true, id: dup.id, existed: true };
+    }
+    const id = opts.id || newId();
+    const rec = { id, title: relTitle(na, nb, x, y), rel: { kind, a: aId, b: bId } };
+    if (x) rec.rel.ab = x;
+    if (y) rec.rel.ba = y;
+    items.push(rec);
+    return { ok: true, id, created: true };
+  }
+
+  /* 给非法组合的反馈提示：按两端分类给出可用关系。 */
+  function relAllowedHint(la, lb) {
+    const out = [];
+    for (const kind of REL_KINDS) {
+      if (relEndsOk(kind, la, lb)) out.push(REL_DEFS[kind].label);
+    }
+    return out.length ? out.join('、') : '这两类条目之间不能建立关系';
+  }
+
+  /* 删一条关系（无向匹配：a/b 顺序互换也命中）。
+   * role/orgrel 省略称谓（ab/ba 都空）→ 删该对全部；给了称谓 → 只删匹配的那条。
+   * 未命中返回 { ok:false, why:'没有这条关系' }。 */
+  function relDelete(base, kind, aId, bId, ab, ba, opts) {
+    opts = opts || {};
+    const relCat = relCatOf(base);
+    if (!relCat || !relCat.items || !relCat.items.length) return { ok: false, why: '没有这条关系' };
+    const x = String(ab == null ? '' : ab).trim();
+    const y = String(ba == null ? '' : ba).trim();
+    const labelSensitive = (kind === 'role' || kind === 'orgrel') && (x || y);
+    const hits = [];
+    for (const e of relCat.items) {
+      if (!e || !e.rel || e.rel.kind !== kind) continue;
+      const same = (e.rel.a === aId && e.rel.b === bId) || (e.rel.a === bId && e.rel.b === aId);
+      if (!same) continue;
+      if (labelSensitive) {
+        const eab = e.rel.ab || '', eba = e.rel.ba || '';
+        const fwd = (e.rel.a === aId) ? (eab === x && eba === y) : (eab === y && eba === x);
+        if (!fwd) continue;
+      }
+      hits.push(e);
+    }
+    if (!hits.length) return { ok: false, why: '没有这条关系' };
+    relCat.items = relCat.items.filter((e) => hits.indexOf(e) < 0);
+    if (!relCat.items.length) base.cats = base.cats.filter((c) => c !== relCat);
+    if (!(opts.dry || opts.noFx)) {
+      let i = 0;
+      for (const e of hits) {
+        const rec = { at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: i++, item: JSON.parse(JSON.stringify(e)) };
+        if (opts.group) rec.group = opts.group;
+        pushTrash(rec);
+      }
+    }
+    return { ok: true, count: hits.length, ids: hits.map((e) => e.id) };
+  }
+
+  /* 删除条目后清理挂在它上面的全部关系（连带进回收站；dry/noFx 时不写）。 */
+  function dropRelsFor(base, deadIds, opts) {
+    if (!deadIds || !deadIds.size) return 0;
+    const rc = relCatOf(base);
+    if (!rc || !(rc.items || []).length) return 0;
+    const dry = !!(opts && (opts.dry || opts.noFx));
+    const keep = [];
+    let n = 0;
+    for (const it of rc.items) {
+      if (it && it.rel && (deadIds.has(String(it.rel.a || '')) || deadIds.has(String(it.rel.b || '')))) {
+        if (!dry) {
+          const rec = { at: Date.now(), kind: 'item', catId: rc.id, catName: rc.name, idx: n, item: JSON.parse(JSON.stringify(it)) };
+          if (opts && opts.group) rec.group = opts.group;
+          pushTrash(rec);
+        }
+        n++;
+        continue;
+      }
+      keep.push(it);
+    }
+    if (!n) return 0;
+    rc.items = keep;
+    if (!keep.length) base.cats = base.cats.filter((c) => c !== rc);
+    return n;
+  }
+
+  /* 器物隐式跟随（v5.3.1）：器物有触发词 + 与「普通人物（非玩家）」有归属关系 → 返回该人物 id，否则 ''。
+   * 与 activeBase 的唤醒判定同一口径；条目卡片「跟随」徽标用它（让作者看得到器物为何被带进来）。 */
+  function implicitFollowOwnerId(base, it) {
+    if (!it || !Array.isArray(it.trigger) || !it.trigger.length) return '';
+    const loc = findItemById(base, it.id);
+    if (!loc || loc.cat !== '器物') return '';
+    const ow = (relIndex(base).ownerOf || {})[it.id];
+    if (!ow || !ow.id) return '';
+    const o = findItemById(base, ow.id);
+    if (!o || !o.item || isPlayerItem(o.item)) return '';
+    if (o.cat !== '角色' || String(o.item.sub || '') !== '人物') return '';
+    return String(ow.id);
+  }
+
+  /* 本轮注入的 base（v2）：
+   *   · 普通条目按 常驻 / 触发词 / 粘性 筛选，触发条目受 MAX_INJECT_HIT 截断；
+   *   · 「跟随关系」唤醒（沿用）；
+   *   · 地理祖先链补齐（只带祖先、不占配额）；
+   *   · 历史连带：被注入的历史 → 关联目标（只一跳、不占配额；目标为地理再补祖先）；
+   *   · 关系条目本身不输出（渲染时按 full 建索引）。 */
+  function activeBase() {
+    const base = readBase();
+    const hits = refreshHits();
+    const len = chatLen();
+    let left = MAX_INJECT_HIT;
+    const keep = {};
+    const cats = (base.cats || []).map((c) => ({ id: c.id, name: c.name, items: [] }));
+    const ciOf = (item) => (base.cats || []).findIndex((c) => (c.items || []).indexOf(item) >= 0);
+
+    /* v5.3.3 强制注入：本轮作者点名的条目（不占 20 条触发配额、不写 hits；停用 / 已删自动作废）。 */
+    const forcedIds = activeForceIds(base);
+    const forceSet = {};
+    for (const id of forcedIds) forceSet[id] = 1;
+
+    (base.cats || []).forEach((c, ci) => {
+      if (c.name === REL_CAT_NAME) return;
+      for (const it of (c.items || [])) {
+        if (!it || !isItemOn(it)) continue;
+        const isForced = !!forceSet[it.id];
+        if (!isForced && !isEntryActive(it, hits, len)) continue;
+        const tr = Array.isArray(it.trigger) ? it.trigger : [];
+        if (tr.length && !isForced) {
+          if (left <= 0) continue;      // 命中太多 → 截断（防把注入撑爆；强注不占这个配额）
+          left--;
+        }
+        cats[ci].items.push(it);
+        keep[it.id] = 1;
+      }
+    });
+
+    /* 强注补齐：触发词没命中 / 被 20 条截掉的强制条目，在这里直接进注入（不占任何配额）。 */
+    for (const id of forcedIds) {
+      if (keep[id]) continue;
+      const oi = findItemById(base, id);
+      if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
+      const ci = ciOf(oi.item);
+      if (ci < 0 || ci >= cats.length) continue;
+      cats[ci].items.push(oi.item);
+      keep[id] = 1;
+    }
+
+    /* 跟随关系唤醒（v5.3.1）：
+     *   · 手动「跟随关系」（follow===true，任意可关系分类）；
+     *   · 器物隐式跟随：器物有触发词 + 与「普通人物（非玩家）」有归属关系（own）→ 该人物本轮在场就跟着进来（不用勾）。
+     * 只一跳（被唤醒条目不会再唤醒它的关系对象，关系扫描只跑一遍）、每轮最多 WOKE_MAX=7 条（隐式与手动共享、按关系条目顺序先到先得）。
+     * 跟随唤醒**不占** MAX_INJECT_HIT 触发配额（独立计数，两套互不挤占）。
+     * 玩家不算“在场对端”：归属玩家的器物 / 挂在玩家关系边上的 follow 条目，不因玩家常驻被每轮唤醒
+     * （玩家要用自己的物品会在输入里写名字 → 触发词唤醒；要每轮在就设常驻=不填触发词）。 */
+    const WOKE_MAX = 7;
+    let wokeLeft = WOKE_MAX;
+    const woke = [];
+    const actOn = (id) => !!id && !!keep[id] && id !== PLAYER_ID;
+    const relCat = (base.cats || []).find((c) => c.name === REL_CAT_NAME);
+    for (const r of ((relCat && relCat.items) || [])) {
+      if (!r || !r.rel || !isItemOn(r)) continue;
+      const a = String(r.rel.a || ''), b = String(r.rel.b || '');
+      const aOn = actOn(a), bOn = actOn(b);
+      if (!aOn && !bOn) continue;
+      const activeId = aOn ? a : b;
+      const other = aOn ? b : a;
+      if (!other || keep[other]) continue;
+      const oi = findItemById(base, other);
+      if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
+      let followOk = oi.item.follow === true;    // 手动勾「跟随关系」
+      if (!followOk && oi.cat === '器物' && r.rel.kind === 'own') {
+        /* 器物隐式跟随：归属端是普通人物（非玩家）才成立 */
+        const act = findItemById(base, activeId);
+        if (act && act.cat === '角色' && String(act.item.sub || '') === '人物' && !isPlayerItem(act.item)) followOk = true;
+      }
+      if (!followOk) continue;
+      const tr = Array.isArray(oi.item.trigger) ? oi.item.trigger : [];
+      if (!tr.length) continue;                 // 常驻的不需要唤醒
+      if (woke.indexOf(other) < 0) woke.push(other);
+    }
+    for (const id of woke) {
+      if (wokeLeft <= 0) break;
+      if (keep[id]) continue;
+      const oi = findItemById(base, id);
+      if (!oi) continue;
+      const ci = ciOf(oi.item);
+      if (ci < 0) continue;
+      cats[ci].items.push(oi.item);
+      keep[id] = 1; wokeLeft--;
+    }
+
+    const addItem = (it) => {
+      if (!it || keep[it.id] || !isItemOn(it)) return;
+      const ci = ciOf(it);
+      if (ci < 0) return;
+      cats[ci].items.push(it);
+      keep[it.id] = 1;
+    };
+    const addGeoAncestors = (it) => {
+      for (const p of geoAncestors(base, it)) addItem(p);
+    };
+
+    /* 地理祖先链：任一地理条目在场 → 其全部祖先一并注入（不占触发配额）。 */
+    (base.cats || []).forEach((c) => {
+      if (c.name !== '地理环境') return;
+      for (const it of (c.items || [])) if (it && keep[it.id]) addGeoAncestors(it);
+    });
+
+    /* 历史连带注入：历史在场 → 关联目标（只一跳、不占配额）；目标为地理再补祖先。 */
+    const R = relIndex(base);
+    for (const c of (base.cats || [])) {
+      if (c.name !== '历史') continue;
+      for (const it of (c.items || [])) {
+        if (!it || !keep[it.id]) continue;
+        for (const t of (R.aboutOf[it.id] || [])) {
+          const loc = findItemById(base, t.id);
+          if (!loc || !isItemOn(loc.item)) continue;
+          addItem(loc.item);
+          if (loc.cat === '地理环境') addGeoAncestors(loc.item);
+        }
+      }
+    }
+
+    return { v: 2, cats };
+  }
+
+  // 真正会注入的完整文本（预览与注入共用，保证所见即所得）
+  function injectBody(baseOverride) {
+    const full = readBase();
+    if (!full || !(full.cats || []).length) return '';
+    const base = baseOverride || full;
+    // v5.0.0：【玩家】块置顶 + 设定正文；v5.2.0 副模式主 AI 只写正文 → 不带【玩家维护】行
+    const text = coreText(base, full, !mgrIsSub());
+    if (!text) return '';                 // 空设定（且无玩家）→ 注入空串，不污染上下文
+    return BEGIN + '\n' + text + '\n' + END;
+  }
+
+  /* ⚠️ v2.3 已删（整块只剩下面那个 hasTargets 判断还在用 —— 副 API 点名时要用）。
+   * 面板发来的「建设定」请求：读取 / 写入 / 生成注入文本。
+   * 生命周期**照搬剧情指令**：一次性 —— 收到一次 AI 回复后无论成没成，请求都撤掉。
+   * （v1.4.1 之前是"没补成就一直留着"，真机证明那是错的：模型不照办时，
+   *   它会**每轮都重新注入**，等于在提示词里长期多挂一条被无视的指令。）
+   * 没补成就 toast 提示「再点一次」，由 <user> 决定要不要重试。 */
+  /* 一次请求 = 「文本」或「点名」**至少有一个**。
+   * v1.7.4 起允许「点名 + 空文本」：点「AI 完善」时输入框刻意**留空**（见 startPolish），
+   * 空着就表示"方向由 AI 自己判断"。所以这里不能再用"空文本 = 删键"这条老规则，
+   * 否则点完「AI 完善」请求会当场消失。 */
+  const hasTargets = (o) => !!(o && Array.isArray(o.targets) && o.targets.length);
+  /* v1.9.0：`sjda_req` 槽位（readReq / writeReq）已删除。
+   * 它存在的唯一理由是"请求要活到下一轮生成"；副 API 是当场跑完的，
+   * 「当前这次要求」其实就是面板里那个文本框（+ 勾选 + 点名），不需要落盘。
+   * 于是这里只剩**草稿**（下面 draftSlot）：文本框内容要跨面板开关活着。 */
+  /* 条目 id → 所属分类 id（v1.9.0）。
+   * 为什么不再用 UI.catId：条目卡现在渲染在**总览页**的分类下拉框里，
+   * 而 UI.catId 只在"单条编辑页"有意义。动作（上移/下移/删除）必须自己带分类，
+   * 否则从总览点删会删到"上次编辑过的那个分类"里去 —— 这是静默改错数据的经典形态。 */
+  function catOfEl(itemId) {
+    const base = readBase();
+    for (const c of (base.cats || [])) {
+      if ((c.items || []).some((x) => x && x.id === itemId)) return c.id;
+    }
+    return null;
+  }
+
+  // 按 id 找条目 → { cat, item }（改写通道要用它拿到"现状"和定位替换目标）
+  function findItemById(base, id) {
+    for (const c of ((base && base.cats) || [])) {
+      const it = (c.items || []).find((x) => x && x.id === id);
+      if (it) return { cat: String(c.name == null ? '' : c.name), item: it };
+    }
+    return null;
+  }
+
+  /* ⚠️ v2.3 已删（polishSel 等函数不在了，留着是记住为什么需要多选）。
+   * 「AI 完善」的**多选**（改写点名制的选择态）。
+   * 为什么需要：设定是**成组**的（一个势力 + 它的人物 + 它的规矩），一次只能点一条不成立 —— 真机反馈。
+   * 选择态**跨分类累积**：可以在「人物」勾几条、再去「势力组织」勾几条，然后一次性送出去。
+   *
+   * ⚠️ 有意用**模块级**状态、而不是写进 chatMetadata：
+   *    它是一次性的"编辑期选择"，不是数据。存进聊天元数据会留下一个看不见的残留 ——
+   *    下次开面板莫名其妙已勾几条，用户会困惑。关面板就丢，是可接受的代价。
+   * ⚠️ 用 data 属性定位勾选框（本项目铁律 4），且勾选时**不整块 rerender**
+   *    （否则移动端会跳回列表顶部、丢失滚动位置）。 */
+
+  /* ---------- 清理旧版自动建的隐藏正则 ----------
+   * v2.12–v2.17 期间，脚本会替用户建一条把 `<mind_now>` 藏起来的正则
+   * （聊天里不显示、提示词里保留）。`<mind_now>` 与想法功能在 v2.17.1 / v2.22.0
+   * 先后删除，那条正则就成了"幽灵配置"：用户找不到它的来历，删了又不知道会不会坏。
+   * 这里在启动与打开面板时各清一次（幂等）。名字用**旧值**匹配 —— 它只用于清理。 */
+  const MIND_RX_ID   = 'sjda-mind-now';
+  const MIND_RX_NAME = '【世界基底（自动）】隐藏 <mind_now>（自动）';
+
+  function cleanupMindNowRegex() {
+    try {
+      const c = ctx();
+      const es = c && c.extensionSettings;
+      if (!es || !Array.isArray(es.regex)) return;
+      const k = es.regex.findIndex((r) => r && (r.id === MIND_RX_ID || r.scriptName === MIND_RX_NAME));
+      if (k < 0) return;
+      es.regex.splice(k, 1);
+      if (typeof c.saveSettingsDebounced === 'function') c.saveSettingsDebounced();
+      log('已清理旧版自动建的 <mind_now> 隐藏正则');
+    } catch (e) { /* 清理失败不影响任何功能 */ }
+  }
+  /* 真正走 IN_CHAT 的那一段（设定 + 写入规则）。
+   * **只此一处拼** —— 注入与预览都调它，免得两处各拼一次、慢慢漂走（预览=产出同源）。 */
+  /* v6.0.0：下一步剧情（仅作者填写的一次性引导）→ 发给主 AI 正文（主 / 副模式都发；不进 <world_auto> 既定事实区） */
+  function nextStoryBlock() {
+    const t = storyNextText();
+    if (!t) return '';
+    return '\n【下一步剧情 · 本轮引导】\n' + t
+      + '\n（以上是作者为下一轮正文填写的剧情走向引导：请朝这个方向展开正文，不要把这条指引本身写进正文，也不要因此改动设定。）';
+  }
+  /* v6.3.0 叙事视角（玩法模式）提示词：附在注入最末（最靠近用户输入，权重最高）。
+   * 玩家模式 / 观察模式 / 上帝模式 三选一，按聊天存（sjda_playmode，默认玩家模式）。 */
+  const PLAY_MODE_PROMPT = {
+    player: [
+      '【叙事视角 · 玩家模式】',
+      '- <user> 由用户扮演：<user> 的决定、选择、承诺、表态只能来自用户输入（<latest_input>）。',
+      '- 可以在恰当处为 <user> 补极短、无后果的本能反应与应答（点头、接过、让路、应一声、跟着走等，1–2 句以内），不要让 <user> 在场景里像不存在。',
+      '- 不得替 <user> 做决定 / 选择 / 表态、使用物品技能或花钱、发动攻击；不写 <user> 的心理独白；场景照常推进，不要停下来等用户回应。',
+    ].join('\n'),
+    observer: [
+      '【叙事视角 · 观察模式】',
+      '- <user> 由你按处境自然演绎：可写 <user> 的动作与小决定（应答、跟随、帮忙、选方向、是否开口），保持人物鲜活。',
+      '- 不得把 <user> 当作剧情推进器：不安排他人等 <user> 表态、不让 <user> 承担关键节点 / 关键选择、不写「因为 <user> 的决定触发了某事」；世界与他人照常自行推进。',
+      '- 不得替 <user> 做重大或不可逆决定（背叛、告白、牺牲、杀人、重大承诺）；不要停下来等用户回应。',
+    ].join('\n'),
+    god: [
+      '【叙事视角 · 上帝模式】',
+      '- 用户不扮演 <user>：<user> 只是这世界里的一个普通角色，与其他角色同等对待，由你按性格与处境自然演绎其言行与决定。',
+      '- 用户消息视为作者 / 导演的指示或场景提示，不是 <user> 的台词；不要用「你」称呼 <user>，不要向用户发问、不要等用户做决定。',
+      '- <user> 的条目已作为普通角色列在设定中，照其性格、关系、处境演绎即可。',
+    ].join('\n'),
+  };
+  function playPerspectiveText() {
+    const txt = PLAY_MODE_PROMPT[readPlayMode()] || PLAY_MODE_PROMPT.player;
+    return txt || '';
+  }
+  function playPerspectiveBlock() {
+    if (isLegacyChat()) return '';
+    const t = playPerspectiveText();
+    return t ? ('\n\n' + t) : '';
+  }
+  function injectCore(v) {
+    if (isLegacyChat()) return '';      // 旧结构只读 + 不注入
+    const base = (v && v.base) || emptyBase();
+    const body = injectBody(base);
+    const nextBlk = nextStoryBlock();
+    const plotBlk = plotBriefBlock();       // v6.2.0：剧情驱动简报（不含后台真相；下一步剧情优先级更高）
+    const playBlk = body ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入（保持「空设定 = 空注入」）
+    /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
+    if (mgrIsSub()) return body + nextBlk + plotBlk + playBlk;
+    /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
+     * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
+     * 设定方向就永远建不出来。 */
+    return body + nextBlk + plotBlk + recordBlock(!!body || goalActive()) + playBlk;
+  }
+  /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
+   * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
+  /* BEFORE_PROMPT 单槽内容：只剩「设定方向」一段；空段剔除，全空返回 ''（= 不占位）。
+   * v5.2.0 副 API 模式：设定方向由管理员读取并完成，不再发给主 AI（主 AI 只写正文）。 */
+  function beforeBlock() {
+    if (isLegacyChat()) return '';      // 旧结构只读 + 不注入
+    if (mgrIsSub()) return '';
+    return [goalBlock()].filter(Boolean).join('\n\n');
+  }
+  function injectFullText(v) {
+    const before = beforeBlock();
+    return injectCore(v)
+      + (before ? '\n\n（以上走 IN_CHAT d1，以下走 BEFORE_PROMPT、位置在用户消息之前）\n' + before : '');
+  }
+
+  /* ST 宏解析（v5.0.0 修）：注入前交给 ST 的 substituteParams —— `<user>` / `{{user}}` / `<bot>` 等
+   * 都会换成当前用户角色名 / 角色名（玩家默认名存 `<user>` 就靠它变成真名）。
+   * 扩展注入槽（setExtensionPrompt）在部分 ST 版本不走宏替换，所以这里主动做一遍；没有该接口时
+   * 只兜底替换 `<user>` / `{{user}}` → name1。 */
+  function macroResolve(text) {
+    const s = String(text == null ? '' : text);
+    if (!s) return s;
+    try {
+      const c = ctx();
+      if (c && typeof c.substituteParams === 'function') return String(c.substituteParams(s));
+      const nm = String((c && c.name1) || '').trim();
+      if (nm) return s.replace(/<\s*user\s*>/gi, () => nm).replace(/\{\{\s*user\s*\}\}/gi, () => nm);
+    } catch (e) {}
+    return s;
+  }
+
+  function inject() {
+    const c = ctx();
+    if (typeof c.setExtensionPrompt !== 'function') return;
+    const posChat = (PT.IN_CHAT != null) ? PT.IN_CHAT : 1;   // 硬编码兜底：IN_CHAT = 1
+    try {
+      if (isLegacyChat()) {
+        /* 旧结构聊天：一律注入空串（只读 + 不注入；也不刷新命中记录等副作用）。 */
+        c.setExtensionPrompt(TAG_INJECT, '', posChat, INJECT_DEPTH, false);
+        const posBefore = (PT.BEFORE_PROMPT != null) ? PT.BEFORE_PROMPT : 2;
+        c.setExtensionPrompt(TAG_BEFORE, '', posBefore, 0, false);
+        return;
+      }
+      /* 设定：IN_CHAT depth 1 —— 2026-10-11 实测出来的位置（再远就压不住聊天历史惯性）。 */
+      const v = injectView();
+      const injTxt = macroResolve(injectCore(v));
+      c.setExtensionPrompt(TAG_INJECT, injTxt, posChat, INJECT_DEPTH, false);
+      try {
+        let nInj0 = 0;
+        try { nInj0 = countRenderItems(v && v.base); } catch (e2) {}
+        diagPushInject(String(injTxt || '').length, nInj0, goalActive());
+      } catch (e2) {}
+      /* v2.1.0：BEFORE_PROMPT 单槽（原 sjda_plot / sjda_goal / sjda_next 三槽合一，见 TAG_BEFORE 注释）。
+       * 为什么每次都要设（哪怕为空）：不设会残留上一轮的内容 —— 清空的唯一方式是写入空串。
+       * 空内容时 setExtensionPrompt 传空串，ST 不会为它占位，等于没有。 */
+      const posBefore = (PT.BEFORE_PROMPT != null) ? PT.BEFORE_PROMPT : 2;
+      c.setExtensionPrompt(TAG_BEFORE, macroResolve(beforeBlock()), posBefore, 0, false);
+      /* 一次性清理 v2.1.0 之前的三个旧 key（首跑各写一次空串；ST 空串 = 删除该 key）。 */
+      if (!legacyCleared) {
+        legacyCleared = true;
+        for (const k of LEGACY_BEFORE_KEYS) {
+          try { c.setExtensionPrompt(k, '', posBefore, 0, false); } catch (e) {}
+        }
+      }
+      /* v1.9.0：**只注入设定**。原来这里还有一条 BEFORE_PROMPT 的「请求通道」，
+       * 把 <user> 的共建要求挂到下一轮生成上。副 API 验证可用之后它就没有存在意义了：
+       *   ① 它天生"落后一轮"（正文按旧设定演完，区块才到）—— 这正是用户要解决的问题；
+       *   ② 它要求 AI 在写正文的同时额外输出区块，模型经常不照办；
+       *   ③ 区块会进聊天记录，得靠 3 条隐藏正则去遮 —— 而正则本身也是维护负担。
+       * 删掉之后：设定共建只在副 API 里发生，聊天里一个多余字符都没有。 */
+    } catch (e) { warn('注入失败', e); }
+  }
+
+  /* ---------- 4. 事件挂钩 ---------- */
+  function hook(name, cb) {
+    try {
+      const es = ctx().eventSource;
+      if (es && ET[name]) { es.on(ET[name], cb); return ET[name]; }
+    } catch (e) { warn('挂事件失败 ' + name, e); }
+    return null;
+  }
+  const hooked = [];
+  const hookSave = (name, cb) => {
+    const ev = hook(name, cb);
+    if (ev) hooked.push([ev, cb]);
+    // 挂不上就**说出来**：静默失败会让"功能没反应"变成查不出的悬案
+    // （ET 表里没有这个事件名 = 当前 ST 版本不支持，功能会优雅降级而不是崩）
+    else warn('事件未挂上（当前 ST 的 event_types 里没有它）：' + name);
+    return ev;
+  };
+
+  hookSave('GENERATION_AFTER_COMMANDS', inject);          // 生成前注入（re-roll / continue / 兕底）
+  /* MESSAGE_SENT -> inject（v1.14.1 修触发词漏检）：
+   * ST Generate() 里 GENERATION_AFTER_COMMANDS 先于 chat.push() 发出 ——
+   * inject() 跑时用户消息还没进 chat，scanTexts 扫不到触发词 -> 该注入的没注入。
+   * 症状：首次不遵守设定、re-roll 又好（消息已在 chat）。
+   * MESSAGE_SENT 在 chat.push() 之后 -> 此时重算命中，触发词在窗口里。 */
+  hookSave('MESSAGE_SENT', inject);                       // 消息入 chat 后补一次
+  // 切聊天 / 聊天载入完成：重新读取该聊天的设定并注入，并补齐缺失的默认分类骨架。
+  // ⚠️ 必须重读（readBase 每次都现场取 meta()），因为 ST 此时刚刚换过 chat_metadata 引用。
+  hookSave('CHAT_CHANGED', () => {
+    // 切到新聊天：本聊天为空 → 按当前用户绑定的模板（或默认模板）带入一份副本
+    if (!applyTemplateIfEmpty()) seedIfEmpty();
+    applyCatsRuntime();     // v6.0.0：按新聊天的分类配置重算主模式 03 内容
+    inject(); refreshButton();
+  });
+  /* 切 persona（v2.1）。**只对空聊天自动套用**；已有设定一律不动 ——
+   * 切用户是全局动作，不该顺手把人家正在写的这份设定换掉（换了还要靠快照才能找回）。
+   * 提示条不用在这里拼：rerender 每次都会现场取 curPersona() 重算。 */
+  hookSave('PERSONA_CHANGED', () => {
+    if (applyTemplateIfEmpty()) inject();
+    rerender(); refreshButton();
+  });
+  // 有些版本 CHAT_CHANGED 早于聊天数据落位，载入完成事件再补一次（缺失时静默）
+  hookSave('CHAT_LOADED', () => { seedIfEmpty(); consumeWorldEdit(); applyCatsRuntime(); inject(); });
+  /* swipe / 重新生成：被撤掉的那条没了，注入要按新的最后一条重算。
+   * 2026-12-02：swipe 还会带来一个新的 <world_edit>，所以先消费（内部会回滚上一次）。 */
+  /* swipe：**先把状态按现存楼层重建，再消费新区块**。
+   * 顺序反了会踩外部写入守卫 —— 重放结果与元数据不一致时，守卫会以为"外部改过"，
+   * 于是把旧版本的改动当成新基线留下（实测：甲撤不掉）。 */
+  hookSave('MESSAGE_SWIPED', () => {
+    rebuildFromChat(); consumeWorldEdit();
+    try { clearConsumedNextStory(); } catch (e) {}   // v6.0.0：swipe / 重新生成落地同样消耗「下一步剧情」
+    inject(); rerender();
+    if (mgrIsSub()) { try { mgrAfterMessage(); } catch (e) {} }
+  });
+  /* 删楼 / 编辑消息（v1.9.0）：这两个事件以前**根本没监听**，所以删掉几轮之后
+   * 设定停在删除前的状态，用户只能手动删条目。现在按现存楼层重放即可自动回退。 */
+  hookSave('MESSAGE_DELETED', () => { rebuildFromChat(); inject(); rerender(); });
+  hookSave('MESSAGE_EDITED', () => {
+    rebuildFromChat(); consumeWorldEdit(); inject(); rerender();
+    if (mgrIsSub()) { try { const a = ctx().chat || []; const last = a[a.length - 1]; if (last && !last.is_user) mgrAfterMessage(); } catch (e) {} }
+  });
+  /* 主 API 写入（2026-12-02）：AI 回复落地后读正文末尾的 <world_edit>。
+   * ⚠️ 必须挂 MESSAGE_RECEIVED 而不是 MESSAGE_SENT —— 后者是**用户**消息入 chat 时，
+   *    那时 AI 还没回，读到的永远是上一条。 */
+  hookSave('MESSAGE_RECEIVED', () => {
+    consumeWorldEdit();
+    /* v6.0.0：「下一步剧情」只对下一轮生效 —— 这一轮 AI 回复落地后自动清空（含主 / 副模式；删楼不复活） */
+    let nextCleared = 0;
+    try { nextCleared = clearConsumedNextStory(); } catch (e) {}
+    inject();
+    if (nextCleared) { try { rerender(); } catch (e) {} }
+    if (mgrIsSub()) { try { mgrAfterMessage(); } catch (e) {} }
+    else { try { orgAfterMessage(); } catch (e) {} }
+  });
+

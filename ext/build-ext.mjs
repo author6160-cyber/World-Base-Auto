@@ -2,16 +2,18 @@
  * ST 原生扩展产物构建器（单一真源 → 零漂移）
  * ------------------------------------------------------------
  * 源：
- *   books/skeleton.json + books/entries.json + books/frag/*.md
- *   script/编辑器.src.js
+ *   books/skeleton.json + books/entries.json + books/frag/*.md + books/sub/*.md
+ *   script/src/*.js + script/src/09-panel.css
  *
- * 产物（纯 ASCII 模块路径，供根目录 index.js 作为 ES Module 直接加载）：
- *   ext/rules.js    5 条内置常驻规则（逐字等于 books/frag/*.md）
- *   ext/editor.js   世界基底编辑器 ESM 包装（export function bootEditor）
+ * 产物（供测试与根目录 index.js 作为 ES Module 直接加载）：
+ *   script/编辑器.src.js            由 script/src/* 组装的完整 IIFE 源（供测试与历史兼容）
+ *   ext/rules.js                    3 条内置常驻规则（逐字等于 books/frag/*.md）+ RULES_TOKEN_BUDGET
+ *   ext/editor.js                   世界基底编辑器 ESM 包装（export function bootEditor）
+ *   books/世界基底-自动-世界书.json  可手动导入酒馆的独立规则世界书 JSON
  *
  * 用法：
- *   node ext/build-ext.mjs          生成 ext/*.js
- *   node ext/build-ext.mjs --check  只校验产物是否与源逐字一致 + manifest 版本同步
+ *   node ext/build-ext.mjs          生成全部产物
+ *   node ext/build-ext.mjs --check  只校验全部产物是否与源逐字一致 + manifest 版本同步
  * ============================================================ */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,17 +23,55 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 const check = process.argv.includes('--check');
 
+const EDITOR_MODULES = [
+  '00-header.js',
+  '01-schema.js',
+  '02-store.js',
+  '03-render-player.js',
+  '04-story-inject.js',
+  '05-ui-core.js',
+  '06-plot-engine.js',
+  '07-ui-pages.js',
+  '08-maint.js',
+  '09-panel.css',
+  '10-subapi.js',
+  '11-sheets-export.js',
+  '12-we-engine.js',
+  '13-templates-boot.js',
+];
+
 function readText(rel) {
   const p = path.join(ROOT, rel);
   if (!fs.existsSync(p)) throw new Error('源文件不存在：' + rel);
   return fs.readFileSync(p, 'utf8');
 }
 
-function buildRulesModule() {
+function assembleEditorSource() {
+  const parts = [];
+  for (const name of EDITOR_MODULES) {
+    const raw = readText(path.join('script/src', name)).replace(/\r\n/g, '\n');
+    if (name.endsWith('.css')) {
+      const cssBody = raw.replace(/\n$/, '');
+      if (cssBody.includes('`') || cssBody.includes('\\')) {
+        throw new Error('script/src/' + name + ' 含反引号或反斜杠，需先转义再打包进模板字符串');
+      }
+      parts.push('  const PANEL_CSS = `\n' + cssBody + '\n`;\n');
+    } else {
+      parts.push(raw);
+    }
+  }
+  return parts.join('');
+}
+
+function buildRulesArtifacts() {
   const skeleton = JSON.parse(readText('books/skeleton.json'));
   const entriesMap = JSON.parse(readText('books/entries.json'));
+  if (skeleton._variants) throw new Error('books/skeleton.json 存在废弃字段 _variants');
+  if (!skeleton.name) throw new Error('books/skeleton.json 缺少 name');
   const items = [];
+  const wbEntries = {};
   let totalChars = 0;
+  let wbIdx = 0;
 
   for (const uid of Object.keys(entriesMap)) {
     const meta = skeleton.entries && skeleton.entries[uid];
@@ -50,8 +90,17 @@ function buildRulesModule() {
       order: Number(meta.order),
       content,
     });
+    wbEntries[String(wbIdx)] = { ...meta, uid: wbIdx, content };
+    wbIdx++;
     totalChars += content.length;
   }
+
+  const wbObj = { name: skeleton.name, description: skeleton.description };
+  for (const [k, val] of Object.entries(skeleton)) {
+    if (k === 'name' || k === 'description' || k === 'entries') continue;
+    wbObj[k] = val;
+  }
+  wbObj.entries = wbEntries;
 
   /* v5.2.0：副 API 模式（主 AI 只写正文）的规则替换文本 —— books/sub/<同名文件>.md。
    * 只替换 content，位置/深度/顺序沿用主规则（同一 uid），切换模式时不会打乱世界书落位。 */
@@ -91,11 +140,13 @@ function buildRulesModule() {
     return { file: protoFile, text: text, cats: cats, defaults: defaults };
   }
   const proto = buildProtocolTemplate();
+  const tokenBudget = Number(skeleton.tokenBudget) || 7200;
 
-  return [
+  const rulesModule = [
     '/* 由 ext/build-ext.mjs 从 books/frag/*.md + books/skeleton.json 自动生成，请勿手改。 */',
     'export const RULES_BOOK_NAME = ' + JSON.stringify(String(skeleton.name || '')) + ';',
     'export const RULES_TOTAL_CHARS = ' + totalChars + ';',
+    'export const RULES_TOKEN_BUDGET = ' + tokenBudget + ';',
     'export const BUILTIN_RULES = ' + JSON.stringify(items, null, 2) + ';',
     'export const SUB_RULES = ' + JSON.stringify(subItems, null, 2) + ';',
     'export const PROTOCOL_FILE = ' + JSON.stringify(proto.file) + ';',
@@ -103,24 +154,26 @@ function buildRulesModule() {
     'export const CAT_DEFAULT_PROMPTS = ' + JSON.stringify(proto.defaults, null, 2) + ';',
     '',
   ].join('\n');
+
+  return { rulesModule, worldbookJson: JSON.stringify(wbObj, null, 2) + '\n' };
 }
 
-function wrapIifeAsModule(srcRel, exportName) {
-  const raw = readText(srcRel).replace(/\r\n/g, '\n');
+function wrapIifeAsModule(rawSrc, srcLabel, exportName) {
+  const raw = rawSrc.replace(/\r\n/g, '\n');
   const openToken = '\n(() => {\n  \'use strict\';\n';
   const closeToken = '\n})();';
   const openIdx = raw.indexOf(openToken);
-  if (openIdx < 0) throw new Error(srcRel + ' 找不到标准 IIFE 起点：' + JSON.stringify(openToken));
+  if (openIdx < 0) throw new Error(srcLabel + ' 找不到标准 IIFE 起点：' + JSON.stringify(openToken));
   const closeIdx = raw.lastIndexOf(closeToken);
-  if (closeIdx < openIdx) throw new Error(srcRel + ' 找不到标准 IIFE 终点');
+  if (closeIdx < openIdx) throw new Error(srcLabel + ' 找不到标准 IIFE 终点');
   const tail = raw.slice(closeIdx + closeToken.length);
-  if (tail.trim()) throw new Error(srcRel + ' IIFE 结尾后存在多余代码');
+  if (tail.trim()) throw new Error(srcLabel + ' IIFE 结尾后存在多余代码');
 
   const header = raw.slice(0, openIdx);
   const body = raw.slice(openIdx + openToken.length, closeIdx);
 
   return [
-    '/* 由 ext/build-ext.mjs 从 ' + srcRel + ' 自动生成，请勿手改。 */',
+    '/* 由 ext/build-ext.mjs 从 ' + srcLabel + ' 自动生成，请勿手改。 */',
     header,
     'export function ' + exportName + '() {',
     '  \'use strict\';',
@@ -131,13 +184,16 @@ function wrapIifeAsModule(srcRel, exportName) {
   ].join('\n');
 }
 
-const editorRaw = readText('script/编辑器.src.js');
+const editorRaw = assembleEditorSource();
 const editorVer = (editorRaw.match(/const VERSION\s*=\s*'([\d.]+)'/) || [])[1];
 if (!editorVer) throw new Error('无法从编辑器脚本源码读取 VERSION');
+const { rulesModule, worldbookJson } = buildRulesArtifacts();
 
 const outputs = [
-  { rel: 'ext/rules.js', content: buildRulesModule() },
-  { rel: 'ext/editor.js', content: wrapIifeAsModule('script/编辑器.src.js', 'bootEditor') },
+  { rel: 'script/编辑器.src.js', content: editorRaw },
+  { rel: 'ext/rules.js', content: rulesModule },
+  { rel: 'ext/editor.js', content: wrapIifeAsModule(editorRaw, 'script/编辑器.src.js', 'bootEditor') },
+  { rel: 'books/世界基底-自动-世界书.json', content: worldbookJson },
 ];
 
 let bad = false;
