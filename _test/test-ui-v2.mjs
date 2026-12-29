@@ -1704,8 +1704,8 @@ console.log('\n=== 5r. 删除 AI 楼层：反馈同步清理 / 空态 / 最近�
   closeP();
 }
 
-/* ---------- 5s. v6.0.0 剧情页：下一步剧情（仅作者 / 一次性 / AI 回复落地清空） ---------- */
-console.log('\n=== 5s. 剧情页 · 下一步剧情：保存 / 注入 / AI 回复落地清空 / 清空按钮 ===');
+/* ---------- 5s. v6.7.0 剧情页：下一步剧情（有序节拍 / 仅作者 / 一次性 / AI 回复落地清空） ---------- */
+console.log('\n=== 5s. 剧情页 · 下一步剧情（节拍列表）：保存 / 注入 / AI 回复落地清空 / 清空按钮 ===');
 {
   ctx.chat = [{ is_user: true, mes: '开始' }];
   delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_force; delete meta.sjda_story;
@@ -1715,37 +1715,148 @@ console.log('\n=== 5s. 剧情页 · 下一步剧情：保存 / 注入 / AI 回�
   btnHandlers['编辑世界基底（自动）']();
   check('「剧情」页签存在且显示（页签栏可点）', !!P().querySelector('[data-sjda-tab="story"]') && /剧情/.test(P().querySelector('[data-sjda-tab="story"]').textContent), P().querySelector('[data-sjda-tab="story"]') && P().querySelector('[data-sjda-tab="story"]').textContent);
   click(P().querySelector('[data-sjda-tab="story"]'));
-  check('剧情页渲染「下一步剧情」栏（仅你填写 · 一次性）+ 保存 / 清空按钮 + 提示自动清空',
-    !!P().querySelector('[data-sjda-story] [data-sjda-nextinput]') && !!P().querySelector('[data-sjda-nextsave]') && !!P().querySelector('[data-sjda-nextclear]')
+  const row0 = P().querySelector('[data-sjda-beat-row]');
+  check('剧情页渲染「下一步剧情」节拍栏：默认 1 拍（动作）+ 类型下拉 / 文本 / 保存 / 清空 + 提示自动清空',
+    !!P().querySelector('[data-sjda-story] [data-sjda-beat-text]') && !!row0
+    && row0.querySelector('[data-sjda-beat-type]').value === '动作'
+    && row0.querySelector('[data-sjda-beat-type]').options.length === 6
+    && !!P().querySelector('[data-sjda-beatadd]') && !!P().querySelector('[data-sjda-nextsave]') && !!P().querySelector('[data-sjda-nextclear]')
     && /下一步剧情/.test(P().querySelector('[data-sjda-nextcard]').textContent) && /仅你填写 · 一次性/.test(P().querySelector('[data-sjda-nextcard]').textContent)
     && /AI 回复落地后自动清空/.test(P().querySelector('[data-sjda-nextcard]').textContent));
-  setInput(P().querySelector('[data-sjda-nextinput]'), '今晚让林知夏去钟楼顶层');
+  setInput(P().querySelector('[data-sjda-beat-text]'), '今晚让林知夏去钟楼顶层');
   click(P().querySelector('[data-sjda-nextsave]'));
   const stSaved = JSON.parse(meta.sjda_story || '{}');
-  check('保存下一步剧情：写入 sjda_story.next 并进入注入（<world_auto> 之外的独立引导块）',
+  const injSaved = (injections['sjda_base'] || {}).value || '';
+  check('保存下一步剧情：写入 sjda_story.next（beats 1 条 + text 同步）并进入注入（编号 1. 【动作】；<world_auto> 之外的独立引导块）',
     stSaved.next && stSaved.next.text === '今晚让林知夏去钟楼顶层'
-    && /【下一步剧情 · 本轮引导】/.test((injections['sjda_base'] || {}).value || '')
-    && /今晚让林知夏去钟楼顶层/.test((injections['sjda_base'] || {}).value || '')
-    && ((injections['sjda_base'] || {}).value || '').indexOf('</world_auto>') < ((injections['sjda_base'] || {}).value || '').indexOf('【下一步剧情 · 本轮引导】'),
-    JSON.stringify(stSaved));
+    && Array.isArray(stSaved.next.beats) && stSaved.next.beats.length === 1
+    && stSaved.next.beats[0].type === '动作' && stSaved.next.beats[0].text === '今晚让林知夏去钟楼顶层'
+    && /【下一步剧情 · 本轮引导】/.test(injSaved)
+    && /1\. 【动作】今晚让林知夏去钟楼顶层/.test(injSaved)
+    && /把下面这一拍自然写进正文/.test(injSaved)
+    && injSaved.indexOf('</world_auto>') < injSaved.indexOf('【下一步剧情 · 本轮引导】'),
+    JSON.stringify({ stSaved, tail: injSaved.slice(-320) }));
   check('填了下一步剧情后「剧情」页签显示小标记', !!P().querySelector('[data-sjda-tab="story"] .sjda-tabbadge'));
-  check('剧情页输入框回显已保存内容', P().querySelector('[data-sjda-nextinput]').value === '今晚让林知夏去钟楼顶层');
+  check('剧情页节拍输入框回显已保存内容', P().querySelector('[data-sjda-beat-text]').value === '今晚让林知夏去钟楼顶层');
   ctx.chat.push({ is_user: false, mes: '林知夏收拾好行囊，推门走进夜色。' });
   fire('message_received');
   const stAfter = JSON.parse(meta.sjda_story || '{"next":{"text":""}}');
-  check('AI 回复落地 → 下一步剧情自动清空（story.next 空、注入不再带、页签标记消失）',
-    !String((stAfter.next || {}).text || '').trim()
+  check('AI 回复落地 → 下一步剧情自动清空（story.next 空 + beats 空、注入不再带、页签标记消失）',
+    !String((stAfter.next || {}).text || '').trim() && !((stAfter.next || {}).beats || []).length
     && !/下一步剧情 · 本轮引导/.test((injections['sjda_base'] || {}).value || '')
     && !P().querySelector('[data-sjda-tab="story"] .sjda-tabbadge'),
     JSON.stringify({ stAfter, badge: !!P().querySelector('[data-sjda-tab="story"] .sjda-tabbadge') }));
-  check('重开剧情页：输入框为空（已清空）', P().querySelector('[data-sjda-nextinput]') && P().querySelector('[data-sjda-nextinput]').value === '');
+  check('重开剧情页：节拍输入框为空（已清空）', P().querySelector('[data-sjda-beat-text]') && P().querySelector('[data-sjda-beat-text]').value === '');
   /* 清空按钮 */
-  setInput(P().querySelector('[data-sjda-nextinput]'), '临时想法');
+  setInput(P().querySelector('[data-sjda-beat-text]'), '临时想法');
   click(P().querySelector('[data-sjda-nextsave]'));
   check('再保存后注入带回', /临时想法/.test((injections['sjda_base'] || {}).value || ''));
   click(P().querySelector('[data-sjda-nextclear]'));
   const stCleared = JSON.parse(meta.sjda_story || '{"next":{"text":""}}');
-  check('点「清空」→ 下一步剧情清空、注入不再带', !String((stCleared.next || {}).text || '').trim() && !/临时想法/.test((injections['sjda_base'] || {}).value || ''), JSON.stringify(stCleared));
+  check('点「清空」→ 下一步剧情清空、注入不再带', !String((stCleared.next || {}).text || '').trim() && !((stCleared.next || {}).beats || []).length && !/临时想法/.test((injections['sjda_base'] || {}).value || ''), JSON.stringify(stCleared));
+  closeP();
+}
+
+/* ---------- 5ad. v6.7.0 下一步剧情：有序节拍（交错类型按行顺序 / ↑↓调整 / 增删 / 上限 / 草稿保留 / 旧数据整段兼容） ---------- */
+console.log('\n=== 5ad. 下一步剧情 · 有序节拍：混合类型按顺序注入 / ↑↓ / 增删 / 整段兼容 / 草稿保留 ===');
+{
+  ctx.chat = [{ is_user: true, mes: '开始' }];
+  delete meta.sjda_ops; delete meta.sjda_feedback; delete meta.sjda_force;
+  meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] }]);
+  const seedBeats = [
+    { type: '动作', text: '沈砚推门走进茶馆，目光扫过堂内' },
+    { type: '神态', text: '沈砚看见角落里的林知夏，脚步一顿、眉头微皱' },
+    { type: '内心想法', text: '沈砚：她怎么会在这里？' },
+    { type: '台词', text: '林知夏：「你来了。」' },
+  ];
+  meta.sjda_story = JSON.stringify({ next: { text: '', beats: seedBeats, at: 1 } });
+  openCur(); closeP(); btnHandlers['编辑世界基底（自动）']();
+  click(P().querySelector('[data-sjda-tab="story"]'));
+  const rowsNow = () => Array.from(P().querySelectorAll('[data-sjda-beat-row]')).map((r) => ({
+    type: r.querySelector('[data-sjda-beat-type]').value, text: r.querySelector('[data-sjda-beat-text]').value,
+  }));
+  const stNow = () => (JSON.parse(meta.sjda_story || '{"next":{}}').next || {});
+  check('剧情页按保存顺序渲染 4 条节拍（动作 → 神态 → 内心想法 → 台词）', JSON.stringify(rowsNow()) === JSON.stringify(seedBeats), JSON.stringify(rowsNow()));
+  fire('G');
+  const inj1 = (injections['sjda_base'] || {}).value || '';
+  const i1 = inj1.indexOf('1. 【动作】'), i2 = inj1.indexOf('2. 【神态】'), i3 = inj1.indexOf('3. 【内心想法】'), i4 = inj1.indexOf('4. 【台词】');
+  check('注入按行顺序编号 + 类型标签（1 动作 → 2 神态 → 3 内心想法 → 4 台词），并带顺序指令',
+    /按 1 → 4 的顺序把以下节拍自然写进正文/.test(inj1) && i1 >= 0 && i2 > i1 && i3 > i2 && i4 > i3
+    && /不要调换顺序或跳过关键节拍/.test(inj1) && /若与玩家本轮输入冲突，以玩家输入为准/.test(inj1),
+    inj1.slice(inj1.indexOf('【下一步剧情'), inj1.indexOf('【下一步剧情') + 520));
+  /* ↑ 把第 3 条（内心想法）移到第 2 → 动作 → 内心想法 → 神态 → 台词；保存后注入跟随 */
+  click(P().querySelector('[data-sjda-beatup="2"]'));
+  const afterUp = rowsNow();
+  check('点 ↑：第 3 条上移到第 2（动作 → 内心想法 → 神态 → 台词）',
+    afterUp.map((x) => x.type).join('|') === '动作|内心想法|神态|台词', JSON.stringify(afterUp.map((x) => x.type)));
+  click(P().querySelector('[data-sjda-nextsave]'));
+  const inj2 = (injections['sjda_base'] || {}).value || '';
+  const j1 = inj2.indexOf('1. 【动作】'), j2 = inj2.indexOf('2. 【内心想法】'), j3 = inj2.indexOf('3. 【神态】'), j4 = inj2.indexOf('4. 【台词】');
+  check('保存后注入顺序跟随新行序（1 动作 → 2 内心想法 → 3 神态 → 4 台词）',
+    j1 >= 0 && j2 > j1 && j3 > j2 && j4 > j3 && stNow().beats.map((b) => b.type).join('|') === '动作|内心想法|神态|台词',
+    JSON.stringify(stNow().beats.map((b) => b.type)));
+  /* 添加一拍：默认「动作」→ 改「环境」+ 文本 → 保存为第 5 拍；空行保存会被丢弃 */
+  click(P().querySelector('[data-sjda-beatadd]'));
+  check('点「＋ 添加一条节拍」→ 新增第 5 行（默认动作，空内容）', rowsNow().length === 5 && rowsNow()[4].type === '动作' && rowsNow()[4].text === '');
+  const selNew = P().querySelector('[data-sjda-beat-type="4"]');
+  selNew.value = '环境';
+  selNew.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+  setInput(P().querySelector('[data-sjda-beat-text="4"]'), '窗外下起细雨，檐角滴水');
+  click(P().querySelector('[data-sjda-beatadd]'));
+  check('再添加第 6 行留空不填 → 保存时丢弃空行（仍为 5 拍）', rowsNow().length === 6 && rowsNow()[5].text === '');
+  click(P().querySelector('[data-sjda-nextsave]'));
+  const st5 = stNow();
+  check('保存：第 5 拍（环境）落库；空行被丢弃；注入含 5. 【环境】',
+    st5.beats.length === 5 && st5.beats[4].type === '环境' && st5.beats[4].text === '窗外下起细雨，檐角滴水'
+    && /5\. 【环境】窗外下起细雨，檐角滴水/.test((injections['sjda_base'] || {}).value || '')
+    && /按 1 → 5 的顺序/.test((injections['sjda_base'] || {}).value || ''),
+    JSON.stringify(st5.beats));
+  /* ↓ 把第 1 条下移 → 内心想法 排到最前；删掉第 4 条（神态） */
+  click(P().querySelector('[data-sjda-beatdown="0"]'));
+  click(P().querySelector('[data-sjda-beatdel="2"]'));   // 下移后第 3 行是「神态」
+  const afterMove = rowsNow();
+  check('点 ↓ 第 1 条下移 + 删第 4 条（神态）：行顺序 = 内心想法 / 动作 / 台词 / 环境',
+    afterMove.map((x) => x.type).join('|') === '内心想法|动作|台词|环境', JSON.stringify(afterMove.map((x) => x.type)));
+  click(P().querySelector('[data-sjda-nextsave]'));
+  check('保存后落库为 4 拍且注入 1. 【内心想法】在最前',
+    stNow().beats.length === 4 && stNow().beats[0].type === '内心想法'
+    && /1\. 【内心想法】沈砚：她怎么会在这里？/.test((injections['sjda_base'] || {}).value || ''),
+    JSON.stringify(stNow().beats));
+  /* 草稿保留：改了不保存 → 切页再回来还在（AI 重绘也不丢） */
+  setInput(P().querySelector('[data-sjda-beat-text="0"]'), '只存在草稿里还没保存的改写');
+  click(P().querySelector('[data-sjda-tab="cur"]'));
+  click(P().querySelector('[data-sjda-tab="story"]'));
+  check('草稿保留：未保存的节拍改写切页再回来还在（不丢字、未落盘）',
+    rowsNow()[0].text === '只存在草稿里还没保存的改写'
+    && stNow().beats[0].text === '沈砚：她怎么会在这里？',
+    JSON.stringify({ dom: rowsNow()[0], saved: stNow().beats[0] }));
+  /* 旧数据（只有 text）：显示为一条「整段」，注入保持原来的单块措辞、不编号；保存后写入 beats 单条整段 */
+  meta.sjda_story = JSON.stringify({ next: { text: '旧的单段下一步剧情：下一幕去钟楼', at: 0 } });
+  closeP();
+  btnHandlers['编辑世界基底（自动）']();          // 重开面板 = 草稿清空，按落盘数据重新载入（模拟换聊天 / 重开）
+  click(P().querySelector('[data-sjda-tab="story"]'));
+  fire('G');                                     // 重新注入（旧数据文本走旧块）
+  const legacyRows = rowsNow();
+  const injLegacy = (injections['sjda_base'] || {}).value || '';
+  check('旧数据兼容：只有 text 的聊天显示为 1 条「整段」节拍；注入保持旧单块措辞（不编号、无节拍指令）',
+    legacyRows.length === 1 && legacyRows[0].type === '整段' && legacyRows[0].text === '旧的单段下一步剧情：下一幕去钟楼'
+    && /【下一步剧情 · 本轮引导】/.test(injLegacy) && /旧的单段下一步剧情：下一幕去钟楼/.test(injLegacy)
+    && !/1\. 【/.test(injLegacy) && /以上是作者为下一轮正文填写的剧情走向引导/.test(injLegacy),
+    JSON.stringify({ legacyRows, tail: injLegacy.slice(-300) }));
+  click(P().querySelector('[data-sjda-nextsave]'));
+  check('旧数据不改直接保存：规范化为 1 条整段节拍（text 同步），注入仍是旧单块措辞',
+    stNow().beats.length === 1 && stNow().beats[0].type === '整段'
+    && stNow().text === '旧的单段下一步剧情：下一幕去钟楼'
+    && !/1\. 【/.test((injections['sjda_base'] || {}).value || ''));
+  /* 上限：12 条满后不再显示添加按钮 */
+  const twelve = [];
+  for (let i = 0; i < 12; i++) twelve.push({ type: '动作', text: '第 ' + (i + 1) + ' 拍' });
+  meta.sjda_story = JSON.stringify({ next: { text: '', beats: twelve, at: 1 } });
+  closeP();
+  btnHandlers['编辑世界基底（自动）']();
+  click(P().querySelector('[data-sjda-tab="story"]'));
+  check('节拍上限 12 条：满 12 条时隐藏「添加一条节拍」并显示已达上限提示',
+    rowsNow().length === 12 && !P().querySelector('[data-sjda-beatadd]') && /已达上限 12 拍/.test(P().querySelector('[data-sjda-nextcard]').textContent));
   closeP();
 }
 

@@ -1731,7 +1731,7 @@
     try { cleanupMindNowRegex(); } catch (e) { /* 清不掉也无妨 */ }
     UI.catId = null; UI.itemId = null; UI.mode = 'read'; UI.expanded = {}; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
     UI.playerEdit = false; playerDraft = null;   // v5.3.2：每次打开面板回到玩家资料页（编辑态草稿不跨开合保留）
-    UI.nextDraft = null;                         // v6.0.0：下一步剧情草稿不跨开合保留
+    UI.nextDraft = null;                         // v6.7.0：下一步剧情节拍草稿不跨开合保留
     UI.sumOld = false; UI.sumDone = false;       // v6.0.0 P4：剧情页展开态不跨开合保留
     maintPreview = null; maintFormErr = '';      // v6.0.0 P5：维护预览不跨开合保留
     /* v5.0.0：默认停在玩家页；本聊天还没有玩家 → 首次自动建（名称取 <user> 名；之后不再自动同步） */
@@ -1833,8 +1833,8 @@
         else if (Object.prototype.hasOwnProperty.call(playerDraft.cur.f, pfk)) playerDraft.cur.f[pfk] = String(t.value || '');
         return;
       }
-      /* v6.0.0 剧情页：下一步剧情输入草稿（AI 重绘不丢字；保存才落盘） */
-      if (t.getAttribute('data-sjda-nextinput') != null) { UI.nextDraft = String(t.value || ''); return; }
+      /* v6.7.0 剧情页：下一步剧情节拍文本草稿（AI 重绘不丢字；保存才落盘） */
+      if (t.getAttribute('data-sjda-beat-text') != null) { syncNextDraftFromDom(); return; }
       /* v6.0.0 分类浮层：提示词字数实时更新 */
       if (t.getAttribute('data-sjda-catprompt') != null) {
         const row = t.closest ? t.closest('[data-sjda-catcfgrow]') : null;
@@ -1859,6 +1859,8 @@
     root.addEventListener('change', (e) => {
       const t = e.target;
       if (!t || !t.getAttribute) return;
+      /* v6.7.0 剧情页：下一步剧情节拍类型（只记进草稿，不重绘免失焦；行顺序仍由 ↑ ↓ 决定） */
+      if (t.getAttribute('data-sjda-beat-type') != null) { syncNextDraftFromDom(); return; }
       /* v5.1.0 自动整理：间隔 / 整理模型（全局设置，改完存盘即可，不重绘浮层免丢焦点） */
       if (t.getAttribute('data-sjda-orgevery') != null) {
         const n = Math.floor(Number(t.value));
@@ -2270,6 +2272,11 @@
         'data-sjda-itemstate':  (v) => openStateSheet('role', v),
         'data-sjda-nextsave':   () => storySaveNext(),
         'data-sjda-nextclear':  () => storyClearNext(),
+        /* v6.7.0 下一步剧情：有序节拍（添加 / 删除 / 上移 / 下移） */
+        'data-sjda-beatadd':    () => nextBeatAdd(),
+        'data-sjda-beatdel':    (v) => nextBeatDel(parseInt(v, 10)),
+        'data-sjda-beatup':     (v) => nextBeatMove(parseInt(v, 10), -1),
+        'data-sjda-beatdown':   (v) => nextBeatMove(parseInt(v, 10), 1),
         /* ---- v6.0.0 P4 剧情页：场景 / 事件 / 大总结 ---- */
         'data-sjda-sceneedit':  () => openSceneSheet(),
         'data-sjda-sceneok':    () => sceneSheetOk(),

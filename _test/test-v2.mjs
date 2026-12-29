@@ -3625,6 +3625,120 @@ console.log('\n=== 35. v6.6.0 人物长期规划：字段 / 只注入在场 / �
   }
 }
 
+
+console.log('\n=== 36. v6.7.0 下一步剧情 · 有序节拍（按行顺序编号注入 / 类型标签 / 规范归一 / 一次性清空 / 旧数据兼容 / 副 API 模式） ===');
+{
+  const mkStory = (next, opts) => {
+    const h = makeHarness();
+    h.meta.sjda_base = v2Seed([{ name: '角色', items: [roleSpec('林知夏', {}, { id: 'r1' })] }]);
+    h.meta.sjda_story = JSON.stringify({ next: next });
+    if (opts && opts.sub) {
+      h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4 }));
+      h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+      h.ctx.mainApi = 'openai';
+      h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+      h.ctx.getChatCompletionModel = () => 'mgr-model';
+    }
+    h.ctx.chat = [{ is_user: true, mes: '开始' }];
+    run(h);
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    return h;
+  };
+
+  /* A. 交错类型节拍：按行顺序编号，带类型标签；旧 text 过期时以 beats 为准 */
+  {
+    const beats = [
+      { type: '动作', text: '沈砚推门走进茶馆，目光扫过堂内' },
+      { type: '神态', text: '沈砚看见角落里的林知夏，脚步一顿、眉头微皱' },
+      { type: '内心想法', text: '沈砚：她怎么会在这里？' },
+      { type: '台词', text: '林知夏：「你来了。」' },
+      { type: '环境', text: '窗外雨声渐大' },
+    ];
+    const h = mkStory({ text: '过期的旧文本不该出现', beats: beats, at: 1 });
+    const v = injBase(h);
+    const a = v.indexOf('【下一步剧情 · 本轮引导】');
+    const blk = a >= 0 ? v.slice(a) : '';
+    const p1 = blk.indexOf('1. 【动作】沈砚推门走进茶馆，目光扫过堂内');
+    const p2 = blk.indexOf('2. 【神态】沈砚看见角落里的林知夏，脚步一顿、眉头微皱');
+    const p3 = blk.indexOf('3. 【内心想法】沈砚：她怎么会在这里？');
+    const p4 = blk.indexOf('4. 【台词】林知夏：「你来了。」');
+    const p5 = blk.indexOf('5. 【环境】窗外雨声渐大');
+    check('v6.7.0 节拍注入：5 拍按行顺序编号 + 类型标签（动作 / 神态 / 内心想法 / 台词 / 环境 交错顺序保持）',
+      a >= 0 && v.indexOf('</world_auto>') >= 0 && a > v.indexOf('</world_auto>')
+      && p1 >= 0 && p2 > p1 && p3 > p2 && p4 > p3 && p5 > p4,
+      blk.slice(0, 420));
+    check('v6.7.0 节拍注入：带顺序指令（按 1 → 5 / 上一拍发生后再写下一拍 / 不要调换顺序或跳过关键节拍 / 冲突以玩家输入为准）',
+      /按 1 → 5 的顺序把以下节拍自然写进正文/.test(blk)
+      && /上一拍发生后再写下一拍/.test(blk) && /不要调换顺序或跳过关键节拍/.test(blk)
+      && /若与玩家本轮输入冲突，以玩家输入为准/.test(blk) && /不要照抄序号 \/ 类型标签/.test(blk),
+      blk.slice(0, 520));
+    check('v6.7.0 节拍规范源：beats 存在时忽略过期 text（旧文本不进注入）', !v.includes('过期的旧文本不该出现'));
+  }
+
+  /* B. 归一：未知类型 → 动作；空行丢弃；>12 拍截断；单拍 >200 字截断 */
+  {
+    const longText = '甲'.repeat(199) + '乙丙';
+    const beats = [{ type: '奇怪类型', text: '第一条' }, { type: '动作', text: '   ' }, { type: '台词', text: longText }];
+    for (let i = 0; i < 11; i++) beats.push({ type: '环境', text: '补充' + (i + 1) });
+    const h = mkStory({ text: '', beats: beats, at: 1 });
+    const v = injBase(h);
+    const numbered = (v.match(/\n\d+\. 【/g) || []).length;
+    check('v6.7.0 归一：未知类型归「动作」+ 空行丢弃 + 最多 12 拍（第 13 拍被截断不注入）',
+      /1\. 【动作】第一条/.test(v) && numbered === 12 && !v.includes('补充11'), JSON.stringify({ numbered }));
+    check('v6.7.0 归一：单拍超过 200 字被截断（甲乙截断在 200 字，不带丙）',
+      v.includes('甲'.repeat(199) + '乙') && !v.includes('乙丙'), 'longText tail in injection? ' + v.includes('乙丙'));
+  }
+
+  /* C. 单拍 / 整段 / 旧 text 的措辞差异 */
+  {
+    const h1 = mkStory({ text: '', beats: [{ type: '整段', text: '一大段自由文本引导，不分拍' }], at: 1 });
+    const v1 = injBase(h1);
+    check('v6.7.0 单条「整段」= 旧的单块措辞（不编号、不带节拍指令、不出现 1. 【整段】）',
+      /【下一步剧情 · 本轮引导】\n一大段自由文本引导，不分拍/.test(v1) && !/1\. 【/.test(v1)
+      && /以上是作者为下一轮正文填写的剧情走向引导/.test(v1) && !/按 1 →/.test(v1));
+    const h2 = mkStory({ text: '', beats: [{ type: '动作', text: '只有一拍动作' }], at: 1 });
+    const v2 = injBase(h2);
+    check('v6.7.0 单条非整段节拍：编号 1. 【动作】+ 单拍指令（把下面这一拍自然写进正文）',
+      /把下面这一拍自然写进正文/.test(v2) && /1\. 【动作】只有一拍动作/.test(v2) && !/按 1 → 1/.test(v2));
+    const h3 = mkStory({ text: '旧的只有 text 的单段引导', at: 0 });
+    const v3 = injBase(h3);
+    check('v6.7.0 旧数据（只有 text）：保持旧单块措辞，零回归',
+      /【下一步剧情 · 本轮引导】\n旧的只有 text 的单段引导/.test(v3) && !/1\. 【/.test(v3) && /以上是作者为下一轮正文填写的剧情走向引导/.test(v3));
+  }
+
+  /* D. 一次性：AI 回复落地同时清空 beats 与 text；删楼不复活 */
+  {
+    const h = mkStory({ text: '', beats: [{ type: '动作', text: '推门' }, { type: '台词', text: '你来了' }], at: 1 });
+    check('v6.7.0 清空前：节拍块在注入里', /1\. 【动作】推门/.test(injBase(h)) && /2\. 【台词】你来了/.test(injBase(h)));
+    h.ctx.chat.push({ is_user: false, mes: '正文。' });
+    fire(h, 'message_received');
+    const st = JSON.parse(h.meta.sjda_story || '{"next":{}}').next || {};
+    check('v6.7.0 AI 回复落地：beats 与 text 同时清空、注入不再带节拍块',
+      !String(st.text || '').trim() && !(st.beats || []).length && !/下一步剧情 · 本轮引导/.test(injBase(h)), JSON.stringify(st));
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    check('v6.7.0 删掉该 AI 楼层：下一步剧情保持已清空、不复活', !/下一步剧情 · 本轮引导/.test(injBase(h)));
+  }
+
+  /* E. swipe / 重新生成落地同样清空节拍 */
+  {
+    const h = mkStory({ text: '', beats: [{ type: '动作', text: 'swipe 前的节拍' }], at: 1 });
+    h.ctx.chat = [{ is_user: true, mes: '开始' }, { is_user: false, mes: '正文。' }];
+    fire(h, 'message_swiped');
+    const st = JSON.parse(h.meta.sjda_story || '{"next":{}}').next || {};
+    check('v6.7.0 swipe 落地：节拍清空、注入不再带', !String(st.text || '').trim() && !(st.beats || []).length && !/swipe 前的节拍/.test(injBase(h)), JSON.stringify(st));
+  }
+
+  /* F. 副 API 接管模式：主 AI 同样拿到编号节拍块（与主模式一致） */
+  {
+    const h = mkStory({ text: '', beats: [{ type: '动作', text: '副模式节拍一' }, { type: '内心想法', text: '副模式节拍二' }], at: 1 }, { sub: true });
+    const v = injBase(h);
+    check('v6.7.0 副 API 模式：节拍块同样注入主 AI（1 动作 → 2 内心想法，编号 + 指令）',
+      /按 1 → 2 的顺序把以下节拍自然写进正文/.test(v) && /1\. 【动作】副模式节拍一/.test(v) && /2\. 【内心想法】副模式节拍二/.test(v),
+      v.slice(-400));
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

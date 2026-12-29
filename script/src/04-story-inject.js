@@ -155,9 +155,33 @@
       at: Number(o.at) || 0,
     };
   }
+  /* v6.7.0：下一步剧情 = 有序节拍列表（一条一拍：类型 + 内容；列表从上到下就是正文顺序）。
+   * 旧的单段 text 继续兼容：没有 beats 时按单块引导；有 beats 时 text 由 beats 拼出（规范值，供旧版本 / 页签标记 / 回退用）。 */
+  const NEXT_BEAT_TYPES = ['动作', '神态', '台词', '内心想法', '环境', '整段'];
+  const NEXT_BEAT_MAX = 12;
+  const NEXT_BEAT_TEXT_MAX = 200;
+  function storyNextBeatsNorm(arr) {
+    if (!Array.isArray(arr)) return [];
+    const out = [];
+    for (const raw of arr) {
+      if (!raw || typeof raw !== 'object') continue;
+      const ty = NEXT_BEAT_TYPES.indexOf(String(raw.type || '')) >= 0 ? String(raw.type) : '动作';
+      const txt = String(raw.text == null ? '' : raw.text).replace(/\r\n?/g, '\n').trim().slice(0, NEXT_BEAT_TEXT_MAX);
+      if (!txt) continue;
+      out.push({ type: ty, text: txt });
+      if (out.length >= NEXT_BEAT_MAX) break;
+    }
+    return out;
+  }
+  function storyNextTextOf(beats) {
+    return (beats || []).map((b) => String((b && b.text) || '').trim()).filter(Boolean).join('\n').trim();
+  }
   function storyNextNorm(nx) {
     const o = (nx && typeof nx === 'object' && !Array.isArray(nx)) ? nx : {};
-    return { text: String(o.text == null ? '' : o.text).replace(/\r\n?/g, '\n').trim(), at: Number(o.at) || 0 };
+    const beats = storyNextBeatsNorm(o.beats);
+    let text = String(o.text == null ? '' : o.text).replace(/\r\n?/g, '\n').trim();
+    if (beats.length) text = storyNextTextOf(beats);     // 节拍是规范源：旧 text 过期时以节拍为准
+    return { text: text, beats: beats, at: Number(o.at) || 0 };
   }
   /* v6.0.0 P4：场景 / 事件流水 / 大总结（都在同一个聊天槽 sjda_story，不进 base、不进补丁）。
    * 事件：{ id, floor, mkey, time, place, text, at }；mkey = weKey(msg) 绑楼层（删楼/编辑/swipe 自动清）。
@@ -195,7 +219,7 @@
     };
   }
   const storySlot = kvSlot(STORY_KEY,
-    () => ({ scene: storySceneNorm(null), next: { text: '', at: 0 }, events: [], summaries: [], autoSum: false, autoSumAt: 0 }),
+    () => ({ scene: storySceneNorm(null), next: storyNextNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0 }),
     (o) => {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
       return {
@@ -210,7 +234,7 @@
     (v) => {
       if (!v) return true;
       if (v.autoSum === true) return false;      // 自动大总结开关是配置，开着的聊天不能把槽删掉
-      if (String((v.next && v.next.text) || '').trim()) return false;
+      if (String((v.next && v.next.text) || '').trim() || ((v.next && v.next.beats) || []).length) return false;
       if ((v.events || []).length || (v.summaries || []).length) return false;
       const sc = v.scene || {};
       return !String(sc.time || '').trim() && !String(sc.place || '').trim() && !String(sc.note || '').trim() && !(sc.present || []).length;
@@ -218,15 +242,20 @@
   function readStory() { return storySlot.read(); }
   function writeStory(st) { storySlot.write(st); }
   function storyNextText() { return String(readStory().next.text || '').trim(); }
-  function setStoryNext(text) {
+  /* v6.7.0：保存有序节拍（空文本行丢弃；全部为空 = 清空；text 同步为按顺序拼接的纯文本） */
+  function setStoryNextBeats(beats) {
+    const arr = storyNextBeatsNorm(beats);
+    const txt = storyNextTextOf(arr);
     const st = readStory();
-    st.next = { text: String(text == null ? '' : text).replace(/\r\n?/g, '\n').trim(), at: Date.now() };
+    st.next = { text: txt, beats: arr, at: (arr.length || txt) ? Date.now() : 0 };
     writeStory(st);
+    return arr;
   }
   function clearConsumedNextStory() {
     const st = readStory();
-    if (!String(st.next.text || '').trim()) return 0;
-    st.next = { text: '', at: 0 };
+    const has = String(st.next.text || '').trim() || ((st.next.beats || []).length > 0);
+    if (!has) return 0;
+    st.next = { text: '', beats: [], at: 0 };
     writeStory(st);
     return 1;
   }
@@ -1057,6 +1086,28 @@
    * **只此一处拼** —— 注入与预览都调它，免得两处各拼一次、慢慢漂走（预览=产出同源）。 */
   /* v6.0.0：下一步剧情（仅作者填写的一次性引导）→ 发给主 AI 正文（主 / 副模式都发；不进 <world_auto> 既定事实区） */
   function nextStoryBlock() {
+    const nx = readStory().next || {};
+    const beats = Array.isArray(nx.beats) ? nx.beats : [];
+    /* 单条「整段」= 旧的自由文本用法：保持原来的单块措辞，不编号 */
+    if (beats.length === 1 && beats[0].type === '整段') {
+      const t1 = String(beats[0].text || '').trim();
+      if (!t1) return '';
+      return '\n【下一步剧情 · 本轮引导】\n' + t1
+        + '\n（以上是作者为下一轮正文填写的剧情走向引导：请朝这个方向展开正文，不要把这条指引本身写进正文，也不要因此改动设定。）';
+    }
+    if (beats.length) {
+      const list = beats.map((b, i) => (i + 1) + '. 【' + b.type + '】' + String(b.text || '').trim()).join('\n');
+      if (beats.length === 1) {
+        return '\n【下一步剧情 · 本轮引导】\n'
+          + '把下面这一拍自然写进正文（作者给本轮的方向引导，不是正文；不要照抄序号 / 类型标签）：\n'
+          + list
+          + '\n（只写这一拍；若与玩家本轮输入冲突，以玩家输入为准；不要照抄标签；不要改写设定条目。）';
+      }
+      return '\n【下一步剧情 · 本轮引导】\n'
+        + '按 1 → ' + beats.length + ' 的顺序把以下节拍自然写进正文（作者给本轮的方向引导，不是正文；不要照抄序号 / 类型标签）：\n'
+        + list
+        + '\n（按顺序写：上一拍发生后再写下一拍；可自然衔接，不要调换顺序或跳过关键节拍；若与玩家本轮输入冲突，以玩家输入为准；不要照抄标签；不要改写设定条目。）';
+    }
     const t = storyNextText();
     if (!t) return '';
     return '\n【下一步剧情 · 本轮引导】\n' + t

@@ -39,7 +39,7 @@
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION = '6.6.0';
+  const VERSION = '6.7.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -2184,9 +2184,33 @@
       at: Number(o.at) || 0,
     };
   }
+  /* v6.7.0：下一步剧情 = 有序节拍列表（一条一拍：类型 + 内容；列表从上到下就是正文顺序）。
+   * 旧的单段 text 继续兼容：没有 beats 时按单块引导；有 beats 时 text 由 beats 拼出（规范值，供旧版本 / 页签标记 / 回退用）。 */
+  const NEXT_BEAT_TYPES = ['动作', '神态', '台词', '内心想法', '环境', '整段'];
+  const NEXT_BEAT_MAX = 12;
+  const NEXT_BEAT_TEXT_MAX = 200;
+  function storyNextBeatsNorm(arr) {
+    if (!Array.isArray(arr)) return [];
+    const out = [];
+    for (const raw of arr) {
+      if (!raw || typeof raw !== 'object') continue;
+      const ty = NEXT_BEAT_TYPES.indexOf(String(raw.type || '')) >= 0 ? String(raw.type) : '动作';
+      const txt = String(raw.text == null ? '' : raw.text).replace(/\r\n?/g, '\n').trim().slice(0, NEXT_BEAT_TEXT_MAX);
+      if (!txt) continue;
+      out.push({ type: ty, text: txt });
+      if (out.length >= NEXT_BEAT_MAX) break;
+    }
+    return out;
+  }
+  function storyNextTextOf(beats) {
+    return (beats || []).map((b) => String((b && b.text) || '').trim()).filter(Boolean).join('\n').trim();
+  }
   function storyNextNorm(nx) {
     const o = (nx && typeof nx === 'object' && !Array.isArray(nx)) ? nx : {};
-    return { text: String(o.text == null ? '' : o.text).replace(/\r\n?/g, '\n').trim(), at: Number(o.at) || 0 };
+    const beats = storyNextBeatsNorm(o.beats);
+    let text = String(o.text == null ? '' : o.text).replace(/\r\n?/g, '\n').trim();
+    if (beats.length) text = storyNextTextOf(beats);     // 节拍是规范源：旧 text 过期时以节拍为准
+    return { text: text, beats: beats, at: Number(o.at) || 0 };
   }
   /* v6.0.0 P4：场景 / 事件流水 / 大总结（都在同一个聊天槽 sjda_story，不进 base、不进补丁）。
    * 事件：{ id, floor, mkey, time, place, text, at }；mkey = weKey(msg) 绑楼层（删楼/编辑/swipe 自动清）。
@@ -2224,7 +2248,7 @@
     };
   }
   const storySlot = kvSlot(STORY_KEY,
-    () => ({ scene: storySceneNorm(null), next: { text: '', at: 0 }, events: [], summaries: [], autoSum: false, autoSumAt: 0 }),
+    () => ({ scene: storySceneNorm(null), next: storyNextNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0 }),
     (o) => {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
       return {
@@ -2239,7 +2263,7 @@
     (v) => {
       if (!v) return true;
       if (v.autoSum === true) return false;      // 自动大总结开关是配置，开着的聊天不能把槽删掉
-      if (String((v.next && v.next.text) || '').trim()) return false;
+      if (String((v.next && v.next.text) || '').trim() || ((v.next && v.next.beats) || []).length) return false;
       if ((v.events || []).length || (v.summaries || []).length) return false;
       const sc = v.scene || {};
       return !String(sc.time || '').trim() && !String(sc.place || '').trim() && !String(sc.note || '').trim() && !(sc.present || []).length;
@@ -2247,15 +2271,20 @@
   function readStory() { return storySlot.read(); }
   function writeStory(st) { storySlot.write(st); }
   function storyNextText() { return String(readStory().next.text || '').trim(); }
-  function setStoryNext(text) {
+  /* v6.7.0：保存有序节拍（空文本行丢弃；全部为空 = 清空；text 同步为按顺序拼接的纯文本） */
+  function setStoryNextBeats(beats) {
+    const arr = storyNextBeatsNorm(beats);
+    const txt = storyNextTextOf(arr);
     const st = readStory();
-    st.next = { text: String(text == null ? '' : text).replace(/\r\n?/g, '\n').trim(), at: Date.now() };
+    st.next = { text: txt, beats: arr, at: (arr.length || txt) ? Date.now() : 0 };
     writeStory(st);
+    return arr;
   }
   function clearConsumedNextStory() {
     const st = readStory();
-    if (!String(st.next.text || '').trim()) return 0;
-    st.next = { text: '', at: 0 };
+    const has = String(st.next.text || '').trim() || ((st.next.beats || []).length > 0);
+    if (!has) return 0;
+    st.next = { text: '', beats: [], at: 0 };
     writeStory(st);
     return 1;
   }
@@ -3086,6 +3115,28 @@
    * **只此一处拼** —— 注入与预览都调它，免得两处各拼一次、慢慢漂走（预览=产出同源）。 */
   /* v6.0.0：下一步剧情（仅作者填写的一次性引导）→ 发给主 AI 正文（主 / 副模式都发；不进 <world_auto> 既定事实区） */
   function nextStoryBlock() {
+    const nx = readStory().next || {};
+    const beats = Array.isArray(nx.beats) ? nx.beats : [];
+    /* 单条「整段」= 旧的自由文本用法：保持原来的单块措辞，不编号 */
+    if (beats.length === 1 && beats[0].type === '整段') {
+      const t1 = String(beats[0].text || '').trim();
+      if (!t1) return '';
+      return '\n【下一步剧情 · 本轮引导】\n' + t1
+        + '\n（以上是作者为下一轮正文填写的剧情走向引导：请朝这个方向展开正文，不要把这条指引本身写进正文，也不要因此改动设定。）';
+    }
+    if (beats.length) {
+      const list = beats.map((b, i) => (i + 1) + '. 【' + b.type + '】' + String(b.text || '').trim()).join('\n');
+      if (beats.length === 1) {
+        return '\n【下一步剧情 · 本轮引导】\n'
+          + '把下面这一拍自然写进正文（作者给本轮的方向引导，不是正文；不要照抄序号 / 类型标签）：\n'
+          + list
+          + '\n（只写这一拍；若与玩家本轮输入冲突，以玩家输入为准；不要照抄标签；不要改写设定条目。）';
+      }
+      return '\n【下一步剧情 · 本轮引导】\n'
+        + '按 1 → ' + beats.length + ' 的顺序把以下节拍自然写进正文（作者给本轮的方向引导，不是正文；不要照抄序号 / 类型标签）：\n'
+        + list
+        + '\n（按顺序写：上一拍发生后再写下一拍；可自然衔接，不要调换顺序或跳过关键节拍；若与玩家本轮输入冲突，以玩家输入为准；不要照抄标签；不要改写设定条目。）';
+    }
     const t = storyNextText();
     if (!t) return '';
     return '\n【下一步剧情 · 本轮引导】\n' + t
@@ -3540,7 +3591,7 @@
     fbMore: false,             // 反馈页：已处理 / 已忽略是否展开（临时视图态）
     prefill: null,             // 从反馈「新建条目」进来时带的一次性预填 { title, advice }
     playerEdit: false,         // v5.3.2 玩家页：false = 资料页（查看态）｜true = 编辑模式（配合 playerDraft）
-    nextDraft: null,           // v6.0.0 剧情页：下一步剧情输入草稿（临时视图态，不落盘）
+    nextDraft: null,           // v6.7.0 剧情页：下一步剧情节拍草稿（行数组；临时视图态，不落盘）
     sumOld: false,             // v6.0.0 P4 剧情页：大总结「看上一版」是否展开（临时视图态）
     sumDone: false,            // v6.0.0 P4 剧情页：已总结事件分组是否展开（临时视图态）
     subDraft: '',
@@ -4830,14 +4881,68 @@
   /* ---------- v6.0.0「剧情」页 ----------
    * 自上而下：① 下一步剧情栏（仅作者 · 一次性）→ ② 当前场景卡（副 API 自动 / 手动改）
    *          → ③ 大总结卡（手动生成 + 可选每 20 轮自动）→ ④ 事件流水（绑楼层，最新在上）。 */
+  /* v6.7.0：下一步剧情 = 有序节拍（类型 + 内容；渲染/编辑都按行顺序）。
+   * 草稿 UI.nextDraft = 行数组（不落盘）；旧聊天只有 text 时显示为一条「整段」。 */
+  function nextBeatRowsFromStory() {
+    const st = readStory();
+    const b = (st.next && Array.isArray(st.next.beats)) ? st.next.beats : [];
+    if (b.length) return b.map((x) => ({ type: x.type, text: x.text }));
+    const t = String((st.next && st.next.text) || '').trim();
+    if (t) return [{ type: '整段', text: t }];
+    return [{ type: '动作', text: '' }];
+  }
+  function nextBeatRowsRender() {
+    if (Array.isArray(UI.nextDraft)) return UI.nextDraft;
+    return nextBeatRowsFromStory();
+  }
+  /* 把当前 DOM 里的行同步回草稿（输入 / 改类型 / 增删移 / 保存前都走这里，避免漏事件丢字） */
+  function syncNextDraftFromDom() {
+    const root = panelRoot();
+    if (!root) return Array.isArray(UI.nextDraft) ? UI.nextDraft : [];
+    const rows = Array.from(root.querySelectorAll('[data-sjda-beat-row]'));
+    if (!rows.length) return Array.isArray(UI.nextDraft) ? UI.nextDraft : [];
+    UI.nextDraft = rows.map((row) => {
+      const sel = row.querySelector('[data-sjda-beat-type]');
+      const ta = row.querySelector('[data-sjda-beat-text]');
+      return { type: String((sel && sel.value) || '动作'), text: String((ta && ta.value) || '') };
+    });
+    return UI.nextDraft;
+  }
+  function nextBeatRowHtml(b, i, n) {
+    const typeOpts = NEXT_BEAT_TYPES.map((t) => '<option value="' + esc(t) + '"' + (b.type === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
+    const ph = (b.type === '整段')
+      ? '整段自由文本（不编号，按原来的单块方式引导）'
+      : '这一拍写什么（如：沈砚推门走进茶馆，目光扫过堂内……）';
+    return '<div class="sjda-nextbeat" data-sjda-beat-row="' + i + '">'
+      + '<div class="sjda-nbhead"><span class="sjda-nbnum" title="正文顺序">' + (i + 1) + '</span>'
+      + '<select class="sjda-input sjda-nbtype" data-sjda-beat-type="' + i + '" title="这一拍的类型（只作标记；顺序按行位置）">' + typeOpts + '</select>'
+      + '<button class="sjda-mini" data-sjda-beatup="' + i + '" title="上移"' + (i === 0 ? ' disabled' : '') + '>↑</button>'
+      + '<button class="sjda-mini" data-sjda-beatdown="' + i + '" title="下移"' + (i >= n - 1 ? ' disabled' : '') + '>↓</button>'
+      + '<button class="sjda-mini" data-sjda-beatdel="' + i + '" title="删除这一拍">删</button>'
+      + '</div>'
+      + '<textarea class="sjda-textarea sjda-nbtext" data-sjda-beat-text="' + i + '" rows="2" maxlength="' + NEXT_BEAT_TEXT_MAX + '" placeholder="' + esc(ph) + '">' + esc(b.text || '') + '</textarea>'
+      + '</div>';
+  }
   function storyPageHtml() {
     const base = readBase();
-    const draft = (UI.nextDraft != null) ? String(UI.nextDraft) : storyNextText();
+    const rows = nextBeatRowsRender();
+    const n = rows.length;
+    const listHtml = n
+      ? '<div class="sjda-nblist" data-sjda-beatlist="1">' + rows.map((b, i) => nextBeatRowHtml(b, i, n)).join('') + '</div>'
+      : '<div class="sjda-nbempty">还没有节拍：点下面「＋ 添加一条节拍」添加第一拍。</div>';
+    const addHtml = (n < NEXT_BEAT_MAX)
+      ? '<div class="sjda-itemrelacts"><button class="sjda-btn" data-sjda-beatadd="1">＋ 添加一条节拍</button></div>'
+      : '<div class="sjda-formhint">已达上限 ' + NEXT_BEAT_MAX + ' 拍（可删除后再添加）。</div>';
+    const tip = n
+      ? '共 ' + n + ' 拍（最多 ' + NEXT_BEAT_MAX + ' 拍 · 每拍 ' + NEXT_BEAT_TEXT_MAX + ' 字以内）；从上到下就是正文顺序；类型（动作 / 神态 / 台词 / 内心想法 / 环境 / 整段）只作标记，可交错、不必连续同类。'
+      : '一条一拍；类型只作标记，顺序按行位置。也可以只写一条并选「整段」当自由文本用（不编号）。';
     return '<div class="sjda-form sjda-formpage sjda-storypage" data-sjda-story="1">'
       + '<div class="sjda-pfcard sjda-storynextcard" data-sjda-nextcard="1">'
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">下一步剧情</span><span class="sjda-pftag">仅你填写 · 一次性</span></div>'
-      + '<div class="sjda-formhint">引导下一轮正文的剧情走向（和「设定方向」不同：设定方向是让管理员建 / 改设定）。填了之后下一轮 AI 生成一定带上它；<b>AI 回复落地后自动清空</b>（删掉该回复也不会复活）。建议 80 字以内。</div>'
-      + '<textarea class="sjda-textarea" data-sjda-nextinput="1" rows="3" placeholder="例如：下一幕让沈砚在钟楼顶层与林知夏碰面，并透露半张地图的下落。">' + esc(draft) + '</textarea>'
+      + '<div class="sjda-formhint">按顺序给下一轮正文列节拍（动作 / 神态 / 台词 / 内心想法 / 环境 …）：一条一拍，<b>从上到下就是正文顺序</b>，需要交错就把某条移到对应位置。填了之后下一轮 AI 生成一定带上它；<b>AI 回复落地后自动清空</b>（删掉该回复也不会复活）。</div>'
+      + listHtml
+      + addHtml
+      + '<div class="sjda-formhint">' + tip + '</div>'
       + '<div class="sjda-itemrelacts"><button class="sjda-btn sjda-btn-primary" data-sjda-nextsave="1">保存</button><button class="sjda-btn" data-sjda-nextclear="1">清空</button></div>'
       + '</div>'
       + storySceneCardHtml(base)
@@ -4846,20 +4951,40 @@
       + '</div>';
   }
   function storySaveNext() {
-    const root = panelRoot(); if (!root) return;
-    const el = root.querySelector('[data-sjda-nextinput]');
-    const txt = String(el ? el.value : '').replace(/\r\n?/g, '\n').trim();
-    setStoryNext(txt);
+    const rows = syncNextDraftFromDom();
+    const beats = setStoryNextBeats(rows);
     UI.nextDraft = null;
     inject(); rerender({ top: true });
-    if (txt) toast('success', '下一步剧情已保存（下一轮生效，AI 回复落地后自动清空）。');
+    if (beats.length) toast('success', '下一步剧情已保存（共 ' + beats.length + ' 拍，按顺序写进下一轮正文；AI 回复落地后自动清空）。');
     else toast('info', '下一步剧情已清空。');
   }
   function storyClearNext() {
-    setStoryNext('');
+    setStoryNextBeats([]);
     UI.nextDraft = null;
     inject(); rerender({ top: true });
     toast('info', '下一步剧情已清空。');
+  }
+  function nextBeatAdd() {
+    const rows = syncNextDraftFromDom().slice();
+    if (rows.length >= NEXT_BEAT_MAX) { toast('info', '最多 ' + NEXT_BEAT_MAX + ' 条节拍。'); return; }
+    rows.push({ type: '动作', text: '' });
+    UI.nextDraft = rows;
+    rerender();
+  }
+  function nextBeatDel(i) {
+    const rows = syncNextDraftFromDom().slice();
+    if (!(i >= 0 && i < rows.length)) return;
+    rows.splice(i, 1);
+    UI.nextDraft = rows;
+    rerender();
+  }
+  function nextBeatMove(i, dir) {
+    const rows = syncNextDraftFromDom().slice();
+    const j = i + dir;
+    if (!(i >= 0 && i < rows.length) || !(j >= 0 && j < rows.length)) return;
+    const tmp = rows[i]; rows[i] = rows[j]; rows[j] = tmp;
+    UI.nextDraft = rows;
+    rerender();
   }
 
   /* ---- 场景卡 ---- */
@@ -7539,6 +7664,16 @@
 #${PANEL_ID} .sjda-forcebadge{color:var(--sjda-warn);background:var(--sjda-warn-bg);border-color:var(--sjda-warn-bd);font-weight:600;}
 #${PANEL_ID} .sjda-tplold{opacity:.78;background:var(--sjda-subtle);}
 #${PANEL_ID} .sjda-focusbadge{display:inline-block;font-size:10.5px;font-weight:600;line-height:19px;padding:0 7px;border-radius:999px;color:var(--sjda-warn);background:var(--sjda-warn-bg);border:1px solid var(--sjda-warn-bd);flex:0 0 auto;}
+/* ---------- v6.7.0 下一步剧情 · 有序节拍 ---------- */
+#${PANEL_ID} .sjda-nblist{display:flex;flex-direction:column;gap:8px;margin-top:8px;}
+#${PANEL_ID} .sjda-nextbeat{border:1px solid var(--sjda-border);border-radius:10px;padding:8px 9px;background:var(--sjda-bg);}
+#${PANEL_ID} .sjda-nbhead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;}
+#${PANEL_ID} .sjda-nbnum{flex:0 0 auto;min-width:22px;height:22px;line-height:22px;text-align:center;border-radius:999px;font-size:11.5px;font-weight:700;color:var(--sjda-accent);background:var(--sjda-accent-bg);border:1px solid var(--sjda-accent-bd);}
+#${PANEL_ID} .sjda-nbtype{flex:0 0 auto;width:auto;min-width:96px;margin-bottom:0;padding:5px 8px;font-size:13px;}
+#${PANEL_ID} .sjda-nbhead .sjda-mini{padding:4px 8px;}
+#${PANEL_ID} .sjda-nbhead .sjda-mini[disabled]{opacity:.38;}
+#${PANEL_ID} .sjda-textarea.sjda-nbtext{min-height:56px;margin-bottom:0;font-size:14px;line-height:1.6;}
+#${PANEL_ID} .sjda-nbempty{border:1px dashed var(--sjda-border-strong);border-radius:10px;padding:10px;font-size:12.5px;color:var(--sjda-muted);text-align:center;margin-top:8px;}
 `;
 
   /* v2.1.0（U4）：Esc 关闭面板。**只在面板打开期间挂监听，closePanel 里摘除** —— 不留幽灵监听。
@@ -11491,7 +11626,7 @@
     try { cleanupMindNowRegex(); } catch (e) { /* 清不掉也无妨 */ }
     UI.catId = null; UI.itemId = null; UI.mode = 'read'; UI.expanded = {}; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
     UI.playerEdit = false; playerDraft = null;   // v5.3.2：每次打开面板回到玩家资料页（编辑态草稿不跨开合保留）
-    UI.nextDraft = null;                         // v6.0.0：下一步剧情草稿不跨开合保留
+    UI.nextDraft = null;                         // v6.7.0：下一步剧情节拍草稿不跨开合保留
     UI.sumOld = false; UI.sumDone = false;       // v6.0.0 P4：剧情页展开态不跨开合保留
     maintPreview = null; maintFormErr = '';      // v6.0.0 P5：维护预览不跨开合保留
     /* v5.0.0：默认停在玩家页；本聊天还没有玩家 → 首次自动建（名称取 <user> 名；之后不再自动同步） */
@@ -11593,8 +11728,8 @@
         else if (Object.prototype.hasOwnProperty.call(playerDraft.cur.f, pfk)) playerDraft.cur.f[pfk] = String(t.value || '');
         return;
       }
-      /* v6.0.0 剧情页：下一步剧情输入草稿（AI 重绘不丢字；保存才落盘） */
-      if (t.getAttribute('data-sjda-nextinput') != null) { UI.nextDraft = String(t.value || ''); return; }
+      /* v6.7.0 剧情页：下一步剧情节拍文本草稿（AI 重绘不丢字；保存才落盘） */
+      if (t.getAttribute('data-sjda-beat-text') != null) { syncNextDraftFromDom(); return; }
       /* v6.0.0 分类浮层：提示词字数实时更新 */
       if (t.getAttribute('data-sjda-catprompt') != null) {
         const row = t.closest ? t.closest('[data-sjda-catcfgrow]') : null;
@@ -11619,6 +11754,8 @@
     root.addEventListener('change', (e) => {
       const t = e.target;
       if (!t || !t.getAttribute) return;
+      /* v6.7.0 剧情页：下一步剧情节拍类型（只记进草稿，不重绘免失焦；行顺序仍由 ↑ ↓ 决定） */
+      if (t.getAttribute('data-sjda-beat-type') != null) { syncNextDraftFromDom(); return; }
       /* v5.1.0 自动整理：间隔 / 整理模型（全局设置，改完存盘即可，不重绘浮层免丢焦点） */
       if (t.getAttribute('data-sjda-orgevery') != null) {
         const n = Math.floor(Number(t.value));
@@ -12030,6 +12167,11 @@
         'data-sjda-itemstate':  (v) => openStateSheet('role', v),
         'data-sjda-nextsave':   () => storySaveNext(),
         'data-sjda-nextclear':  () => storyClearNext(),
+        /* v6.7.0 下一步剧情：有序节拍（添加 / 删除 / 上移 / 下移） */
+        'data-sjda-beatadd':    () => nextBeatAdd(),
+        'data-sjda-beatdel':    (v) => nextBeatDel(parseInt(v, 10)),
+        'data-sjda-beatup':     (v) => nextBeatMove(parseInt(v, 10), -1),
+        'data-sjda-beatdown':   (v) => nextBeatMove(parseInt(v, 10), 1),
         /* ---- v6.0.0 P4 剧情页：场景 / 事件 / 大总结 ---- */
         'data-sjda-sceneedit':  () => openSceneSheet(),
         'data-sjda-sceneok':    () => sceneSheetOk(),
