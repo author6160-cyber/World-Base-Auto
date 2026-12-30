@@ -4,7 +4,7 @@
   "storage": "remote_git",
   "roles": {
     "planner": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/945d460d-df13-4e59-8ebc-99d99a0f2c0d",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/fd964928-5600-4846-b63b-26030f35f55d",
       "modelHint": "heavy"
     },
     "worker": {
