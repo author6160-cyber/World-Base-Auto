@@ -17,9 +17,9 @@
     "title": "优化剧情页下一步剧情模块与副API设定/剧情写入（v6.8.0）",
     "docPath": "_docs/方案-v6.8.0-下一步剧情与副API优化.md",
     "mode": "planned",
-    "phase": "READY_FOR_REVIEW",
+    "phase": "DONE",
     "round": 2,
-    "updatedAt": "2026-12-30T01:50:00Z",
-    "updatedBy": "worker"
+    "updatedAt": "2026-12-30T01:52:00Z",
+    "updatedBy": "planner"
   }
 }
