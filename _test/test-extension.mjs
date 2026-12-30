@@ -748,7 +748,42 @@ console.log('\n=== 10. v6.10.0：stripPlotDirectives / insertPlotTagAtSelection 
       extMod.activate();
       const fab = fabDom.window.document.getElementById('sjda-fab');
       check('默认挂载悬浮球 #sjda-fab', !!fab && fab.tagName === 'BUTTON' && fab.getAttribute('data-sjda-fab') === '1');
-      fab.click();
+      // 拖拽防误触 + 位置持久化（不打开面板，且写入 localStorage['sjda_fab_pos']）
+      const prevLS = globalThis.localStorage;
+      const lsMap = new Map();
+      globalThis.localStorage = {
+        getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+        setItem: (k, v) => { lsMap.set(String(k), String(v)); },
+        removeItem: (k) => { lsMap.delete(k); },
+      };
+      try {
+        const mkPtr = (type, x, y) => {
+          const ev = new fabDom.window.Event(type, { bubbles: true, cancelable: true });
+          ev.clientX = x;
+          ev.clientY = y;
+          ev.pointerId = 1;
+          ev.button = 0;
+          ev.pointerType = 'touch';
+          return ev;
+        };
+        fab.dispatchEvent(mkPtr('pointerdown', 900, 300));
+        fabDom.window.dispatchEvent(mkPtr('pointermove', 120, 220));
+        fabDom.window.dispatchEvent(mkPtr('pointerup', 120, 220));
+        fab.click();
+        check('拖拽 >= 6px 后立即 click 不会误开面板', !fabDom.window.document.getElementById('sjda-panel'));
+        const savedPosRaw = globalThis.localStorage.getItem('sjda_fab_pos');
+        const savedPos = savedPosRaw ? JSON.parse(savedPosRaw) : null;
+        check('拖拽松手后吸附并持久化位置到 localStorage[sjda_fab_pos]',
+          !!savedPos && (savedPos.side === 'left' || savedPos.side === 'right') && typeof savedPos.yRatio === 'number' && savedPos.yRatio >= 0 && savedPos.yRatio <= 1,
+          savedPosRaw || 'null');
+      } finally {
+        globalThis.localStorage = prevLS;
+      }
+      // 重建悬浮球验证单击打开面板（用新激活绕过防误触窗口）
+      extMod.teardownExtension();
+      extMod.activate();
+      const fab2 = fabDom.window.document.getElementById('sjda-fab');
+      fab2.click();
       check('单击悬浮球可触发打开面板（#sjda-panel）', !!fabDom.window.document.getElementById('sjda-panel'));
       const fabToggle = fabDom.window.document.querySelector('[data-sjda-exts-opt="floatingBall"]');
       check('扩展设置抽屉包含 floatingBall 开关', !!fabToggle);

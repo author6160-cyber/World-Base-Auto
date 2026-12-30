@@ -1650,8 +1650,14 @@ function writeFabPos(pos) {
   } catch (e) {}
 }
 
+function fabHostWin() {
+  const doc = getChatDocument();
+  if (doc && doc.defaultView) return doc.defaultView;
+  return typeof window !== 'undefined' ? window : globalThis;
+}
+
 function fabViewport() {
-  const w = typeof window !== 'undefined' ? window : globalThis;
+  const w = fabHostWin();
   const vw = (w && typeof w.innerWidth === 'number' && w.innerWidth > 0) ? w.innerWidth : 1280;
   const vh = (w && typeof w.innerHeight === 'number' && w.innerHeight > 0) ? w.innerHeight : 720;
   return { vw, vh, size: vw <= 640 ? 42 : 44 };
@@ -1676,6 +1682,10 @@ function mountFloatingBall() {
   const doc = getChatDocument();
   if (!doc || !doc.body) return false;
   if (doc.getElementById(FLOATING_BALL_ID)) return true;
+  if (typeof fabCleanup === 'function') {
+    try { fabCleanup(); } catch (e) {}
+    fabCleanup = null;
+  }
 
   const btn = doc.createElement('button');
   btn.id = FLOATING_BALL_ID;
@@ -1753,7 +1763,7 @@ function mountFloatingBall() {
       }
       curSaved = { side: snapped.side, yRatio: snapped.yRatio };
       writeFabPos(curSaved);
-      suppressClickUntil = Date.now() + 50;
+      suppressClickUntil = Date.now() + 400;
     }
   };
 
@@ -1773,7 +1783,7 @@ function mountFloatingBall() {
     }
   };
 
-  const w = typeof window !== 'undefined' ? window : null;
+  const w = fabHostWin();
   const onResize = () => {
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
