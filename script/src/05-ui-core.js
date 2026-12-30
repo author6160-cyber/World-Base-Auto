@@ -1667,6 +1667,7 @@
       : '';
     return '<div class="sjda-form sjda-formpage sjda-storypage" data-sjda-story="1">'
       + storyMgrBarHtml()
+      + (typeof bpStoryBarHtml === 'function' ? bpStoryBarHtml(base) : '')
       + '<div class="sjda-pfcard sjda-storynextcard" data-sjda-nextcard="1">'
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">下一步剧情</span><span class="sjda-pftag">' + (keepVal ? '仅你填写 · 持续保留' : '仅你填写 · 一次性') + '</span>'
       + (statusText ? '<span class="sjda-nbstatus' + (dirty ? ' is-dirty' : '') + '" data-sjda-nbstatus="1">' + esc(statusText) + '</span>' : '')

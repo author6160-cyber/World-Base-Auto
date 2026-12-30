@@ -154,3 +154,34 @@ console.log('\n=== G. 人物长期规划字符账单（仅在场 · 软背景 ·
   console.log('  · 人物长期规划块 ≈ ' + (m ? m[0].length : 0) + ' 字符（在场沈砚；不在场顾青是否泄漏 = ' + (v.includes('考取书院甲等') ? '是（异常！）' : '否') + '）');
   console.log('  · 普通设定正文是否夹带长期规划字段 = ' + (autoOnly(h).includes('长期规划') ? '是（异常！）' : '否'));
 }
+
+console.log('\n=== H. 长篇蓝图与伏笔字符账单（按需唤醒 · 真相物理隔离）===');
+{
+  const h = boot(v2Seed([
+    { name: '角色', items: [
+      roleSpec('沈砚', { '性格': '冷静' }, { id: 'r1', trigger: ['沈砚'] }),
+    ] },
+  ]), false);
+  h.ctx.chat = [{ is_user: true, mes: '我们在茶馆发现了玉佩。' }, { is_user: false, mes: '沈砚沉默片刻。' }];
+  h.meta.sjda_blueprint = JSON.stringify({
+    v: 1, enabled: true,
+    premise: { idea: '寻玉追凶', outline: '三幕探案', tone: '克制悬疑', secret: '绝不泄漏真相' },
+    activeActId: 'act1',
+    acts: [{ id: 'act1', title: '第一幕 · 玉佩', goal: '查清茶馆线索', status: 'active', nodes: [
+      { id: 'n1', title: '玉佩暗纹', status: 'pending', trigger: ['玉佩'], onstage: '背面有旧印', secret: 'NODE_SECRET', pin: false },
+    ] }],
+    foreshadows: [
+      { id: 'f1', title: '朱砂印', detail: '掌柜袖口痕迹', secret: 'FS_SECRET', trigger: ['茶馆'], status: 'planted', pin: false },
+    ],
+    volumes: [
+      { id: 'v1', title: '序卷', fromFloor: '1', toFloor: '10', summary: '初遇沈砚于雨夜茶馆。', keywords: ['茶馆'], pin: false },
+    ],
+    floorLog: [],
+  });
+  fire(h, 'GENERATION_AFTER_COMMANDS');
+  const v = injBase(h) || '';
+  const m = v.match(/【长篇蓝图 · 软背景】[\s\S]*?(?=\n\n【人物长期规划|\n<world_edit_rule>|\n\n<world_edit_rule>|\n\n【叙事视角|$)/);
+  const leaked = v.includes('绝不泄漏真相') || v.includes('NODE_SECRET') || v.includes('FS_SECRET');
+  console.log('总注入 = ' + v.length + ' 字符');
+  console.log('  · 长篇蓝图块 ≈ ' + (m ? m[0].length : 0) + ' 字符（幕后真相是否泄漏 = ' + (leaked ? '是（异常！）' : '否') + '）');
+}

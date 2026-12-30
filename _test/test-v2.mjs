@@ -4554,6 +4554,230 @@ console.log('\n=== §38. v6.9.0 开场白（第 0 楼）自动整理门禁 / 首
   }
 }
 
+/* ============================================================
+ * §39 v7.0.0：长篇剧情蓝图、幕后真相物理隔离、事实核销与回退、
+ *            分卷归档、编剧共创与 allowAuthorPlan 审单放行
+ * ============================================================ */
+console.log('\n=== 39. v7.0.0 长篇剧情蓝图与编剧共创 ===');
+{
+  const mkH70 = (mgrCfgOverride) => {
+    const h = makeHarness();
+    h.meta.sjda_base = v2Seed([
+      { name: '角色', items: [
+        roleSpec('沈砚', { '性别': '男', '年龄': '24', '性格': '冷静', '长期规划': '追查旧案' }, { id: 'r_sy', trigger: ['沈砚'] }),
+      ] },
+    ]);
+    h.ctx.chat = [
+      { is_user: true, mes: '我推开茶馆门，看见桌子上的残缺玉佩。' },
+      { is_user: false, mes: '茶馆里灯火昏黄，沈砚正低头擦拭茶盏。' },
+    ];
+    const cfg = Object.assign({ mode: 'main', rounds: 3, autoWriteWorld: true, autoWriteStory: true, tidyWithFloor: false, retryOnBadFormat: false, skipOpeningFloor: false }, mgrCfgOverride || {});
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify(cfg));
+    h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+    h.ctx.getChatCompletionModel = () => 'test-sub-model';
+    h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h.ctx.mainApi = 'openai';
+    run(h);
+    return h;
+  };
+
+  /* 39.1 空蓝图零注入 */
+  {
+    const h = mkH70();
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    const bpInj = h.win.__sjdaBpInject();
+    check('39.1 空蓝图 bpInjectBlock 返回空串（零字数干扰）', bpInj === '', JSON.stringify(bpInj));
+  }
+
+  /* 39.2 触发词/钉选按需注入 + 数量上限 + secret 物理隔离 */
+  {
+    const h = mkH70();
+    h.win.__sjdaBpWrite({
+      enabled: true,
+      premise: { idea: '寻玉追凶', outline: '三幕探案', tone: '克制悬疑', secret: 'PREMISE_SECRET_绝不泄漏' },
+      activeActId: 'act1',
+      acts: [{
+        id: 'act1', title: '第一幕 · 玉佩线索', goal: '查清茶馆来历', status: 'active',
+        nodes: [
+          { id: 'n1', title: '玉佩暗纹', status: 'pending', trigger: ['玉佩'], onstage: '残缺玉佩背面的刻字值得留意', secret: 'NODE_SECRET_绝不泄漏', pin: false },
+          { id: 'n2', title: '老板试探', status: 'active', trigger: ['无关词'], onstage: '茶馆老板眼神闪烁', secret: 'NODE_SECRET_2', pin: true },
+          { id: 'n3', title: '第三节点超限', status: 'pending', trigger: ['茶馆'], onstage: '不应注入的第三条', secret: 'NODE_SECRET_3', pin: false },
+        ],
+      }],
+      foreshadows: [
+        { id: 'f1', title: '断剑传说', detail: '旧案中遗失的断剑', secret: 'FS_SECRET_绝不泄漏', trigger: ['茶馆'], status: 'planted', pin: false },
+        { id: 'f2', title: '钉选伏笔', detail: '掌柜袖口的朱砂痕', secret: 'FS_SECRET_2', trigger: ['无关'], status: 'unplanted', pin: true },
+        { id: 'f3', title: '第三伏笔超限', detail: '不应注入的第三条伏笔', secret: 'FS_SECRET_3', trigger: ['玉佩'], status: 'planted', pin: false },
+      ],
+      volumes: [
+        { id: 'v1', title: '序卷', fromFloor: '1', toFloor: '10', summary: '曾在茶馆初遇沈砚', keywords: ['玉佩'], pin: false },
+      ],
+    });
+    h.meta.sjda_story = JSON.stringify({ scene: { time: '夜', place: '茶馆', present: ['r_sy'], note: '' }, next: { text: '先看看玉佩', beats: [{ id: 'b1', type: '动作', who: '', text: '先看看玉佩' }], keep: false }, events: [], summaries: [] });
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    const v = injBase(h) || '';
+    check('39.2 命中触发词与钉选的节点/伏笔/归档卷正常软注入',
+      v.includes('【长篇蓝图 · 软背景】')
+      && v.includes('玉佩暗纹') && v.includes('老板试探') && !v.includes('第三节点超限')
+      && v.includes('断剑传说') && v.includes('钉选伏笔') && !v.includes('第三伏笔超限')
+      && v.includes('序卷'),
+      v.slice(0, 400));
+    check('39.2b 全部 secret 字段物理隔离绝不进主 AI 注入',
+      !v.includes('PREMISE_SECRET_绝不泄漏')
+      && !v.includes('NODE_SECRET_绝不泄漏')
+      && !v.includes('FS_SECRET_绝不泄漏')
+      && !v.includes('NODE_SECRET_2')
+      && !v.includes('FS_SECRET_2'),
+      'secret leaked!');
+    check('39.2c 与下一步剧情协同提示生效',
+      v.includes('本轮以【下一步剧情】为准'));
+  }
+
+  /* 39.3 副 API <story_edit> 核销 @ 节点 / @ 伏笔 + 删楼自动回退 */
+  {
+    const h = mkH70({ mode: 'sub' });
+    h.win.__sjdaBpWrite({
+      enabled: true,
+      activeActId: 'act1',
+      acts: [{
+        id: 'act1', title: '第一幕', goal: '探查', status: 'active',
+        nodes: [{ id: 'n1', title: '玉佩暗纹', status: 'pending', trigger: ['玉佩'], onstage: '发现刻字' }],
+      }],
+      foreshadows: [{ id: 'f1', title: '朱砂印记', detail: '掌柜袖口', status: 'unplanted', trigger: ['掌柜'] }],
+    });
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        return {
+          content: '<world_edit></world_edit><story_edit>\n@ 节点｜玉佩暗纹｜状态:已达成｜进展:确认是旧衙门私印\n@ 伏笔｜朱砂印记｜状态:已埋设\n@ 节点｜不存在节点｜状态:已达成\n</story_edit>',
+        };
+      },
+    };
+    const r = await h.win.__sjdaMgrNow();
+    const bpAfter = h.win.__sjdaBpRead();
+    const n1 = bpAfter.acts[0].nodes[0];
+    const f1 = bpAfter.foreshadows[0];
+    check('39.3 副 API 核销已有节点/伏笔，且不新建不存在节点',
+      r && n1.status === 'done' && n1.progress === '确认是旧衙门私印' && f1.status === 'planted' && bpAfter.acts[0].nodes.length === 1,
+      JSON.stringify({ n1, f1 }));
+    /* 模拟删楼触发回退 */
+    h.ctx.chat.splice(1, 1);
+    fire(h, 'message_deleted');
+    const bpBack = h.win.__sjdaBpRead();
+    check('39.3b 删楼后蓝图节点与伏笔自动按 floorLog 回退',
+      bpBack.acts[0].nodes[0].status === 'pending' && bpBack.foreshadows[0].status === 'unplanted' && bpBack.floorLog.length === 0,
+      JSON.stringify(bpBack));
+  }
+
+  /* 39.4 分卷归档固化大总结并切幕 */
+  {
+    const h = mkH70();
+    h.win.__sjdaBpWrite({
+      enabled: true,
+      activeActId: 'act1',
+      acts: [
+        { id: 'act1', title: '第一幕', goal: '入城', status: 'active', nodes: [] },
+        { id: 'act2', title: '第二幕', goal: '追查', status: 'planned', nodes: [] },
+      ],
+    });
+    h.meta.sjda_story = JSON.stringify({
+      scene: { time: '夜', place: '城门', present: [] },
+      next: { text: '', beats: [], keep: false },
+      events: [],
+      summaries: [{ id: 'sm1', text: '主角完成第一幕入城探查。', fromFloor: '1', toFloor: '12', at: Date.now() }],
+    });
+    const ar = h.win.__sjdaBpArchive({ title: '第一卷', actId: 'act1', fromFloor: '1', toFloor: '12', summary: '主角完成第一幕入城探查。', keywords: '入城, 城门', clearSummary: true, finishAct: true });
+    const bp = h.win.__sjdaBpRead();
+    const st = JSON.parse(h.meta.sjda_story || '{}');
+    check('39.4 分卷归档生成卷摘要、清空当前大总结并自动完结第一幕切第二幕',
+      ar && ar.ok && bp.volumes.length === 1 && bp.acts[0].status === 'done' && bp.activeActId === 'act2' && (!st.summaries || st.summaries.length === 0),
+      JSON.stringify({ ar, bp: { vols: bp.volumes.length, activeActId: bp.activeActId, s0: bp.acts[0].status }, sums: st.summaries }));
+  }
+
+  /* 39.5 编剧共创全量含真相上下文 + <blueprint_edit>/<next_edit>/allowAuthorPlan 三档拦截 + 原子撤销 */
+  {
+    const h = mkH70();
+    h.win.__sjdaBpWrite({
+      enabled: true,
+      premise: { idea: '旧案', outline: '已有大纲', tone: '悬疑', secret: 'STORY_ASSIST_VISIBLE_SECRET' },
+      acts: [{ id: 'a1', title: '第一幕', goal: '茶馆', status: 'active', nodes: [] }],
+    });
+    h.win.__sjdaAssistSetMode('story');
+    h.win.__sjdaAssistSetPerm('edit');
+    let seenSys = '';
+    h.ctx.ChatCompletionService = {
+      async processRequest(req) {
+        seenSys = (req.messages && req.messages[0] && req.messages[0].content) || '';
+        return {
+          content: [
+            '为你整理草案：',
+            '<blueprint_edit>',
+            '~ 总纲｜基调:冷峻写实',
+            '+ 节点｜第一幕｜茶馆对峙｜触发:茶馆｜台前:试探老板｜真相:老板是内鬼',
+            '+ 伏笔｜旧信残角｜内容:桌缝夹着半张信｜真相:信是沈砚写的｜触发:旧信',
+            '</blueprint_edit>',
+            '<next_edit>',
+            '模式:替换',
+            '+ 节拍｜类型:动作｜角色:沈砚｜内容:把茶盏轻轻推到桌心',
+            '</next_edit>',
+            '<world_edit>',
+            '~ 角色｜沈砚｜长期规划:暗中保护证人',
+            '</world_edit>',
+          ].join('\n'),
+        };
+      },
+    };
+    const sent = await h.win.__sjdaAssistSend('整理编剧草案并更新沈砚长期规划');
+    check('39.5 编剧模式 systemPrompt 包含全量幕后真相',
+      seenSys.includes('STORY_ASSIST_VISIBLE_SECRET'), 'missing secret in story assist prompt');
+    check('39.5b 编剧模式解析 blueprint_edit / next_edit / 长期规划 world_edit 且绝不自动落盘',
+      sent && sent.ok && sent.proposal && sent.proposal.bpOps.length === 3 && sent.proposal.nextPatch && sent.proposal.nextPatch.beats.length === 1 && sent.proposal.worldLines.length === 1
+      && h.win.__sjdaBpRead().premise.tone === '悬疑',
+      JSON.stringify(sent && sent.proposal));
+    const ap = h.win.__sjdaAssistApply(sent.proposal.id);
+    const bpAp = h.win.__sjdaBpRead();
+    const stAp = JSON.parse(h.meta.sjda_story || '{}');
+    const baseAp = JSON.parse(h.meta.sjda_base || '{}');
+    const syItem = baseAp.cats.find((c) => c.name === '角色').items.find((i) => i.title === '沈砚');
+    check('39.5c 审单确认后同时落盘蓝图、下一步节拍与人物长期规划',
+      ap && ap.ok && bpAp.premise.tone === '冷峻写实' && bpAp.acts[0].nodes.length === 1 && bpAp.foreshadows.length === 1
+      && stAp.next && stAp.next.beats.length === 1
+      && syItem.fields['长期规划'] === '暗中保护证人',
+      JSON.stringify({ ap, syPlan: syItem && syItem.fields['长期规划'], next: stAp.next }));
+    h.win.__sjdaAssistUndo(sent.proposal.id);
+    const bpUn = h.win.__sjdaBpRead();
+    const stUn = JSON.parse(h.meta.sjda_story || '{}');
+    const syUn = JSON.parse(h.meta.sjda_base || '{}').cats.find((c) => c.name === '角色').items.find((i) => i.title === '沈砚');
+    check('39.5d 一键撤销原子还原蓝图、下一步节拍与人物长期规划',
+      bpUn.premise.tone === '悬疑' && bpUn.acts[0].nodes.length === 0 && bpUn.foreshadows.length === 0
+      && (!stUn.next || !stUn.next.beats || stUn.next.beats.length === 0)
+      && syUn.fields['长期规划'] === '追查旧案',
+      JSON.stringify({ bpUn: bpUn.premise, next: stUn.next, syUn: syUn.fields['长期规划'] }));
+  }
+
+  /* 39.6 编剧 create 档硬拦截覆盖旧总纲与修改节点 */
+  {
+    const h = mkH70();
+    h.win.__sjdaBpWrite({
+      enabled: true,
+      premise: { outline: '已有总纲' },
+      acts: [{ id: 'a1', title: '第一幕', status: 'active', nodes: [{ id: 'n1', title: '旧节点', status: 'pending' }] }],
+    });
+    h.win.__sjdaAssistSetMode('story');
+    h.win.__sjdaAssistSetPerm('create');
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        return {
+          content: '<blueprint_edit>\n~ 总纲｜大纲:篡改总纲\n~ 节点｜旧节点｜台前:篡改\n- 节点｜旧节点\n+ 幕｜第二幕｜目标:新幕\n</blueprint_edit>',
+        };
+      },
+    };
+    const sent = await h.win.__sjdaAssistSend('试试越权改纲');
+    check('39.6 create 档放行新增幕并硬拦截覆盖已有总纲/修改/删除节点',
+      sent && sent.proposal && sent.proposal.bpOps.length === 1 && sent.proposal.blocked.length === 3,
+      JSON.stringify({ ok: sent && sent.proposal && sent.proposal.bpOps.length, blocked: sent && sent.proposal && sent.proposal.blocked }));
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

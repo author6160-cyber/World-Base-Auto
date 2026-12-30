@@ -35,13 +35,13 @@
  * 安装：酒馆助手 → 脚本库 → 新建脚本 → 粘贴本文件 → 启用；
  *       并导入同目录《世界基底-自动-世界书.json》。
  * ============================================================ */
-export const EDITOR_VERSION = '6.9.0';
+export const EDITOR_VERSION = '7.0.0';
 export function bootEditor() {
   'use strict';
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION = '6.9.0';
+  const VERSION = '7.0.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -2457,6 +2457,7 @@ export function bootEditor() {
     st.events = st.events.filter((e) => !(e && e.mkey && !alive[String(e.mkey)]));
     const scCh = storyPruneDeadSceneLog(st, alive);
     if (st.events.length !== before || scCh) writeStory(st);
+    try { if (typeof bpPruneDeadFloors === 'function') bpPruneDeadFloors(); } catch (e) {}
     return before - st.events.length;
   }
   function storyDropFloorKeys(keys) {
@@ -2469,6 +2470,7 @@ export function bootEditor() {
     const n = before - st.events.length;
     const scCh = storyRollbackSceneForKeys(st, kill);
     if (n || scCh) writeStory(st);
+    try { if (typeof bpDropFloorKeys === 'function') bpDropFloorKeys(keys); } catch (e) {}
     return n;
   }
   /* ---- `@ 场景` / `@ 事件` 语义行（副 API 管理员同一次调用输出；主 AI 协议 / weApply 不碰它们） ---- */
@@ -3369,15 +3371,16 @@ export function bootEditor() {
     const base = (v && v.base) || emptyBase();
     const body = (bodyOverride != null) ? bodyOverride : injectBody(base);
     const nextBlk = nextStoryBlock();
+    const bpBlk = (typeof bpInjectBlock === 'function') ? bpInjectBlock(readBase()) : '';
     const planBlk = planContextBlock(readBase());   // v6.6.0：在场判定用完整 base（不依赖触发词命中）
-    const hasAnyWorldContent = !!(body || nextBlk || planBlk);
+    const hasAnyWorldContent = !!(body || nextBlk || bpBlk || planBlk);
     const playBlk = hasAnyWorldContent ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
-    if (mgrIsSub()) return body + nextBlk + planBlk + playBlk;
+    if (mgrIsSub()) return body + nextBlk + bpBlk + planBlk + playBlk;
     /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
      * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
      * 设定方向就永远建不出来。 */
-    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
+    return body + nextBlk + bpBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
@@ -3493,6 +3496,7 @@ export function bootEditor() {
     try {
       UI.itemId = null; UI.catId = null; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
       UI.playerEdit = false; UI.nextDraft = null; UI.nextKeepDraft = null; UI.nextPrev = false; UI.mgrDetail = false; UI.sumOld = false; UI.sumDone = false;
+      UI.bpOpen = false; UI.bpTab = 'acts'; UI.bpActView = ''; UI.bpReveal = {};
       playerDraft = null; plotEdit = null;
       maintPreview = null; maintFormErr = '';
       if (typeof rlDlg !== 'undefined') rlDlg = null;
@@ -5228,6 +5232,7 @@ export function bootEditor() {
       : '';
     return '<div class="sjda-form sjda-formpage sjda-storypage" data-sjda-story="1">'
       + storyMgrBarHtml()
+      + (typeof bpStoryBarHtml === 'function' ? bpStoryBarHtml(base) : '')
       + '<div class="sjda-pfcard sjda-storynextcard" data-sjda-nextcard="1">'
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">下一步剧情</span><span class="sjda-pftag">' + (keepVal ? '仅你填写 · 持续保留' : '仅你填写 · 一次性') + '</span>'
       + (statusText ? '<span class="sjda-nbstatus' + (dirty ? ' is-dirty' : '') + '" data-sjda-nbstatus="1">' + esc(statusText) + '</span>' : '')
@@ -5478,6 +5483,1495 @@ export function bootEditor() {
   }
 
 
+  /* ============================================================
+   * v7.0.0：长篇剧情蓝图、伏笔记忆与分卷归档引擎（独立模块）
+   * ------------------------------------------------------------
+   * 设计原则：
+   *   1. 存储槽 sjda_blueprint（按聊天隔离 kvSlot），零倒计时、零每轮递增、零自动跳幕。
+   *   2. 幕后真相（premise.secret / node.secret / foreshadow.secret）物理隔离：
+   *      bpInjectBlock() 永不读取这些字段，仅作者面板与副 API 编剧模式可见。
+   *   3. 按需软注入：仅注入当前活跃幕触发/钉选的 ≤2 条节点、≤2 条伏笔、≤1 条归档卷（含钉选 ≤2）。
+   *   4. 副 API 每轮 <story_edit> 仅做已发生事实核销（@ 节点 / @ 伏笔），绑定 floorLog 随删楼/重跑回退。
+   *   5. 剧情页顶栏使用独立 .sjda-bpbox 容器（绝不使用 .sjda-pfcard）。
+   * ============================================================ */
+  const BP_KEY = 'sjda_blueprint';
+  const BP_MAX_ACTS = 12;
+  const BP_MAX_NODES = 16;
+  const BP_MAX_FORESHADOWS = 40;
+  const BP_MAX_VOLUMES = 12;
+  const BP_LOG_MAX = 40;
+  const BP_INJECT_MAX_NODES = 2;
+  const BP_INJECT_MAX_FS = 2;
+  const BP_INJECT_MAX_VOL = 1;
+  const BP_INJECT_MAX_VOL_PIN = 2;
+
+  const BP_ACT_STATUS = ['planned', 'active', 'done'];
+  const BP_NODE_STATUS = ['pending', 'active', 'done', 'skipped'];
+  const BP_FS_STATUS = ['unplanted', 'planted', 'resolved', 'dropped'];
+
+  const BP_ACT_LABEL = { planned: '筹备', active: '进行中', done: '已完结' };
+  const BP_NODE_LABEL = { pending: '待触发', active: '进行中', done: '已达成', skipped: '已略过' };
+  const BP_FS_LABEL = { unplanted: '未埋设', planted: '已埋待收', resolved: '已回收', dropped: '已放弃' };
+
+  function bpNewId(prefix) {
+    return (prefix || 'bp') + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+  }
+  function bpSplitList(raw, maxN) {
+    const arr = Array.isArray(raw)
+      ? raw
+      : String(raw == null ? '' : raw).split(/[,，、;；]/);
+    const out = [];
+    const seen = new Set();
+    for (const x of arr) {
+      const s = String(x == null ? '' : x).trim().slice(0, 24);
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      out.push(s);
+      if (out.length >= (maxN || 8)) break;
+    }
+    return out;
+  }
+  function bpNormBool(v, defVal) {
+    if (typeof v === 'boolean') return v;
+    if (typeof v === 'string') {
+      const s = v.trim().toLowerCase();
+      if (/^(1|true|yes|on|是|开|启用|钉选)$/.test(s)) return true;
+      if (/^(0|false|no|off|否|关|停用|取消)$/.test(s)) return false;
+    }
+    return defVal;
+  }
+  function bpNormActStatus(v) {
+    const s = String(v == null ? '' : v).trim().toLowerCase();
+    if (s === 'active' || /^(进行中|当前|活跃|开启)$/.test(s)) return 'active';
+    if (s === 'done' || /^(已完结|完结|完成|结束|收束)$/.test(s)) return 'done';
+    return 'planned';
+  }
+  function bpNormNodeStatus(v) {
+    const s = String(v == null ? '' : v).trim().toLowerCase();
+    if (s === 'active' || /^(进行中|推进|推进中|已触发|活跃)$/.test(s)) return 'active';
+    if (s === 'done' || /^(已达成|达成|完成|已完成)$/.test(s)) return 'done';
+    if (s === 'skipped' || /^(已略过|略过|跳过|放弃)$/.test(s)) return 'skipped';
+    return 'pending';
+  }
+  function bpNormFsStatus(v) {
+    const s = String(v == null ? '' : v).trim().toLowerCase();
+    if (s === 'planted' || /^(已埋设|埋设|已埋|已埋待收|埋下)$/.test(s)) return 'planted';
+    if (s === 'resolved' || /^(已回收|回收|已收|揭晓|已揭晓|兑现)$/.test(s)) return 'resolved';
+    if (s === 'dropped' || /^(已放弃|放弃|作废|废弃)$/.test(s)) return 'dropped';
+    return 'unplanted';
+  }
+  function bpNormNode(o) {
+    const src = (o && typeof o === 'object') ? o : {};
+    const title = String(src.title == null ? '' : src.title).trim().slice(0, 50);
+    if (!title) return null;
+    return {
+      id: String(src.id || bpNewId('nd')).slice(0, 48),
+      title,
+      status: BP_NODE_STATUS.indexOf(src.status) >= 0 ? src.status : bpNormNodeStatus(src.status),
+      trigger: bpSplitList(src.trigger, 8),
+      onstage: String(src.onstage == null ? '' : src.onstage).trim().slice(0, 200),
+      secret: String(src.secret == null ? '' : src.secret).trim().slice(0, 240),
+      progress: String(src.progress == null ? '' : src.progress).trim().slice(0, 160),
+      pin: !!src.pin,
+      doneFloor: String(src.doneFloor == null ? '' : src.doneFloor).trim().slice(0, 16),
+      doneMkey: String(src.doneMkey == null ? '' : src.doneMkey).trim().slice(0, 64),
+    };
+  }
+  function bpNormAct(o) {
+    const src = (o && typeof o === 'object') ? o : {};
+    const title = String(src.title == null ? '' : src.title).trim().slice(0, 60);
+    if (!title) return null;
+    const rawNodes = Array.isArray(src.nodes) ? src.nodes : [];
+    const nodes = [];
+    for (const rn of rawNodes) {
+      const nd = bpNormNode(rn);
+      if (nd) nodes.push(nd);
+      if (nodes.length >= BP_MAX_NODES) break;
+    }
+    return {
+      id: String(src.id || bpNewId('act')).slice(0, 48),
+      title,
+      goal: String(src.goal == null ? '' : src.goal).trim().slice(0, 200),
+      status: BP_ACT_STATUS.indexOf(src.status) >= 0 ? src.status : bpNormActStatus(src.status),
+      nodes,
+    };
+  }
+  function bpNormFs(o) {
+    const src = (o && typeof o === 'object') ? o : {};
+    const title = String(src.title == null ? '' : src.title).trim().slice(0, 50);
+    if (!title) return null;
+    return {
+      id: String(src.id || bpNewId('fs')).slice(0, 48),
+      title,
+      detail: String(src.detail == null ? '' : src.detail).trim().slice(0, 200),
+      secret: String(src.secret == null ? '' : src.secret).trim().slice(0, 200),
+      trigger: bpSplitList(src.trigger, 8),
+      status: BP_FS_STATUS.indexOf(src.status) >= 0 ? src.status : bpNormFsStatus(src.status),
+      pin: !!src.pin,
+      plantFloor: String(src.plantFloor == null ? '' : src.plantFloor).trim().slice(0, 16),
+      plantMkey: String(src.plantMkey == null ? '' : src.plantMkey).trim().slice(0, 64),
+      resolveFloor: String(src.resolveFloor == null ? '' : src.resolveFloor).trim().slice(0, 16),
+      resolveMkey: String(src.resolveMkey == null ? '' : src.resolveMkey).trim().slice(0, 64),
+    };
+  }
+  function bpNormVol(o) {
+    const src = (o && typeof o === 'object') ? o : {};
+    const title = String(src.title == null ? '' : src.title).trim().slice(0, 60);
+    const summary = String(src.summary == null ? '' : src.summary).trim().slice(0, 500);
+    if (!title && !summary) return null;
+    return {
+      id: String(src.id || bpNewId('vol')).slice(0, 48),
+      title: title || '未命名卷',
+      actId: String(src.actId == null ? '' : src.actId).trim().slice(0, 48),
+      fromFloor: String(src.fromFloor == null ? '' : src.fromFloor).trim().slice(0, 16),
+      toFloor: String(src.toFloor == null ? '' : src.toFloor).trim().slice(0, 16),
+      summary,
+      keywords: bpSplitList(src.keywords, 10),
+      pin: !!src.pin,
+      at: Number(src.at) || 0,
+    };
+  }
+  function bpEmpty() {
+    return {
+      v: 1,
+      enabled: true,
+      premise: { idea: '', outline: '', tone: '', secret: '' },
+      activeActId: '',
+      acts: [],
+      foreshadows: [],
+      volumes: [],
+      floorLog: [],
+    };
+  }
+  function bpNorm(raw) {
+    const src = (raw && typeof raw === 'object') ? raw : {};
+    const pSrc = (src.premise && typeof src.premise === 'object') ? src.premise : {};
+    const premise = {
+      idea: String(pSrc.idea == null ? '' : pSrc.idea).trim().slice(0, 500),
+      outline: String(pSrc.outline == null ? '' : pSrc.outline).trim().slice(0, 800),
+      tone: String(pSrc.tone == null ? '' : pSrc.tone).trim().slice(0, 120),
+      secret: String(pSrc.secret == null ? '' : pSrc.secret).trim().slice(0, 600),
+    };
+    const acts = [];
+    for (const ra of (Array.isArray(src.acts) ? src.acts : [])) {
+      const a = bpNormAct(ra);
+      if (a) acts.push(a);
+      if (acts.length >= BP_MAX_ACTS) break;
+    }
+    const foreshadows = [];
+    for (const rf of (Array.isArray(src.foreshadows) ? src.foreshadows : [])) {
+      const f = bpNormFs(rf);
+      if (f) foreshadows.push(f);
+      if (foreshadows.length >= BP_MAX_FORESHADOWS) break;
+    }
+    const volumes = [];
+    for (const rv of (Array.isArray(src.volumes) ? src.volumes : [])) {
+      const v = bpNormVol(rv);
+      if (v) volumes.push(v);
+      if (volumes.length >= BP_MAX_VOLUMES) break;
+    }
+    const floorLog = [];
+    for (const rl of (Array.isArray(src.floorLog) ? src.floorLog : []).slice(-BP_LOG_MAX)) {
+      if (!rl || typeof rl !== 'object' || !rl.mkey || !rl.targetId) continue;
+      if (rl.kind !== 'node' && rl.kind !== 'foreshadow') continue;
+      floorLog.push({
+        mkey: String(rl.mkey).slice(0, 64),
+        floor: String(rl.floor == null ? '' : rl.floor).slice(0, 16),
+        kind: rl.kind,
+        targetId: String(rl.targetId).slice(0, 48),
+        prev: (rl.prev && typeof rl.prev === 'object') ? JSON.parse(JSON.stringify(rl.prev)) : {},
+        at: Number(rl.at) || 0,
+      });
+    }
+    let activeActId = String(src.activeActId == null ? '' : src.activeActId).trim().slice(0, 48);
+    if (activeActId && !acts.some((a) => a.id === activeActId && a.status !== 'done')) {
+      const fb = acts.find((a) => a.status !== 'done');
+      activeActId = fb ? fb.id : '';
+    } else if (!activeActId) {
+      const fb = acts.find((a) => a.status !== 'done');
+      if (fb) activeActId = fb.id;
+    }
+    return {
+      v: 1,
+      enabled: src.enabled !== false,
+      premise,
+      activeActId,
+      acts,
+      foreshadows,
+      volumes,
+      floorLog,
+    };
+  }
+  function bpIsEmpty(o) {
+    if (!o || typeof o !== 'object') return true;
+    const p = o.premise || {};
+    const hasP = !!(String(p.idea || '').trim() || String(p.outline || '').trim() || String(p.tone || '').trim() || String(p.secret || '').trim());
+    return !hasP
+      && o.enabled !== false
+      && (!Array.isArray(o.acts) || o.acts.length === 0)
+      && (!Array.isArray(o.foreshadows) || o.foreshadows.length === 0)
+      && (!Array.isArray(o.volumes) || o.volumes.length === 0)
+      && (!Array.isArray(o.floorLog) || o.floorLog.length === 0);
+  }
+  const bpSlot = kvSlot(BP_KEY, bpEmpty, bpNorm, bpIsEmpty);
+  function readBlueprint() { return bpNorm(bpSlot.read()); }
+  function writeBlueprint(bp) {
+    const n = bpNorm(bp);
+    bpSlot.write(n);
+    return n;
+  }
+  function bpStable(bp) {
+    const n = bpNorm(bp);
+    return JSON.stringify({
+      enabled: n.enabled,
+      premise: n.premise,
+      activeActId: n.activeActId,
+      acts: n.acts,
+      foreshadows: n.foreshadows,
+      volumes: n.volumes,
+    });
+  }
+  function bpActiveAct(bp) {
+    const n = bp || readBlueprint();
+    if (!n || !Array.isArray(n.acts) || !n.acts.length) return null;
+    if (n.activeActId) {
+      const hit = n.acts.find((a) => a.id === n.activeActId && a.status !== 'done');
+      if (hit) return hit;
+    }
+    return n.acts.find((a) => a.status !== 'done') || null;
+  }
+  function bpMatchTriggers(triggers, hay) {
+    if (!Array.isArray(triggers) || !triggers.length || !hay) return false;
+    const low = String(hay).toLowerCase();
+    for (const tr of triggers) {
+      const s = String(tr || '').trim().toLowerCase();
+      if (s && low.indexOf(s) >= 0) return true;
+    }
+    return false;
+  }
+
+  /* ---- 主 AI 按需软注入（物理隔离一切 secret 字段） ---- */
+  function bpPlayerDisplayName() {
+    try {
+      const pl = playerOf(readBase());
+      const t = pl ? String(pl.title || '').trim() : '';
+      if (t && t !== PLAYER_DEFAULT_NAME && t !== PLAYER_LEGACY_NAME) return t;
+    } catch (e) {}
+    return '<user>';
+  }
+  function bpInjectBlock(base) {
+    if (isLegacyChat()) return '';
+    const bp = readBlueprint();
+    if (!bp.enabled) return '';
+    const full = base || readBase();
+    const st = readStory();
+    const sc = st && st.scene ? st.scene : {};
+    const partsHay = [];
+    try { partsHay.push(scanTexts().join('\n')); } catch (e) {}
+    if (sc.place) partsHay.push(String(sc.place));
+    if (sc.note) partsHay.push(String(sc.note));
+    try {
+      const names = storySceneNames(full, sc.present);
+      if (names && names.length) partsHay.push(names.join(' '));
+    } catch (e) {}
+    const hay = partsHay.join('\n');
+
+    const act = bpActiveAct(bp);
+    const pickNodes = [];
+    if (act && Array.isArray(act.nodes)) {
+      const cands = act.nodes.filter((nd) => nd.status === 'pending' || nd.status === 'active');
+      for (const nd of cands) {
+        if (nd.pin) pickNodes.push(nd);
+        if (pickNodes.length >= BP_INJECT_MAX_NODES) break;
+      }
+      if (pickNodes.length < BP_INJECT_MAX_NODES) {
+        for (const nd of cands) {
+          if (nd.pin) continue;
+          if (bpMatchTriggers(nd.trigger, hay)) pickNodes.push(nd);
+          if (pickNodes.length >= BP_INJECT_MAX_NODES) break;
+        }
+      }
+    }
+
+    const pickFs = [];
+    const fsCands = (bp.foreshadows || []).filter((fs) => fs.status === 'planted' || (fs.status === 'unplanted' && fs.pin));
+    for (const fs of fsCands) {
+      if (fs.pin) pickFs.push(fs);
+      if (pickFs.length >= BP_INJECT_MAX_FS) break;
+    }
+    if (pickFs.length < BP_INJECT_MAX_FS) {
+      for (const fs of fsCands) {
+        if (fs.pin) continue;
+        if (bpMatchTriggers(fs.trigger, hay)) pickFs.push(fs);
+        if (pickFs.length >= BP_INJECT_MAX_FS) break;
+      }
+    }
+
+    const pickVols = [];
+    const vols = bp.volumes || [];
+    for (const vol of vols) {
+      if (vol.pin) pickVols.push(vol);
+      if (pickVols.length >= BP_INJECT_MAX_VOL_PIN) break;
+    }
+    if (pickVols.length < BP_INJECT_MAX_VOL) {
+      for (const vol of vols) {
+        if (vol.pin) continue;
+        if (bpMatchTriggers(vol.keywords, hay)) pickVols.push(vol);
+        if (pickVols.length >= BP_INJECT_MAX_VOL) break;
+      }
+    }
+
+    const showActGoal = !!(act && (pickNodes.length > 0 || (act.status === 'active' && act.goal)));
+    if (!showActGoal && !pickNodes.length && !pickFs.length && !pickVols.length) return '';
+
+    const pName = bpPlayerDisplayName();
+    const mode = readPlayMode();
+    const tail = mode === 'observer'
+      ? '可由角色按性格与处境自然流露线索或顺势接触，但仍不得快进时间或替 ' + pName + ' 做不可逆重大抉择。）'
+      : (mode === 'god'
+        ? '可将以下节点与伏笔作为群像叙事的潜在线索，在场景契合时自然铺陈，时间仍须随当下情节连续推进。）'
+        : '严禁替 ' + pName + ' 做决定或强推主线；一切线索只在 ' + pName + ' 主动探索或场景自然触及时顺势浮现。）');
+
+    const lines = [
+      '【长篇蓝图 · 软背景】',
+      '（以下仅为长篇软背景、相关伏笔与历史卷备忘，不是本轮必须完成的任务，场景没有自然契机可完全忽略。严禁为了引出节点或回收伏笔而强行跳时间、凭空切场、瞬移不在场角色或提前揭晓未到来的转折。' + tail,
+    ];
+    if (bp.premise && bp.premise.tone) lines.push('基调：' + bp.premise.tone);
+    if (showActGoal && act) {
+      lines.push('当前篇章：' + act.title + (act.goal ? ('｜' + act.goal) : ''));
+    }
+    for (const nd of pickNodes) {
+      const segs = [nd.title + '（' + (BP_NODE_LABEL[nd.status] || nd.status) + '）'];
+      if (nd.onstage) segs.push(nd.onstage);
+      if (nd.progress) segs.push('已发生：' + nd.progress);
+      lines.push('- [节点] ' + segs.join('｜'));
+    }
+    for (const fs of pickFs) {
+      const segs = [fs.title + '（' + (BP_FS_LABEL[fs.status] || fs.status) + '）'];
+      if (fs.detail) segs.push(fs.detail);
+      lines.push('- [伏笔] ' + segs.join('｜'));
+    }
+    for (const vol of pickVols) {
+      const rng = (vol.fromFloor || vol.toFloor) ? ('（第 ' + (vol.fromFloor || '?') + '–' + (vol.toFloor || '?') + ' 楼）') : '';
+      lines.push('- [归档卷] ' + vol.title + rng + '：' + vol.summary);
+    }
+    if (storyNextText()) {
+      lines.push('（本轮以【下一步剧情】为准，以上蓝图仅作背景参考。）');
+    }
+    return '\n\n' + lines.join('\n');
+  }
+
+  /* ---- 副 API 每轮事实核销与 floorLog 回退 ---- */
+  function bpAtParse(raw) {
+    const line = String(raw == null ? '' : raw).trim();
+    const m = line.match(/^[@＠]\s*(.*)$/);
+    if (!m) return null;
+    const parts = String(m[1] || '').split(/\s*[｜|丨∣¦│‖]\s*/).map((x) => String(x || '').trim()).filter((x, i) => i === 0 || x !== '');
+    const kind = parts.shift() || '';
+    if (kind === '节点') {
+      const title = String(parts.shift() || '').trim();
+      if (!title) return null;
+      let status = '', progress = '';
+      for (const p of parts) {
+        const kv = weKV(p);
+        if (!kv) {
+          if (!progress) progress = p;
+          continue;
+        }
+        const k = kv.k.replace(/\s+/g, '');
+        if (/^(状态|status)$/.test(k)) status = bpNormNodeStatus(kv.v);
+        else if (/^(进展|说明|事实|progress|note)$/.test(k)) progress = kv.v.slice(0, 160);
+      }
+      if (!status && !progress) return null;
+      return { kind: 'node', title, status, progress, raw: line };
+    }
+    if (kind === '伏笔') {
+      const title = String(parts.shift() || '').trim();
+      if (!title) return null;
+      let status = '', detail = '';
+      for (const p of parts) {
+        const kv = weKV(p);
+        if (!kv) {
+          if (!detail) detail = p;
+          continue;
+        }
+        const k = kv.k.replace(/\s+/g, '');
+        if (/^(状态|status)$/.test(k)) status = bpNormFsStatus(kv.v);
+        else if (/^(说明|内容|进展|detail|note)$/.test(k)) detail = kv.v.slice(0, 200);
+      }
+      if (!status && !detail) return null;
+      return { kind: 'foreshadow', title, status, detail, raw: line };
+    }
+    return null;
+  }
+  function bpFindNodeByTitle(bp, title) {
+    const t = String(title || '').trim();
+    if (!t) return null;
+    const act = bpActiveAct(bp);
+    if (act) {
+      const hit = (act.nodes || []).find((n) => n.title === t);
+      if (hit) return { act, node: hit };
+    }
+    for (const a of (bp.acts || [])) {
+      if (a.status === 'done') continue;
+      if (act && a.id === act.id) continue;
+      const hit = (a.nodes || []).find((n) => n.title === t);
+      if (hit) return { act: a, node: hit };
+    }
+    return null;
+  }
+  function bpFindFsByTitle(bp, title) {
+    const t = String(title || '').trim();
+    if (!t) return null;
+    return (bp.foreshadows || []).find((f) => f.title === t) || null;
+  }
+  function bpApplyAt(raw, layer) {
+    const pp = bpAtParse(raw);
+    if (!pp) return { applied: false, why: '无法解析 @ 节点 / @ 伏笔' };
+    const bp = readBlueprint();
+    const mkey = (layer && layer.mkey) ? String(layer.mkey) : '';
+    const floor = (layer && layer.floor != null) ? String(layer.floor) : '';
+
+    if (pp.kind === 'node') {
+      const hit = bpFindNodeByTitle(bp, pp.title);
+      if (!hit) return { applied: false, why: '未找到匹配的蓝图节点「' + pp.title + '」（核销不自动新建）' };
+      const nd = hit.node;
+      const nextStatus = pp.status || nd.status;
+      const nextProg = pp.progress ? pp.progress : nd.progress;
+      if (nextStatus === nd.status && nextProg === nd.progress) {
+        return { applied: false, why: '状态无变化（忽略重复核销）' };
+      }
+      if (mkey && !bp.floorLog.some((x) => x.mkey === mkey && x.kind === 'node' && x.targetId === nd.id)) {
+        bp.floorLog.push({
+          mkey,
+          floor,
+          kind: 'node',
+          targetId: nd.id,
+          prev: { status: nd.status, progress: nd.progress, doneFloor: nd.doneFloor, doneMkey: nd.doneMkey },
+          at: Date.now(),
+        });
+        if (bp.floorLog.length > BP_LOG_MAX) bp.floorLog = bp.floorLog.slice(-BP_LOG_MAX);
+      }
+      nd.status = nextStatus;
+      nd.progress = nextProg;
+      if (nextStatus === 'done') {
+        if (floor) nd.doneFloor = floor;
+        if (mkey) nd.doneMkey = mkey;
+      }
+      writeBlueprint(bp);
+      return {
+        applied: true,
+        kind: 'node',
+        brief: '节点「' + nd.title + '」→ ' + (BP_NODE_LABEL[nd.status] || nd.status) + (pp.progress ? ('（' + pp.progress.slice(0, 24) + '）') : ''),
+      };
+    }
+
+    if (pp.kind === 'foreshadow') {
+      const fs = bpFindFsByTitle(bp, pp.title);
+      if (!fs) return { applied: false, why: '未找到匹配的伏笔「' + pp.title + '」（核销不自动新建）' };
+      const nextStatus = pp.status || fs.status;
+      const nextDetail = pp.detail ? pp.detail : fs.detail;
+      if (nextStatus === fs.status && nextDetail === fs.detail) {
+        return { applied: false, why: '状态无变化（忽略重复核销）' };
+      }
+      if (mkey && !bp.floorLog.some((x) => x.mkey === mkey && x.kind === 'foreshadow' && x.targetId === fs.id)) {
+        bp.floorLog.push({
+          mkey,
+          floor,
+          kind: 'foreshadow',
+          targetId: fs.id,
+          prev: {
+            status: fs.status,
+            detail: fs.detail,
+            plantFloor: fs.plantFloor,
+            plantMkey: fs.plantMkey,
+            resolveFloor: fs.resolveFloor,
+            resolveMkey: fs.resolveMkey,
+          },
+          at: Date.now(),
+        });
+        if (bp.floorLog.length > BP_LOG_MAX) bp.floorLog = bp.floorLog.slice(-BP_LOG_MAX);
+      }
+      fs.status = nextStatus;
+      fs.detail = nextDetail;
+      if (nextStatus === 'planted' && !fs.plantFloor) {
+        if (floor) fs.plantFloor = floor;
+        if (mkey) fs.plantMkey = mkey;
+      }
+      if (nextStatus === 'resolved') {
+        if (floor) fs.resolveFloor = floor;
+        if (mkey) fs.resolveMkey = mkey;
+      }
+      writeBlueprint(bp);
+      return {
+        applied: true,
+        kind: 'foreshadow',
+        brief: '伏笔「' + fs.title + '」→ ' + (BP_FS_LABEL[fs.status] || fs.status),
+      };
+    }
+    return { applied: false, why: '不支持的核销类型' };
+  }
+  function bpRollbackLogEntries(bp, isHit) {
+    const log = Array.isArray(bp.floorLog) ? bp.floorLog : [];
+    let ch = false;
+    for (let i = log.length - 1; i >= 0; i--) {
+      const en = log[i];
+      if (!en || !isHit(en)) continue;
+      if (en.kind === 'node') {
+        for (const a of (bp.acts || [])) {
+          const nd = (a.nodes || []).find((n) => n.id === en.targetId);
+          if (nd && en.prev) {
+            if (en.prev.status != null) nd.status = en.prev.status;
+            if (en.prev.progress != null) nd.progress = en.prev.progress;
+            if (en.prev.doneFloor != null) nd.doneFloor = en.prev.doneFloor;
+            if (en.prev.doneMkey != null) nd.doneMkey = en.prev.doneMkey;
+            ch = true;
+            break;
+          }
+        }
+      } else if (en.kind === 'foreshadow') {
+        const fs = (bp.foreshadows || []).find((f) => f.id === en.targetId);
+        if (fs && en.prev) {
+          if (en.prev.status != null) fs.status = en.prev.status;
+          if (en.prev.detail != null) fs.detail = en.prev.detail;
+          if (en.prev.plantFloor != null) fs.plantFloor = en.prev.plantFloor;
+          if (en.prev.plantMkey != null) fs.plantMkey = en.prev.plantMkey;
+          if (en.prev.resolveFloor != null) fs.resolveFloor = en.prev.resolveFloor;
+          if (en.prev.resolveMkey != null) fs.resolveMkey = en.prev.resolveMkey;
+          ch = true;
+        }
+      }
+      log.splice(i, 1);
+      ch = true;
+    }
+    bp.floorLog = log;
+    return ch;
+  }
+  function bpDropFloorKeys(keys) {
+    const kill = {};
+    for (const k of (Array.isArray(keys) ? keys : [keys])) if (k) kill[String(k)] = 1;
+    if (!Object.keys(kill).length) return 0;
+    const bp = readBlueprint();
+    if (!bp.floorLog.length) return 0;
+    const before = bp.floorLog.length;
+    const ch = bpRollbackLogEntries(bp, (en) => !!kill[String(en.mkey || '')]);
+    if (ch) writeBlueprint(bp);
+    return before - bp.floorLog.length;
+  }
+  function bpPruneDeadFloors() {
+    const bp = readBlueprint();
+    if (!bp.floorLog.length) return 0;
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const alive = {};
+    for (const m of arr) if (m && !m.is_user) alive[weKey(m)] = 1;
+    const before = bp.floorLog.length;
+    const ch = bpRollbackLogEntries(bp, (en) => !!en.mkey && !alive[String(en.mkey)]);
+    if (ch) writeBlueprint(bp);
+    return before - bp.floorLog.length;
+  }
+  function bpMgrVerifyContextText() {
+    const bp = readBlueprint();
+    const act = bpActiveAct(bp);
+    const nodes = act ? (act.nodes || []).filter((n) => n.status === 'pending' || n.status === 'active') : [];
+    const fsList = (bp.foreshadows || []).filter((f) => f.status === 'unplanted' || f.status === 'planted');
+    if (!nodes.length && !fsList.length) return '';
+    const lines = [];
+    if (nodes.length && act) {
+      lines.push('待核销节点（当前幕：' + act.title + '）：');
+      for (const n of nodes.slice(0, 12)) {
+        lines.push('- 节点｜' + n.title + '｜' + (BP_NODE_LABEL[n.status] || n.status) + (n.onstage ? ('｜' + n.onstage) : '') + (n.progress ? ('｜进展:' + n.progress) : ''));
+      }
+    }
+    if (fsList.length) {
+      lines.push('待核销伏笔：');
+      for (const f of fsList.slice(0, 16)) {
+        lines.push('- 伏笔｜' + f.title + '｜' + (BP_FS_LABEL[f.status] || f.status) + (f.detail ? ('｜' + f.detail) : ''));
+      }
+    }
+    return lines.join('\n');
+  }
+
+  /* ---- 编剧共创协议纯函数：<blueprint_edit> 与 <next_edit> ---- */
+  function bpParseEditLine(raw) {
+    const line = String(raw == null ? '' : raw).trim();
+    if (!line) return null;
+    const m = line.match(/^([+~\-＋～－])\s*(总纲|幕|节点|伏笔|归档)\s*[｜|丨∣¦│‖]\s*(.+)$/);
+    if (!m) return null;
+    const sym = (m[1] === '+' || m[1] === '＋') ? '+' : ((m[1] === '-' || m[1] === '－') ? '-' : '~');
+    const target = m[2];
+    const parts = String(m[3] || '').split(/\s*[｜|丨∣¦│‖]\s*/).map((x) => String(x || '').trim()).filter(Boolean);
+    if (!parts.length) return null;
+    const fields = {};
+    const free = [];
+    for (const p of parts) {
+      const kv = weKV(p);
+      if (kv) {
+        const k = kv.k.replace(/\s+/g, '');
+        fields[k] = kv.v;
+      } else {
+        free.push(p);
+      }
+    }
+    if (target === '总纲') {
+      return { sym: '~', target: 'premise', fields, raw: line };
+    }
+    if (target === '幕') {
+      const title = free[0] || fields['标题'] || fields['名称'] || '';
+      if (!title) return null;
+      return { sym, target: 'act', title, fields, raw: line };
+    }
+    if (target === '节点') {
+      let actTitle = '', title = '';
+      if (sym === '+' && free.length >= 2) { actTitle = free[0]; title = free[1]; }
+      else { actTitle = fields['幕'] || ''; title = free[0] || fields['标题'] || fields['名称'] || ''; }
+      if (!title) return null;
+      return { sym, target: 'node', actTitle, title, fields, raw: line };
+    }
+    if (target === '伏笔') {
+      const title = free[0] || fields['标题'] || fields['名称'] || '';
+      if (!title) return null;
+      return { sym, target: 'foreshadow', title, fields, raw: line };
+    }
+    if (target === '归档') {
+      const title = free[0] || fields['标题'] || fields['名称'] || '';
+      if (!title) return null;
+      return { sym, target: 'volume', title, fields, raw: line };
+    }
+    return null;
+  }
+  function bpPremiseFieldMap(fields) {
+    const out = {};
+    if (fields['想法'] != null || fields['idea'] != null) out.idea = String(fields['想法'] != null ? fields['想法'] : fields['idea']).trim().slice(0, 500);
+    if (fields['大纲'] != null || fields['outline'] != null) out.outline = String(fields['大纲'] != null ? fields['大纲'] : fields['outline']).trim().slice(0, 800);
+    if (fields['基调'] != null || fields['tone'] != null) out.tone = String(fields['基调'] != null ? fields['基调'] : fields['tone']).trim().slice(0, 120);
+    if (fields['真相'] != null || fields['secret'] != null) out.secret = String(fields['真相'] != null ? fields['真相'] : fields['secret']).trim().slice(0, 600);
+    return out;
+  }
+  function bpFilterEditOp(op, perm, bp) {
+    if (!op) return '无法解析蓝图编辑行';
+    if (perm === 'read') return '当前处于「仅讨论」模式，已拦截蓝图提案';
+    const b = bp || bpEmpty();
+    if (perm === 'create') {
+      if (op.target === 'premise') {
+        const pm = bpPremiseFieldMap(op.fields || {});
+        const cur = b.premise || {};
+        const blockedKeys = Object.keys(pm).filter((k) => pm[k] && String(cur[k] || '').trim());
+        const allowedKeys = Object.keys(pm).filter((k) => pm[k] && !String(cur[k] || '').trim());
+        if (!allowedKeys.length && blockedKeys.length) {
+          return '当前处于「创作草案」模式，总纲字段已有内容，禁止覆盖（请切至「编辑修订」）';
+        }
+        return '';
+      }
+      if (op.sym !== '+') {
+        return '当前处于「创作草案」模式，仅允许新增蓝图条目，已拦截修改/删除';
+      }
+      if (op.target === 'act' && (b.acts || []).some((a) => a.title === op.title)) {
+        return '幕「' + op.title + '」已存在，创作模式禁止同名覆盖';
+      }
+      if (op.target === 'node') {
+        const targetAct = op.actTitle ? (b.acts || []).find((a) => a.title === op.actTitle) : bpActiveAct(b);
+        if (targetAct && (targetAct.nodes || []).some((n) => n.title === op.title)) {
+          return '节点「' + op.title + '」已存在，创作模式禁止同名覆盖';
+        }
+      }
+      if (op.target === 'foreshadow' && (b.foreshadows || []).some((f) => f.title === op.title)) {
+        return '伏笔「' + op.title + '」已存在，创作模式禁止同名覆盖';
+      }
+      if (op.target === 'volume' && (b.volumes || []).some((v) => v.title === op.title)) {
+        return '归档卷「' + op.title + '」已存在，创作模式禁止同名覆盖';
+      }
+    }
+    return '';
+  }
+  function bpApplyEditOps(bp, ops, perm) {
+    const work = bpNorm(JSON.parse(JSON.stringify(bp || bpEmpty())));
+    const beforeSig = bpStable(work);
+    const statuses = [];
+    const diffSummary = [];
+
+    for (const op of (ops || [])) {
+      const fWhy = bpFilterEditOp(op, perm, work);
+      if (fWhy) {
+        statuses.push({ op, ok: false, why: fWhy });
+        continue;
+      }
+      const f = op.fields || {};
+      if (op.target === 'premise') {
+        const pm = bpPremiseFieldMap(f);
+        const appliedLabels = [];
+        for (const [k, v] of Object.entries(pm)) {
+          if (!v) continue;
+          if (perm === 'create' && String(work.premise[k] || '').trim()) continue;
+          if (work.premise[k] === v) continue;
+          work.premise[k] = v;
+          const lbl = k === 'secret' ? '真相 [幕后真相·不注入主AI]' : (k === 'idea' ? '想法' : (k === 'outline' ? '大纲' : '基调'));
+          appliedLabels.push(lbl);
+        }
+        if (!appliedLabels.length) {
+          statuses.push({ op, ok: false, why: '总纲无实质改动' });
+        } else {
+          const msg = '更新总纲（' + appliedLabels.join(' / ') + '）';
+          statuses.push({ op, ok: true, label: msg });
+          diffSummary.push(msg);
+        }
+        continue;
+      }
+
+      if (op.target === 'act') {
+        if (op.sym === '+') {
+          if (work.acts.length >= BP_MAX_ACTS) { statuses.push({ op, ok: false, why: '已达幕数上限 ' + BP_MAX_ACTS }); continue; }
+          if (work.acts.some((a) => a.title === op.title)) { statuses.push({ op, ok: false, why: '幕「' + op.title + '」已存在' }); continue; }
+          const a = bpNormAct({
+            id: bpNewId('act'),
+            title: op.title,
+            goal: f['目标'] || f['goal'] || '',
+            status: f['状态'] ? bpNormActStatus(f['状态']) : (work.acts.length === 0 ? 'active' : 'planned'),
+            nodes: [],
+          });
+          work.acts.push(a);
+          if (bpNormBool(f['当前'], false) || !work.activeActId) work.activeActId = a.id;
+          const msg = '＋ 幕「' + a.title + '」' + (a.goal ? ('｜' + a.goal.slice(0, 32)) : '');
+          statuses.push({ op, ok: true, label: msg });
+          diffSummary.push(msg);
+        } else if (op.sym === '~') {
+          const a = work.acts.find((x) => x.title === op.title);
+          if (!a) { statuses.push({ op, ok: false, why: '未找到幕「' + op.title + '」' }); continue; }
+          if (f['改名']) a.title = String(f['改名']).trim().slice(0, 60) || a.title;
+          if (f['目标'] != null || f['goal'] != null) a.goal = String(f['目标'] != null ? f['目标'] : f['goal']).trim().slice(0, 200);
+          if (f['状态'] != null || f['status'] != null) a.status = bpNormActStatus(f['状态'] != null ? f['状态'] : f['status']);
+          if (bpNormBool(f['当前'], false)) work.activeActId = a.id;
+          const msg = '～ 幕「' + a.title + '」';
+          statuses.push({ op, ok: true, label: msg });
+          diffSummary.push(msg);
+        } else if (op.sym === '-') {
+          const idx = work.acts.findIndex((x) => x.title === op.title);
+          if (idx < 0) { statuses.push({ op, ok: false, why: '未找到幕「' + op.title + '」' }); continue; }
+          work.acts.splice(idx, 1);
+          const msg = '－ 幕「' + op.title + '」';
+          statuses.push({ op, ok: true, label: msg });
+          diffSummary.push(msg);
+        }
+        continue;
+      }
+
+      if (op.target === 'node') {
+        if (op.sym === '+') {
+          let act = op.actTitle ? work.acts.find((a) => a.title === op.actTitle) : bpActiveAct(work);
+          if (!act && op.actTitle) {
+            if (work.acts.length >= BP_MAX_ACTS) { statuses.push({ op, ok: false, why: '已达幕数上限' }); continue; }
+            act = bpNormAct({ id: bpNewId('act'), title: op.actTitle, status: work.acts.length === 0 ? 'active' : 'planned', nodes: [] });
+            work.acts.push(act);
+            if (!work.activeActId) work.activeActId = act.id;
+          }
+          if (!act) {
+            act = bpNormAct({ id: bpNewId('act'), title: '第一幕', status: 'active', nodes: [] });
+            work.acts.push(act);
+            work.activeActId = act.id;
+          }
+          if (act.nodes.length >= BP_MAX_NODES) { statuses.push({ op, ok: false, why: '该幕已达节点上限 ' + BP_MAX_NODES }); continue; }
+          if (act.nodes.some((n) => n.title === op.title)) { statuses.push({ op, ok: false, why: '节点「' + op.title + '」已存在' }); continue; }
+          const nd = bpNormNode({
+            id: bpNewId('nd'),
+            title: op.title,
+            status: f['状态'] ? bpNormNodeStatus(f['状态']) : 'pending',
+            trigger: f['触发'] || f['触发词'] || f['trigger'] || '',
+            onstage: f['台前'] || f['内容'] || f['onstage'] || '',
+            secret: f['真相'] || f['secret'] || '',
+            progress: f['进展'] || f['progress'] || '',
+            pin: bpNormBool(f['钉选'], false),
+          });
+          act.nodes.push(nd);
+          const msg = '＋ 节点「' + nd.title + '」（' + act.title + '）' + (nd.secret ? ' [含幕后真相·不注入主AI]' : '');
+          statuses.push({ op, ok: true, label: msg, hasSecret: !!nd.secret });
+          diffSummary.push(msg);
+        } else if (op.sym === '~') {
+          let hit = null;
+          for (const a of work.acts) {
+            if (op.actTitle && a.title !== op.actTitle) continue;
+            const nd = a.nodes.find((n) => n.title === op.title);
+            if (nd) { hit = { act: a, node: nd }; break; }
+          }
+          if (!hit) { statuses.push({ op, ok: false, why: '未找到节点「' + op.title + '」' }); continue; }
+          const nd = hit.node;
+          if (f['改名']) nd.title = String(f['改名']).trim().slice(0, 50) || nd.title;
+          if (f['状态'] != null || f['status'] != null) nd.status = bpNormNodeStatus(f['状态'] != null ? f['状态'] : f['status']);
+          if (f['触发'] != null || f['触发词'] != null || f['trigger'] != null) nd.trigger = bpSplitList(f['触发'] != null ? f['触发'] : (f['触发词'] != null ? f['触发词'] : f['trigger']), 8);
+          if (f['台前'] != null || f['内容'] != null || f['onstage'] != null) nd.onstage = String(f['台前'] != null ? f['台前'] : (f['内容'] != null ? f['内容'] : f['onstage'])).trim().slice(0, 200);
+          if (f['真相'] != null || f['secret'] != null) nd.secret = String(f['真相'] != null ? f['真相'] : f['secret']).trim().slice(0, 240);
+          if (f['进展'] != null || f['progress'] != null) nd.progress = String(f['进展'] != null ? f['进展'] : f['progress']).trim().slice(0, 160);
+          if (f['钉选'] != null) nd.pin = bpNormBool(f['钉选'], nd.pin);
+          const hasSec = f['真相'] != null || f['secret'] != null;
+          const msg = '～ 节点「' + nd.title + '」' + (hasSec ? ' [含幕后真相·不注入主AI]' : '');
+          statuses.push({ op, ok: true, label: msg, hasSecret: hasSec });
+          diffSummary.push(msg);
+        } else if (op.sym === '-') {
+          let removed = false;
+          for (const a of work.acts) {
+            if (op.actTitle && a.title !== op.actTitle) continue;
+            const idx = a.nodes.findIndex((n) => n.title === op.title);
+            if (idx >= 0) { a.nodes.splice(idx, 1); removed = true; break; }
+          }
+          if (!removed) { statuses.push({ op, ok: false, why: '未找到节点「' + op.title + '」' }); continue; }
+          const msg = '－ 节点「' + op.title + '」';
+          statuses.push({ op, ok: true, label: msg });
+          diffSummary.push(msg);
+        }
+        continue;
+      }
+
+      if (op.target === 'foreshadow') {
+        if (op.sym === '+') {
+          if (work.foreshadows.length >= BP_MAX_FORESHADOWS) { statuses.push({ op, ok: false, why: '已达伏笔上限 ' + BP_MAX_FORESHADOWS }); continue; }
+          if (work.foreshadows.some((x) => x.title === op.title)) { statuses.push({ op, ok: false, why: '伏笔「' + op.title + '」已存在' }); continue; }
+          const fs = bpNormFs({
+            id: bpNewId('fs'),
+            title: op.title,
+            detail: f['内容'] || f['说明'] || f['detail'] || '',
+            secret: f['真相'] || f['secret'] || '',
+            trigger: f['触发'] || f['触发词'] || f['trigger'] || '',
+            status: f['状态'] ? bpNormFsStatus(f['状态']) : 'unplanted',
+            pin: bpNormBool(f['钉选'], false),
+          });
+          work.foreshadows.push(fs);
+          const msg = '＋ 伏笔「' + fs.title + '」' + (fs.secret ? ' [含幕后真相·不注入主AI]' : '');
+          statuses.push({ op, ok: true, label: msg, hasSecret: !!fs.secret });
+          diffSummary.push(msg);
+        } else if (op.sym === '~') {
+          const fs = work.foreshadows.find((x) => x.title === op.title);
+          if (!fs) { statuses.push({ op, ok: false, why: '未找到伏笔「' + op.title + '」' }); continue; }
+          if (f['改名']) fs.title = String(f['改名']).trim().slice(0, 50) || fs.title;
+          if (f['内容'] != null || f['说明'] != null || f['detail'] != null) fs.detail = String(f['内容'] != null ? f['内容'] : (f['说明'] != null ? f['说明'] : f['detail'])).trim().slice(0, 200);
+          if (f['真相'] != null || f['secret'] != null) fs.secret = String(f['真相'] != null ? f['真相'] : f['secret']).trim().slice(0, 200);
+          if (f['触发'] != null || f['触发词'] != null || f['trigger'] != null) fs.trigger = bpSplitList(f['触发'] != null ? f['触发'] : (f['触发词'] != null ? f['触发词'] : f['trigger']), 8);
+          if (f['状态'] != null || f['status'] != null) fs.status = bpNormFsStatus(f['状态'] != null ? f['状态'] : f['status']);
+          if (f['钉选'] != null) fs.pin = bpNormBool(f['钉选'], fs.pin);
+          const hasSec = f['真相'] != null || f['secret'] != null;
+          const msg = '～ 伏笔「' + fs.title + '」' + (hasSec ? ' [含幕后真相·不注入主AI]' : '');
+          statuses.push({ op, ok: true, label: msg, hasSecret: hasSec });
+          diffSummary.push(msg);
+        } else if (op.sym === '-') {
+          const idx = work.foreshadows.findIndex((x) => x.title === op.title);
+          if (idx < 0) { statuses.push({ op, ok: false, why: '未找到伏笔「' + op.title + '」' }); continue; }
+          work.foreshadows.splice(idx, 1);
+          const msg = '－ 伏笔「' + op.title + '」';
+          statuses.push({ op, ok: true, label: msg });
+          diffSummary.push(msg);
+        }
+        continue;
+      }
+
+      if (op.target === 'volume') {
+        if (op.sym === '+') {
+          if (work.volumes.length >= BP_MAX_VOLUMES) { statuses.push({ op, ok: false, why: '已达归档卷上限 ' + BP_MAX_VOLUMES }); continue; }
+          if (work.volumes.some((x) => x.title === op.title)) { statuses.push({ op, ok: false, why: '归档卷「' + op.title + '」已存在' }); continue; }
+          const rng = String(f['范围'] || '').split(/[-–~～]/);
+          const vol = bpNormVol({
+            id: bpNewId('vol'),
+            title: op.title,
+            fromFloor: f['起楼'] || (rng[0] ? rng[0].trim() : ''),
+            toFloor: f['止楼'] || (rng[1] ? rng[1].trim() : ''),
+            keywords: f['关键词'] || f['触发'] || f['keywords'] || '',
+            summary: f['摘要'] || f['内容'] || f['summary'] || '',
+            pin: bpNormBool(f['钉选'], false),
+            at: Date.now(),
+          });
+          if (!vol || !vol.summary) { statuses.push({ op, ok: false, why: '归档卷缺少摘要内容' }); continue; }
+          work.volumes.push(vol);
+          const msg = '＋ 归档卷「' + vol.title + '」';
+          statuses.push({ op, ok: true, label: msg });
+          diffSummary.push(msg);
+        } else if (op.sym === '~') {
+          const vol = work.volumes.find((x) => x.title === op.title);
+          if (!vol) { statuses.push({ op, ok: false, why: '未找到归档卷「' + op.title + '」' }); continue; }
+          if (f['改名']) vol.title = String(f['改名']).trim().slice(0, 60) || vol.title;
+          if (f['范围'] != null) {
+            const rng = String(f['范围']).split(/[-–~～]/);
+            vol.fromFloor = rng[0] ? rng[0].trim().slice(0, 16) : '';
+            vol.toFloor = rng[1] ? rng[1].trim().slice(0, 16) : '';
+          }
+          if (f['关键词'] != null || f['触发'] != null) vol.keywords = bpSplitList(f['关键词'] != null ? f['关键词'] : f['触发'], 10);
+          if (f['摘要'] != null || f['内容'] != null) vol.summary = String(f['摘要'] != null ? f['摘要'] : f['内容']).trim().slice(0, 500);
+          if (f['钉选'] != null) vol.pin = bpNormBool(f['钉选'], vol.pin);
+          const msg = '～ 归档卷「' + vol.title + '」';
+          statuses.push({ op, ok: true, label: msg });
+          diffSummary.push(msg);
+        } else if (op.sym === '-') {
+          const idx = work.volumes.findIndex((x) => x.title === op.title);
+          if (idx < 0) { statuses.push({ op, ok: false, why: '未找到归档卷「' + op.title + '」' }); continue; }
+          work.volumes.splice(idx, 1);
+          const msg = '－ 归档卷「' + op.title + '」';
+          statuses.push({ op, ok: true, label: msg });
+          diffSummary.push(msg);
+        }
+      }
+    }
+
+    const nextBp = bpNorm(work);
+    const changed = bpStable(nextBp) !== beforeSig;
+    return { nextBp, statuses, changed, diffSummary };
+  }
+  function bpParseNextBlock(body) {
+    const raw = String(body == null ? '' : body).trim();
+    if (!raw) return null;
+    let mode = 'replace';
+    const beats = [];
+    for (const lnRaw of raw.split(/\r?\n/)) {
+      const ln = String(lnRaw || '').trim();
+      if (!ln) continue;
+      const modeM = ln.match(/^模式\s*[:：]\s*(追加|替换|append|replace)$/i);
+      if (modeM) {
+        mode = /^(追加|append)$/i.test(modeM[1]) ? 'append' : 'replace';
+        continue;
+      }
+      const beatM = ln.match(/^[+＋]\s*节拍\s*[｜|丨∣¦│‖]\s*(.+)$/);
+      if (beatM) {
+        const parts = beatM[1].split(/\s*[｜|丨∣¦│‖]\s*/).map((x) => x.trim()).filter(Boolean);
+        let ty = '动作', who = '', text = '';
+        const free = [];
+        for (const p of parts) {
+          const kv = weKV(p);
+          if (kv) {
+            const k = kv.k.replace(/\s+/g, '');
+            if (/^(类型|type)$/.test(k)) ty = kv.v;
+            else if (/^(角色|人物|who|actor)$/.test(k)) who = kv.v.slice(0, 24);
+            else if (/^(内容|text|节拍)$/.test(k)) text = kv.v;
+            else free.push(p);
+          } else free.push(p);
+        }
+        if (!text && free.length) text = free.join(' ');
+        if (!text) continue;
+        const type = NEXT_BEAT_TYPES.indexOf(ty) >= 0 ? ty : '动作';
+        beats.push({ id: newId(), type, who, text: text.slice(0, NEXT_BEAT_TEXT_MAX) });
+      } else {
+        const numM = ln.match(/^\d+[.、)）]\s*【([^】]+)】\s*(.+)$/);
+        if (numM) {
+          const tagParts = numM[1].split(/\s*[·・\/]\s*/).map((x) => x.trim()).filter(Boolean);
+          let who = '', ty = '动作';
+          if (tagParts.length >= 2) { who = tagParts[0].slice(0, 24); ty = tagParts[1]; }
+          else if (tagParts.length === 1) {
+            if (NEXT_BEAT_TYPES.indexOf(tagParts[0]) >= 0) ty = tagParts[0];
+            else who = tagParts[0].slice(0, 24);
+          }
+          const type = NEXT_BEAT_TYPES.indexOf(ty) >= 0 ? ty : '动作';
+          const text = String(numM[2] || '').trim().slice(0, NEXT_BEAT_TEXT_MAX);
+          if (text) beats.push({ id: newId(), type, who, text });
+        } else {
+          const stripped = ln.replace(/^[+＋\-•·*]\s*/, '').replace(/^\d+[.、)）]\s*/, '').trim();
+          if (stripped) beats.push({ id: newId(), type: '整段', who: '', text: stripped.slice(0, NEXT_BEAT_TEXT_MAX) });
+        }
+      }
+      if (beats.length >= NEXT_BEAT_MAX) break;
+    }
+    if (!beats.length) return null;
+    return { mode, beats };
+  }
+
+  /* ---- 分卷归档与一键直落/助手拆拍 ---- */
+  function bpBuildArchiveDraft() {
+    const bp = readBlueprint();
+    const act = bpActiveAct(bp);
+    const st = readStory();
+    const sums = Array.isArray(st.summaries) ? st.summaries : [];
+    const latestSum = sums.length ? sums[sums.length - 1] : null;
+    const kwSet = [];
+    if (act) {
+      for (const nd of (act.nodes || [])) {
+        for (const tr of (nd.trigger || [])) if (kwSet.indexOf(tr) < 0) kwSet.push(tr);
+      }
+    }
+    try {
+      const scNames = storySceneNames(readBase(), (st.scene && st.scene.present) || []);
+      for (const nm of (scNames || [])) if (nm && kwSet.indexOf(nm) < 0) kwSet.push(nm);
+    } catch (e) {}
+    return {
+      title: act ? act.title : ('第 ' + (bp.volumes.length + 1) + ' 卷'),
+      actId: act ? act.id : '',
+      fromFloor: latestSum ? String(latestSum.fromFloor || latestSum.from || '') : '',
+      toFloor: latestSum ? String(latestSum.toFloor || latestSum.to || '') : '',
+      summary: latestSum ? String(latestSum.text || '').trim().slice(0, 500) : '',
+      keywords: kwSet.slice(0, 10).join(', '),
+      clearSummary: true,
+      finishAct: !!act,
+    };
+  }
+  function bpArchiveVolume(opts) {
+    opts = opts || {};
+    const summary = String(opts.summary == null ? '' : opts.summary).trim().slice(0, 500);
+    if (!summary) return { ok: false, why: '归档摘要不能为空' };
+    const bp = readBlueprint();
+    if (bp.volumes.length >= BP_MAX_VOLUMES) return { ok: false, why: '已达归档卷上限 ' + BP_MAX_VOLUMES };
+    const vol = bpNormVol({
+      id: bpNewId('vol'),
+      title: String(opts.title || '').trim() || ('第 ' + (bp.volumes.length + 1) + ' 卷'),
+      actId: String(opts.actId || ''),
+      fromFloor: String(opts.fromFloor || ''),
+      toFloor: String(opts.toFloor || ''),
+      summary,
+      keywords: opts.keywords || '',
+      pin: !!opts.pin,
+      at: Date.now(),
+    });
+    bp.volumes.push(vol);
+    if (opts.finishAct && opts.actId) {
+      const act = bp.acts.find((a) => a.id === opts.actId);
+      if (act) act.status = 'done';
+      const nextAct = bp.acts.find((a) => a.status !== 'done');
+      if (nextAct) {
+        bp.activeActId = nextAct.id;
+        if (nextAct.status === 'planned') nextAct.status = 'active';
+      } else {
+        bp.activeActId = '';
+      }
+    }
+    writeBlueprint(bp);
+    if (opts.clearSummary) {
+      const st = readStory();
+      st.summaries = [];
+      writeStory(st);
+    }
+    try { inject(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    return { ok: true, volume: vol };
+  }
+  function bpDropToNext(kind, id) {
+    const bp = readBlueprint();
+    let text = '';
+    if (kind === 'node') {
+      for (const a of bp.acts) {
+        const nd = a.nodes.find((n) => n.id === id);
+        if (nd) { text = nd.onstage || nd.title; break; }
+      }
+    } else if (kind === 'foreshadow') {
+      const fs = bp.foreshadows.find((f) => f.id === id);
+      if (fs) text = fs.detail || fs.title;
+    }
+    text = String(text || '').trim().slice(0, NEXT_BEAT_TEXT_MAX);
+    if (!text) return { ok: false, why: '未找到对应节点或伏笔' };
+    const st = readStory();
+    const beats = Array.isArray(st.next.beats) ? st.next.beats.slice() : [];
+    if (beats.length >= NEXT_BEAT_MAX) return { ok: false, why: '下一步剧情已达 ' + NEXT_BEAT_MAX + ' 拍上限' };
+    beats.push({ id: newId(), type: '整段', who: '', text });
+    st.next = { text: storyNextTextOf(beats), beats, keep: !!st.next.keep, at: Date.now() };
+    writeStory(st);
+    UI.nextDraft = null;
+    try { inject(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    try { toast('success', '已落入下一步剧情，可微调后发送'); } catch (e) {}
+    return { ok: true, text, count: beats.length };
+  }
+  function bpSplitWithAssist(kind, id) {
+    const bp = readBlueprint();
+    let prompt = '';
+    if (kind === 'node') {
+      let hit = null;
+      for (const a of bp.acts) {
+        const nd = a.nodes.find((n) => n.id === id);
+        if (nd) { hit = { act: a, nd }; break; }
+      }
+      if (!hit) { toast('warning', '未找到该节点'); return; }
+      const nd = hit.nd;
+      prompt = '请把蓝图节点「' + nd.title + '」（所属幕：' + hit.act.title + '）拆成 2–4 条可直接放进「下一步剧情」的节拍草案（输出 <next_edit> 区块，模式:追加）。'
+        + '\n台前提示：' + (nd.onstage || '（空）')
+        + (nd.secret ? ('\n幕后真相（供你把握分寸，绝不要在节拍里提前剧透）：' + nd.secret) : '')
+        + (nd.progress ? ('\n已发生进展：' + nd.progress) : '');
+    } else if (kind === 'foreshadow') {
+      const fs = bp.foreshadows.find((f) => f.id === id);
+      if (!fs) { toast('warning', '未找到该伏笔'); return; }
+      prompt = '请结合当前场景，把伏笔「' + fs.title + '」拆成 2–3 条自然埋设或推进的节拍草案（输出 <next_edit> 区块，模式:追加）。'
+        + '\n伏笔说明：' + (fs.detail || '（空）')
+        + (fs.secret ? ('\n预定回收真相（供你把握分寸，绝不要提前揭晓）：' + fs.secret) : '');
+    }
+    if (!prompt) return;
+    if (typeof openAssistSheet === 'function') {
+      openAssistSheet('story', { prefill: prompt, autoSend: false });
+    }
+  }
+
+  /* ---- 剧情页长篇蓝图工作台 UI（使用 .sjda-bpbox，严禁 .sjda-pfcard） ---- */
+  function bpStoryBarHtml(base) {
+    void base;
+    if (isLegacyChat()) return '';
+    const bp = readBlueprint();
+    const act = bpActiveAct(bp);
+    const totalNodes = act ? act.nodes.length : 0;
+    const doneNodes = act ? act.nodes.filter((n) => n.status === 'done').length : 0;
+    const openFs = bp.foreshadows.filter((f) => f.status === 'unplanted' || f.status === 'planted').length;
+    const open = !!UI.bpOpen;
+    const tab = UI.bpTab || 'acts';
+    const reveal = UI.bpReveal || {};
+
+    let h = '<div class="sjda-bpbox" data-sjda-bpbox="1">'
+      + '<div class="sjda-bptop">'
+      + '<div class="sjda-bptop-l">'
+      + '<span class="sjda-bptitle">长篇蓝图</span>'
+      + (act ? ('<span class="sjda-bpbadge">' + esc(act.title) + '</span>') : '<span class="sjda-bpbadge is-dim">未建幕</span>')
+      + '<span class="sjda-bpstat">节点 ' + doneNodes + '/' + totalNodes + '</span>'
+      + '<span class="sjda-bpstat">伏笔 ' + openFs + '</span>'
+      + '<span class="sjda-bpstat">卷档 ' + bp.volumes.length + '</span>'
+      + '</div>'
+      + '<div class="sjda-bptop-r">'
+      + '<label class="sjda-bpchk" title="控制是否按触发词/钉选向主 AI 软注入蓝图"><input type="checkbox" data-sjda-bpenable="1"' + (bp.enabled ? ' checked' : '') + '><span>注入</span></label>'
+      + '<button class="sjda-mini" data-sjda-bptoggle="1">' + (open ? '收起' : '展开') + '</button>'
+      + '<button class="sjda-mini" data-sjda-assist="story">编剧共创</button>'
+      + '<button class="sjda-mini" data-sjda-bparchive="1">收束本卷</button>'
+      + '</div></div>';
+
+    if (!open) return h + '</div>';
+
+    h += '<div class="sjda-bptabs">'
+      + [['acts', '分幕与节点'], ['fs', '伏笔台账'], ['vol', '分卷归档'], ['premise', '总纲与想法']].map(([k, lbl]) =>
+          '<button class="sjda-bptab' + (tab === k ? ' is-on' : '') + '" data-sjda-bptab="' + k + '">' + esc(lbl) + '</button>'
+        ).join('')
+      + '</div><div class="sjda-bpbody">';
+
+    if (tab === 'premise') {
+      const revP = !!reveal['premise'];
+      h += '<div class="sjda-bpfield"><label>简单想法 / 灵感种子</label>'
+        + '<textarea class="sjda-textarea" rows="2" data-sjda-bppremise="idea" placeholder="写一两句你想演的故事走向，点下方让编剧帮你起草大纲…">' + esc(bp.premise.idea) + '</textarea>'
+        + '<div class="sjda-bpactrow"><button class="sjda-btn sjda-btn-primary sjda-btn-sm" data-sjda-bppremisedraft="1">让编剧起草大纲</button></div></div>'
+        + '<div class="sjda-bpfield"><label>全篇总纲骨架</label>'
+        + '<textarea class="sjda-textarea" rows="3" data-sjda-bppremise="outline" placeholder="全篇主要脉络（仅作作者与编剧参考，不整段灌给主 AI）">' + esc(bp.premise.outline) + '</textarea></div>'
+        + '<div class="sjda-bpfield"><label>基调与禁忌</label>'
+        + '<input class="sjda-input" data-sjda-bppremise="tone" placeholder="例如：克制悬疑、慢热群像、严禁突兀反转" value="' + esc(bp.premise.tone) + '"></div>'
+        + '<div class="sjda-bpfield"><div class="sjda-bprowhead"><label>全局幕后真相（永不注入主 AI）</label>'
+        + '<button class="sjda-mini" data-sjda-bpreveal="premise">' + (revP ? '隐藏真相' : '👁 查看/编辑真相') + '</button></div>'
+        + (revP ? ('<textarea class="sjda-textarea" rows="2" data-sjda-bppremise="secret" placeholder="只有作者和副 API 编剧可见">' + esc(bp.premise.secret) + '</textarea>') : '<div class="sjda-bpsec-mask">已隐藏防剧透（物理隔离，永不进入主 AI 注入）</div>')
+        + '</div>'
+        + '<div class="sjda-bpactrow"><button class="sjda-btn sjda-btn-primary sjda-btn-sm" data-sjda-bppremisesave="1">保存总纲</button></div>';
+    } else if (tab === 'acts') {
+      const viewId = (UI.bpActView && bp.acts.some((a) => a.id === UI.bpActView)) ? UI.bpActView : (act ? act.id : (bp.acts[0] ? bp.acts[0].id : ''));
+      const curAct = bp.acts.find((a) => a.id === viewId) || null;
+      h += '<div class="sjda-bpactbar">'
+        + '<select class="sjda-select sjda-bpactsel" data-sjda-bpactsel="1">'
+        + (bp.acts.length
+          ? bp.acts.map((a) => '<option value="' + esc(a.id) + '"' + (curAct && a.id === curAct.id ? ' selected' : '') + '>' + esc(a.title) + '（' + esc(BP_ACT_LABEL[a.status] || a.status) + (bp.activeActId === a.id ? '·当前' : '') + '）</option>').join('')
+          : '<option value="">（尚未创建幕）</option>')
+        + '</select>'
+        + '<button class="sjda-mini" data-sjda-bpactnew="1">＋ 新建幕</button>'
+        + (curAct ? ('<button class="sjda-mini" data-sjda-bpactedit="' + esc(curAct.id) + '">编辑幕</button>') : '')
+        + (curAct && bp.activeActId !== curAct.id && curAct.status !== 'done' ? ('<button class="sjda-mini" data-sjda-bpactset="' + esc(curAct.id) + '">设为当前</button>') : '')
+        + '</div>';
+      if (curAct) {
+        if (curAct.goal) h += '<div class="sjda-bpgoal">' + esc(curAct.goal) + '</div>';
+        if (!curAct.nodes.length) {
+          h += '<div class="sjda-bpempty">这一幕还没有里程碑节点。可手动添加，或点下方找编剧起草。</div>';
+        } else {
+          for (const nd of curAct.nodes) {
+            const rk = 'nd:' + nd.id;
+            const rev = !!reveal[rk];
+            h += '<div class="sjda-bpcard is-' + esc(nd.status) + '" data-sjda-bpnodecard="' + esc(nd.id) + '">'
+              + '<div class="sjda-bpcard-h">'
+              + '<span class="sjda-bpst">' + esc(BP_NODE_LABEL[nd.status] || nd.status) + '</span>'
+              + '<b class="sjda-bpctitle">' + esc(nd.title) + '</b>'
+              + (nd.pin ? '<span class="sjda-bpbadge is-pin">钉选</span>' : '')
+              + (nd.trigger.length ? ('<span class="sjda-bptags">' + nd.trigger.map((t) => '<span class="sjda-bptag">' + esc(t) + '</span>').join('') + '</span>') : '')
+              + '</div>'
+              + (nd.onstage ? ('<div class="sjda-bpcbody">' + esc(nd.onstage) + '</div>') : '')
+              + (nd.progress ? ('<div class="sjda-bpcprog">进展：' + esc(nd.progress) + (nd.doneFloor ? ('（' + esc(nd.doneFloor) + '楼）') : '') + '</div>') : '')
+              + (nd.secret && rev ? ('<div class="sjda-bpcsec">幕后真相：' + esc(nd.secret) + '</div>') : '')
+              + '<div class="sjda-bpcops">'
+              + '<button class="sjda-mini" data-sjda-bpnodepin="' + esc(curAct.id + ':' + nd.id) + '">' + (nd.pin ? '取消钉选' : '📌 钉选') + '</button>'
+              + (nd.secret ? ('<button class="sjda-mini" data-sjda-bpreveal="' + esc(rk) + '">' + (rev ? '隐藏真相' : '👁 真相') + '</button>') : '')
+              + '<button class="sjda-mini" data-sjda-bpdrop="node:' + esc(nd.id) + '">直落节拍</button>'
+              + '<button class="sjda-mini" data-sjda-bpsplit="node:' + esc(nd.id) + '">助手拆拍</button>'
+              + '<button class="sjda-mini" data-sjda-bpnodeedit="' + esc(curAct.id + ':' + nd.id) + '">编辑</button>'
+              + '<button class="sjda-mini" data-sjda-bpnodestatus="' + esc(curAct.id + ':' + nd.id) + '">切换状态</button>'
+              + '</div></div>';
+          }
+        }
+        h += '<div class="sjda-bpactrow">'
+          + '<button class="sjda-mini" data-sjda-bpnodeadd="' + esc(curAct.id) + '">＋ 新建节点</button>'
+          + '<button class="sjda-mini" data-sjda-bpactdraft="' + esc(curAct.id) + '">找编剧调整本幕</button>'
+          + '</div>';
+      } else {
+        h += '<div class="sjda-bpempty">还没有分幕。可以点「＋ 新建幕」，或切换到「总纲与想法」让编剧起草。</div>';
+      }
+    } else if (tab === 'fs') {
+      if (!bp.foreshadows.length) {
+        h += '<div class="sjda-bpempty">还没有伏笔记录。把想埋的长线线索记在这里，触发关键词时自动软唤醒。</div>';
+      } else {
+        const order = { planted: 0, unplanted: 1, resolved: 2, dropped: 3 };
+        const sorted = bp.foreshadows.slice().sort((a, b) => (order[a.status] || 9) - (order[b.status] || 9));
+        for (const fs of sorted) {
+          const rk = 'fs:' + fs.id;
+          const rev = !!reveal[rk];
+          const fl = [fs.plantFloor ? ('埋:' + fs.plantFloor + '楼') : '', fs.resolveFloor ? ('收:' + fs.resolveFloor + '楼') : ''].filter(Boolean).join(' / ');
+          h += '<div class="sjda-bpcard is-' + esc(fs.status) + '" data-sjda-bpfscard="' + esc(fs.id) + '">'
+            + '<div class="sjda-bpcard-h">'
+            + '<span class="sjda-bpst">' + esc(BP_FS_LABEL[fs.status] || fs.status) + '</span>'
+            + '<b class="sjda-bpctitle">' + esc(fs.title) + '</b>'
+            + (fs.pin ? '<span class="sjda-bpbadge is-pin">钉选</span>' : '')
+            + (fl ? ('<span class="sjda-bpstat">' + esc(fl) + '</span>') : '')
+            + (fs.trigger.length ? ('<span class="sjda-bptags">' + fs.trigger.map((t) => '<span class="sjda-bptag">' + esc(t) + '</span>').join('') + '</span>') : '')
+            + '</div>'
+            + (fs.detail ? ('<div class="sjda-bpcbody">' + esc(fs.detail) + '</div>') : '')
+            + (fs.secret && rev ? ('<div class="sjda-bpcsec">幕后真相：' + esc(fs.secret) + '</div>') : '')
+            + '<div class="sjda-bpcops">'
+            + '<button class="sjda-mini" data-sjda-bpfspin="' + esc(fs.id) + '">' + (fs.pin ? '取消钉选' : '📌 钉选') + '</button>'
+            + (fs.secret ? ('<button class="sjda-mini" data-sjda-bpreveal="' + esc(rk) + '">' + (rev ? '隐藏真相' : '👁 真相') + '</button>') : '')
+            + '<button class="sjda-mini" data-sjda-bpdrop="foreshadow:' + esc(fs.id) + '">直落节拍</button>'
+            + '<button class="sjda-mini" data-sjda-bpsplit="foreshadow:' + esc(fs.id) + '">助手拆拍</button>'
+            + '<button class="sjda-mini" data-sjda-bpfsedit="' + esc(fs.id) + '">编辑</button>'
+            + '<button class="sjda-mini" data-sjda-bpfsstatus="' + esc(fs.id) + '">切换状态</button>'
+            + '</div></div>';
+        }
+      }
+      h += '<div class="sjda-bpactrow"><button class="sjda-mini" data-sjda-bpfsadd="1">＋ 新建伏笔</button></div>';
+    } else if (tab === 'vol') {
+      h += '<div class="sjda-bpactrow" style="margin-top:0"><button class="sjda-btn sjda-btn-primary sjda-btn-sm" data-sjda-bparchive="1">📦 收束当前卷（归档大总结）</button></div>';
+      if (!bp.volumes.length) {
+        h += '<div class="sjda-bpempty">尚未归档历史卷。收束一卷时把大总结归档为可按关键词唤醒的历史卷，释放新卷 400 字额度。</div>';
+      } else {
+        for (const vol of bp.volumes) {
+          const rng = (vol.fromFloor || vol.toFloor) ? ('第 ' + (vol.fromFloor || '?') + '–' + (vol.toFloor || '?') + ' 楼') : '';
+          h += '<div class="sjda-bpcard" data-sjda-bpvolcard="' + esc(vol.id) + '">'
+            + '<div class="sjda-bpcard-h">'
+            + '<b class="sjda-bpctitle">' + esc(vol.title) + '</b>'
+            + (rng ? ('<span class="sjda-bpstat">' + esc(rng) + '</span>') : '')
+            + (vol.pin ? '<span class="sjda-bpbadge is-pin">钉选</span>' : '')
+            + (vol.keywords.length ? ('<span class="sjda-bptags">' + vol.keywords.map((t) => '<span class="sjda-bptag">' + esc(t) + '</span>').join('') + '</span>') : '')
+            + '</div>'
+            + '<div class="sjda-bpcbody">' + esc(vol.summary) + '</div>'
+            + '<div class="sjda-bpcops">'
+            + '<button class="sjda-mini" data-sjda-bpvolpin="' + esc(vol.id) + '">' + (vol.pin ? '取消钉选' : '📌 钉选') + '</button>'
+            + '<button class="sjda-mini" data-sjda-bpvoledit="' + esc(vol.id) + '">编辑</button>'
+            + '<button class="sjda-mini" data-sjda-bpvoldel="' + esc(vol.id) + '">删除</button>'
+            + '</div></div>';
+        }
+      }
+    }
+    h += '</div></div>';
+    return h;
+  }
+
+  /* ---- 编辑浮层（幕 / 节点 / 伏笔 / 分卷归档） ---- */
+  function bpOpenActSheet(actId) {
+    const bp = readBlueprint();
+    const cur = actId ? bp.acts.find((a) => a.id === actId) : null;
+    const isNew = !cur;
+    openSheet({
+      title: isNew ? '新建幕' : '编辑幕',
+      body: '<div class="sjda-bpfield"><label>幕标题</label><input class="sjda-input" id="sjda-bpa-title" value="' + esc(cur ? cur.title : '') + '" placeholder="如：第一幕 · 入城"></div>'
+        + '<div class="sjda-bpfield"><label>本幕目标 / 氛围（软背景）</label><textarea class="sjda-textarea" rows="2" id="sjda-bpa-goal" placeholder="这一幕大概的气氛与焦点">' + esc(cur ? cur.goal : '') + '</textarea></div>'
+        + '<div class="sjda-bpfield"><label>状态</label><select class="sjda-select" id="sjda-bpa-status">'
+        + BP_ACT_STATUS.map((s) => '<option value="' + s + '"' + ((cur ? cur.status : (bp.acts.length === 0 ? 'active' : 'planned')) === s ? ' selected' : '') + '>' + esc(BP_ACT_LABEL[s]) + '</option>').join('')
+        + '</select></div>'
+        + '<label class="sjda-bpchk"><input type="checkbox" id="sjda-bpa-cur"' + ((!cur && !bp.activeActId) || (cur && bp.activeActId === cur.id) ? ' checked' : '') + '><span>设为当前活跃幕</span></label>',
+      foot: (isNew ? '' : '<button class="sjda-btn" id="sjda-bpa-del">删除</button>')
+        + '<span class="sjda-grow"></span>'
+        + '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>'
+        + '<button class="sjda-btn sjda-btn-primary" id="sjda-bpa-save">保存</button>',
+      onOpen: (el) => {
+        const sv = el.querySelector('#sjda-bpa-save');
+        if (sv) sv.addEventListener('click', () => {
+          const title = String((el.querySelector('#sjda-bpa-title') || {}).value || '').trim();
+          if (!title) { toast('warning', '请填写幕标题'); return; }
+          const b = readBlueprint();
+          const goal = String((el.querySelector('#sjda-bpa-goal') || {}).value || '').trim();
+          const status = String((el.querySelector('#sjda-bpa-status') || {}).value || 'planned');
+          const setCur = !!(el.querySelector('#sjda-bpa-cur') || {}).checked;
+          if (isNew) {
+            if (b.acts.length >= BP_MAX_ACTS) { toast('warning', '已达幕数上限 ' + BP_MAX_ACTS); return; }
+            const a = bpNormAct({ id: bpNewId('act'), title, goal, status, nodes: [] });
+            b.acts.push(a);
+            if (setCur || !b.activeActId) b.activeActId = a.id;
+            UI.bpActView = a.id;
+          } else {
+            const a = b.acts.find((x) => x.id === actId);
+            if (a) { a.title = title.slice(0, 60); a.goal = goal.slice(0, 200); a.status = bpNormActStatus(status); if (setCur) b.activeActId = a.id; }
+          }
+          writeBlueprint(b);
+          closeSheet(); inject(); rerender();
+        });
+        const dl = el.querySelector('#sjda-bpa-del');
+        if (dl) dl.addEventListener('click', () => {
+          const b = readBlueprint();
+          b.acts = b.acts.filter((x) => x.id !== actId);
+          writeBlueprint(b);
+          closeSheet(); inject(); rerender();
+        });
+      },
+    });
+  }
+  function bpOpenNodeSheet(actId, nodeId) {
+    const bp = readBlueprint();
+    const act = bp.acts.find((a) => a.id === actId) || bpActiveAct(bp);
+    if (!act) { toast('warning', '请先创建一幕'); return; }
+    const cur = nodeId ? act.nodes.find((n) => n.id === nodeId) : null;
+    const isNew = !cur;
+    openSheet({
+      title: isNew ? ('新建节点 · ' + act.title) : ('编辑节点 · ' + cur.title),
+      body: '<div class="sjda-bpfield"><label>节点标题</label><input class="sjda-input" id="sjda-bpn-title" value="' + esc(cur ? cur.title : '') + '"></div>'
+        + '<div class="sjda-bpfield"><label>状态</label><select class="sjda-select" id="sjda-bpn-status">'
+        + BP_NODE_STATUS.map((s) => '<option value="' + s + '"' + ((cur ? cur.status : 'pending') === s ? ' selected' : '') + '>' + esc(BP_NODE_LABEL[s]) + '</option>').join('')
+        + '</select></div>'
+        + '<div class="sjda-bpfield"><label>触发词（逗号分隔，命中才按需软注入）</label><input class="sjda-input" id="sjda-bpn-trig" value="' + esc(cur ? cur.trigger.join(', ') : '') + '"></div>'
+        + '<div class="sjda-bpfield"><label>台前软提示（可进主 AI）</label><textarea class="sjda-textarea" rows="2" id="sjda-bpn-onstage">' + esc(cur ? cur.onstage : '') + '</textarea></div>'
+        + '<div class="sjda-bpfield"><label>幕后真相（物理隔离 · 永不注入主 AI）</label><textarea class="sjda-textarea" rows="2" id="sjda-bpn-secret">' + esc(cur ? cur.secret : '') + '</textarea></div>'
+        + '<div class="sjda-bpfield"><label>已发生进展</label><input class="sjda-input" id="sjda-bpn-prog" value="' + esc(cur ? cur.progress : '') + '"></div>'
+        + '<label class="sjda-bpchk"><input type="checkbox" id="sjda-bpn-pin"' + (cur && cur.pin ? ' checked' : '') + '><span>手动钉选（本轮优先软注入）</span></label>',
+      foot: (isNew ? '' : '<button class="sjda-btn" id="sjda-bpn-del">删除</button>')
+        + '<span class="sjda-grow"></span>'
+        + '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>'
+        + '<button class="sjda-btn sjda-btn-primary" id="sjda-bpn-save">保存</button>',
+      onOpen: (el) => {
+        const sv = el.querySelector('#sjda-bpn-save');
+        if (sv) sv.addEventListener('click', () => {
+          const title = String((el.querySelector('#sjda-bpn-title') || {}).value || '').trim();
+          if (!title) { toast('warning', '请填写节点标题'); return; }
+          const b = readBlueprint();
+          const a = b.acts.find((x) => x.id === act.id);
+          if (!a) return;
+          const payload = {
+            title,
+            status: String((el.querySelector('#sjda-bpn-status') || {}).value || 'pending'),
+            trigger: String((el.querySelector('#sjda-bpn-trig') || {}).value || ''),
+            onstage: String((el.querySelector('#sjda-bpn-onstage') || {}).value || ''),
+            secret: String((el.querySelector('#sjda-bpn-secret') || {}).value || ''),
+            progress: String((el.querySelector('#sjda-bpn-prog') || {}).value || ''),
+            pin: !!(el.querySelector('#sjda-bpn-pin') || {}).checked,
+          };
+          if (isNew) {
+            if (a.nodes.length >= BP_MAX_NODES) { toast('warning', '该幕已达节点上限 ' + BP_MAX_NODES); return; }
+            a.nodes.push(bpNormNode(Object.assign({ id: bpNewId('nd') }, payload)));
+          } else {
+            const nd = a.nodes.find((n) => n.id === nodeId);
+            if (nd) Object.assign(nd, bpNormNode(Object.assign({}, nd, payload)));
+          }
+          writeBlueprint(b);
+          closeSheet(); inject(); rerender();
+        });
+        const dl = el.querySelector('#sjda-bpn-del');
+        if (dl) dl.addEventListener('click', () => {
+          const b = readBlueprint();
+          const a = b.acts.find((x) => x.id === act.id);
+          if (a) a.nodes = a.nodes.filter((n) => n.id !== nodeId);
+          writeBlueprint(b);
+          closeSheet(); inject(); rerender();
+        });
+      },
+    });
+  }
+  function bpOpenFsSheet(fsId) {
+    const bp = readBlueprint();
+    const cur = fsId ? bp.foreshadows.find((f) => f.id === fsId) : null;
+    const isNew = !cur;
+    openSheet({
+      title: isNew ? '新建伏笔' : ('编辑伏笔 · ' + cur.title),
+      body: '<div class="sjda-bpfield"><label>伏笔标题</label><input class="sjda-input" id="sjda-bpf-title" value="' + esc(cur ? cur.title : '') + '"></div>'
+        + '<div class="sjda-bpfield"><label>状态</label><select class="sjda-select" id="sjda-bpf-status">'
+        + BP_FS_STATUS.map((s) => '<option value="' + s + '"' + ((cur ? cur.status : 'unplanted') === s ? ' selected' : '') + '>' + esc(BP_FS_LABEL[s]) + '</option>').join('')
+        + '</select></div>'
+        + '<div class="sjda-bpfield"><label>触发词（逗号分隔）</label><input class="sjda-input" id="sjda-bpf-trig" value="' + esc(cur ? cur.trigger.join(', ') : '') + '"></div>'
+        + '<div class="sjda-bpfield"><label>伏笔说明（台前，可进主 AI）</label><textarea class="sjda-textarea" rows="2" id="sjda-bpf-detail">' + esc(cur ? cur.detail : '') + '</textarea></div>'
+        + '<div class="sjda-bpfield"><label>预定回收真相（物理隔离 · 永不注入主 AI）</label><textarea class="sjda-textarea" rows="2" id="sjda-bpf-secret">' + esc(cur ? cur.secret : '') + '</textarea></div>'
+        + '<label class="sjda-bpchk"><input type="checkbox" id="sjda-bpf-pin"' + (cur && cur.pin ? ' checked' : '') + '><span>手动钉选（优先软注入）</span></label>',
+      foot: (isNew ? '' : '<button class="sjda-btn" id="sjda-bpf-del">删除</button>')
+        + '<span class="sjda-grow"></span>'
+        + '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>'
+        + '<button class="sjda-btn sjda-btn-primary" id="sjda-bpf-save">保存</button>',
+      onOpen: (el) => {
+        const sv = el.querySelector('#sjda-bpf-save');
+        if (sv) sv.addEventListener('click', () => {
+          const title = String((el.querySelector('#sjda-bpf-title') || {}).value || '').trim();
+          if (!title) { toast('warning', '请填写伏笔标题'); return; }
+          const b = readBlueprint();
+          const payload = {
+            title,
+            status: String((el.querySelector('#sjda-bpf-status') || {}).value || 'unplanted'),
+            trigger: String((el.querySelector('#sjda-bpf-trig') || {}).value || ''),
+            detail: String((el.querySelector('#sjda-bpf-detail') || {}).value || ''),
+            secret: String((el.querySelector('#sjda-bpf-secret') || {}).value || ''),
+            pin: !!(el.querySelector('#sjda-bpf-pin') || {}).checked,
+          };
+          if (isNew) {
+            if (b.foreshadows.length >= BP_MAX_FORESHADOWS) { toast('warning', '已达伏笔上限 ' + BP_MAX_FORESHADOWS); return; }
+            b.foreshadows.push(bpNormFs(Object.assign({ id: bpNewId('fs') }, payload)));
+          } else {
+            const fs = b.foreshadows.find((f) => f.id === fsId);
+            if (fs) Object.assign(fs, bpNormFs(Object.assign({}, fs, payload)));
+          }
+          writeBlueprint(b);
+          closeSheet(); inject(); rerender();
+        });
+        const dl = el.querySelector('#sjda-bpf-del');
+        if (dl) dl.addEventListener('click', () => {
+          const b = readBlueprint();
+          b.foreshadows = b.foreshadows.filter((f) => f.id !== fsId);
+          writeBlueprint(b);
+          closeSheet(); inject(); rerender();
+        });
+      },
+    });
+  }
+  function bpOpenArchiveSheet() {
+    const d = bpBuildArchiveDraft();
+    openSheet({
+      title: '收束本卷 · 归档大总结',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">将当前大总结固化为按关键词唤醒的历史卷摘要，腾出新卷 400 字额度。</div>'
+        + '<div class="sjda-bpfield"><label>卷标题</label><input class="sjda-input" id="sjda-bpv-title" value="' + esc(d.title) + '"></div>'
+        + '<div class="sjda-bpfield" style="display:flex;gap:8px">'
+        + '<div style="flex:1"><label>起始楼层</label><input class="sjda-input" id="sjda-bpv-from" value="' + esc(d.fromFloor) + '"></div>'
+        + '<div style="flex:1"><label>结束楼层</label><input class="sjda-input" id="sjda-bpv-to" value="' + esc(d.toFloor) + '"></div>'
+        + '</div>'
+        + '<div class="sjda-bpfield"><label>唤醒关键词（逗号分隔）</label><input class="sjda-input" id="sjda-bpv-kw" value="' + esc(d.keywords) + '"></div>'
+        + '<div class="sjda-bpfield"><label>卷末归档摘要（≤500 字）</label><textarea class="sjda-textarea" rows="4" id="sjda-bpv-sum">' + esc(d.summary) + '</textarea></div>'
+        + '<label class="sjda-bpchk"><input type="checkbox" id="sjda-bpv-clear"' + (d.clearSummary ? ' checked' : '') + '><span>归档后清空当前大总结（开启新卷）</span></label>'
+        + (d.actId ? ('<label class="sjda-bpchk"><input type="checkbox" id="sjda-bpv-fin"' + (d.finishAct ? ' checked' : '') + '><span>完结当前幕并切到下一幕</span></label>') : ''),
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>'
+        + '<button class="sjda-btn sjda-btn-primary" id="sjda-bpv-save">确认归档</button>',
+      onOpen: (el) => {
+        const sv = el.querySelector('#sjda-bpv-save');
+        if (sv) sv.addEventListener('click', () => {
+          const r = bpArchiveVolume({
+            title: String((el.querySelector('#sjda-bpv-title') || {}).value || '').trim(),
+            actId: d.actId,
+            fromFloor: String((el.querySelector('#sjda-bpv-from') || {}).value || '').trim(),
+            toFloor: String((el.querySelector('#sjda-bpv-to') || {}).value || '').trim(),
+            keywords: String((el.querySelector('#sjda-bpv-kw') || {}).value || '').trim(),
+            summary: String((el.querySelector('#sjda-bpv-sum') || {}).value || '').trim(),
+            clearSummary: !!(el.querySelector('#sjda-bpv-clear') || {}).checked,
+            finishAct: !!(el.querySelector('#sjda-bpv-fin') || {}).checked,
+          });
+          if (!r.ok) { toast('warning', r.why || '归档失败'); return; }
+          closeSheet();
+          UI.bpOpen = true;
+          UI.bpTab = 'vol';
+          rerender();
+          toast('success', '已归档卷「' + r.volume.title + '」');
+        });
+      },
+    });
+  }
+  function bpOpenVolSheet(volId) {
+    const bp = readBlueprint();
+    const cur = bp.volumes.find((v) => v.id === volId);
+    if (!cur) return;
+    openSheet({
+      title: '编辑归档卷 · ' + cur.title,
+      body: '<div class="sjda-bpfield"><label>卷标题</label><input class="sjda-input" id="sjda-bpve-title" value="' + esc(cur.title) + '"></div>'
+        + '<div class="sjda-bpfield"><label>唤醒关键词</label><input class="sjda-input" id="sjda-bpve-kw" value="' + esc(cur.keywords.join(', ')) + '"></div>'
+        + '<div class="sjda-bpfield"><label>摘要</label><textarea class="sjda-textarea" rows="4" id="sjda-bpve-sum">' + esc(cur.summary) + '</textarea></div>'
+        + '<label class="sjda-bpchk"><input type="checkbox" id="sjda-bpve-pin"' + (cur.pin ? ' checked' : '') + '><span>手动钉选（常驻唤醒）</span></label>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>'
+        + '<button class="sjda-btn sjda-btn-primary" id="sjda-bpve-save">保存</button>',
+      onOpen: (el) => {
+        const sv = el.querySelector('#sjda-bpve-save');
+        if (sv) sv.addEventListener('click', () => {
+          const b = readBlueprint();
+          const v = b.volumes.find((x) => x.id === volId);
+          if (!v) return;
+          v.title = String((el.querySelector('#sjda-bpve-title') || {}).value || '').trim().slice(0, 60) || v.title;
+          v.keywords = bpSplitList((el.querySelector('#sjda-bpve-kw') || {}).value || '', 10);
+          v.summary = String((el.querySelector('#sjda-bpve-sum') || {}).value || '').trim().slice(0, 500) || v.summary;
+          v.pin = !!(el.querySelector('#sjda-bpve-pin') || {}).checked;
+          writeBlueprint(b);
+          closeSheet(); inject(); rerender();
+        });
+      },
+    });
+  }
   /* ---- 大总结 ---- */
   function storySummaryCardHtml() {
     const st = readStory();
@@ -6722,6 +8216,11 @@ export function bootEditor() {
 
     /* v6.1.1：剧情块（当前场景 / 大总结 / 未总结事件）不在条目里、也不进体量分布，单独标出来让作者看得到 */
     const storyInj = storyInjectText(readBase());
+    const bpInj = (typeof bpInjectBlock === 'function') ? bpInjectBlock(readBase()) : '';
+    const bpInjBlock = '<div class="sjda-injblock" data-sjda-injbp="1"><div class="sjda-injhead">长篇蓝图（软背景）<span class="sjda-injmeta">' + (bpInj ? (bpInj.trim().length + ' 字 · 按需唤醒') : '无') + '</span></div>'
+      + '<div class="sjda-injbody">' + (bpInj
+        ? '<div class="sjda-injtip">仅注入当前活跃幕命中触发词或手动钉选的节点/伏笔/历史卷摘要，<b>所有幕后真相（secret）物理隔离绝不进入此处</b>。当前拼出来的内容：</div><pre class="sjda-injtext sjda-injstorytext">' + esc(bpInj.trim()) + '</pre>'
+        : '<div class="sjda-injtip">无（按需唤醒 · 未命中触发词且无钉选）</div>') + '</div></div>';
     const planInj = planContextText(readBase());
     const planInjBlock = '<div class="sjda-injblock" data-sjda-injplan="1"><div class="sjda-injhead">人物长期规划<span class="sjda-injmeta">' + (planInj ? (planInj.trim().length + ' 字 · 仅在场') : '无') + '</span></div>'
       + '<div class="sjda-injbody">' + (planInj
@@ -6735,7 +8234,7 @@ export function bootEditor() {
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';
     /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息）
      * v6.5.0：与 injectCore 同源 —— 没有任何可注入内容（空设定 / 无下一步剧情 / 无人物长期规划）时不注入视角块 */
-    const hasAnyWorld = !!(abBody || nextStoryBlock() || planInj);
+    const hasAnyWorld = !!(abBody || nextStoryBlock() || bpInj || planInj);
     const playInj = hasAnyWorld ? playPerspectiveText() : '';
     const playInjBlock = '<div class="sjda-injblock" data-sjda-injplaymode="1"><div class="sjda-injhead">叙事视角<span class="sjda-injmeta">' + esc(PLAY_MODE_LABEL[readPlayMode()]) + ' · ' + playInj.length + ' 字</span></div>'
       + '<div class="sjda-injbody"><div class="sjda-injtip">由玩家页最顶上的「叙事视角」三选一决定（每局独立，默认玩家模式）；附在注入最末，靠近用户输入。与预设里旧的玩家主导权条目二选一，别同时开。</div>'
@@ -6762,6 +8261,7 @@ export function bootEditor() {
       </div>
 
       ${storyBlock}
+      ${bpInjBlock}
       ${planInjBlock}
       ${playInjBlock}
 
@@ -8069,6 +9569,196 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-assistcomposer{display:flex;align-items:flex-end;gap:6px;}
 #${PANEL_ID} .sjda-assistin{flex:1 1 auto;min-height:46px;max-height:110px;resize:vertical;margin:0;font-size:12.5px;}
 @media (max-width:600px){#${PANEL_ID} .sjda-assistbox{width:98vw;max-height:92vh;}#${PANEL_ID} .sjda-assistmsgs{max-height:44vh;}#${PANEL_ID} .sjda-assistcomposer{flex-direction:column;align-items:stretch;}}
+
+/* ---- v7.0.0 长篇剧情蓝图与编剧共创样式 ---- */
+#${PANEL_ID} .sjda-bpbox {
+  margin: 8px 0 10px;
+  border: 1px solid var(--sjda-line);
+  border-radius: 10px;
+  background: var(--sjda-card);
+  overflow: hidden;
+}
+#${PANEL_ID} .sjda-bptop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+}
+#${PANEL_ID} .sjda-bptop-l,
+#${PANEL_ID} .sjda-bptop-r {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#${PANEL_ID} .sjda-bptitle {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--sjda-fg);
+}
+#${PANEL_ID} .sjda-bpbadge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--sjda-accent-bg, rgba(99, 102, 241, 0.14));
+  color: var(--sjda-fg);
+}
+#${PANEL_ID} .sjda-bpbadge.is-dim {
+  opacity: 0.65;
+}
+#${PANEL_ID} .sjda-bpbadge.is-pin {
+  border: 1px solid var(--sjda-accent, #6366f1);
+}
+#${PANEL_ID} .sjda-bpstat {
+  font-size: 11px;
+  color: var(--sjda-muted);
+}
+#${PANEL_ID} .sjda-bpchk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--sjda-muted);
+  cursor: pointer;
+}
+#${PANEL_ID} .sjda-bptabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 10px 8px;
+  border-bottom: 1px solid var(--sjda-line);
+}
+#${PANEL_ID} .sjda-bptab {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--sjda-line);
+  background: transparent;
+  color: var(--sjda-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+#${PANEL_ID} .sjda-bptab.is-on {
+  background: var(--sjda-accent, #6366f1);
+  border-color: var(--sjda-accent, #6366f1);
+  color: #fff;
+}
+#${PANEL_ID} .sjda-bpbody {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#${PANEL_ID} .sjda-bpactbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#${PANEL_ID} .sjda-bpactsel {
+  min-width: 140px;
+  max-width: 260px;
+}
+#${PANEL_ID} .sjda-bpgoal,
+#${PANEL_ID} .sjda-bpempty {
+  font-size: 12px;
+  color: var(--sjda-muted);
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(127, 127, 127, 0.08);
+}
+#${PANEL_ID} .sjda-bpcard {
+  border: 1px solid var(--sjda-line);
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+#${PANEL_ID} .sjda-bpcard.is-done,
+#${PANEL_ID} .sjda-bpcard.is-resolved,
+#${PANEL_ID} .sjda-bpcard.is-skipped,
+#${PANEL_ID} .sjda-bpcard.is-dropped {
+  opacity: 0.72;
+}
+#${PANEL_ID} .sjda-bpcard-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#${PANEL_ID} .sjda-bpst {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(127, 127, 127, 0.14);
+}
+#${PANEL_ID} .sjda-bpctitle {
+  font-size: 13px;
+}
+#${PANEL_ID} .sjda-bptags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#${PANEL_ID} .sjda-bptag {
+  font-size: 11px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--sjda-line);
+  color: var(--sjda-muted);
+}
+#${PANEL_ID} .sjda-bpcbody,
+#${PANEL_ID} .sjda-bpcprog {
+  font-size: 12px;
+  color: var(--sjda-fg);
+}
+#${PANEL_ID} .sjda-bpcprog {
+  color: var(--sjda-muted);
+}
+#${PANEL_ID} .sjda-bpcsec {
+  font-size: 12px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px dashed var(--sjda-warn, #d97706);
+  background: rgba(217, 119, 6, 0.08);
+}
+#${PANEL_ID} .sjda-bpsec-mask {
+  font-size: 12px;
+  color: var(--sjda-muted);
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px dashed var(--sjda-line);
+}
+#${PANEL_ID} .sjda-bpcops,
+#${PANEL_ID} .sjda-bpactrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+#${PANEL_ID} .sjda-bpfield {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#${PANEL_ID} .sjda-bpfield label {
+  font-size: 12px;
+  color: var(--sjda-muted);
+}
+#${PANEL_ID} .sjda-bprowhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#${PANEL_ID} .sjda-assistmodes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 `;
 
   /* v2.1.0（U4）：Esc 关闭面板。**只在面板打开期间挂监听，closePanel 里摘除** —— 不留幽灵监听。
@@ -9760,6 +11450,8 @@ export function bootEditor() {
       '<story_edit>',
       '@ 场景｜地点:茶馆二楼｜在场+:林知夏',
       '@ 事件｜夜晚｜茶馆二楼｜林知夏与沈砚约定明早汇合',
+      '@ 节点｜节点标题｜状态:进行中|已达成｜进展:正文已发生的事实（可选，仅在蓝图核销参考列出且正文明确演出来时才写）',
+      '@ 伏笔｜伏笔标题｜状态:已埋设|已回收｜说明:可选（仅在蓝图核销参考列出且正文明确演出来时才写）',
       '</story_edit>',
     ].join('\n');
   }
@@ -10057,8 +11749,13 @@ export function bootEditor() {
         if (tidy) tasks.push('② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写');
         else tasks.push('② 本轮只记录本轮新出现 / 新变化 / 新揭示的设定与剧情，不顺手扫描整理无关旧条目（仅对本轮新建或修改的条目补全最短不重叠触发词与明确关系）');
       }
+      const bpCtx = (writeStory && typeof bpMgrVerifyContextText === 'function') ? bpMgrVerifyContextText() : '';
+      if (bpCtx) {
+        secs.push('【长篇蓝图核销参考（只读 · 仅正文明确演出来时才核销，严禁改写大纲或脑补未发生进展）】\n' + bpCtx);
+      }
       if (writeStory) {
-        tasks.push('③ 在 <story_edit>…</story_edit> 里写剧情变更：场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，加入用 在场+:角色名，离场用 在场-:角色名）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写');
+        const bpHint = bpCtx ? '；如【长篇蓝图核销参考】中有节点或伏笔在本轮正文明确发生推进/达成/埋设/回收，写 @ 节点｜标题｜状态:进行中|已达成｜进展:事实 或 @ 伏笔｜标题｜状态:已埋设|已回收｜说明:事实（仅核销已发生事实，绝不新建）' : '';
+        tasks.push('③ 在 <story_edit>…</story_edit> 里写剧情变更：场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，加入用 在场+:角色名，离场用 在场-:角色名）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）' + bpHint + '；没有就不写');
       }
       const fmtHint = (writeWorld && writeStory)
         ? '依次输出 <world_edit>…</world_edit> 和 <story_edit>…</story_edit> 两个区块（空则留空块，不要解释）。'
@@ -10309,7 +12006,15 @@ export function bootEditor() {
         for (const ln of atLines) {
           const pp = storyAtParse(ln);
           if (!pp) {
-            storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件）' });
+            const bpPp = (typeof bpAtParse === 'function') ? bpAtParse(ln) : null;
+            if (!bpPp) {
+              storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件 / @ 节点 / @ 伏笔）' });
+              continue;
+            }
+            let bpRes;
+            try { bpRes = bpApplyAt(ln, { floor: String(id + 1), mkey: key }); } catch (e) { bpRes = { applied: false, why: String((e && e.message) || e) }; }
+            if (!bpRes.applied) { storySkips.push({ raw: ln, why: bpRes.why || '未应用' }); continue; }
+            storyN++;
             continue;
           }
           if (pp.kind === 'scene' && sceneEditedWhileWaiting) {
@@ -10637,18 +12342,28 @@ export function bootEditor() {
   const ASSIST_MAX_MSGS = 32;
   const ASSIST_MAX_OPS = 40;
   const ASSIST_PERMS = ['read', 'create', 'edit'];
+  const ASSIST_MODES = ['world', 'story'];
   const ASSIST_PERM_META = {
     read:   { label: '仅讨论',   hint: '只问答与构思，硬拦截全部写入提案' },
     create: { label: '设定创作', hint: '仅允许新增条目 / 关系 / 设定方向，不改旧设定' },
     edit:   { label: '设定编辑', hint: '可新建、修改、删关系、标达成（硬拦删条目/禁整/锁定/剧情/账目）' },
   };
+  const ASSIST_STORY_PERM_META = {
+    read:   { label: '仅讨论',   hint: '只做剧情头脑风暴与结构诊断，硬拦截全部提案' },
+    create: { label: '创作草案', hint: '可起草新幕/节点/伏笔/归档、下一步节拍及配套新设定（不改旧条目）' },
+    edit:   { label: '编辑修订', hint: '可修订/删改蓝图、更新下一步节拍、审单确认后改人物长期规划' },
+  };
 
   function assistNormPerm(p) {
     return ASSIST_PERMS.indexOf(p) >= 0 ? p : 'create';
   }
+  function assistNormMode(m) {
+    return m === 'story' ? 'story' : 'world';
+  }
   function assistNormChat(o) {
     const src = (o && typeof o === 'object') ? o : {};
     const perm = assistNormPerm(src.perm);
+    const mode = assistNormMode(src.mode);
     const rawMsgs = Array.isArray(src.msgs) ? src.msgs : [];
     const msgs = [];
     for (const m of rawMsgs.slice(-ASSIST_MAX_MSGS)) {
@@ -10665,13 +12380,13 @@ export function bootEditor() {
       if (m.proposal && typeof m.proposal === 'object') out.proposal = m.proposal;
       msgs.push(out);
     }
-    return { v: 1, perm, msgs };
+    return { v: 1, perm, mode, msgs };
   }
   const assistChatSlot = kvSlot(
     ASSIST_CHAT_KEY,
-    () => ({ v: 1, perm: 'create', msgs: [] }),
+    () => ({ v: 1, perm: 'create', mode: 'world', msgs: [] }),
     (o) => assistNormChat(o),
-    (o) => !o || ((o.perm == null || o.perm === 'create') && (!Array.isArray(o.msgs) || o.msgs.length === 0))
+    (o) => !o || ((o.perm == null || o.perm === 'create') && (o.mode == null || o.mode === 'world') && (!Array.isArray(o.msgs) || o.msgs.length === 0))
   );
   const assistSnapSlot = kvSlot(
     ASSIST_SNAP_KEY,
@@ -10683,8 +12398,8 @@ export function bootEditor() {
   let assistBusy = false;
   let assistAbortCtrl = null;
   let assistDraftInput = '';
-  let assistChecks = {};        // { [proposalId]: { w: { [idx]: bool }, d: { [idx]: bool } } }
-  let assistEntryCtx = '';      // 'dir' | ''
+  let assistChecks = {};        // { [proposalId]: { w: {}, d: {}, b: {}, n: {} } }
+  let assistEntryCtx = '';      // 'dir' | 'story' | ''
   let assistLastErr = '';
 
   function assistResetRuntime() {
@@ -10720,12 +12435,20 @@ export function bootEditor() {
     try { paintAssistSheet(); } catch (e) {}
     return nextPerm;
   }
+  function assistSetMode(mode) {
+    const nextMode = assistNormMode(mode);
+    const ch = assistReadChat();
+    ch.mode = nextMode;
+    assistWriteChat(ch);
+    try { paintAssistSheet(); } catch (e) {}
+    return nextMode;
+  }
   function assistClear() {
     if (assistBusy) assistStop();
     assistChecks = {};
     assistLastErr = '';
     const ch = assistReadChat();
-    assistWriteChat({ v: 1, perm: ch.perm, msgs: [] });
+    assistWriteChat({ v: 1, perm: ch.perm, mode: ch.mode, msgs: [] });
     try { paintAssistSheet(); } catch (e) {}
     return { ok: true };
   }
@@ -10863,6 +12586,145 @@ export function bootEditor() {
       '【现有关系】\n' + assistRelsText(base),
       '【当前跟踪中的设定方向】\n' + assistGoalsText(goals),
     ].filter(Boolean).join('\n\n');
+  }
+  function assistBlueprintFullText(bp) {
+    const b = (typeof bpNorm === 'function') ? bpNorm(bp) : (bp || {});
+    const p = b.premise || {};
+    const lines = [];
+    if (p.idea || p.outline || p.tone || p.secret) {
+      lines.push('总纲：');
+      if (p.idea) lines.push('- 想法：' + p.idea);
+      if (p.outline) lines.push('- 大纲：' + p.outline);
+      if (p.tone) lines.push('- 基调：' + p.tone);
+      if (p.secret) lines.push('- 全局幕后真相（仅编剧与作者可见，绝不剧透给主 AI）：' + p.secret);
+    }
+    if (Array.isArray(b.acts) && b.acts.length) {
+      lines.push('分幕与里程碑节点：');
+      for (const a of b.acts) {
+        const curMark = (b.activeActId === a.id) ? '·当前' : '';
+        lines.push('- [幕] ' + a.title + '（' + (typeof BP_ACT_LABEL !== 'undefined' ? (BP_ACT_LABEL[a.status] || a.status) : a.status) + curMark + '）' + (a.goal ? ('｜目标:' + a.goal) : ''));
+        for (const n of (a.nodes || [])) {
+          lines.push('  · [节点] ' + n.title + '（' + (typeof BP_NODE_LABEL !== 'undefined' ? (BP_NODE_LABEL[n.status] || n.status) : n.status) + (n.pin ? '·钉选' : '') + '）'
+            + (n.trigger && n.trigger.length ? ('｜触发:' + n.trigger.join(',')) : '')
+            + (n.onstage ? ('｜台前:' + n.onstage) : '')
+            + (n.secret ? ('｜真相:' + n.secret) : '')
+            + (n.progress ? ('｜进展:' + n.progress) : ''));
+        }
+      }
+    }
+    if (Array.isArray(b.foreshadows) && b.foreshadows.length) {
+      lines.push('伏笔台账：');
+      for (const f of b.foreshadows) {
+        lines.push('- [伏笔] ' + f.title + '（' + (typeof BP_FS_LABEL !== 'undefined' ? (BP_FS_LABEL[f.status] || f.status) : f.status) + (f.pin ? '·钉选' : '') + '）'
+          + (f.trigger && f.trigger.length ? ('｜触发:' + f.trigger.join(',')) : '')
+          + (f.detail ? ('｜说明:' + f.detail) : '')
+          + (f.secret ? ('｜真相:' + f.secret) : ''));
+      }
+    }
+    if (Array.isArray(b.volumes) && b.volumes.length) {
+      lines.push('历史归档卷：');
+      for (const v of b.volumes) {
+        lines.push('- [归档] ' + v.title + (v.keywords && v.keywords.length ? ('｜关键词:' + v.keywords.join(',')) : '') + '｜' + v.summary);
+      }
+    }
+    return lines.length ? lines.join('\n') : '（长篇蓝图为空）';
+  }
+  function assistCharPlansText(base) {
+    const out = [];
+    for (const c of (base.cats || [])) {
+      if (c.name !== '角色') continue;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel || it.on === false) continue;
+        const f = it.fields || {};
+        const lp = String(f['长期规划'] || '').trim();
+        const pp = String(f['规划进展'] || '').trim();
+        if (lp || pp) {
+          out.push('- ' + it.title + (lp ? ('｜长期规划:' + lp) : '') + (pp ? ('｜规划进展:' + pp) : ''));
+        }
+      }
+    }
+    return out.length ? out.join('\n') : '（暂无人物长期规划）';
+  }
+  function assistRecentChatText(limit) {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const slice = arr.slice(-(limit || 6));
+    const lines = [];
+    for (const m of slice) {
+      if (!m) continue;
+      const who = m.is_user ? '玩家' : (m.name || '正文');
+      let body = String(m.mes || '').trim();
+      try { if (typeof mgrStripEdit === 'function') body = mgrStripEdit(body); } catch (e) {}
+      if (body) lines.push('[' + who + '] ' + body.slice(0, 360));
+    }
+    return lines.length ? lines.join('\n') : '（暂无聊天正文）';
+  }
+  function assistStoryContextText(base, story) {
+    const st = story || readStory();
+    const sc = st && st.scene ? st.scene : {};
+    const names = (typeof storySceneNames === 'function') ? storySceneNames(base, sc.present || []) : [];
+    const lines = [];
+    const scLine = [sc.time ? ('时间:' + sc.time) : '', sc.place ? ('地点:' + sc.place) : '', names.length ? ('在场:' + names.join('、')) : '', sc.note ? ('备注:' + sc.note) : ''].filter(Boolean).join('｜');
+    lines.push('当前场景：' + (scLine || '（未记录）'));
+    const sums = Array.isArray(st.summaries) ? st.summaries : [];
+    const latest = sums.length ? sums[sums.length - 1] : null;
+    if (latest && latest.text) lines.push('最新大总结：' + String(latest.text).trim());
+    const evs = Array.isArray(st.events) ? st.events.slice(-8) : [];
+    if (evs.length) {
+      lines.push('最近事件：\n' + evs.map((e) => '- ' + [e.time, e.place, e.text].filter(Boolean).join('｜')).join('\n'));
+    }
+    const nx = (st.next && st.next.text) ? String(st.next.text).trim() : '';
+    lines.push('当前下一步剧情：' + (nx || '（空）'));
+    return lines.join('\n');
+  }
+  function assistStorySystemPrompt(perm, base, goals, bp, story, history) {
+    const recentHay = (Array.isArray(history) ? history.slice(-4) : []).map((m) => String(m.content || '')).join('\n');
+    const mode = (typeof readPlayMode === 'function') ? readPlayMode() : 'player';
+    const modeGuide = mode === 'observer'
+      ? '【叙事视角：观察模式】可让角色按性格与处境主动互动流露线索，但仍不得快进时间或替玩家做重大抉择。'
+      : (mode === 'god'
+        ? '【叙事视角：上帝模式】可从群像与多线视角编排铺陈，仍须保证时间线自然连续。'
+        : '【叙事视角：玩家模式（首要基准）】严守玩家主导权：设计留给玩家探索的钩子与选择空间，绝不强行代演玩家决定、绝不跳时间或瞬移不在场角色。');
+    const permRule = perm === 'read'
+      ? '【当前权限：仅讨论（read）】只做剧情讨论、结构诊断与建议。禁止输出任何 <blueprint_edit>、<next_edit>、<world_edit> 或 <dir_edit> 区块。'
+      : (perm === 'create'
+        ? '【当前权限：创作草案（create）】需要给出可落盘草案时，输出 <blueprint_edit>（仅限 `+` 新增幕/节点/伏笔/归档，以及总纲中当前为空的字段）、<next_edit>（下一步剧情节拍草案），并可配套 <world_edit>（仅限 `+` / `=`）和/或 <dir_edit>（仅限 `+ 方向`）。严禁修改或删除已有蓝图/设定。'
+        : '【当前权限：编辑修订（edit）】需要给出可落盘草案时，可输出 <blueprint_edit>（`+` / `~` / `-` 全部支持）、<next_edit>、<world_edit>（`+` / `~` / `=` / `- =`，可含人物 `长期规划` 经作者审单确认后写入）和/或 <dir_edit>（`+` / `!`）。');
+    return [
+      '你是「世界基底（自动）」的副 API 编剧共创助手。你协助作者把简单想法打磨为长篇剧情蓝图、伏笔台账、历史卷归档与下一步剧情节拍；所有提案必须经作者人工勾选审单后才落盘。',
+      modeGuide,
+      permRule,
+      '【输出协议】',
+      '- 先用简短自然的中文解释你的编剧思路、节奏设计与修改理由；',
+      '- 只有需要给出可落盘提案时才在末尾输出对应区块（可按需组合）：',
+      '  <blueprint_edit>',
+      '  ~ 总纲｜想法:…｜大纲:…｜基调:…｜真相:…',
+      '  + 幕｜幕标题｜目标:…｜状态:进行中|筹备｜当前:是',
+      '  + 节点｜幕标题｜节点标题｜触发:词1,词2｜台前:软提示｜真相:幕后真相｜状态:待触发｜钉选:否',
+      '  + 伏笔｜伏笔标题｜内容:台前说明｜真相:预定回收真相｜触发:词1,词2｜状态:未埋设',
+      '  + 归档｜卷标题｜范围:1-20｜关键词:词1,词2｜摘要:卷摘要',
+      '  （edit 模式下可用 ~ 修改、- 删除对应条目）',
+      '  </blueprint_edit>',
+      '  <next_edit>',
+      '  模式:替换（或 追加）',
+      '  + 节拍｜类型:动作|神态|台词|内心想法|环境|整段｜角色:可选｜内容:本拍具体内容',
+      '  </next_edit>',
+      '- 可选配套输出 <world_edit>…</world_edit>（新建人物/器物/关系，edit 模式可在审单中修订人物 `长期规划`）与 <dir_edit>…</dir_edit>。',
+      '【长篇蓝图全量（含幕后真相）】\n' + assistBlueprintFullText(bp),
+      '【剧情现场】\n' + assistStoryContextText(base, story),
+      '【最近聊天正文摘录】\n' + assistRecentChatText(6),
+      '【人物长期规划】\n' + assistCharPlansText(base),
+      '【设定库目录索引】\n' + assistCatalogText(base),
+      '【最近对话命中的条目正文】\n' + assistHitItemsText(base, recentHay),
+      '【现有关系】\n' + assistRelsText(base),
+      '【当前跟踪中的设定方向】\n' + assistGoalsText(goals),
+    ].filter(Boolean).join('\n\n');
+  }
+  function assistStateSig(base, bp, story) {
+    const b = weStable(normBase(base));
+    const p = (typeof bpStable === 'function') ? bpStable(bp) : '';
+    const nx = JSON.stringify((story && story.next) || {});
+    return b + '||' + p + '||' + nx;
   }
 
   /* ---- 解析与代码级硬权限过滤 ---- */
@@ -11012,10 +12874,13 @@ export function bootEditor() {
     if (op.sym === '+' && op.cat && isCatOff(op.cat)) return '分类「' + op.cat + '」已停用，已拦截新增方向';
     return '';
   }
-  function assistParseReply(raw, perm, base) {
+  function assistParseReply(raw, perm, base, mode, bp) {
+    const useMode = assistNormMode(mode);
     const cleaned = assistStripThink(raw);
     const weMatches = [];
     const deMatches = [];
+    const bpMatches = [];
+    const nxMatches = [];
     let text = cleaned.replace(/<world_edit>([\s\S]*?)<\/world_edit>/gi, (_, b) => {
       weMatches.push(String(b || ''));
       return '';
@@ -11024,10 +12889,22 @@ export function bootEditor() {
       deMatches.push(String(b || ''));
       return '';
     });
+    if (useMode === 'story') {
+      text = text.replace(/<blueprint_edit>([\s\S]*?)<\/blueprint_edit>/gi, (_, b) => {
+        bpMatches.push(String(b || ''));
+        return '';
+      });
+      text = text.replace(/<next_edit>([\s\S]*?)<\/next_edit>/gi, (_, b) => {
+        nxMatches.push(String(b || ''));
+        return '';
+      });
+    }
     text = text.replace(/\n{3,}/g, '\n\n').trim();
     const worldLines = [];
     const blocked = [];
     const dirOps = [];
+    const bpOps = [];
+    let nextPatch = null;
     for (const block of weMatches) {
       for (const ln of block.split(/\r?\n/)) {
         const s = String(ln || '').trim();
@@ -11062,13 +12939,46 @@ export function bootEditor() {
         else dirOps.push(op);
       }
     }
-    const hasProposal = worldLines.length > 0 || dirOps.length > 0 || blocked.length > 0;
+    if (useMode === 'story') {
+      const bpCur = bp || ((typeof readBlueprint === 'function') ? readBlueprint() : null);
+      for (const block of bpMatches) {
+        for (const ln of block.split(/\r?\n/)) {
+          const s = String(ln || '').trim();
+          if (!s) continue;
+          if (bpOps.length >= ASSIST_MAX_OPS) {
+            blocked.push({ raw: s, why: '蓝图提案超出单次上限' });
+            continue;
+          }
+          const op = (typeof bpParseEditLine === 'function') ? bpParseEditLine(s) : null;
+          if (!op) continue;
+          const why = (typeof bpFilterEditOp === 'function') ? bpFilterEditOp(op, perm, bpCur) : '';
+          if (why) blocked.push({ raw: s, why });
+          else bpOps.push(op);
+        }
+      }
+      for (const block of nxMatches) {
+        const np = (typeof bpParseNextBlock === 'function') ? bpParseNextBlock(block) : null;
+        if (!np) continue;
+        if (perm === 'read') {
+          blocked.push({ raw: '<next_edit>（' + np.beats.length + ' 拍）', why: '当前处于「仅讨论」模式，已拦截下一步剧情节拍提案' });
+        } else {
+          if (!nextPatch) nextPatch = { mode: np.mode, beats: np.beats.slice(0, NEXT_BEAT_MAX) };
+          else nextPatch.beats = nextPatch.beats.concat(np.beats).slice(0, NEXT_BEAT_MAX);
+        }
+      }
+    }
+    const hasProposal = worldLines.length > 0 || dirOps.length > 0 || bpOps.length > 0 || !!nextPatch || blocked.length > 0;
+    const storyNow = (typeof readStory === 'function') ? readStory() : null;
+    const bpNow = bp || ((typeof readBlueprint === 'function') ? readBlueprint() : null);
     const proposal = hasProposal ? {
       id: assistNewId('ap'),
       perm,
-      baseSig: weStable(normBase(base)),
+      mode: useMode,
+      baseSig: useMode === 'story' ? assistStateSig(base, bpNow, storyNow) : weStable(normBase(base)),
       worldLines,
       dirOps,
+      bpOps,
+      nextPatch,
       blocked,
       applied: false,
       undone: false,
@@ -11080,12 +12990,23 @@ export function bootEditor() {
 
   /* ---- 沙盒预演、勾选应用与一键撤销 ---- */
   function assistGetChecks(proposal) {
-    if (!proposal) return { w: {}, d: {} };
+    if (!proposal) return { w: {}, d: {}, b: {}, n: {} };
     if (!assistChecks[proposal.id]) {
-      const w = {}, d = {};
+      const w = {}, d = {}, b = {}, n = {};
       (proposal.worldLines || []).forEach((_, i) => { w[i] = true; });
       (proposal.dirOps || []).forEach((_, i) => { d[i] = true; });
-      assistChecks[proposal.id] = { w, d };
+      (proposal.bpOps || []).forEach((_, i) => { b[i] = true; });
+      ((proposal.nextPatch && proposal.nextPatch.beats) || []).forEach((_, i) => { n[i] = true; });
+      assistChecks[proposal.id] = { w, d, b, n };
+    } else {
+      if (!assistChecks[proposal.id].b) {
+        assistChecks[proposal.id].b = {};
+        (proposal.bpOps || []).forEach((_, i) => { assistChecks[proposal.id].b[i] = true; });
+      }
+      if (!assistChecks[proposal.id].n) {
+        assistChecks[proposal.id].n = {};
+        ((proposal.nextPatch && proposal.nextPatch.beats) || []).forEach((_, i) => { assistChecks[proposal.id].n[i] = true; });
+      }
     }
     return assistChecks[proposal.id];
   }
@@ -11142,12 +13063,16 @@ export function bootEditor() {
     }
     return { nextGoals: next, statuses, changed };
   }
-  function assistPreviewProposal(proposal, checks, base, goals) {
+  function assistPreviewProposal(proposal, checks, base, goals, bp, story) {
     const baseNow = normBase(base);
     const work = normBase(JSON.parse(JSON.stringify(baseNow)));
     const perm = assistNormPerm(proposal && proposal.perm);
+    const isStory = !!(proposal && proposal.mode === 'story');
+    const bpNow = bp || ((typeof readBlueprint === 'function') ? readBlueprint() : null);
+    const storyNow = story || ((typeof readStory === 'function') ? readStory() : null);
     const chk = checks || assistGetChecks(proposal);
-    const stale = !!(proposal && proposal.baseSig && weStable(baseNow) !== proposal.baseSig);
+    const curSig = isStory ? assistStateSig(baseNow, bpNow, storyNow) : weStable(baseNow);
+    const stale = !!(proposal && proposal.baseSig && curSig !== proposal.baseSig && weStable(baseNow) !== proposal.baseSig);
     const worldItems = [];
     const selectedOps = [];
     (proposal.worldLines || []).forEach((raw, idx) => {
@@ -11165,6 +13090,7 @@ export function bootEditor() {
         const rOne = weApply([op], {
           allowAdd: true, manual: true, base: work, dry: true, noFx: true, silent: true,
           maxOps: ASSIST_MAX_OPS, maxNew: ASSIST_MAX_OPS,
+          allowAuthorPlan: isStory,
         });
         if (rOne.done && rOne.done.length) {
           const d0 = rOne.done[0];
@@ -11202,17 +13128,73 @@ export function bootEditor() {
         if (st && !st.ok) { di.ok = false; di.skipWhy = st.why; }
       }
     }
+
+    const bpItems = [];
+    const selBpOps = [];
+    (proposal.bpOps || []).forEach((op, idx) => {
+      const checked = (!chk.b || chk.b[idx] !== false);
+      const fWhy = (typeof bpFilterEditOp === 'function') ? bpFilterEditOp(op, perm, bpNow) : '';
+      if (!checked) {
+        bpItems.push({ idx, op, checked: false, ok: false, skipWhy: '未勾选', label: op.raw || '' });
+      } else if (fWhy) {
+        bpItems.push({ idx, op, checked: true, ok: false, skipWhy: fWhy, label: op.raw || '' });
+      } else {
+        selBpOps.push(op);
+        bpItems.push({ idx, op, checked: true, ok: true, skipWhy: '', label: op.raw || '' });
+      }
+    });
+    const bpRes = (selBpOps.length && typeof bpApplyEditOps === 'function')
+      ? bpApplyEditOps(bpNow, selBpOps, perm)
+      : { nextBp: bpNow, statuses: [], changed: false, diffSummary: [] };
+    let bPtr = 0;
+    for (const bi of bpItems) {
+      if (bi.checked && bi.ok) {
+        const st = bpRes.statuses[bPtr++];
+        if (st) {
+          if (st.label) bi.label = st.label;
+          if (!st.ok) { bi.ok = false; bi.skipWhy = st.why || '无改动'; }
+        }
+      }
+    }
+
+    const nextItems = [];
+    const selBeats = [];
+    const np = proposal.nextPatch || null;
+    if (np && Array.isArray(np.beats)) {
+      np.beats.forEach((beat, idx) => {
+        const checked = (!chk.n || chk.n[idx] !== false);
+        const ok = checked && perm !== 'read';
+        nextItems.push({
+          idx,
+          beat,
+          checked,
+          ok,
+          skipWhy: !checked ? '未勾选' : (perm === 'read' ? '仅讨论模式拦截' : ''),
+          label: '[' + (beat.who ? (beat.who + ' · ') : '') + beat.type + '] ' + beat.text,
+        });
+        if (ok) selBeats.push({ id: beat.id || newId(), type: beat.type, who: beat.who || '', text: beat.text });
+      });
+    }
+    const nextChanged = selBeats.length > 0;
     const worldChanged = weStable(baseNow) !== weStable(work);
+    const bpChanged = !!bpRes.changed;
     return {
       stale,
       work,
       nextGoals: dirRes.nextGoals,
+      nextBp: bpRes.nextBp,
+      nextBeatPatch: nextChanged ? { mode: (np && np.mode === 'append') ? 'append' : 'replace', beats: selBeats } : null,
       diff,
+      bpDiff: bpRes.diffSummary || [],
       worldItems,
       dirItems,
+      bpItems,
+      nextItems,
       worldChanged,
       dirChanged: dirRes.changed,
-      canApply: (worldChanged || dirRes.changed) && !proposal.applied,
+      bpChanged,
+      nextChanged,
+      canApply: (worldChanged || dirRes.changed || bpChanged || nextChanged) && !proposal.applied,
     };
   }
   function assistFindProposal(proposalId) {
@@ -11230,20 +13212,30 @@ export function bootEditor() {
     if (proposal.applied) return { ok: false, why: 'already_applied' };
     const baseNow = normBase(readBase());
     const goalsNow = readGoals();
-    if (opts.expectedRaw && weStable(baseNow) !== opts.expectedRaw) {
-      toast('warning', '设定库刚发生变化，请重新确认变更单后再应用。');
-      try { paintAssistSheet(); } catch (e) {}
-      return { ok: false, why: 'stale' };
+    const bpNow = (typeof readBlueprint === 'function') ? readBlueprint() : null;
+    const storyNow = (typeof readStory === 'function') ? readStory() : null;
+    if (opts.expectedRaw) {
+      const matchLegacy = weStable(baseNow) === opts.expectedRaw;
+      const matchFull = assistStateSig(baseNow, bpNow, storyNow) === opts.expectedRaw;
+      if (!matchLegacy && !matchFull) {
+        toast('warning', '数据刚发生变化，请重新确认变更单后再应用。');
+        try { paintAssistSheet(); } catch (e) {}
+        return { ok: false, why: 'stale' };
+      }
     }
     const checks = opts.checks || assistGetChecks(proposal);
-    const prev = assistPreviewProposal(proposal, checks, baseNow, goalsNow);
-    if (!prev.worldChanged && !prev.dirChanged) {
+    const prev = assistPreviewProposal(proposal, checks, baseNow, goalsNow, bpNow, storyNow);
+    if (!prev.worldChanged && !prev.dirChanged && !prev.bpChanged && !prev.nextChanged) {
       toast('info', '当前勾选的条目没有可应用的变更。');
       return { ok: false, why: 'no_changes' };
     }
     const worldDoneN = prev.worldItems.filter((x) => x.checked && x.ok).length;
     const dirDoneN = prev.dirItems.filter((x) => x.checked && x.ok).length;
+    const bpDoneN = prev.bpItems.filter((x) => x.checked && x.ok).length;
+    const nxDoneN = prev.nextItems.filter((x) => x.checked && x.ok).length;
     const summary = [
+      bpDoneN ? ('蓝图 ' + bpDoneN + ' 项') : '',
+      nxDoneN ? ('节拍 ' + nxDoneN + ' 拍') : '',
       worldDoneN ? ('设定 ' + worldDoneN + ' 项') : '',
       dirDoneN ? ('方向 ' + dirDoneN + ' 项') : '',
     ].filter(Boolean).join(' · ') || '无变更';
@@ -11251,6 +13243,8 @@ export function bootEditor() {
       proposalId: proposal.id,
       base: JSON.parse(JSON.stringify(baseNow)),
       goals: JSON.parse(JSON.stringify(goalsNow)),
+      blueprint: bpNow ? JSON.parse(JSON.stringify(bpNow)) : null,
+      storyNext: (storyNow && storyNow.next) ? JSON.parse(JSON.stringify(storyNow.next)) : null,
       at: Date.now(),
       summary,
     });
@@ -11259,6 +13253,17 @@ export function bootEditor() {
     }
     if (prev.dirChanged) {
       writeGoals(prev.nextGoals);
+    }
+    if (prev.bpChanged && typeof writeBlueprint === 'function' && prev.nextBp) {
+      writeBlueprint(prev.nextBp);
+    }
+    if (prev.nextChanged && prev.nextBeatPatch && typeof writeStory === 'function' && storyNow) {
+      const st = readStory();
+      const baseBeats = (prev.nextBeatPatch.mode === 'append' && Array.isArray(st.next.beats)) ? st.next.beats.slice() : [];
+      const merged = baseBeats.concat(prev.nextBeatPatch.beats).slice(0, NEXT_BEAT_MAX);
+      st.next = { text: storyNextTextOf(merged), beats: merged, keep: !!st.next.keep, at: Date.now() };
+      writeStory(st);
+      UI.nextDraft = null;
     }
     proposal.applied = true;
     proposal.undone = false;
@@ -11269,7 +13274,7 @@ export function bootEditor() {
     try { rerender(); } catch (e) {}
     try { paintAssistSheet(); } catch (e) {}
     toast('success', '已应用助手变更单：' + summary);
-    return { ok: true, summary, worldChanged: prev.worldChanged, dirChanged: prev.dirChanged };
+    return { ok: true, summary, worldChanged: prev.worldChanged, dirChanged: prev.dirChanged, bpChanged: prev.bpChanged, nextChanged: prev.nextChanged };
   }
   function assistUndoLast(proposalId) {
     const snap = assistReadSnap();
@@ -11280,6 +13285,15 @@ export function bootEditor() {
     }
     writeBase(normBase(snap.base));
     writeGoals(normGoals(snap.goals));
+    if (snap.blueprint && typeof writeBlueprint === 'function') {
+      writeBlueprint(bpNorm(snap.blueprint));
+    }
+    if (snap.storyNext && typeof writeStory === 'function') {
+      const st = readStory();
+      st.next = snap.storyNext;
+      writeStory(st);
+      UI.nextDraft = null;
+    }
     const found = assistFindProposal(snap.proposalId);
     if (found) {
       found.proposal.applied = false;
@@ -11291,7 +13305,7 @@ export function bootEditor() {
     try { inject(); } catch (e) {}
     try { rerender(); } catch (e) {}
     try { paintAssistSheet(); } catch (e) {}
-    toast('success', '已撤销助手应用：' + (snap.summary || '设定与设定方向已还原'));
+    toast('success', '已撤销助手应用：' + (snap.summary || '数据已原子还原'));
     return { ok: true };
   }
 
@@ -11305,14 +13319,20 @@ export function bootEditor() {
     const chatKey0 = orgChatKey();
     const ch = assistReadChat();
     const perm = opts.perm ? assistNormPerm(opts.perm) : ch.perm;
+    const mode = opts.mode ? assistNormMode(opts.mode) : ch.mode;
     ch.perm = perm;
+    ch.mode = mode;
     const baseNow = normBase(readBase());
     const goalsNow = readGoals();
+    const bpNow = (typeof readBlueprint === 'function') ? readBlueprint() : null;
+    const storyNow = (typeof readStory === 'function') ? readStory() : null;
     const turnMsgs = ch.msgs.slice(-20).map((m) => ({
       role: m.role,
       content: m.content,
     })).concat([{ role: 'user', content: msgText }]);
-    const sys = assistSystemPrompt(perm, baseNow, goalsNow, turnMsgs);
+    const sys = mode === 'story'
+      ? assistStorySystemPrompt(perm, baseNow, goalsNow, bpNow, storyNow, turnMsgs)
+      : assistSystemPrompt(perm, baseNow, goalsNow, turnMsgs);
 
     assistBusy = true;
     assistLastErr = '';
@@ -11330,7 +13350,7 @@ export function bootEditor() {
       });
       if (chatKey0 && orgChatKey() !== chatKey0) return { ok: false, why: 'chat_changed' };
       if (ctrl && ctrl.signal.aborted) return { ok: false, why: 'aborted' };
-      const parsed = assistParseReply(rawTxt, perm, normBase(readBase()));
+      const parsed = assistParseReply(rawTxt, perm, normBase(readBase()), mode, (typeof readBlueprint === 'function') ? readBlueprint() : null);
       const ch2 = assistReadChat();
       ch2.msgs.push({
         id: assistNewId('am'),
@@ -11362,23 +13382,53 @@ export function bootEditor() {
   function assistProposalCardHtml(proposal, snap) {
     const baseNow = normBase(readBase());
     const goalsNow = readGoals();
+    const bpNow = (typeof readBlueprint === 'function') ? readBlueprint() : null;
+    const storyNow = (typeof readStory === 'function') ? readStory() : null;
     const checks = assistGetChecks(proposal);
-    const prev = assistPreviewProposal(proposal, checks, baseNow, goalsNow);
+    const prev = assistPreviewProposal(proposal, checks, baseNow, goalsNow, bpNow, storyNow);
     const canUndo = !!(snap && snap.proposalId === proposal.id);
     const pid = esc(proposal.id);
+    const isStory = proposal.mode === 'story';
+    const permMetaMap = isStory ? ASSIST_STORY_PERM_META : ASSIST_PERM_META;
+    const modeTag = isStory ? '编剧共创 · ' : '';
     const headState = proposal.applied
       ? ('已应用（' + esc(proposal.appliedSummary || '') + '）')
-      : (proposal.undone ? '已撤销（可重新勾选应用）' : ('待审核变更单 · ' + esc((ASSIST_PERM_META[proposal.perm] || {}).label || proposal.perm)));
+      : (proposal.undone ? '已撤销（可重新勾选应用）' : ('待审核变更单 · ' + modeTag + esc((permMetaMap[proposal.perm] || {}).label || proposal.perm)));
+    const hasAnyRow = !!((proposal.worldLines && proposal.worldLines.length)
+      || (proposal.dirOps && proposal.dirOps.length)
+      || (proposal.bpOps && proposal.bpOps.length)
+      || (proposal.nextPatch && proposal.nextPatch.beats && proposal.nextPatch.beats.length));
     let h = '<div class="sjda-assistcard' + (proposal.applied ? ' is-applied' : '') + '" data-sjda-assistcard="' + pid + '">';
     h += '<div class="sjda-assistcard-h"><b>' + headState + '</b>';
-    if (!proposal.applied && ((proposal.worldLines && proposal.worldLines.length) || (proposal.dirOps && proposal.dirOps.length))) {
+    if (!proposal.applied && hasAnyRow) {
       h += '<span class="sjda-grow"></span>'
         + '<button class="sjda-mini" data-sjda-assistall="' + pid + '" data-v="1">全选</button>'
         + '<button class="sjda-mini" data-sjda-assistall="' + pid + '" data-v="0">全不选</button>';
     }
     h += '</div>';
     if (prev.stale && !proposal.applied) {
-      h += '<div class="sjda-assiststale">库已变化，以下预览已按最新设定重算。</div>';
+      h += '<div class="sjda-assiststale">数据已变化，以下预览已按最新状态重算。</div>';
+    }
+    if (prev.bpItems && prev.bpItems.length) {
+      h += '<div class="sjda-assistsec"><div class="sjda-assistsect">长篇蓝图（' + prev.bpItems.length + '）</div>';
+      for (const bi of prev.bpItems) {
+        h += '<label class="sjda-assistrow' + (bi.ok ? '' : ' is-skip') + '">'
+          + '<input type="checkbox" data-sjda-assistchk="b:' + pid + ':' + bi.idx + '"' + (bi.checked ? ' checked' : '') + (proposal.applied ? ' disabled' : '') + '>'
+          + '<span class="sjda-assistrow-t">' + esc(bi.label || bi.op.raw) + (bi.skipWhy ? (' <em class="sjda-assistwhy">（' + esc(bi.skipWhy) + '）</em>') : '') + '</span>'
+          + '</label>';
+      }
+      h += '</div>';
+    }
+    if (prev.nextItems && prev.nextItems.length) {
+      const mLbl = (proposal.nextPatch && proposal.nextPatch.mode === 'append') ? '追加' : '替换';
+      h += '<div class="sjda-assistsec"><div class="sjda-assistsect">下一步剧情节拍 · ' + mLbl + '（' + prev.nextItems.length + '）</div>';
+      for (const ni of prev.nextItems) {
+        h += '<label class="sjda-assistrow' + (ni.ok ? '' : ' is-skip') + '">'
+          + '<input type="checkbox" data-sjda-assistchk="n:' + pid + ':' + ni.idx + '"' + (ni.checked ? ' checked' : '') + (proposal.applied ? ' disabled' : '') + '>'
+          + '<span class="sjda-assistrow-t">' + esc(ni.label) + (ni.skipWhy ? (' <em class="sjda-assistwhy">（' + esc(ni.skipWhy) + '）</em>') : '') + '</span>'
+          + '</label>';
+      }
+      h += '</div>';
     }
     if (prev.worldItems.length) {
       h += '<div class="sjda-assistsec"><div class="sjda-assistsect">设定条目 / 关系（' + prev.worldItems.length + '）</div>';
@@ -11440,9 +13490,10 @@ export function bootEditor() {
       }
       h += '</details>';
     }
+    const applySig = isStory ? assistStateSig(baseNow, bpNow, storyNow) : weStable(baseNow);
     h += '<div class="sjda-assistcard-f">';
     if (!proposal.applied) {
-      h += '<button class="sjda-btn sjda-btn-primary" data-sjda-assistapply="' + pid + '" data-sig="' + esc(weStable(baseNow)) + '"' + (prev.canApply ? '' : ' disabled') + '>确认应用</button>';
+      h += '<button class="sjda-btn sjda-btn-primary" data-sjda-assistapply="' + pid + '" data-sig="' + esc(applySig) + '"' + (prev.canApply ? '' : ' disabled') + '>确认应用</button>';
     }
     if (canUndo) {
       h += '<button class="sjda-btn" data-sjda-assistundo="' + pid + '">撤销本次应用</button>';
@@ -11453,28 +13504,45 @@ export function bootEditor() {
   function assistBodyHtml() {
     const ch = assistReadChat();
     const snap = assistReadSnap();
-    const permMeta = ASSIST_PERM_META[ch.perm] || ASSIST_PERM_META.create;
+    const isStory = ch.mode === 'story';
+    const permMetaMap = isStory ? ASSIST_STORY_PERM_META : ASSIST_PERM_META;
+    const permMeta = permMetaMap[ch.perm] || permMetaMap.create;
     const modelLbl = orgModelLabel() || '当前主模型';
     let h = '<div class="sjda-assisttop">'
-      + '<div class="sjda-assistperms">'
-      + ASSIST_PERMS.map((p) => {
-          const m = ASSIST_PERM_META[p];
-          return '<button class="sjda-assistpill' + (ch.perm === p ? ' is-on' : '') + '" data-sjda-assistperm="' + p + '">' + esc(m.label) + '</button>';
-        }).join('')
+      + '<div class="sjda-assistmodes">'
+      + '<button class="sjda-assistpill' + (!isStory ? ' is-on' : '') + '" data-sjda-assistmode="world">设定共创</button>'
+      + '<button class="sjda-assistpill' + (isStory ? ' is-on' : '') + '" data-sjda-assistmode="story">编剧共创</button>'
       + '</div>'
       + '<span class="sjda-grow"></span>'
       + '<button class="sjda-mini" data-sjda-assistclear="1">清空</button>'
       + '</div>'
+      + '<div class="sjda-assisttop" style="padding-top:0">'
+      + '<div class="sjda-assistperms">'
+      + ASSIST_PERMS.map((p) => {
+          const m = permMetaMap[p];
+          return '<button class="sjda-assistpill' + (ch.perm === p ? ' is-on' : '') + '" data-sjda-assistperm="' + p + '">' + esc(m.label) + '</button>';
+        }).join('')
+      + '</div></div>'
       + '<div class="sjda-assistmeta">' + esc(permMeta.hint) + ' · 模型：' + esc(modelLbl) + '</div>'
       + '<div class="sjda-assistmsgs" data-sjda-assistmsgs="1">';
     if (!ch.msgs.length) {
-      const q1 = '帮我设计一个门派或组织，配套首领、驻地、代表器物和相互关系';
-      const q2 = '根据我目前的设定库，推荐 2 个可以补充的冲突点和设定方向';
-      h += '<div class="sjda-assistempty">和副 API 多轮聊需求，满意后再整理成「待审核变更单」勾选落盘（不会自动改库）。'
-        + '<div class="sjda-assistquicks">'
-        + '<button class="sjda-mini" data-sjda-assistquick="' + esc(q1) + '">示例：成套设计组织</button>'
-        + '<button class="sjda-mini" data-sjda-assistquick="' + esc(q2) + '">示例：推荐补充方向</button>'
-        + '</div></div>';
+      if (isStory) {
+        const sq1 = '我有以下故事想法，请帮我起草总纲、第一幕节点和 2 条伏笔（<blueprint_edit>）：';
+        const sq2 = '结合当前场景和最近剧情，帮我设计 3 条下一步剧情节拍草案（<next_edit>，模式:替换）';
+        h += '<div class="sjda-assistempty">编剧共创模式会读取你的<b>完整长篇蓝图（含幕后真相）</b>、当前场景、最近正文与人物长期规划；所有变更先审单勾选再落盘。'
+          + '<div class="sjda-assistquicks">'
+          + '<button class="sjda-mini" data-sjda-assistquick="' + esc(sq1) + '">示例：起草蓝图</button>'
+          + '<button class="sjda-mini" data-sjda-assistquick="' + esc(sq2) + '">示例：拆下一步节拍</button>'
+          + '</div></div>';
+      } else {
+        const q1 = '帮我设计一个门派或组织，配套首领、驻地、代表器物和相互关系';
+        const q2 = '根据我目前的设定库，推荐 2 个可以补充的冲突点和设定方向';
+        h += '<div class="sjda-assistempty">和副 API 多轮聊需求，满意后再整理成「待审核变更单」勾选落盘（不会自动改库）。'
+          + '<div class="sjda-assistquicks">'
+          + '<button class="sjda-mini" data-sjda-assistquick="' + esc(q1) + '">示例：成套设计组织</button>'
+          + '<button class="sjda-mini" data-sjda-assistquick="' + esc(q2) + '">示例：推荐补充方向</button>'
+          + '</div></div>';
+      }
     } else {
       for (const m of ch.msgs) {
         h += '<div class="sjda-assistmsg is-' + m.role + '">'
@@ -11489,14 +13557,19 @@ export function bootEditor() {
     if (assistLastErr) {
       h += '<div class="sjda-assiststale">' + esc(assistLastErr) + '</div>';
     }
+    const quicksHtml = isStory
+      ? '<button class="sjda-mini" data-sjda-assistquick="请把刚才讨论的剧情方案整理成可审核的蓝图变更单（<blueprint_edit>）。">整理蓝图变更单</button>'
+        + '<button class="sjda-mini" data-sjda-assistquick="玩家最近的行动有些跑偏，请结合当前场景与最近正文顺势调整后续大纲或节点（<blueprint_edit>）。">玩家跑偏顺势改纲</button>'
+        + '<button class="sjda-mini" data-sjda-assistquick="请把刚才敲定的桥段拆成 2–4 条下一步剧情节拍草案（<next_edit>，模式:追加）。">拆成下一步节拍</button>'
+        + '<button class="sjda-mini" data-sjda-assistquick="请为本段剧情配套补充相关新设定或修订人物长期规划（<world_edit>）。">配套建设定与规划</button>'
+      : '<button class="sjda-mini" data-sjda-assistquick="请把刚才讨论的方案整理成可审核的变更单（<world_edit>）。">📋 整理成变更单</button>'
+        + '<button class="sjda-mini" data-sjda-assistquick="请把刚才讨论的方案转为设定方向（<dir_edit>）。">🧭 转为设定方向</button>';
+    const ph = isStory ? '说说你的故事想法、想怎么调整大纲或拆节拍…（Ctrl+Enter 发送）' : '说说想创什么设定或想怎么改…（Ctrl+Enter 发送）';
     h += '</div>'
       + '<div class="sjda-assistfoot">'
-      + '<div class="sjda-assistquicks">'
-      + '<button class="sjda-mini" data-sjda-assistquick="请把刚才讨论的方案整理成可审核的变更单（<world_edit>）。">📋 整理成变更单</button>'
-      + '<button class="sjda-mini" data-sjda-assistquick="请把刚才讨论的方案转为设定方向（<dir_edit>）。">🧭 转为设定方向</button>'
-      + '</div>'
+      + '<div class="sjda-assistquicks">' + quicksHtml + '</div>'
       + '<div class="sjda-assistcomposer">'
-      + '<textarea class="sjda-textarea sjda-assistin" data-sjda-assistin="1" rows="2" placeholder="说说想创什么设定或想怎么改…（Ctrl+Enter 发送）">' + esc(assistDraftInput) + '</textarea>'
+      + '<textarea class="sjda-textarea sjda-assistin" data-sjda-assistin="1" rows="2" placeholder="' + ph + '">' + esc(assistDraftInput) + '</textarea>'
       + (assistBusy
         ? '<button class="sjda-btn" data-sjda-assiststop="1">停止</button>'
         : '<button class="sjda-btn sjda-btn-primary" data-sjda-assistsend="1">发送</button>')
@@ -11516,14 +13589,22 @@ export function bootEditor() {
     if (msgsAfter) { try { msgsAfter.scrollTop = msgsAfter.scrollHeight; } catch (e) {} }
     void msgsBefore;
   }
-  function openAssistSheet(entry) {
+  function openAssistSheet(entry, opts) {
+    opts = opts || {};
     assistEntryCtx = entry || '';
-    if (entry === 'dir') {
-      const ch = assistReadChat();
-      if (ch.perm === 'read') { ch.perm = 'create'; assistWriteChat(ch); }
+    const ch = assistReadChat();
+    let dirty = false;
+    if (entry === 'story' || entry === 'blueprint') {
+      if (ch.mode !== 'story') { ch.mode = 'story'; dirty = true; }
+      if (ch.perm === 'read') { ch.perm = 'create'; dirty = true; }
+    } else if (entry === 'dir') {
+      if (ch.mode !== 'world') { ch.mode = 'world'; dirty = true; }
+      if (ch.perm === 'read') { ch.perm = 'create'; dirty = true; }
     }
+    if (dirty) assistWriteChat(ch);
+    if (opts.prefill != null) assistDraftInput = String(opts.prefill);
     const sh = openSheet({
-      title: '副 API 设定助手',
+      title: assistReadChat().mode === 'story' ? '副 API 编剧共创助手' : '副 API 设定助手',
       body: '<div class="sjda-assistwrap" data-sjda-assistwrap="1">' + assistBodyHtml() + '</div>',
       foot: '<button class="sjda-btn" data-sjda-sheetclose="1">关闭</button>',
       onOpen: (el) => {
@@ -11533,6 +13614,9 @@ export function bootEditor() {
         if (msgs) { try { msgs.scrollTop = msgs.scrollHeight; } catch (e) {} }
       },
     });
+    if (opts.autoSend && opts.prefill && String(opts.prefill).trim()) {
+      setTimeout(() => { try { assistSend(opts.prefill); } catch (e) {} }, 0);
+    }
     return sh;
   }
   /* ---------- 面板关系操作（v4.0.0：固定关系；prompt 选对象 + 自由称谓）---------- */
@@ -12680,6 +14764,7 @@ export function bootEditor() {
       if (Object.keys(cm).length) extra.catsCfg = { v: 1, cats: cm };
     }
     if (typeof port.叙事视角 === 'string' && PLAY_MODES.indexOf(port.叙事视角) >= 0) extra.playMode = port.叙事视角;
+    if (port.blueprint && typeof port.blueprint === 'object' && typeof bpNorm === 'function') extra.blueprint = bpNorm(port.blueprint);
     /* v4.0.14：导入 / 合并后按地理树归一位置关系（只留最具体的一处；不写回收站）。 */
     try { placeNormalize(base, { noFx: true }); } catch (e) {}
     return { ok: true, base: normBase(base), report: { addedItems: countItems(base), addedCats: [], skipped: [], conflicts: [], errors: [] }, extra: extra };
@@ -12990,14 +15075,17 @@ export function bootEditor() {
     else { box.textContent = ''; box.style.display = 'none'; }
   }
 
-  /* v6.5.0：导出可选附带项（分类配置 / 叙事视角） */
-  const exportInc = { cats: false, play: false };
+  /* v6.5.0：导出可选附带项（分类配置 / 叙事视角 / 长篇蓝图） */
+  const exportInc = { cats: false, play: false, bp: false };
   function buildExportText(base) {
     const port = portableOfBase(base);
     if (exportInc.cats) {
       try { const cc = readCatsCfg(); if (Object.keys(cc.cats || {}).length) port.分类配置 = cc; } catch (e) {}
     }
     if (exportInc.play) { try { port.叙事视角 = readPlayMode(); } catch (e) {} }
+    if (exportInc.bp && typeof readBlueprint === 'function') {
+      try { const b = readBlueprint(); if (typeof bpIsEmpty !== 'function' || !bpIsEmpty(b)) port.blueprint = b; } catch (e) {}
+    }
     return JSON.stringify(port, null, 2);
   }
   function doExport() {
@@ -13027,6 +15115,7 @@ export function bootEditor() {
       + '<div class="sjda-itemrelacts" style="margin-top:2px;flex-wrap:wrap">'
       + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="cats"' + (exportInc.cats ? ' checked' : '') + '> 分类配置</label>'
       + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="play"' + (exportInc.play ? ' checked' : '') + '> 叙事视角</label>'
+      + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="bp"' + (exportInc.bp ? ' checked' : '') + '> 附带长篇蓝图</label>'
       + '</div>';
     openSheet({
       title: legacy ? '导出旧结构（版本 1）' : '导出设定（版本 2）',
@@ -13185,6 +15274,7 @@ export function bootEditor() {
       try { writeCatsCfg(extra.catsCfg); applyCatsRuntime(); } catch (e) {}
     }
     if (extra.playMode) { try { writePlayMode(extra.playMode); } catch (e) {} }
+    if (extra.blueprint && typeof writeBlueprint === 'function') { try { writeBlueprint(extra.blueprint); } catch (e) {} }
   }
 
   /* 提交导入（v2）。merge=true → 合并（同键且字段全同才跳过；同名不同字段两条都留）；
@@ -13464,16 +15554,30 @@ export function bootEditor() {
       if (t.getAttribute('data-sjda-mgrstory') != null) { mgrCfgSave({ autoWriteStory: !!t.checked }); return; }
       if (t.getAttribute('data-sjda-mgrretry') != null) { mgrCfgSave({ retryOnBadFormat: !!t.checked }); return; }
       if (t.getAttribute('data-sjda-mgrskip0') != null) { mgrCfgSave({ skipOpeningFloor: !!t.checked }); try { rerender(); } catch (e) {} return; }
+      if (t.getAttribute('data-sjda-bpenable') != null && typeof readBlueprint === 'function') {
+        const bp = readBlueprint();
+        bp.enabled = !!t.checked;
+        writeBlueprint(bp);
+        try { inject(); } catch (e) {}
+        try { rerender(); } catch (e) {}
+        return;
+      }
+      if (t.getAttribute('data-sjda-bpactsel') != null) {
+        UI.bpActView = String(t.value || '');
+        try { rerender(); } catch (e) {}
+        return;
+      }
       const achk = t.getAttribute('data-sjda-assistchk');
       if (achk) {
         const parts = String(achk).split(':');
         if (parts.length === 3) {
-          const kind = parts[0] === 'd' ? 'd' : 'w';
+          const kind = (parts[0] === 'd' || parts[0] === 'b' || parts[0] === 'n') ? parts[0] : 'w';
           const pid = parts[1];
           const idx = Number(parts[2]);
           const found = assistFindProposal(pid);
           if (found) {
             const cobj = assistGetChecks(found.proposal);
+            if (!cobj[kind]) cobj[kind] = {};
             cobj[kind][idx] = !!t.checked;
             try { paintAssistSheet(); } catch (e) {}
           }
@@ -13646,7 +15750,8 @@ export function bootEditor() {
       const SHEET_ACTIONS = {
         'data-sjda-sheetclose': () => closeSheet(),
         'data-sjda-psok':       () => promptSheetOk(),
-        'data-sjda-assist':     (v) => openAssistSheet(v === 'dir' ? 'dir' : ''),
+        'data-sjda-assist':     (v) => openAssistSheet(v === 'dir' ? 'dir' : ((v === 'story' || v === 'blueprint') ? 'story' : '')),
+        'data-sjda-assistmode': (v) => assistSetMode(v),
         'data-sjda-assistperm': (v) => assistSetPerm(v),
         'data-sjda-assistclear': () => assistClear(),
         'data-sjda-assiststop': () => assistStop(),
@@ -13671,7 +15776,136 @@ export function bootEditor() {
           const cobj = assistGetChecks(found.proposal);
           (found.proposal.worldLines || []).forEach((_, i) => { cobj.w[i] = on; });
           (found.proposal.dirOps || []).forEach((_, i) => { cobj.d[i] = on; });
+          (found.proposal.bpOps || []).forEach((_, i) => { if (!cobj.b) cobj.b = {}; cobj.b[i] = on; });
+          ((found.proposal.nextPatch && found.proposal.nextPatch.beats) || []).forEach((_, i) => { if (!cobj.n) cobj.n = {}; cobj.n[i] = on; });
           try { paintAssistSheet(); } catch (e) {}
+        },
+        'data-sjda-bptoggle': () => { UI.bpOpen = !UI.bpOpen; try { rerender(); } catch (e) {} },
+        'data-sjda-bptab': (v) => { UI.bpTab = String(v || 'acts'); try { rerender(); } catch (e) {} },
+        'data-sjda-bpreveal': (v) => {
+          if (!UI.bpReveal) UI.bpReveal = {};
+          UI.bpReveal[v] = !UI.bpReveal[v];
+          try { rerender(); } catch (e) {}
+        },
+        'data-sjda-bppremisesave': () => {
+          const r = panelRoot();
+          if (!r || typeof readBlueprint !== 'function') return;
+          const b = readBlueprint();
+          const getV = (k) => { const el = r.querySelector('[data-sjda-bppremise="' + k + '"]'); return el ? String(el.value || '').trim() : null; };
+          const idea = getV('idea'); if (idea != null) b.premise.idea = idea.slice(0, 500);
+          const outline = getV('outline'); if (outline != null) b.premise.outline = outline.slice(0, 800);
+          const tone = getV('tone'); if (tone != null) b.premise.tone = tone.slice(0, 120);
+          const secret = getV('secret'); if (secret != null) b.premise.secret = secret.slice(0, 600);
+          writeBlueprint(b);
+          toast('success', '已保存总纲');
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bppremisedraft': () => {
+          const r = panelRoot();
+          const el = r && r.querySelector('[data-sjda-bppremise="idea"]');
+          const idea = el ? String(el.value || '').trim() : ((typeof readBlueprint === 'function' ? readBlueprint().premise.idea : '') || '');
+          if (el && idea && typeof readBlueprint === 'function') {
+            const b = readBlueprint();
+            b.premise.idea = idea.slice(0, 500);
+            writeBlueprint(b);
+          }
+          const prompt = idea
+            ? ('我有以下故事想法，请帮我起草长篇总纲（含全局幕后真相）、第一幕与 3–5 个里程碑节点，以及 2–3 条伏笔（输出 <blueprint_edit> 变更单）：\n' + idea)
+            : '请结合我当前的设定库，帮我起草一版长篇总纲、第一幕节点和 2–3 条伏笔（输出 <blueprint_edit> 变更单）。';
+          openAssistSheet('story', { prefill: prompt, autoSend: false });
+        },
+        'data-sjda-bpactnew': () => { if (typeof bpOpenActSheet === 'function') bpOpenActSheet(''); },
+        'data-sjda-bpactedit': (v) => { if (typeof bpOpenActSheet === 'function') bpOpenActSheet(v); },
+        'data-sjda-bpactset': (v) => {
+          if (typeof readBlueprint !== 'function') return;
+          const b = readBlueprint();
+          const a = b.acts.find((x) => x.id === v);
+          if (!a) return;
+          b.activeActId = a.id;
+          if (a.status === 'planned') a.status = 'active';
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bpactdraft': (v) => {
+          if (typeof readBlueprint !== 'function') return;
+          const b = readBlueprint();
+          const a = b.acts.find((x) => x.id === v);
+          const prompt = a
+            ? ('请帮我审视并调整当前幕「' + a.title + '」的里程碑节点与节奏（输出 <blueprint_edit>）。')
+            : '请帮我设计本幕的里程碑节点（输出 <blueprint_edit>）。';
+          openAssistSheet('story', { prefill: prompt, autoSend: false });
+        },
+        'data-sjda-bpnodeadd': (v) => { if (typeof bpOpenNodeSheet === 'function') bpOpenNodeSheet(v, ''); },
+        'data-sjda-bpnodeedit': (v) => {
+          const [aid, nid] = String(v || '').split(':');
+          if (typeof bpOpenNodeSheet === 'function') bpOpenNodeSheet(aid, nid);
+        },
+        'data-sjda-bpnodepin': (v) => {
+          const [aid, nid] = String(v || '').split(':');
+          const b = readBlueprint();
+          const a = b.acts.find((x) => x.id === aid);
+          const nd = a && a.nodes.find((n) => n.id === nid);
+          if (!nd) return;
+          nd.pin = !nd.pin;
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bpnodestatus': (v) => {
+          const [aid, nid] = String(v || '').split(':');
+          const b = readBlueprint();
+          const a = b.acts.find((x) => x.id === aid);
+          const nd = a && a.nodes.find((n) => n.id === nid);
+          if (!nd) return;
+          const cyc = ['pending', 'active', 'done', 'skipped'];
+          nd.status = cyc[(cyc.indexOf(nd.status) + 1) % cyc.length];
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bpfsadd': () => { if (typeof bpOpenFsSheet === 'function') bpOpenFsSheet(''); },
+        'data-sjda-bpfsedit': (v) => { if (typeof bpOpenFsSheet === 'function') bpOpenFsSheet(v); },
+        'data-sjda-bpfspin': (v) => {
+          const b = readBlueprint();
+          const fs = b.foreshadows.find((f) => f.id === v);
+          if (!fs) return;
+          fs.pin = !fs.pin;
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bpfsstatus': (v) => {
+          const b = readBlueprint();
+          const fs = b.foreshadows.find((f) => f.id === v);
+          if (!fs) return;
+          const cyc = ['unplanted', 'planted', 'resolved', 'dropped'];
+          fs.status = cyc[(cyc.indexOf(fs.status) + 1) % cyc.length];
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bpdrop': (v) => {
+          const [kind, id] = String(v || '').split(':');
+          if (typeof bpDropToNext === 'function') {
+            const r = bpDropToNext(kind, id);
+            if (!r.ok && r.why) toast('warning', r.why);
+          }
+        },
+        'data-sjda-bpsplit': (v) => {
+          const [kind, id] = String(v || '').split(':');
+          if (typeof bpSplitWithAssist === 'function') bpSplitWithAssist(kind, id);
+        },
+        'data-sjda-bparchive': () => { if (typeof bpOpenArchiveSheet === 'function') bpOpenArchiveSheet(); },
+        'data-sjda-bpvolpin': (v) => {
+          const b = readBlueprint();
+          const vol = b.volumes.find((x) => x.id === v);
+          if (!vol) return;
+          vol.pin = !vol.pin;
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bpvoledit': (v) => { if (typeof bpOpenVolSheet === 'function') bpOpenVolSheet(v); },
+        'data-sjda-bpvoldel': (v) => {
+          const b = readBlueprint();
+          b.volumes = b.volumes.filter((x) => x.id !== v);
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
         },
         'data-sjda-tploldexp':  (v) => tplOldExport(tplLoadLib().lib, v),
         'data-sjda-itploldexp': (v) => tplOldExport(itplLoadLib().lib, v),
@@ -14546,7 +16780,7 @@ export function bootEditor() {
       if (k === '正文') return { ok: false, why: '此分类没有自由正文；可用字段：' + weFieldListHint(cat, sub) };
       const fk = normFieldKey(cat, sub, k);
       if (!fk) return { ok: false, why: '字段「' + k + '」不在「' + cat + (def.subs ? '·' + sub : '') + '」的模板里；可用字段：' + weFieldListHint(cat, sub) };
-      if (fk === '长期规划') return { ok: false, why: '「长期规划」由作者填写，AI 不能改或在新建时写入' };
+      if (fk === '长期规划' && !(ctx && ctx.allowAuthorPlan)) return { ok: false, why: '「长期规划」由作者填写，AI 不能改或在新建时写入' };
       const fd = fieldsOf(cat, sub).find((f) => f.k === fk);
       if (fd && fd.t === 'rel') return { ok: false, why: '「' + fk + '」是关系型字段，不写在 + 行：' + weRelSampleHint(cat, sub, fd) };
       fields[fk] = String(v == null ? '' : v);
@@ -14698,7 +16932,7 @@ export function bootEditor() {
       if (k === '正文') return { ok: false, why: '此分类没有自由正文；可用字段：' + weFieldListHint(cat, sub) };
       const fk = normFieldKey(cat, sub, k);
       if (!fk) return { ok: false, why: '字段「' + k + '」不在「' + cat + (def.subs ? '·' + sub : '') + '」的模板里；可用字段：' + weFieldListHint(cat, sub) };
-      if (fk === '长期规划') return { ok: false, why: '「长期规划」由作者填写，AI 不能改' };
+      if (fk === '长期规划' && !(ctx && ctx.allowAuthorPlan)) return { ok: false, why: '「长期规划」由作者填写，AI 不能改' };
       const fd = fieldsOf(cat, sub).find((f) => f.k === fk);
       if (fd && fd.t === 'rel') return { ok: false, why: '「' + fk + '」是关系型字段，不能手填：' + weRelSampleHint(cat, sub, fd) };
       if (v === '') {
@@ -14841,7 +17075,7 @@ export function bootEditor() {
       if (k === '当前状态' || k === '状态' || k === '当前状况' || k === '近况') k = '当前动作';
       const fkNorm = normFieldKey('角色', '人物', k);
       if (fkNorm) k = fkNorm;
-      if (k === '长期规划') return { ok: false, why: '「长期规划」由作者填写，AI 不能改' };
+      if (k === '长期规划' && !(ctx && ctx.allowAuthorPlan)) return { ok: false, why: '「长期规划」由作者填写，AI 不能改' };
       if (k === '标题' || k === '名称') {
         if (!god) return { ok: false, why: '玩家名称由玩家自己维护，AI 不能改' };
         const nt = String(v || '').trim();
@@ -15360,7 +17594,7 @@ export function bootEditor() {
       let r;
       const usedIdx = (op.idx != null) ? op.idx : opIdx++;
       if (op.idx != null && op.idx >= opIdx) opIdx = op.idx + 1;
-      const ctx = { layerKey: layerKey, opIdx: usedIdx, dry: noFx, replay: replay, canAdd: newCount < maxNew, maxNew: maxNew, allowAdd: allowAdd };
+      const ctx = { layerKey: layerKey, opIdx: usedIdx, dry: noFx, replay: replay, canAdd: newCount < maxNew, maxNew: maxNew, allowAdd: allowAdd, allowAuthorPlan: !!opts.allowAuthorPlan };
       try {
         const gateRc = (op.sym === '+' || op.sym === '~' || op.sym === '-') ? weResolveCat(op.parts && op.parts[0]) : null;
         if (!replay && gateRc && gateRc.cat && isCatOff(gateRc.cat)) {
@@ -17443,6 +19677,12 @@ export function bootEditor() {
         if (win && win.__sjdaAssistSetPerm) win.__sjdaAssistSetPerm = null;
         if (win && win.__sjdaAssistState) win.__sjdaAssistState = null;
         if (win && win.__sjdaAssistOpen) win.__sjdaAssistOpen = null;
+        if (win && win.__sjdaAssistSetMode) win.__sjdaAssistSetMode = null;
+        if (win && win.__sjdaBpRead) win.__sjdaBpRead = null;
+        if (win && win.__sjdaBpWrite) win.__sjdaBpWrite = null;
+        if (win && win.__sjdaBpDropNext) win.__sjdaBpDropNext = null;
+        if (win && win.__sjdaBpArchive) win.__sjdaBpArchive = null;
+        if (win && win.__sjdaBpInject) win.__sjdaBpInject = null;
       } catch (e) {}
       try {
         if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
@@ -17516,7 +19756,13 @@ export function bootEditor() {
   try { hostWin().__sjdaAssistUndo = (id) => assistUndoLast(id); } catch (e) {}
   try { hostWin().__sjdaAssistSetPerm = (p) => assistSetPerm(p); } catch (e) {}
   try { hostWin().__sjdaAssistState = () => ({ chat: assistReadChat(), snap: assistReadSnap(), busy: assistBusy, err: assistLastErr, checks: assistChecks }); } catch (e) {}
-  try { hostWin().__sjdaAssistOpen = (entry) => openAssistSheet(entry); } catch (e) {}
+  try { hostWin().__sjdaAssistOpen = (entry, opts) => openAssistSheet(entry, opts || {}); } catch (e) {}
+  try { hostWin().__sjdaAssistSetMode = (m) => assistSetMode(m); } catch (e) {}
+  try { hostWin().__sjdaBpRead = () => readBlueprint(); } catch (e) {}
+  try { hostWin().__sjdaBpWrite = (bp) => writeBlueprint(bp); } catch (e) {}
+  try { hostWin().__sjdaBpDropNext = (kind, id) => bpDropToNext(kind, id); } catch (e) {}
+  try { hostWin().__sjdaBpArchive = (opts) => bpArchiveVolume(opts || {}); } catch (e) {}
+  try { hostWin().__sjdaBpInject = (base) => bpInjectBlock(base); } catch (e) {}
   try { mgrSyncModeGlobal(); } catch (e) {}
 
   refreshButton();

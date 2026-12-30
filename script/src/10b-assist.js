@@ -16,18 +16,28 @@
   const ASSIST_MAX_MSGS = 32;
   const ASSIST_MAX_OPS = 40;
   const ASSIST_PERMS = ['read', 'create', 'edit'];
+  const ASSIST_MODES = ['world', 'story'];
   const ASSIST_PERM_META = {
     read:   { label: '仅讨论',   hint: '只问答与构思，硬拦截全部写入提案' },
     create: { label: '设定创作', hint: '仅允许新增条目 / 关系 / 设定方向，不改旧设定' },
     edit:   { label: '设定编辑', hint: '可新建、修改、删关系、标达成（硬拦删条目/禁整/锁定/剧情/账目）' },
   };
+  const ASSIST_STORY_PERM_META = {
+    read:   { label: '仅讨论',   hint: '只做剧情头脑风暴与结构诊断，硬拦截全部提案' },
+    create: { label: '创作草案', hint: '可起草新幕/节点/伏笔/归档、下一步节拍及配套新设定（不改旧条目）' },
+    edit:   { label: '编辑修订', hint: '可修订/删改蓝图、更新下一步节拍、审单确认后改人物长期规划' },
+  };
 
   function assistNormPerm(p) {
     return ASSIST_PERMS.indexOf(p) >= 0 ? p : 'create';
   }
+  function assistNormMode(m) {
+    return m === 'story' ? 'story' : 'world';
+  }
   function assistNormChat(o) {
     const src = (o && typeof o === 'object') ? o : {};
     const perm = assistNormPerm(src.perm);
+    const mode = assistNormMode(src.mode);
     const rawMsgs = Array.isArray(src.msgs) ? src.msgs : [];
     const msgs = [];
     for (const m of rawMsgs.slice(-ASSIST_MAX_MSGS)) {
@@ -44,13 +54,13 @@
       if (m.proposal && typeof m.proposal === 'object') out.proposal = m.proposal;
       msgs.push(out);
     }
-    return { v: 1, perm, msgs };
+    return { v: 1, perm, mode, msgs };
   }
   const assistChatSlot = kvSlot(
     ASSIST_CHAT_KEY,
-    () => ({ v: 1, perm: 'create', msgs: [] }),
+    () => ({ v: 1, perm: 'create', mode: 'world', msgs: [] }),
     (o) => assistNormChat(o),
-    (o) => !o || ((o.perm == null || o.perm === 'create') && (!Array.isArray(o.msgs) || o.msgs.length === 0))
+    (o) => !o || ((o.perm == null || o.perm === 'create') && (o.mode == null || o.mode === 'world') && (!Array.isArray(o.msgs) || o.msgs.length === 0))
   );
   const assistSnapSlot = kvSlot(
     ASSIST_SNAP_KEY,
@@ -62,8 +72,8 @@
   let assistBusy = false;
   let assistAbortCtrl = null;
   let assistDraftInput = '';
-  let assistChecks = {};        // { [proposalId]: { w: { [idx]: bool }, d: { [idx]: bool } } }
-  let assistEntryCtx = '';      // 'dir' | ''
+  let assistChecks = {};        // { [proposalId]: { w: {}, d: {}, b: {}, n: {} } }
+  let assistEntryCtx = '';      // 'dir' | 'story' | ''
   let assistLastErr = '';
 
   function assistResetRuntime() {
@@ -99,12 +109,20 @@
     try { paintAssistSheet(); } catch (e) {}
     return nextPerm;
   }
+  function assistSetMode(mode) {
+    const nextMode = assistNormMode(mode);
+    const ch = assistReadChat();
+    ch.mode = nextMode;
+    assistWriteChat(ch);
+    try { paintAssistSheet(); } catch (e) {}
+    return nextMode;
+  }
   function assistClear() {
     if (assistBusy) assistStop();
     assistChecks = {};
     assistLastErr = '';
     const ch = assistReadChat();
-    assistWriteChat({ v: 1, perm: ch.perm, msgs: [] });
+    assistWriteChat({ v: 1, perm: ch.perm, mode: ch.mode, msgs: [] });
     try { paintAssistSheet(); } catch (e) {}
     return { ok: true };
   }
@@ -242,6 +260,145 @@
       '【现有关系】\n' + assistRelsText(base),
       '【当前跟踪中的设定方向】\n' + assistGoalsText(goals),
     ].filter(Boolean).join('\n\n');
+  }
+  function assistBlueprintFullText(bp) {
+    const b = (typeof bpNorm === 'function') ? bpNorm(bp) : (bp || {});
+    const p = b.premise || {};
+    const lines = [];
+    if (p.idea || p.outline || p.tone || p.secret) {
+      lines.push('总纲：');
+      if (p.idea) lines.push('- 想法：' + p.idea);
+      if (p.outline) lines.push('- 大纲：' + p.outline);
+      if (p.tone) lines.push('- 基调：' + p.tone);
+      if (p.secret) lines.push('- 全局幕后真相（仅编剧与作者可见，绝不剧透给主 AI）：' + p.secret);
+    }
+    if (Array.isArray(b.acts) && b.acts.length) {
+      lines.push('分幕与里程碑节点：');
+      for (const a of b.acts) {
+        const curMark = (b.activeActId === a.id) ? '·当前' : '';
+        lines.push('- [幕] ' + a.title + '（' + (typeof BP_ACT_LABEL !== 'undefined' ? (BP_ACT_LABEL[a.status] || a.status) : a.status) + curMark + '）' + (a.goal ? ('｜目标:' + a.goal) : ''));
+        for (const n of (a.nodes || [])) {
+          lines.push('  · [节点] ' + n.title + '（' + (typeof BP_NODE_LABEL !== 'undefined' ? (BP_NODE_LABEL[n.status] || n.status) : n.status) + (n.pin ? '·钉选' : '') + '）'
+            + (n.trigger && n.trigger.length ? ('｜触发:' + n.trigger.join(',')) : '')
+            + (n.onstage ? ('｜台前:' + n.onstage) : '')
+            + (n.secret ? ('｜真相:' + n.secret) : '')
+            + (n.progress ? ('｜进展:' + n.progress) : ''));
+        }
+      }
+    }
+    if (Array.isArray(b.foreshadows) && b.foreshadows.length) {
+      lines.push('伏笔台账：');
+      for (const f of b.foreshadows) {
+        lines.push('- [伏笔] ' + f.title + '（' + (typeof BP_FS_LABEL !== 'undefined' ? (BP_FS_LABEL[f.status] || f.status) : f.status) + (f.pin ? '·钉选' : '') + '）'
+          + (f.trigger && f.trigger.length ? ('｜触发:' + f.trigger.join(',')) : '')
+          + (f.detail ? ('｜说明:' + f.detail) : '')
+          + (f.secret ? ('｜真相:' + f.secret) : ''));
+      }
+    }
+    if (Array.isArray(b.volumes) && b.volumes.length) {
+      lines.push('历史归档卷：');
+      for (const v of b.volumes) {
+        lines.push('- [归档] ' + v.title + (v.keywords && v.keywords.length ? ('｜关键词:' + v.keywords.join(',')) : '') + '｜' + v.summary);
+      }
+    }
+    return lines.length ? lines.join('\n') : '（长篇蓝图为空）';
+  }
+  function assistCharPlansText(base) {
+    const out = [];
+    for (const c of (base.cats || [])) {
+      if (c.name !== '角色') continue;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel || it.on === false) continue;
+        const f = it.fields || {};
+        const lp = String(f['长期规划'] || '').trim();
+        const pp = String(f['规划进展'] || '').trim();
+        if (lp || pp) {
+          out.push('- ' + it.title + (lp ? ('｜长期规划:' + lp) : '') + (pp ? ('｜规划进展:' + pp) : ''));
+        }
+      }
+    }
+    return out.length ? out.join('\n') : '（暂无人物长期规划）';
+  }
+  function assistRecentChatText(limit) {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const slice = arr.slice(-(limit || 6));
+    const lines = [];
+    for (const m of slice) {
+      if (!m) continue;
+      const who = m.is_user ? '玩家' : (m.name || '正文');
+      let body = String(m.mes || '').trim();
+      try { if (typeof mgrStripEdit === 'function') body = mgrStripEdit(body); } catch (e) {}
+      if (body) lines.push('[' + who + '] ' + body.slice(0, 360));
+    }
+    return lines.length ? lines.join('\n') : '（暂无聊天正文）';
+  }
+  function assistStoryContextText(base, story) {
+    const st = story || readStory();
+    const sc = st && st.scene ? st.scene : {};
+    const names = (typeof storySceneNames === 'function') ? storySceneNames(base, sc.present || []) : [];
+    const lines = [];
+    const scLine = [sc.time ? ('时间:' + sc.time) : '', sc.place ? ('地点:' + sc.place) : '', names.length ? ('在场:' + names.join('、')) : '', sc.note ? ('备注:' + sc.note) : ''].filter(Boolean).join('｜');
+    lines.push('当前场景：' + (scLine || '（未记录）'));
+    const sums = Array.isArray(st.summaries) ? st.summaries : [];
+    const latest = sums.length ? sums[sums.length - 1] : null;
+    if (latest && latest.text) lines.push('最新大总结：' + String(latest.text).trim());
+    const evs = Array.isArray(st.events) ? st.events.slice(-8) : [];
+    if (evs.length) {
+      lines.push('最近事件：\n' + evs.map((e) => '- ' + [e.time, e.place, e.text].filter(Boolean).join('｜')).join('\n'));
+    }
+    const nx = (st.next && st.next.text) ? String(st.next.text).trim() : '';
+    lines.push('当前下一步剧情：' + (nx || '（空）'));
+    return lines.join('\n');
+  }
+  function assistStorySystemPrompt(perm, base, goals, bp, story, history) {
+    const recentHay = (Array.isArray(history) ? history.slice(-4) : []).map((m) => String(m.content || '')).join('\n');
+    const mode = (typeof readPlayMode === 'function') ? readPlayMode() : 'player';
+    const modeGuide = mode === 'observer'
+      ? '【叙事视角：观察模式】可让角色按性格与处境主动互动流露线索，但仍不得快进时间或替玩家做重大抉择。'
+      : (mode === 'god'
+        ? '【叙事视角：上帝模式】可从群像与多线视角编排铺陈，仍须保证时间线自然连续。'
+        : '【叙事视角：玩家模式（首要基准）】严守玩家主导权：设计留给玩家探索的钩子与选择空间，绝不强行代演玩家决定、绝不跳时间或瞬移不在场角色。');
+    const permRule = perm === 'read'
+      ? '【当前权限：仅讨论（read）】只做剧情讨论、结构诊断与建议。禁止输出任何 <blueprint_edit>、<next_edit>、<world_edit> 或 <dir_edit> 区块。'
+      : (perm === 'create'
+        ? '【当前权限：创作草案（create）】需要给出可落盘草案时，输出 <blueprint_edit>（仅限 `+` 新增幕/节点/伏笔/归档，以及总纲中当前为空的字段）、<next_edit>（下一步剧情节拍草案），并可配套 <world_edit>（仅限 `+` / `=`）和/或 <dir_edit>（仅限 `+ 方向`）。严禁修改或删除已有蓝图/设定。'
+        : '【当前权限：编辑修订（edit）】需要给出可落盘草案时，可输出 <blueprint_edit>（`+` / `~` / `-` 全部支持）、<next_edit>、<world_edit>（`+` / `~` / `=` / `- =`，可含人物 `长期规划` 经作者审单确认后写入）和/或 <dir_edit>（`+` / `!`）。');
+    return [
+      '你是「世界基底（自动）」的副 API 编剧共创助手。你协助作者把简单想法打磨为长篇剧情蓝图、伏笔台账、历史卷归档与下一步剧情节拍；所有提案必须经作者人工勾选审单后才落盘。',
+      modeGuide,
+      permRule,
+      '【输出协议】',
+      '- 先用简短自然的中文解释你的编剧思路、节奏设计与修改理由；',
+      '- 只有需要给出可落盘提案时才在末尾输出对应区块（可按需组合）：',
+      '  <blueprint_edit>',
+      '  ~ 总纲｜想法:…｜大纲:…｜基调:…｜真相:…',
+      '  + 幕｜幕标题｜目标:…｜状态:进行中|筹备｜当前:是',
+      '  + 节点｜幕标题｜节点标题｜触发:词1,词2｜台前:软提示｜真相:幕后真相｜状态:待触发｜钉选:否',
+      '  + 伏笔｜伏笔标题｜内容:台前说明｜真相:预定回收真相｜触发:词1,词2｜状态:未埋设',
+      '  + 归档｜卷标题｜范围:1-20｜关键词:词1,词2｜摘要:卷摘要',
+      '  （edit 模式下可用 ~ 修改、- 删除对应条目）',
+      '  </blueprint_edit>',
+      '  <next_edit>',
+      '  模式:替换（或 追加）',
+      '  + 节拍｜类型:动作|神态|台词|内心想法|环境|整段｜角色:可选｜内容:本拍具体内容',
+      '  </next_edit>',
+      '- 可选配套输出 <world_edit>…</world_edit>（新建人物/器物/关系，edit 模式可在审单中修订人物 `长期规划`）与 <dir_edit>…</dir_edit>。',
+      '【长篇蓝图全量（含幕后真相）】\n' + assistBlueprintFullText(bp),
+      '【剧情现场】\n' + assistStoryContextText(base, story),
+      '【最近聊天正文摘录】\n' + assistRecentChatText(6),
+      '【人物长期规划】\n' + assistCharPlansText(base),
+      '【设定库目录索引】\n' + assistCatalogText(base),
+      '【最近对话命中的条目正文】\n' + assistHitItemsText(base, recentHay),
+      '【现有关系】\n' + assistRelsText(base),
+      '【当前跟踪中的设定方向】\n' + assistGoalsText(goals),
+    ].filter(Boolean).join('\n\n');
+  }
+  function assistStateSig(base, bp, story) {
+    const b = weStable(normBase(base));
+    const p = (typeof bpStable === 'function') ? bpStable(bp) : '';
+    const nx = JSON.stringify((story && story.next) || {});
+    return b + '||' + p + '||' + nx;
   }
 
   /* ---- 解析与代码级硬权限过滤 ---- */
@@ -391,10 +548,13 @@
     if (op.sym === '+' && op.cat && isCatOff(op.cat)) return '分类「' + op.cat + '」已停用，已拦截新增方向';
     return '';
   }
-  function assistParseReply(raw, perm, base) {
+  function assistParseReply(raw, perm, base, mode, bp) {
+    const useMode = assistNormMode(mode);
     const cleaned = assistStripThink(raw);
     const weMatches = [];
     const deMatches = [];
+    const bpMatches = [];
+    const nxMatches = [];
     let text = cleaned.replace(/<world_edit>([\s\S]*?)<\/world_edit>/gi, (_, b) => {
       weMatches.push(String(b || ''));
       return '';
@@ -403,10 +563,22 @@
       deMatches.push(String(b || ''));
       return '';
     });
+    if (useMode === 'story') {
+      text = text.replace(/<blueprint_edit>([\s\S]*?)<\/blueprint_edit>/gi, (_, b) => {
+        bpMatches.push(String(b || ''));
+        return '';
+      });
+      text = text.replace(/<next_edit>([\s\S]*?)<\/next_edit>/gi, (_, b) => {
+        nxMatches.push(String(b || ''));
+        return '';
+      });
+    }
     text = text.replace(/\n{3,}/g, '\n\n').trim();
     const worldLines = [];
     const blocked = [];
     const dirOps = [];
+    const bpOps = [];
+    let nextPatch = null;
     for (const block of weMatches) {
       for (const ln of block.split(/\r?\n/)) {
         const s = String(ln || '').trim();
@@ -441,13 +613,46 @@
         else dirOps.push(op);
       }
     }
-    const hasProposal = worldLines.length > 0 || dirOps.length > 0 || blocked.length > 0;
+    if (useMode === 'story') {
+      const bpCur = bp || ((typeof readBlueprint === 'function') ? readBlueprint() : null);
+      for (const block of bpMatches) {
+        for (const ln of block.split(/\r?\n/)) {
+          const s = String(ln || '').trim();
+          if (!s) continue;
+          if (bpOps.length >= ASSIST_MAX_OPS) {
+            blocked.push({ raw: s, why: '蓝图提案超出单次上限' });
+            continue;
+          }
+          const op = (typeof bpParseEditLine === 'function') ? bpParseEditLine(s) : null;
+          if (!op) continue;
+          const why = (typeof bpFilterEditOp === 'function') ? bpFilterEditOp(op, perm, bpCur) : '';
+          if (why) blocked.push({ raw: s, why });
+          else bpOps.push(op);
+        }
+      }
+      for (const block of nxMatches) {
+        const np = (typeof bpParseNextBlock === 'function') ? bpParseNextBlock(block) : null;
+        if (!np) continue;
+        if (perm === 'read') {
+          blocked.push({ raw: '<next_edit>（' + np.beats.length + ' 拍）', why: '当前处于「仅讨论」模式，已拦截下一步剧情节拍提案' });
+        } else {
+          if (!nextPatch) nextPatch = { mode: np.mode, beats: np.beats.slice(0, NEXT_BEAT_MAX) };
+          else nextPatch.beats = nextPatch.beats.concat(np.beats).slice(0, NEXT_BEAT_MAX);
+        }
+      }
+    }
+    const hasProposal = worldLines.length > 0 || dirOps.length > 0 || bpOps.length > 0 || !!nextPatch || blocked.length > 0;
+    const storyNow = (typeof readStory === 'function') ? readStory() : null;
+    const bpNow = bp || ((typeof readBlueprint === 'function') ? readBlueprint() : null);
     const proposal = hasProposal ? {
       id: assistNewId('ap'),
       perm,
-      baseSig: weStable(normBase(base)),
+      mode: useMode,
+      baseSig: useMode === 'story' ? assistStateSig(base, bpNow, storyNow) : weStable(normBase(base)),
       worldLines,
       dirOps,
+      bpOps,
+      nextPatch,
       blocked,
       applied: false,
       undone: false,
@@ -459,12 +664,23 @@
 
   /* ---- 沙盒预演、勾选应用与一键撤销 ---- */
   function assistGetChecks(proposal) {
-    if (!proposal) return { w: {}, d: {} };
+    if (!proposal) return { w: {}, d: {}, b: {}, n: {} };
     if (!assistChecks[proposal.id]) {
-      const w = {}, d = {};
+      const w = {}, d = {}, b = {}, n = {};
       (proposal.worldLines || []).forEach((_, i) => { w[i] = true; });
       (proposal.dirOps || []).forEach((_, i) => { d[i] = true; });
-      assistChecks[proposal.id] = { w, d };
+      (proposal.bpOps || []).forEach((_, i) => { b[i] = true; });
+      ((proposal.nextPatch && proposal.nextPatch.beats) || []).forEach((_, i) => { n[i] = true; });
+      assistChecks[proposal.id] = { w, d, b, n };
+    } else {
+      if (!assistChecks[proposal.id].b) {
+        assistChecks[proposal.id].b = {};
+        (proposal.bpOps || []).forEach((_, i) => { assistChecks[proposal.id].b[i] = true; });
+      }
+      if (!assistChecks[proposal.id].n) {
+        assistChecks[proposal.id].n = {};
+        ((proposal.nextPatch && proposal.nextPatch.beats) || []).forEach((_, i) => { assistChecks[proposal.id].n[i] = true; });
+      }
     }
     return assistChecks[proposal.id];
   }
@@ -521,12 +737,16 @@
     }
     return { nextGoals: next, statuses, changed };
   }
-  function assistPreviewProposal(proposal, checks, base, goals) {
+  function assistPreviewProposal(proposal, checks, base, goals, bp, story) {
     const baseNow = normBase(base);
     const work = normBase(JSON.parse(JSON.stringify(baseNow)));
     const perm = assistNormPerm(proposal && proposal.perm);
+    const isStory = !!(proposal && proposal.mode === 'story');
+    const bpNow = bp || ((typeof readBlueprint === 'function') ? readBlueprint() : null);
+    const storyNow = story || ((typeof readStory === 'function') ? readStory() : null);
     const chk = checks || assistGetChecks(proposal);
-    const stale = !!(proposal && proposal.baseSig && weStable(baseNow) !== proposal.baseSig);
+    const curSig = isStory ? assistStateSig(baseNow, bpNow, storyNow) : weStable(baseNow);
+    const stale = !!(proposal && proposal.baseSig && curSig !== proposal.baseSig && weStable(baseNow) !== proposal.baseSig);
     const worldItems = [];
     const selectedOps = [];
     (proposal.worldLines || []).forEach((raw, idx) => {
@@ -544,6 +764,7 @@
         const rOne = weApply([op], {
           allowAdd: true, manual: true, base: work, dry: true, noFx: true, silent: true,
           maxOps: ASSIST_MAX_OPS, maxNew: ASSIST_MAX_OPS,
+          allowAuthorPlan: isStory,
         });
         if (rOne.done && rOne.done.length) {
           const d0 = rOne.done[0];
@@ -581,17 +802,73 @@
         if (st && !st.ok) { di.ok = false; di.skipWhy = st.why; }
       }
     }
+
+    const bpItems = [];
+    const selBpOps = [];
+    (proposal.bpOps || []).forEach((op, idx) => {
+      const checked = (!chk.b || chk.b[idx] !== false);
+      const fWhy = (typeof bpFilterEditOp === 'function') ? bpFilterEditOp(op, perm, bpNow) : '';
+      if (!checked) {
+        bpItems.push({ idx, op, checked: false, ok: false, skipWhy: '未勾选', label: op.raw || '' });
+      } else if (fWhy) {
+        bpItems.push({ idx, op, checked: true, ok: false, skipWhy: fWhy, label: op.raw || '' });
+      } else {
+        selBpOps.push(op);
+        bpItems.push({ idx, op, checked: true, ok: true, skipWhy: '', label: op.raw || '' });
+      }
+    });
+    const bpRes = (selBpOps.length && typeof bpApplyEditOps === 'function')
+      ? bpApplyEditOps(bpNow, selBpOps, perm)
+      : { nextBp: bpNow, statuses: [], changed: false, diffSummary: [] };
+    let bPtr = 0;
+    for (const bi of bpItems) {
+      if (bi.checked && bi.ok) {
+        const st = bpRes.statuses[bPtr++];
+        if (st) {
+          if (st.label) bi.label = st.label;
+          if (!st.ok) { bi.ok = false; bi.skipWhy = st.why || '无改动'; }
+        }
+      }
+    }
+
+    const nextItems = [];
+    const selBeats = [];
+    const np = proposal.nextPatch || null;
+    if (np && Array.isArray(np.beats)) {
+      np.beats.forEach((beat, idx) => {
+        const checked = (!chk.n || chk.n[idx] !== false);
+        const ok = checked && perm !== 'read';
+        nextItems.push({
+          idx,
+          beat,
+          checked,
+          ok,
+          skipWhy: !checked ? '未勾选' : (perm === 'read' ? '仅讨论模式拦截' : ''),
+          label: '[' + (beat.who ? (beat.who + ' · ') : '') + beat.type + '] ' + beat.text,
+        });
+        if (ok) selBeats.push({ id: beat.id || newId(), type: beat.type, who: beat.who || '', text: beat.text });
+      });
+    }
+    const nextChanged = selBeats.length > 0;
     const worldChanged = weStable(baseNow) !== weStable(work);
+    const bpChanged = !!bpRes.changed;
     return {
       stale,
       work,
       nextGoals: dirRes.nextGoals,
+      nextBp: bpRes.nextBp,
+      nextBeatPatch: nextChanged ? { mode: (np && np.mode === 'append') ? 'append' : 'replace', beats: selBeats } : null,
       diff,
+      bpDiff: bpRes.diffSummary || [],
       worldItems,
       dirItems,
+      bpItems,
+      nextItems,
       worldChanged,
       dirChanged: dirRes.changed,
-      canApply: (worldChanged || dirRes.changed) && !proposal.applied,
+      bpChanged,
+      nextChanged,
+      canApply: (worldChanged || dirRes.changed || bpChanged || nextChanged) && !proposal.applied,
     };
   }
   function assistFindProposal(proposalId) {
@@ -609,20 +886,30 @@
     if (proposal.applied) return { ok: false, why: 'already_applied' };
     const baseNow = normBase(readBase());
     const goalsNow = readGoals();
-    if (opts.expectedRaw && weStable(baseNow) !== opts.expectedRaw) {
-      toast('warning', '设定库刚发生变化，请重新确认变更单后再应用。');
-      try { paintAssistSheet(); } catch (e) {}
-      return { ok: false, why: 'stale' };
+    const bpNow = (typeof readBlueprint === 'function') ? readBlueprint() : null;
+    const storyNow = (typeof readStory === 'function') ? readStory() : null;
+    if (opts.expectedRaw) {
+      const matchLegacy = weStable(baseNow) === opts.expectedRaw;
+      const matchFull = assistStateSig(baseNow, bpNow, storyNow) === opts.expectedRaw;
+      if (!matchLegacy && !matchFull) {
+        toast('warning', '数据刚发生变化，请重新确认变更单后再应用。');
+        try { paintAssistSheet(); } catch (e) {}
+        return { ok: false, why: 'stale' };
+      }
     }
     const checks = opts.checks || assistGetChecks(proposal);
-    const prev = assistPreviewProposal(proposal, checks, baseNow, goalsNow);
-    if (!prev.worldChanged && !prev.dirChanged) {
+    const prev = assistPreviewProposal(proposal, checks, baseNow, goalsNow, bpNow, storyNow);
+    if (!prev.worldChanged && !prev.dirChanged && !prev.bpChanged && !prev.nextChanged) {
       toast('info', '当前勾选的条目没有可应用的变更。');
       return { ok: false, why: 'no_changes' };
     }
     const worldDoneN = prev.worldItems.filter((x) => x.checked && x.ok).length;
     const dirDoneN = prev.dirItems.filter((x) => x.checked && x.ok).length;
+    const bpDoneN = prev.bpItems.filter((x) => x.checked && x.ok).length;
+    const nxDoneN = prev.nextItems.filter((x) => x.checked && x.ok).length;
     const summary = [
+      bpDoneN ? ('蓝图 ' + bpDoneN + ' 项') : '',
+      nxDoneN ? ('节拍 ' + nxDoneN + ' 拍') : '',
       worldDoneN ? ('设定 ' + worldDoneN + ' 项') : '',
       dirDoneN ? ('方向 ' + dirDoneN + ' 项') : '',
     ].filter(Boolean).join(' · ') || '无变更';
@@ -630,6 +917,8 @@
       proposalId: proposal.id,
       base: JSON.parse(JSON.stringify(baseNow)),
       goals: JSON.parse(JSON.stringify(goalsNow)),
+      blueprint: bpNow ? JSON.parse(JSON.stringify(bpNow)) : null,
+      storyNext: (storyNow && storyNow.next) ? JSON.parse(JSON.stringify(storyNow.next)) : null,
       at: Date.now(),
       summary,
     });
@@ -638,6 +927,17 @@
     }
     if (prev.dirChanged) {
       writeGoals(prev.nextGoals);
+    }
+    if (prev.bpChanged && typeof writeBlueprint === 'function' && prev.nextBp) {
+      writeBlueprint(prev.nextBp);
+    }
+    if (prev.nextChanged && prev.nextBeatPatch && typeof writeStory === 'function' && storyNow) {
+      const st = readStory();
+      const baseBeats = (prev.nextBeatPatch.mode === 'append' && Array.isArray(st.next.beats)) ? st.next.beats.slice() : [];
+      const merged = baseBeats.concat(prev.nextBeatPatch.beats).slice(0, NEXT_BEAT_MAX);
+      st.next = { text: storyNextTextOf(merged), beats: merged, keep: !!st.next.keep, at: Date.now() };
+      writeStory(st);
+      UI.nextDraft = null;
     }
     proposal.applied = true;
     proposal.undone = false;
@@ -648,7 +948,7 @@
     try { rerender(); } catch (e) {}
     try { paintAssistSheet(); } catch (e) {}
     toast('success', '已应用助手变更单：' + summary);
-    return { ok: true, summary, worldChanged: prev.worldChanged, dirChanged: prev.dirChanged };
+    return { ok: true, summary, worldChanged: prev.worldChanged, dirChanged: prev.dirChanged, bpChanged: prev.bpChanged, nextChanged: prev.nextChanged };
   }
   function assistUndoLast(proposalId) {
     const snap = assistReadSnap();
@@ -659,6 +959,15 @@
     }
     writeBase(normBase(snap.base));
     writeGoals(normGoals(snap.goals));
+    if (snap.blueprint && typeof writeBlueprint === 'function') {
+      writeBlueprint(bpNorm(snap.blueprint));
+    }
+    if (snap.storyNext && typeof writeStory === 'function') {
+      const st = readStory();
+      st.next = snap.storyNext;
+      writeStory(st);
+      UI.nextDraft = null;
+    }
     const found = assistFindProposal(snap.proposalId);
     if (found) {
       found.proposal.applied = false;
@@ -670,7 +979,7 @@
     try { inject(); } catch (e) {}
     try { rerender(); } catch (e) {}
     try { paintAssistSheet(); } catch (e) {}
-    toast('success', '已撤销助手应用：' + (snap.summary || '设定与设定方向已还原'));
+    toast('success', '已撤销助手应用：' + (snap.summary || '数据已原子还原'));
     return { ok: true };
   }
 
@@ -684,14 +993,20 @@
     const chatKey0 = orgChatKey();
     const ch = assistReadChat();
     const perm = opts.perm ? assistNormPerm(opts.perm) : ch.perm;
+    const mode = opts.mode ? assistNormMode(opts.mode) : ch.mode;
     ch.perm = perm;
+    ch.mode = mode;
     const baseNow = normBase(readBase());
     const goalsNow = readGoals();
+    const bpNow = (typeof readBlueprint === 'function') ? readBlueprint() : null;
+    const storyNow = (typeof readStory === 'function') ? readStory() : null;
     const turnMsgs = ch.msgs.slice(-20).map((m) => ({
       role: m.role,
       content: m.content,
     })).concat([{ role: 'user', content: msgText }]);
-    const sys = assistSystemPrompt(perm, baseNow, goalsNow, turnMsgs);
+    const sys = mode === 'story'
+      ? assistStorySystemPrompt(perm, baseNow, goalsNow, bpNow, storyNow, turnMsgs)
+      : assistSystemPrompt(perm, baseNow, goalsNow, turnMsgs);
 
     assistBusy = true;
     assistLastErr = '';
@@ -709,7 +1024,7 @@
       });
       if (chatKey0 && orgChatKey() !== chatKey0) return { ok: false, why: 'chat_changed' };
       if (ctrl && ctrl.signal.aborted) return { ok: false, why: 'aborted' };
-      const parsed = assistParseReply(rawTxt, perm, normBase(readBase()));
+      const parsed = assistParseReply(rawTxt, perm, normBase(readBase()), mode, (typeof readBlueprint === 'function') ? readBlueprint() : null);
       const ch2 = assistReadChat();
       ch2.msgs.push({
         id: assistNewId('am'),
@@ -741,23 +1056,53 @@
   function assistProposalCardHtml(proposal, snap) {
     const baseNow = normBase(readBase());
     const goalsNow = readGoals();
+    const bpNow = (typeof readBlueprint === 'function') ? readBlueprint() : null;
+    const storyNow = (typeof readStory === 'function') ? readStory() : null;
     const checks = assistGetChecks(proposal);
-    const prev = assistPreviewProposal(proposal, checks, baseNow, goalsNow);
+    const prev = assistPreviewProposal(proposal, checks, baseNow, goalsNow, bpNow, storyNow);
     const canUndo = !!(snap && snap.proposalId === proposal.id);
     const pid = esc(proposal.id);
+    const isStory = proposal.mode === 'story';
+    const permMetaMap = isStory ? ASSIST_STORY_PERM_META : ASSIST_PERM_META;
+    const modeTag = isStory ? '编剧共创 · ' : '';
     const headState = proposal.applied
       ? ('已应用（' + esc(proposal.appliedSummary || '') + '）')
-      : (proposal.undone ? '已撤销（可重新勾选应用）' : ('待审核变更单 · ' + esc((ASSIST_PERM_META[proposal.perm] || {}).label || proposal.perm)));
+      : (proposal.undone ? '已撤销（可重新勾选应用）' : ('待审核变更单 · ' + modeTag + esc((permMetaMap[proposal.perm] || {}).label || proposal.perm)));
+    const hasAnyRow = !!((proposal.worldLines && proposal.worldLines.length)
+      || (proposal.dirOps && proposal.dirOps.length)
+      || (proposal.bpOps && proposal.bpOps.length)
+      || (proposal.nextPatch && proposal.nextPatch.beats && proposal.nextPatch.beats.length));
     let h = '<div class="sjda-assistcard' + (proposal.applied ? ' is-applied' : '') + '" data-sjda-assistcard="' + pid + '">';
     h += '<div class="sjda-assistcard-h"><b>' + headState + '</b>';
-    if (!proposal.applied && ((proposal.worldLines && proposal.worldLines.length) || (proposal.dirOps && proposal.dirOps.length))) {
+    if (!proposal.applied && hasAnyRow) {
       h += '<span class="sjda-grow"></span>'
         + '<button class="sjda-mini" data-sjda-assistall="' + pid + '" data-v="1">全选</button>'
         + '<button class="sjda-mini" data-sjda-assistall="' + pid + '" data-v="0">全不选</button>';
     }
     h += '</div>';
     if (prev.stale && !proposal.applied) {
-      h += '<div class="sjda-assiststale">库已变化，以下预览已按最新设定重算。</div>';
+      h += '<div class="sjda-assiststale">数据已变化，以下预览已按最新状态重算。</div>';
+    }
+    if (prev.bpItems && prev.bpItems.length) {
+      h += '<div class="sjda-assistsec"><div class="sjda-assistsect">长篇蓝图（' + prev.bpItems.length + '）</div>';
+      for (const bi of prev.bpItems) {
+        h += '<label class="sjda-assistrow' + (bi.ok ? '' : ' is-skip') + '">'
+          + '<input type="checkbox" data-sjda-assistchk="b:' + pid + ':' + bi.idx + '"' + (bi.checked ? ' checked' : '') + (proposal.applied ? ' disabled' : '') + '>'
+          + '<span class="sjda-assistrow-t">' + esc(bi.label || bi.op.raw) + (bi.skipWhy ? (' <em class="sjda-assistwhy">（' + esc(bi.skipWhy) + '）</em>') : '') + '</span>'
+          + '</label>';
+      }
+      h += '</div>';
+    }
+    if (prev.nextItems && prev.nextItems.length) {
+      const mLbl = (proposal.nextPatch && proposal.nextPatch.mode === 'append') ? '追加' : '替换';
+      h += '<div class="sjda-assistsec"><div class="sjda-assistsect">下一步剧情节拍 · ' + mLbl + '（' + prev.nextItems.length + '）</div>';
+      for (const ni of prev.nextItems) {
+        h += '<label class="sjda-assistrow' + (ni.ok ? '' : ' is-skip') + '">'
+          + '<input type="checkbox" data-sjda-assistchk="n:' + pid + ':' + ni.idx + '"' + (ni.checked ? ' checked' : '') + (proposal.applied ? ' disabled' : '') + '>'
+          + '<span class="sjda-assistrow-t">' + esc(ni.label) + (ni.skipWhy ? (' <em class="sjda-assistwhy">（' + esc(ni.skipWhy) + '）</em>') : '') + '</span>'
+          + '</label>';
+      }
+      h += '</div>';
     }
     if (prev.worldItems.length) {
       h += '<div class="sjda-assistsec"><div class="sjda-assistsect">设定条目 / 关系（' + prev.worldItems.length + '）</div>';
@@ -819,9 +1164,10 @@
       }
       h += '</details>';
     }
+    const applySig = isStory ? assistStateSig(baseNow, bpNow, storyNow) : weStable(baseNow);
     h += '<div class="sjda-assistcard-f">';
     if (!proposal.applied) {
-      h += '<button class="sjda-btn sjda-btn-primary" data-sjda-assistapply="' + pid + '" data-sig="' + esc(weStable(baseNow)) + '"' + (prev.canApply ? '' : ' disabled') + '>确认应用</button>';
+      h += '<button class="sjda-btn sjda-btn-primary" data-sjda-assistapply="' + pid + '" data-sig="' + esc(applySig) + '"' + (prev.canApply ? '' : ' disabled') + '>确认应用</button>';
     }
     if (canUndo) {
       h += '<button class="sjda-btn" data-sjda-assistundo="' + pid + '">撤销本次应用</button>';
@@ -832,28 +1178,45 @@
   function assistBodyHtml() {
     const ch = assistReadChat();
     const snap = assistReadSnap();
-    const permMeta = ASSIST_PERM_META[ch.perm] || ASSIST_PERM_META.create;
+    const isStory = ch.mode === 'story';
+    const permMetaMap = isStory ? ASSIST_STORY_PERM_META : ASSIST_PERM_META;
+    const permMeta = permMetaMap[ch.perm] || permMetaMap.create;
     const modelLbl = orgModelLabel() || '当前主模型';
     let h = '<div class="sjda-assisttop">'
-      + '<div class="sjda-assistperms">'
-      + ASSIST_PERMS.map((p) => {
-          const m = ASSIST_PERM_META[p];
-          return '<button class="sjda-assistpill' + (ch.perm === p ? ' is-on' : '') + '" data-sjda-assistperm="' + p + '">' + esc(m.label) + '</button>';
-        }).join('')
+      + '<div class="sjda-assistmodes">'
+      + '<button class="sjda-assistpill' + (!isStory ? ' is-on' : '') + '" data-sjda-assistmode="world">设定共创</button>'
+      + '<button class="sjda-assistpill' + (isStory ? ' is-on' : '') + '" data-sjda-assistmode="story">编剧共创</button>'
       + '</div>'
       + '<span class="sjda-grow"></span>'
       + '<button class="sjda-mini" data-sjda-assistclear="1">清空</button>'
       + '</div>'
+      + '<div class="sjda-assisttop" style="padding-top:0">'
+      + '<div class="sjda-assistperms">'
+      + ASSIST_PERMS.map((p) => {
+          const m = permMetaMap[p];
+          return '<button class="sjda-assistpill' + (ch.perm === p ? ' is-on' : '') + '" data-sjda-assistperm="' + p + '">' + esc(m.label) + '</button>';
+        }).join('')
+      + '</div></div>'
       + '<div class="sjda-assistmeta">' + esc(permMeta.hint) + ' · 模型：' + esc(modelLbl) + '</div>'
       + '<div class="sjda-assistmsgs" data-sjda-assistmsgs="1">';
     if (!ch.msgs.length) {
-      const q1 = '帮我设计一个门派或组织，配套首领、驻地、代表器物和相互关系';
-      const q2 = '根据我目前的设定库，推荐 2 个可以补充的冲突点和设定方向';
-      h += '<div class="sjda-assistempty">和副 API 多轮聊需求，满意后再整理成「待审核变更单」勾选落盘（不会自动改库）。'
-        + '<div class="sjda-assistquicks">'
-        + '<button class="sjda-mini" data-sjda-assistquick="' + esc(q1) + '">示例：成套设计组织</button>'
-        + '<button class="sjda-mini" data-sjda-assistquick="' + esc(q2) + '">示例：推荐补充方向</button>'
-        + '</div></div>';
+      if (isStory) {
+        const sq1 = '我有以下故事想法，请帮我起草总纲、第一幕节点和 2 条伏笔（<blueprint_edit>）：';
+        const sq2 = '结合当前场景和最近剧情，帮我设计 3 条下一步剧情节拍草案（<next_edit>，模式:替换）';
+        h += '<div class="sjda-assistempty">编剧共创模式会读取你的<b>完整长篇蓝图（含幕后真相）</b>、当前场景、最近正文与人物长期规划；所有变更先审单勾选再落盘。'
+          + '<div class="sjda-assistquicks">'
+          + '<button class="sjda-mini" data-sjda-assistquick="' + esc(sq1) + '">示例：起草蓝图</button>'
+          + '<button class="sjda-mini" data-sjda-assistquick="' + esc(sq2) + '">示例：拆下一步节拍</button>'
+          + '</div></div>';
+      } else {
+        const q1 = '帮我设计一个门派或组织，配套首领、驻地、代表器物和相互关系';
+        const q2 = '根据我目前的设定库，推荐 2 个可以补充的冲突点和设定方向';
+        h += '<div class="sjda-assistempty">和副 API 多轮聊需求，满意后再整理成「待审核变更单」勾选落盘（不会自动改库）。'
+          + '<div class="sjda-assistquicks">'
+          + '<button class="sjda-mini" data-sjda-assistquick="' + esc(q1) + '">示例：成套设计组织</button>'
+          + '<button class="sjda-mini" data-sjda-assistquick="' + esc(q2) + '">示例：推荐补充方向</button>'
+          + '</div></div>';
+      }
     } else {
       for (const m of ch.msgs) {
         h += '<div class="sjda-assistmsg is-' + m.role + '">'
@@ -868,14 +1231,19 @@
     if (assistLastErr) {
       h += '<div class="sjda-assiststale">' + esc(assistLastErr) + '</div>';
     }
+    const quicksHtml = isStory
+      ? '<button class="sjda-mini" data-sjda-assistquick="请把刚才讨论的剧情方案整理成可审核的蓝图变更单（<blueprint_edit>）。">整理蓝图变更单</button>'
+        + '<button class="sjda-mini" data-sjda-assistquick="玩家最近的行动有些跑偏，请结合当前场景与最近正文顺势调整后续大纲或节点（<blueprint_edit>）。">玩家跑偏顺势改纲</button>'
+        + '<button class="sjda-mini" data-sjda-assistquick="请把刚才敲定的桥段拆成 2–4 条下一步剧情节拍草案（<next_edit>，模式:追加）。">拆成下一步节拍</button>'
+        + '<button class="sjda-mini" data-sjda-assistquick="请为本段剧情配套补充相关新设定或修订人物长期规划（<world_edit>）。">配套建设定与规划</button>'
+      : '<button class="sjda-mini" data-sjda-assistquick="请把刚才讨论的方案整理成可审核的变更单（<world_edit>）。">📋 整理成变更单</button>'
+        + '<button class="sjda-mini" data-sjda-assistquick="请把刚才讨论的方案转为设定方向（<dir_edit>）。">🧭 转为设定方向</button>';
+    const ph = isStory ? '说说你的故事想法、想怎么调整大纲或拆节拍…（Ctrl+Enter 发送）' : '说说想创什么设定或想怎么改…（Ctrl+Enter 发送）';
     h += '</div>'
       + '<div class="sjda-assistfoot">'
-      + '<div class="sjda-assistquicks">'
-      + '<button class="sjda-mini" data-sjda-assistquick="请把刚才讨论的方案整理成可审核的变更单（<world_edit>）。">📋 整理成变更单</button>'
-      + '<button class="sjda-mini" data-sjda-assistquick="请把刚才讨论的方案转为设定方向（<dir_edit>）。">🧭 转为设定方向</button>'
-      + '</div>'
+      + '<div class="sjda-assistquicks">' + quicksHtml + '</div>'
       + '<div class="sjda-assistcomposer">'
-      + '<textarea class="sjda-textarea sjda-assistin" data-sjda-assistin="1" rows="2" placeholder="说说想创什么设定或想怎么改…（Ctrl+Enter 发送）">' + esc(assistDraftInput) + '</textarea>'
+      + '<textarea class="sjda-textarea sjda-assistin" data-sjda-assistin="1" rows="2" placeholder="' + ph + '">' + esc(assistDraftInput) + '</textarea>'
       + (assistBusy
         ? '<button class="sjda-btn" data-sjda-assiststop="1">停止</button>'
         : '<button class="sjda-btn sjda-btn-primary" data-sjda-assistsend="1">发送</button>')
@@ -895,14 +1263,22 @@
     if (msgsAfter) { try { msgsAfter.scrollTop = msgsAfter.scrollHeight; } catch (e) {} }
     void msgsBefore;
   }
-  function openAssistSheet(entry) {
+  function openAssistSheet(entry, opts) {
+    opts = opts || {};
     assistEntryCtx = entry || '';
-    if (entry === 'dir') {
-      const ch = assistReadChat();
-      if (ch.perm === 'read') { ch.perm = 'create'; assistWriteChat(ch); }
+    const ch = assistReadChat();
+    let dirty = false;
+    if (entry === 'story' || entry === 'blueprint') {
+      if (ch.mode !== 'story') { ch.mode = 'story'; dirty = true; }
+      if (ch.perm === 'read') { ch.perm = 'create'; dirty = true; }
+    } else if (entry === 'dir') {
+      if (ch.mode !== 'world') { ch.mode = 'world'; dirty = true; }
+      if (ch.perm === 'read') { ch.perm = 'create'; dirty = true; }
     }
+    if (dirty) assistWriteChat(ch);
+    if (opts.prefill != null) assistDraftInput = String(opts.prefill);
     const sh = openSheet({
-      title: '副 API 设定助手',
+      title: assistReadChat().mode === 'story' ? '副 API 编剧共创助手' : '副 API 设定助手',
       body: '<div class="sjda-assistwrap" data-sjda-assistwrap="1">' + assistBodyHtml() + '</div>',
       foot: '<button class="sjda-btn" data-sjda-sheetclose="1">关闭</button>',
       onOpen: (el) => {
@@ -912,5 +1288,8 @@
         if (msgs) { try { msgs.scrollTop = msgs.scrollHeight; } catch (e) {} }
       },
     });
+    if (opts.autoSend && opts.prefill && String(opts.prefill).trim()) {
+      setTimeout(() => { try { assistSend(opts.prefill); } catch (e) {} }, 0);
+    }
     return sh;
   }

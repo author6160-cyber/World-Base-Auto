@@ -2647,6 +2647,50 @@ console.log('\n=== 5ac. v6.6.0 人物长期规划：人物表单 / 玩家资料�
   closeP();
 }
 
+console.log('\n=== v7.0.0 长篇蓝图工作台与编剧共创 UI 回归 ===');
+{
+  ctx.chat.splice(0, ctx.chat.length,
+    { is_user: true, mes: '我推开茶馆门，看见桌子上的残缺玉佩。' },
+    { is_user: false, mes: '茶馆里灯火昏黄，沈砚正低头擦拭茶盏。' },
+  );
+  parentWin.__sjdaBpWrite({
+    enabled: true,
+    premise: { idea: '寻玉追凶', outline: '三幕探案', tone: '悬疑', secret: 'UI_SECRET_MASKED' },
+    activeActId: 'act1',
+    acts: [{
+      id: 'act1', title: '第一幕 · 茶馆', goal: '查清线索', status: 'active',
+      nodes: [{ id: 'n1', title: '玉佩暗纹', status: 'pending', trigger: ['玉佩'], onstage: '观察玉佩刻字', secret: 'UI_NODE_SECRET', pin: true }],
+    }],
+    foreshadows: [{ id: 'f1', title: '朱砂印', detail: '袖口痕迹', secret: 'UI_FS_SECRET', trigger: ['茶馆'], status: 'planted', pin: false }],
+  });
+  openCur();
+  click(P().querySelector('[data-sjda-tab="story"]'));
+  const storyCards = P().querySelectorAll('[data-sjda-story] > .sjda-pfcard');
+  const bpBox = P().querySelector('[data-sjda-bpbox="1"]');
+  check('v7.0.0 剧情页渲染 .sjda-bpbox 且保持 4 张 .sjda-pfcard 断言不被破坏',
+    !!bpBox && storyCards.length === 4,
+    'bpBox=' + !!bpBox + ' cards=' + storyCards.length);
+  click(P().querySelector('[data-sjda-bptoggle="1"]'));
+  check('v7.0.0 展开长篇蓝图后显示节点卡片且默认隐藏幕后真相',
+    /玉佩暗纹/.test(P().textContent || '') && !/UI_NODE_SECRET/.test(P().textContent || ''));
+  click(P().querySelector('[data-sjda-bpreveal="nd:n1"]'));
+  check('v7.0.0 点击 👁 真相后展开幕后真相内容',
+    /UI_NODE_SECRET/.test(P().textContent || ''));
+  click(P().querySelector('[data-sjda-bpdrop="node:n1"]'));
+  const stAfterDrop = JSON.parse(ctx.chatMetadata.sjda_story || '{}');
+  check('v7.0.0 点击「直落节拍」零 API 将节点台前追加进下一步剧情',
+    stAfterDrop.next && Array.isArray(stAfterDrop.next.beats) && stAfterDrop.next.beats.some((b) => b.text === '观察玉佩刻字'));
+  click(P().querySelector('[data-sjda-tab="inj"]'));
+  const injBp = P().querySelector('[data-sjda-injbp="1"]');
+  check('v7.0.0 注入页渲染 data-sjda-injbp 且绝对不包含幕后真相',
+    !!injBp && /玉佩暗纹/.test(injBp.textContent || '') && !/UI_NODE_SECRET/.test(injBp.textContent || '') && !/UI_SECRET_MASKED/.test(injBp.textContent || ''));
+  click(P().querySelector('[data-sjda-tab="story"]'));
+  click(P().querySelector('[data-sjda-assist="story"]'));
+  check('v7.0.0 从助手入口切入编剧共创模式并显示模式切换胶囊',
+    !!P().querySelector('[data-sjda-assistmode="story"].is-on') && /编剧共创/.test(P().textContent || ''));
+  closeP();
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

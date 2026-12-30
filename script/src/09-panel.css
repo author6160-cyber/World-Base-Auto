@@ -548,3 +548,193 @@
 #${PANEL_ID} .sjda-assistcomposer{display:flex;align-items:flex-end;gap:6px;}
 #${PANEL_ID} .sjda-assistin{flex:1 1 auto;min-height:46px;max-height:110px;resize:vertical;margin:0;font-size:12.5px;}
 @media (max-width:600px){#${PANEL_ID} .sjda-assistbox{width:98vw;max-height:92vh;}#${PANEL_ID} .sjda-assistmsgs{max-height:44vh;}#${PANEL_ID} .sjda-assistcomposer{flex-direction:column;align-items:stretch;}}
+
+/* ---- v7.0.0 长篇剧情蓝图与编剧共创样式 ---- */
+#${PANEL_ID} .sjda-bpbox {
+  margin: 8px 0 10px;
+  border: 1px solid var(--sjda-line);
+  border-radius: 10px;
+  background: var(--sjda-card);
+  overflow: hidden;
+}
+#${PANEL_ID} .sjda-bptop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+}
+#${PANEL_ID} .sjda-bptop-l,
+#${PANEL_ID} .sjda-bptop-r {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#${PANEL_ID} .sjda-bptitle {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--sjda-fg);
+}
+#${PANEL_ID} .sjda-bpbadge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--sjda-accent-bg, rgba(99, 102, 241, 0.14));
+  color: var(--sjda-fg);
+}
+#${PANEL_ID} .sjda-bpbadge.is-dim {
+  opacity: 0.65;
+}
+#${PANEL_ID} .sjda-bpbadge.is-pin {
+  border: 1px solid var(--sjda-accent, #6366f1);
+}
+#${PANEL_ID} .sjda-bpstat {
+  font-size: 11px;
+  color: var(--sjda-muted);
+}
+#${PANEL_ID} .sjda-bpchk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--sjda-muted);
+  cursor: pointer;
+}
+#${PANEL_ID} .sjda-bptabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 10px 8px;
+  border-bottom: 1px solid var(--sjda-line);
+}
+#${PANEL_ID} .sjda-bptab {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--sjda-line);
+  background: transparent;
+  color: var(--sjda-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+#${PANEL_ID} .sjda-bptab.is-on {
+  background: var(--sjda-accent, #6366f1);
+  border-color: var(--sjda-accent, #6366f1);
+  color: #fff;
+}
+#${PANEL_ID} .sjda-bpbody {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#${PANEL_ID} .sjda-bpactbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#${PANEL_ID} .sjda-bpactsel {
+  min-width: 140px;
+  max-width: 260px;
+}
+#${PANEL_ID} .sjda-bpgoal,
+#${PANEL_ID} .sjda-bpempty {
+  font-size: 12px;
+  color: var(--sjda-muted);
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(127, 127, 127, 0.08);
+}
+#${PANEL_ID} .sjda-bpcard {
+  border: 1px solid var(--sjda-line);
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+#${PANEL_ID} .sjda-bpcard.is-done,
+#${PANEL_ID} .sjda-bpcard.is-resolved,
+#${PANEL_ID} .sjda-bpcard.is-skipped,
+#${PANEL_ID} .sjda-bpcard.is-dropped {
+  opacity: 0.72;
+}
+#${PANEL_ID} .sjda-bpcard-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#${PANEL_ID} .sjda-bpst {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(127, 127, 127, 0.14);
+}
+#${PANEL_ID} .sjda-bpctitle {
+  font-size: 13px;
+}
+#${PANEL_ID} .sjda-bptags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#${PANEL_ID} .sjda-bptag {
+  font-size: 11px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--sjda-line);
+  color: var(--sjda-muted);
+}
+#${PANEL_ID} .sjda-bpcbody,
+#${PANEL_ID} .sjda-bpcprog {
+  font-size: 12px;
+  color: var(--sjda-fg);
+}
+#${PANEL_ID} .sjda-bpcprog {
+  color: var(--sjda-muted);
+}
+#${PANEL_ID} .sjda-bpcsec {
+  font-size: 12px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px dashed var(--sjda-warn, #d97706);
+  background: rgba(217, 119, 6, 0.08);
+}
+#${PANEL_ID} .sjda-bpsec-mask {
+  font-size: 12px;
+  color: var(--sjda-muted);
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px dashed var(--sjda-line);
+}
+#${PANEL_ID} .sjda-bpcops,
+#${PANEL_ID} .sjda-bpactrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+#${PANEL_ID} .sjda-bpfield {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#${PANEL_ID} .sjda-bpfield label {
+  font-size: 12px;
+  color: var(--sjda-muted);
+}
+#${PANEL_ID} .sjda-bprowhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#${PANEL_ID} .sjda-assistmodes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

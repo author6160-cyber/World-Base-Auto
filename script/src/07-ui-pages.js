@@ -1242,6 +1242,11 @@
 
     /* v6.1.1：剧情块（当前场景 / 大总结 / 未总结事件）不在条目里、也不进体量分布，单独标出来让作者看得到 */
     const storyInj = storyInjectText(readBase());
+    const bpInj = (typeof bpInjectBlock === 'function') ? bpInjectBlock(readBase()) : '';
+    const bpInjBlock = '<div class="sjda-injblock" data-sjda-injbp="1"><div class="sjda-injhead">长篇蓝图（软背景）<span class="sjda-injmeta">' + (bpInj ? (bpInj.trim().length + ' 字 · 按需唤醒') : '无') + '</span></div>'
+      + '<div class="sjda-injbody">' + (bpInj
+        ? '<div class="sjda-injtip">仅注入当前活跃幕命中触发词或手动钉选的节点/伏笔/历史卷摘要，<b>所有幕后真相（secret）物理隔离绝不进入此处</b>。当前拼出来的内容：</div><pre class="sjda-injtext sjda-injstorytext">' + esc(bpInj.trim()) + '</pre>'
+        : '<div class="sjda-injtip">无（按需唤醒 · 未命中触发词且无钉选）</div>') + '</div></div>';
     const planInj = planContextText(readBase());
     const planInjBlock = '<div class="sjda-injblock" data-sjda-injplan="1"><div class="sjda-injhead">人物长期规划<span class="sjda-injmeta">' + (planInj ? (planInj.trim().length + ' 字 · 仅在场') : '无') + '</span></div>'
       + '<div class="sjda-injbody">' + (planInj
@@ -1255,7 +1260,7 @@
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';
     /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息）
      * v6.5.0：与 injectCore 同源 —— 没有任何可注入内容（空设定 / 无下一步剧情 / 无人物长期规划）时不注入视角块 */
-    const hasAnyWorld = !!(abBody || nextStoryBlock() || planInj);
+    const hasAnyWorld = !!(abBody || nextStoryBlock() || bpInj || planInj);
     const playInj = hasAnyWorld ? playPerspectiveText() : '';
     const playInjBlock = '<div class="sjda-injblock" data-sjda-injplaymode="1"><div class="sjda-injhead">叙事视角<span class="sjda-injmeta">' + esc(PLAY_MODE_LABEL[readPlayMode()]) + ' · ' + playInj.length + ' 字</span></div>'
       + '<div class="sjda-injbody"><div class="sjda-injtip">由玩家页最顶上的「叙事视角」三选一决定（每局独立，默认玩家模式）；附在注入最末，靠近用户输入。与预设里旧的玩家主导权条目二选一，别同时开。</div>'
@@ -1282,6 +1287,7 @@
       </div>
 
       ${storyBlock}
+      ${bpInjBlock}
       ${planInjBlock}
       ${playInjBlock}
 

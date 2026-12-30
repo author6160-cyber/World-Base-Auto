@@ -8,7 +8,7 @@
       "modelHint": "heavy"
     },
     "worker": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/49ac6ecd-8ee3-4119-a3e2-1b01a508ac2a",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/6041dbd5-25d9-4828-83e9-2853bf3638d4",
       "modelHint": "light"
     }
   },
@@ -17,9 +17,9 @@
     "title": "长篇剧情蓝图、伏笔记忆与编剧共创体系（v7.0.0）",
     "docPath": "_docs/方案-v7.0.0-长篇剧情蓝图与编剧共创.md",
     "mode": "planned",
-    "phase": "READY_FOR_DEV",
+    "phase": "READY_FOR_REVIEW",
     "round": 1,
-    "updatedAt": "2026-12-30T06:30:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2026-12-30T06:46:00Z",
+    "updatedBy": "worker"
   }
 }

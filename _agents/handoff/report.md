@@ -1,34 +1,36 @@
-# Task T-002 Report (Round 2): Review 全部 5 项缺陷修复
+# Execution Report: Task T-003 (v7.0.0)
 
 - **Status**: `READY_FOR_REVIEW`
+- **Role**: Worker（轻模型）
 - **Branch**: `dev`（未触碰 `main`）
-- **Round**: 2
-- **Version**: `6.9.0`（`manifest.json` / `00-header.js` / `ext/editor.js` / `script/编辑器.src.js` 同步）
-
-## 逐项修复对照（Round 1 `review.md`）
-1. **`create` 档 `+` 同名覆写绕过**（`script/src/10b-assist.js`：`assistFilterWorldOp`）
-   - 在 `sym === '+'` 分支解析分类与标题，用 `weLocateItem`（地理兼容 `weFindGeoByPath`）检测目标是否已存在；命中时 `create` 档硬拦截并说明禁止用 `+` 覆盖修改，`edit` 档提前拦截 `lock === true` 与玩家 `名称/标题/性别/触发/触发词` 控制项。
-2. **v2 现有关系上下文漏读**（`script/src/10b-assist.js`：`assistHitItemsText`、`assistRelsText`）
-   - `assistHitItemsText` 的 `subBase` 保留端点都在 `ids` 内的 `it.rel` 条目；`assistRelsText` 改为读取 `relItems(base)` 并解构 `e.item.rel`（按 `REL_DEFS[r.kind].label` 及 `r.ab`/`r.ba` 渲染）。
-3. **本轮用户消息未参与条目命中展开**（`script/src/10b-assist.js`：`assistSend`）
-   - 先构造含当前 `msgText` 的 `turnMsgs`，再传给 `assistSystemPrompt(perm, baseNow, goalsNow, turnMsgs)`，首轮提及老角色/地点即可展开完整正文。
-4. **同批新建条目 + 建设方向基线偏低**（`script/src/10b-assist.js`：`assistCatCount`、`assistApplyDirOpsToList`）
-   - 新增 `assistCatCount(base, catName, subName)` 读取传入的工作副本 `base`，避免把同批新建条目错算进已完成进度。
-5. **审单明细与并发防覆盖**（`script/src/10b-assist.js`：`assistPreviewProposal`、`assistProposalCardHtml`；`script/src/11-sheets-export.js`）
-   - 预览条目保留 `fmt.body` 并在勾选行附简洁摘要；变更明细 `<details>` 同时展示 `added` / `changed` / `relsAdded` / `relsRemoved`；`data-sjda-assistapply` 按钮带上 `data-sig="${esc(weStable(baseNow))}"`，点击时作为 `expectedRaw` 传给 `assistApplyProposal`。
+- **Version**: `6.9.0` → `7.0.0`
 
 ## 改动文件清单
-- `script/src/10b-assist.js`：修复上述 5 项缺陷。
-- `script/src/11-sheets-export.js`：`data-sjda-assistapply` 读取并透传 `data-sig` 作为 `expectedRaw`。
-- `script/编辑器.src.js`、`ext/editor.js`：由 `node ext/build-ext.mjs` 重建同步。
-- `_test/test-v2.mjs`：新增 `§38.10` / `§38.10b` / `§38.11` / `§38.12`。
-- `_test/test-ui-v2.mjs`：补充新增明细预览、`data-sig` 及过期 `expectedRaw` 拦截断言。
+- `script/src/00-header.js`: 升级 `VERSION` 为 `7.0.0`。
+- `ext/build-ext.mjs`: 在 `EDITOR_MODULES` 的 `05-ui-core.js` 后注册 `06-blueprint.js`。
+- `script/src/06-blueprint.js`（新增）: 落地 `sjda_blueprint` 数据槽、`bpNorm`/`bpStable`/`bpActiveAct`、`bpInjectBlock`（按需 ≤2 节点 / ≤2 伏笔 / ≤1 归档卷、物理隔离一切 `secret`、三模式护栏与下一步协同）、`@ 节点`/`@ 伏笔` 核销与 `floorLog` 回退、`<blueprint_edit>`/`<next_edit>` 解析与权限硬拦、分卷归档、直落节拍/助手拆拍及 `.sjda-bpbox` UI 与浮层。
+- `script/src/04-story-inject.js`: `injectCore` 接入 `bpBlk`；`storyDropFloorKeys`/`storyPruneDeadEvents` 联动蓝图回退；`CHAT_CHANGED` 重置蓝图 UI 临时态。
+- `script/src/10-subapi.js`: `mgrSystemPrompt` 补可选核销格式；`mgrUserPrompt` 仅在非空蓝图时附加核销参考；`mgrRunFloor` 路由 `@ 节点`/`@ 伏笔` 至 `bpApplyAt`。
+- `script/src/12-we-engine.js`: `weAddV2`/`weUpdV2`/`weUpdV2Player`/`weApply` 仅当 `opts.allowAuthorPlan === true`（默认 `false`）时放行 `长期规划`。
+- `script/src/10b-assist.js`: 扩展 `world`/`story` 双模式、`assistStorySystemPrompt`（全量含真相+现场+最近对话+人物规划）、`<blueprint_edit>`/`<next_edit>` 审单预览与勾选、仅 `story` 审单传 `allowAuthorPlan: true`、综合签名与 4 槽原子撤销、模式胶囊与快捷按钮、`openAssistSheet('story', opts)`。
+- `script/src/05-ui-core.js`: `storyPageHtml` 在 `storyMgrBarHtml()` 后挂载 `bpStoryBarHtml(base)`（使用 `.sjda-bpbox`，不破坏 4 张 `.sjda-pfcard`）。
+- `script/src/07-ui-pages.js`: `injPageHtml` 新增 `data-sjda-injbp` 展示长篇蓝图软注入预览。
+- `script/src/09-panel.css`: 新增 `.sjda-bpbox` 与 `.sjda-assistmodes` 作用域样式（无反引号/反斜杠，括号平衡）。
+- `script/src/11-sheets-export.js`: 绑定全部 `data-sjda-bp*` / `data-sjda-assistmode` / `b`、`n` 勾选框，新增默认关闭的「附带长篇蓝图」导出与导入还原。
+- `script/src/13-templates-boot.js`: 暴露并清理 `__sjdaBp*` 与 `__sjdaAssistSetMode`。
+- 构建产物同步: `script/编辑器.src.js`、`ext/editor.js`、`manifest.json`（`7.0.0`）。
+- 测试与审计: `_test/test-v2.mjs` 新增 `§39`；`_test/test-ui-v2.mjs` 新增 v7.0.0 UI 回归；`_test/audit-injection.mjs` 新增 H 段字符账单。
 
 ## 验证摘要
-- `node ext/build-ext.mjs --check`：通过（`manifest.json` = `6.9.0`，产物 = 源）。
-- `node books/build.mjs --check`：通过（3 条，2803 字）。
-- `node _test/test-drift.mjs`：**55 通过 / 0 失败**（纯 LF、CSS 括号平衡、版本一致）。
-- `node _test/test-v2.mjs`：**555 通过 / 0 失败**（含 `§38.10~38.12`）。
-- `node _test/test-ui-v2.mjs`（`/tmp/jsdom-env` 实跑）：**372 通过 / 0 失败**。
-- `node _test/audit-injection.mjs`：退出码 0。
-- 其余 23 支测试本轮未受改动影响（Round 1 全量 26 支 0 失败 0 SKIP；已移除 `~/node_modules` 软链）。
+- `node ext/build-ext.mjs --check`: exit 0（零漂移，`manifest.json` = `7.0.0`）
+- `node books/build.mjs --check`: exit 0
+- `node _test/test-drift.mjs`: `56 通过 / 0 失败`（纯 LF、CSS 括号平衡、无旧引擎文件与 9 个禁止符号）
+- `node _test/audit-injection.mjs`: 正常，H 段长篇蓝图块 ≈ 253 字符，幕后真相泄漏 = **否**
+- 全量 26 支 `_test/test-*.mjs`（使用 `/tmp/jsdom-env` + `ST_JSDOM_URL`）: **0 失败 / 0 SKIP**
+  - `test-v2.mjs`: `567 通过 / 0 失败`（含 `§39` 全部 12 项新断言）
+  - `test-ui-v2.mjs`: `378 通过 / 0 失败`（含 4 张 `.sjda-pfcard` 守卫、`.sjda-bpbox`、真相显隐、直落节拍、`data-sjda-injbp`、编剧模式胶囊）
+  - `test-desktop.mjs`: `199 通过 / 0 失败`；`test-extension.mjs`: `69 通过 / 0 失败`；`test-worldbook.mjs`: `44 通过 / 0 失败`
+
+## 偏差说明
+- 无架构/范围偏差；未修改 `books/frag/*.md`、`books/sub/*.md`、`桌面编辑器.html`、`index.js`。
+- 过程中修正了新增测试自身的三处调用名（`boot`→`makeHarness`+`run`、`mk()`→`openCur()`/`parentWin`、`__sjdaMgrRunFloor`→`__sjdaMgrNow`、`MESSAGE_DELETED`→`message_deleted`），生产代码一次绿。

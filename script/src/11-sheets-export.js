@@ -1143,6 +1143,7 @@
       if (Object.keys(cm).length) extra.catsCfg = { v: 1, cats: cm };
     }
     if (typeof port.叙事视角 === 'string' && PLAY_MODES.indexOf(port.叙事视角) >= 0) extra.playMode = port.叙事视角;
+    if (port.blueprint && typeof port.blueprint === 'object' && typeof bpNorm === 'function') extra.blueprint = bpNorm(port.blueprint);
     /* v4.0.14：导入 / 合并后按地理树归一位置关系（只留最具体的一处；不写回收站）。 */
     try { placeNormalize(base, { noFx: true }); } catch (e) {}
     return { ok: true, base: normBase(base), report: { addedItems: countItems(base), addedCats: [], skipped: [], conflicts: [], errors: [] }, extra: extra };
@@ -1453,14 +1454,17 @@
     else { box.textContent = ''; box.style.display = 'none'; }
   }
 
-  /* v6.5.0：导出可选附带项（分类配置 / 叙事视角） */
-  const exportInc = { cats: false, play: false };
+  /* v6.5.0：导出可选附带项（分类配置 / 叙事视角 / 长篇蓝图） */
+  const exportInc = { cats: false, play: false, bp: false };
   function buildExportText(base) {
     const port = portableOfBase(base);
     if (exportInc.cats) {
       try { const cc = readCatsCfg(); if (Object.keys(cc.cats || {}).length) port.分类配置 = cc; } catch (e) {}
     }
     if (exportInc.play) { try { port.叙事视角 = readPlayMode(); } catch (e) {} }
+    if (exportInc.bp && typeof readBlueprint === 'function') {
+      try { const b = readBlueprint(); if (typeof bpIsEmpty !== 'function' || !bpIsEmpty(b)) port.blueprint = b; } catch (e) {}
+    }
     return JSON.stringify(port, null, 2);
   }
   function doExport() {
@@ -1490,6 +1494,7 @@
       + '<div class="sjda-itemrelacts" style="margin-top:2px;flex-wrap:wrap">'
       + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="cats"' + (exportInc.cats ? ' checked' : '') + '> 分类配置</label>'
       + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="play"' + (exportInc.play ? ' checked' : '') + '> 叙事视角</label>'
+      + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="bp"' + (exportInc.bp ? ' checked' : '') + '> 附带长篇蓝图</label>'
       + '</div>';
     openSheet({
       title: legacy ? '导出旧结构（版本 1）' : '导出设定（版本 2）',
@@ -1648,6 +1653,7 @@
       try { writeCatsCfg(extra.catsCfg); applyCatsRuntime(); } catch (e) {}
     }
     if (extra.playMode) { try { writePlayMode(extra.playMode); } catch (e) {} }
+    if (extra.blueprint && typeof writeBlueprint === 'function') { try { writeBlueprint(extra.blueprint); } catch (e) {} }
   }
 
   /* 提交导入（v2）。merge=true → 合并（同键且字段全同才跳过；同名不同字段两条都留）；
@@ -1927,16 +1933,30 @@
       if (t.getAttribute('data-sjda-mgrstory') != null) { mgrCfgSave({ autoWriteStory: !!t.checked }); return; }
       if (t.getAttribute('data-sjda-mgrretry') != null) { mgrCfgSave({ retryOnBadFormat: !!t.checked }); return; }
       if (t.getAttribute('data-sjda-mgrskip0') != null) { mgrCfgSave({ skipOpeningFloor: !!t.checked }); try { rerender(); } catch (e) {} return; }
+      if (t.getAttribute('data-sjda-bpenable') != null && typeof readBlueprint === 'function') {
+        const bp = readBlueprint();
+        bp.enabled = !!t.checked;
+        writeBlueprint(bp);
+        try { inject(); } catch (e) {}
+        try { rerender(); } catch (e) {}
+        return;
+      }
+      if (t.getAttribute('data-sjda-bpactsel') != null) {
+        UI.bpActView = String(t.value || '');
+        try { rerender(); } catch (e) {}
+        return;
+      }
       const achk = t.getAttribute('data-sjda-assistchk');
       if (achk) {
         const parts = String(achk).split(':');
         if (parts.length === 3) {
-          const kind = parts[0] === 'd' ? 'd' : 'w';
+          const kind = (parts[0] === 'd' || parts[0] === 'b' || parts[0] === 'n') ? parts[0] : 'w';
           const pid = parts[1];
           const idx = Number(parts[2]);
           const found = assistFindProposal(pid);
           if (found) {
             const cobj = assistGetChecks(found.proposal);
+            if (!cobj[kind]) cobj[kind] = {};
             cobj[kind][idx] = !!t.checked;
             try { paintAssistSheet(); } catch (e) {}
           }
@@ -2109,7 +2129,8 @@
       const SHEET_ACTIONS = {
         'data-sjda-sheetclose': () => closeSheet(),
         'data-sjda-psok':       () => promptSheetOk(),
-        'data-sjda-assist':     (v) => openAssistSheet(v === 'dir' ? 'dir' : ''),
+        'data-sjda-assist':     (v) => openAssistSheet(v === 'dir' ? 'dir' : ((v === 'story' || v === 'blueprint') ? 'story' : '')),
+        'data-sjda-assistmode': (v) => assistSetMode(v),
         'data-sjda-assistperm': (v) => assistSetPerm(v),
         'data-sjda-assistclear': () => assistClear(),
         'data-sjda-assiststop': () => assistStop(),
@@ -2134,7 +2155,136 @@
           const cobj = assistGetChecks(found.proposal);
           (found.proposal.worldLines || []).forEach((_, i) => { cobj.w[i] = on; });
           (found.proposal.dirOps || []).forEach((_, i) => { cobj.d[i] = on; });
+          (found.proposal.bpOps || []).forEach((_, i) => { if (!cobj.b) cobj.b = {}; cobj.b[i] = on; });
+          ((found.proposal.nextPatch && found.proposal.nextPatch.beats) || []).forEach((_, i) => { if (!cobj.n) cobj.n = {}; cobj.n[i] = on; });
           try { paintAssistSheet(); } catch (e) {}
+        },
+        'data-sjda-bptoggle': () => { UI.bpOpen = !UI.bpOpen; try { rerender(); } catch (e) {} },
+        'data-sjda-bptab': (v) => { UI.bpTab = String(v || 'acts'); try { rerender(); } catch (e) {} },
+        'data-sjda-bpreveal': (v) => {
+          if (!UI.bpReveal) UI.bpReveal = {};
+          UI.bpReveal[v] = !UI.bpReveal[v];
+          try { rerender(); } catch (e) {}
+        },
+        'data-sjda-bppremisesave': () => {
+          const r = panelRoot();
+          if (!r || typeof readBlueprint !== 'function') return;
+          const b = readBlueprint();
+          const getV = (k) => { const el = r.querySelector('[data-sjda-bppremise="' + k + '"]'); return el ? String(el.value || '').trim() : null; };
+          const idea = getV('idea'); if (idea != null) b.premise.idea = idea.slice(0, 500);
+          const outline = getV('outline'); if (outline != null) b.premise.outline = outline.slice(0, 800);
+          const tone = getV('tone'); if (tone != null) b.premise.tone = tone.slice(0, 120);
+          const secret = getV('secret'); if (secret != null) b.premise.secret = secret.slice(0, 600);
+          writeBlueprint(b);
+          toast('success', '已保存总纲');
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bppremisedraft': () => {
+          const r = panelRoot();
+          const el = r && r.querySelector('[data-sjda-bppremise="idea"]');
+          const idea = el ? String(el.value || '').trim() : ((typeof readBlueprint === 'function' ? readBlueprint().premise.idea : '') || '');
+          if (el && idea && typeof readBlueprint === 'function') {
+            const b = readBlueprint();
+            b.premise.idea = idea.slice(0, 500);
+            writeBlueprint(b);
+          }
+          const prompt = idea
+            ? ('我有以下故事想法，请帮我起草长篇总纲（含全局幕后真相）、第一幕与 3–5 个里程碑节点，以及 2–3 条伏笔（输出 <blueprint_edit> 变更单）：\n' + idea)
+            : '请结合我当前的设定库，帮我起草一版长篇总纲、第一幕节点和 2–3 条伏笔（输出 <blueprint_edit> 变更单）。';
+          openAssistSheet('story', { prefill: prompt, autoSend: false });
+        },
+        'data-sjda-bpactnew': () => { if (typeof bpOpenActSheet === 'function') bpOpenActSheet(''); },
+        'data-sjda-bpactedit': (v) => { if (typeof bpOpenActSheet === 'function') bpOpenActSheet(v); },
+        'data-sjda-bpactset': (v) => {
+          if (typeof readBlueprint !== 'function') return;
+          const b = readBlueprint();
+          const a = b.acts.find((x) => x.id === v);
+          if (!a) return;
+          b.activeActId = a.id;
+          if (a.status === 'planned') a.status = 'active';
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bpactdraft': (v) => {
+          if (typeof readBlueprint !== 'function') return;
+          const b = readBlueprint();
+          const a = b.acts.find((x) => x.id === v);
+          const prompt = a
+            ? ('请帮我审视并调整当前幕「' + a.title + '」的里程碑节点与节奏（输出 <blueprint_edit>）。')
+            : '请帮我设计本幕的里程碑节点（输出 <blueprint_edit>）。';
+          openAssistSheet('story', { prefill: prompt, autoSend: false });
+        },
+        'data-sjda-bpnodeadd': (v) => { if (typeof bpOpenNodeSheet === 'function') bpOpenNodeSheet(v, ''); },
+        'data-sjda-bpnodeedit': (v) => {
+          const [aid, nid] = String(v || '').split(':');
+          if (typeof bpOpenNodeSheet === 'function') bpOpenNodeSheet(aid, nid);
+        },
+        'data-sjda-bpnodepin': (v) => {
+          const [aid, nid] = String(v || '').split(':');
+          const b = readBlueprint();
+          const a = b.acts.find((x) => x.id === aid);
+          const nd = a && a.nodes.find((n) => n.id === nid);
+          if (!nd) return;
+          nd.pin = !nd.pin;
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bpnodestatus': (v) => {
+          const [aid, nid] = String(v || '').split(':');
+          const b = readBlueprint();
+          const a = b.acts.find((x) => x.id === aid);
+          const nd = a && a.nodes.find((n) => n.id === nid);
+          if (!nd) return;
+          const cyc = ['pending', 'active', 'done', 'skipped'];
+          nd.status = cyc[(cyc.indexOf(nd.status) + 1) % cyc.length];
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bpfsadd': () => { if (typeof bpOpenFsSheet === 'function') bpOpenFsSheet(''); },
+        'data-sjda-bpfsedit': (v) => { if (typeof bpOpenFsSheet === 'function') bpOpenFsSheet(v); },
+        'data-sjda-bpfspin': (v) => {
+          const b = readBlueprint();
+          const fs = b.foreshadows.find((f) => f.id === v);
+          if (!fs) return;
+          fs.pin = !fs.pin;
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bpfsstatus': (v) => {
+          const b = readBlueprint();
+          const fs = b.foreshadows.find((f) => f.id === v);
+          if (!fs) return;
+          const cyc = ['unplanted', 'planted', 'resolved', 'dropped'];
+          fs.status = cyc[(cyc.indexOf(fs.status) + 1) % cyc.length];
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bpdrop': (v) => {
+          const [kind, id] = String(v || '').split(':');
+          if (typeof bpDropToNext === 'function') {
+            const r = bpDropToNext(kind, id);
+            if (!r.ok && r.why) toast('warning', r.why);
+          }
+        },
+        'data-sjda-bpsplit': (v) => {
+          const [kind, id] = String(v || '').split(':');
+          if (typeof bpSplitWithAssist === 'function') bpSplitWithAssist(kind, id);
+        },
+        'data-sjda-bparchive': () => { if (typeof bpOpenArchiveSheet === 'function') bpOpenArchiveSheet(); },
+        'data-sjda-bpvolpin': (v) => {
+          const b = readBlueprint();
+          const vol = b.volumes.find((x) => x.id === v);
+          if (!vol) return;
+          vol.pin = !vol.pin;
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
+        },
+        'data-sjda-bpvoledit': (v) => { if (typeof bpOpenVolSheet === 'function') bpOpenVolSheet(v); },
+        'data-sjda-bpvoldel': (v) => {
+          const b = readBlueprint();
+          b.volumes = b.volumes.filter((x) => x.id !== v);
+          writeBlueprint(b);
+          try { inject(); rerender(); } catch (e) {}
         },
         'data-sjda-tploldexp':  (v) => tplOldExport(tplLoadLib().lib, v),
         'data-sjda-itploldexp': (v) => tplOldExport(itplLoadLib().lib, v),
