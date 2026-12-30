@@ -4,7 +4,7 @@
   "storage": "remote_git",
   "roles": {
     "planner": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/acc1737b-3af8-4303-97d8-d1b4ae1de3aa",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/d807550c-82ba-43d1-b21e-8dc1b609abad",
       "modelHint": "heavy"
     },
     "worker": {
@@ -13,13 +13,13 @@
     }
   },
   "currentTask": {
-    "id": "T-001",
-    "title": "优化剧情页下一步剧情模块与副API设定/剧情写入（v6.8.0）",
-    "docPath": "_docs/方案-v6.8.0-下一步剧情与副API优化.md",
+    "id": "T-002",
+    "title": "开场白（第0楼）自动整理保护与副API设定共创助手（v6.9.0）",
+    "docPath": "_docs/方案-v6.9.0-开场白保护与副API助手.md",
     "mode": "planned",
-    "phase": "DONE",
-    "round": 2,
-    "updatedAt": "2026-12-30T01:52:00Z",
+    "phase": "READY_FOR_DEV",
+    "round": 1,
+    "updatedAt": "2026-12-30T02:27:00Z",
     "updatedBy": "planner"
   }
 }
