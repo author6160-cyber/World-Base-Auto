@@ -17,9 +17,9 @@
     "title": "开场白（第0楼）自动整理保护与副API设定共创助手（v6.9.0）",
     "docPath": "_docs/方案-v6.9.0-开场白保护与副API助手.md",
     "mode": "planned",
-    "phase": "READY_FOR_REVIEW",
-    "round": 1,
-    "updatedAt": "2026-12-30T04:48:00Z",
-    "updatedBy": "worker"
+    "phase": "CHANGES_REQUESTED",
+    "round": 2,
+    "updatedAt": "2026-12-30T05:42:00Z",
+    "updatedBy": "planner"
   }
 }
