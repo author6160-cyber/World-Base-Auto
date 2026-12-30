@@ -30,7 +30,6 @@ const EDITOR_MODULES = [
   '03-render-player.js',
   '04-story-inject.js',
   '05-ui-core.js',
-  '06-blueprint.js',
   '07-ui-pages.js',
   '08-maint.js',
   '09-panel.css',

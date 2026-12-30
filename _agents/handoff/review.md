@@ -1,17 +1,14 @@
-# Code Review: Task T-003 (v7.0.0) — Round 2
+# Review: T-002 (Round 2)
 
-- **Verdict**: `APPROVED`
-- **Reviewed Commit**: `b68cea1`
-- **Reviewer**: Planner（重模型）
-- **Date**: 2026-12-30
+- **Verdict**: APPROVED
 
-## Round 2 复验结果
-Round 1 提出的 5 项缺陷已全部修复到位并通过代码审查与实跑验证：
-1. **[P0] 节拍角色主体字段 `who` → `actor`**：`06-blueprint.js`（`bpParseNextBlock` / `bpDropToNext`）与 `10b-assist.js`（`assistPreviewProposal` / `assistApplyProposal`）已统一改为 `actor` 并经 `storyNextBeatsNorm` 归一；`test-v2 §39.5c` 已验证落盘 `actor === '沈砚'` 且注入含 `【沈砚 · 动作】`。
-2. **[P1] 编剧审单卡片蓝图明细与 Diff**：`bpApplyEditOps` 已为总纲/幕/节点/伏笔/归档全部输出结构化 `details`（新增列关键字段、修改列 `旧 → 新`、真相标注 `[幕后真相·不注入主AI]`），并入 `assistProposalCardHtml` 的 `<details>变更明细预览</details>`，真实 DOM 回归已验证。
-3. **[P1] 副 API 核销简述并入 `o.mgrLast.briefs`**：`10-subapi.js` 已收集 `bpBriefs` 去重并入 `briefs`；`test-v2 §39.3` 已验证包含节点与伏笔核销简述。
-4. **[P2] 跨幕迁移与抽屉标题同步**：`06-blueprint.js` `~ node` 支持全幕定位与按 `幕:` 跨幕迁移（含上限与重名守卫，`test-v2 §39.9` 通过）；`10b-assist.js` `paintAssistSheet()` 同步更新 `.sjda-sheettitle`。
-5. **[P2] 回归与构建门禁**：`build-ext --check`（`7.0.0`）、`books/build --check`、`test-drift`（56/0）、`test-v2`（570/0）、`test-ui-v2` 与全量 26 支测试及 `audit-injection` 全部通过，未触碰 `main`。
+## Checked Criteria
+- [x] Round 1 问题 1 已修复：`script/src/10b-assist.js:306-343`（`assistFilterWorldOp`）在 `sym === '+'` 分支解析分类与标题并检测 `weLocateItem` / 地理路径 `weFindGeoByPath`，`create` 档硬拦 `+` 撞同名覆盖，`edit` 档提前拦截锁定与玩家控制项（`test-v2 §38.10` / `§38.10b` 通过）。
+- [x] Round 1 问题 2 已修复：`script/src/10b-assist.js:141-150, 178-192`（`assistHitItemsText`、`assistRelsText`）正确读取 v2 `relItems(base)` 与端点 `it.rel` 条目，按 `REL_DEFS[r.kind].label` 与 `r.ab`/`r.ba` 渲染（`test-v2 §38.11` 通过）。
+- [x] Round 1 问题 3 已修复：`script/src/10b-assist.js:687-695`（`assistSend`）先组装含当前 `msgText` 的 `turnMsgs` 再传给 `assistSystemPrompt`，首轮提及老条目即展开正文（`test-v2 §38.11` 通过）。
+- [x] Round 1 问题 4 已修复：`script/src/10b-assist.js:471-498`（`assistCatCount`、`assistApplyDirOpsToList`）基于传入工作副本 `base` 计算建设方向进度基线（`test-v2 §38.12` 通过）。
+- [x] Round 1 问题 5 已修复：`script/src/10b-assist.js:547-553, 762-825` 与 `script/src/11-sheets-export.js:2116-2120` 勾选行展示 `fmt.body` 摘要、变更明细 `<details>` 展示新增/修改/关系变化、`data-sjda-assistapply` 透传 `data-sig` 作为 `expectedRaw` 防并发覆盖（`test-ui-v2` 372/0 通过）。
+- [x] 构建与验证全部通过：`ext/build-ext.mjs --check`、`books/build.mjs --check`、`test-drift.mjs`（55/0）、`test-v2.mjs`（555/0）、`test-ui-v2.mjs`（372/0）、`audit-injection.mjs`（v6.9.0 正常）；未触碰 `main`。
 
-## 结论
-- 任务 **T-003（v7.0.0）** 验收通过，状态置为 **`DONE`**，可直接在酒馆切 `dev` 分支更新实测体验。
+## Summary
+Round 1 指出的全部 5 项缺陷均已精准修复并补齐自动化回归，T-002（v6.9.0）验收通过（APPROVED / DONE），可在酒馆切 `dev` 分支更新实测。

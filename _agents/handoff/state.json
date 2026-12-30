@@ -13,13 +13,13 @@
     }
   },
   "currentTask": {
-    "id": "T-003",
-    "title": "长篇剧情蓝图、伏笔记忆与编剧共创体系（v7.0.0）",
-    "docPath": "_docs/方案-v7.0.0-长篇剧情蓝图与编剧共创.md",
+    "id": "T-002",
+    "title": "开场白（第0楼）自动整理保护与副API设定共创助手（v6.9.0，已回退 T-003 长篇蓝图）",
+    "docPath": "_docs/方案-v6.9.0-开场白保护与副API助手.md",
     "mode": "planned",
     "phase": "DONE",
     "round": 2,
-    "updatedAt": "2026-12-30T07:00:00Z",
+    "updatedAt": "2026-12-30T07:46:00Z",
     "updatedBy": "planner"
   }
 }

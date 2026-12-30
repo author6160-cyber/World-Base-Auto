@@ -1688,8 +1688,6 @@
       '<story_edit>',
       '@ 场景｜地点:茶馆二楼｜在场+:林知夏',
       '@ 事件｜夜晚｜茶馆二楼｜林知夏与沈砚约定明早汇合',
-      '@ 节点｜节点标题｜状态:进行中|已达成｜进展:正文已发生的事实（可选，仅在蓝图核销参考列出且正文明确演出来时才写）',
-      '@ 伏笔｜伏笔标题｜状态:已埋设|已回收｜说明:可选（仅在蓝图核销参考列出且正文明确演出来时才写）',
       '</story_edit>',
     ].join('\n');
   }
@@ -1987,13 +1985,8 @@
         if (tidy) tasks.push('② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写');
         else tasks.push('② 本轮只记录本轮新出现 / 新变化 / 新揭示的设定与剧情，不顺手扫描整理无关旧条目（仅对本轮新建或修改的条目补全最短不重叠触发词与明确关系）');
       }
-      const bpCtx = (writeStory && typeof bpMgrVerifyContextText === 'function') ? bpMgrVerifyContextText() : '';
-      if (bpCtx) {
-        secs.push('【长篇蓝图核销参考（只读 · 仅正文明确演出来时才核销，严禁改写大纲或脑补未发生进展）】\n' + bpCtx);
-      }
       if (writeStory) {
-        const bpHint = bpCtx ? '；如【长篇蓝图核销参考】中有节点或伏笔在本轮正文明确发生推进/达成/埋设/回收，写 @ 节点｜标题｜状态:进行中|已达成｜进展:事实 或 @ 伏笔｜标题｜状态:已埋设|已回收｜说明:事实（仅核销已发生事实，绝不新建）' : '';
-        tasks.push('③ 在 <story_edit>…</story_edit> 里写剧情变更：场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，加入用 在场+:角色名，离场用 在场-:角色名）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）' + bpHint + '；没有就不写');
+        tasks.push('③ 在 <story_edit>…</story_edit> 里写剧情变更：场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，加入用 在场+:角色名，离场用 在场-:角色名）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写');
       }
       const fmtHint = (writeWorld && writeStory)
         ? '依次输出 <world_edit>…</world_edit> 和 <story_edit>…</story_edit> 两个区块（空则留空块，不要解释）。'
@@ -2237,7 +2230,6 @@
         : { done: [], skip: [], changed: false };
       /* v6.0.0 P4 / v6.8.0：@ 场景 / @ 事件（存在 sjda_story，不进 base / 不进 patches） */
       const storySkips = [];
-      const bpBriefs = [];
       let storyN = 0;
       let evN = 0;
       let sceneCh = false;
@@ -2245,16 +2237,7 @@
         for (const ln of atLines) {
           const pp = storyAtParse(ln);
           if (!pp) {
-            const bpPp = (typeof bpAtParse === 'function') ? bpAtParse(ln) : null;
-            if (!bpPp) {
-              storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件 / @ 节点 / @ 伏笔）' });
-              continue;
-            }
-            let bpRes;
-            try { bpRes = bpApplyAt(ln, { floor: String(id + 1), mkey: key }); } catch (e) { bpRes = { applied: false, why: String((e && e.message) || e) }; }
-            if (!bpRes.applied) { storySkips.push({ raw: ln, why: bpRes.why || '未应用' }); continue; }
-            storyN++;
-            if (bpRes.brief) bpBriefs.push(String(bpRes.brief).slice(0, 80));
+            storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件）' });
             continue;
           }
           if (pp.kind === 'scene' && sceneEditedWhileWaiting) {
@@ -2295,7 +2278,6 @@
       for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(String(b).slice(0, 80)); }
       if (sceneCh) briefs.push('@ 场景已更新');
       if (evN) briefs.push('@ 事件 ' + evN + ' 条');
-      for (const bb of bpBriefs) if (briefs.indexOf(bb) < 0) briefs.push(bb);
       const skipBriefs = r.skip.slice(0, 6).map((x) => String(x.why || x.raw || '').slice(0, 120));
       o.last = { mesId: id, key: key, fp: weFp(msg, id), snap: '', at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length, lines, src: 'sub' };
       if (id === 0) o.openingDoneKey = key;

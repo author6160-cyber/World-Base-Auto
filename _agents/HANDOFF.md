@@ -3,20 +3,19 @@
 > 规范见 [_agents/PROTOCOL.md](./PROTOCOL.md)。本文件严格控制在 **40 行以内**，每次 `wip` 提交顺手更新；合回 `main` 前重置为空闲状态并清理 `_agents/handoff/`。
 
 - **活跃分支**：dev（`main` 禁推；严禁触碰 `main`）
-- **当前目标**：T-003（v7.0.0）长篇剧情蓝图、伏笔记忆与编剧共创体系已完成并通过 Planner Round 2 复验，待用户酒馆实测体验或解禁合入 `main`
-- **当前状态**：**DONE · 待实测/待合 main**（`VERSION` / `manifest.json` = **7.0.0**；`build-ext --check`、`books/build --check`、`test-drift` 56/0、`test-v2` 570/0、全量 26 支 0 失败 0 SKIP、`audit-injection` 正常）
+- **当前目标**：已按用户实测反馈将 `dev` 完整回退至长篇蓝图开发前的 **v6.9.0（`0230a73`）** 代码基线（采用常规正向 revert 提交，不改写历史，酒馆可直接点更新回退）
+- **当前状态**：**DONE · v6.9.0 基线待实测/待合 main**（`VERSION` / `manifest.json` = **6.9.0**；全部代码与测试逐字节还原自 `0230a73`）
 - **最近更新**：2026-12-30
 
 ## 已完成（近期 commit）
-- `2a42555`：Planner 完成 T-003（v7.0.0）方案规划（`_docs/方案-v7.0.0-长篇剧情蓝图与编剧共创.md` + `plan.md`）
-- `011ab52`：Worker 完成 T-003 Round 1 全量实现（新建 `06-blueprint.js` + 升级 `10b-assist.js` 编剧共创 + 核销/归档/UI/测试）
-- `455f8fa`：Planner Round 1 验收指出 5 项缺陷（`CHANGES_REQUESTED`）
-- `b68cea1`：Worker Round 2 全部修复并补齐 `test-v2 §39.7~39.9` 与 UI 审单/归档回归
-- 本轮：Planner Round 2 复验通过（`APPROVED / DONE`）
+- `0230a73`：T-002（v6.9.0）开场白保护与副 API 设定共创助手 Round 2 复验通过（APPROVED / DONE）
+- `2a42555..5d48a9f`：T-003（v7.0.0）长篇剧情蓝图与编剧共创尝试（保留在 Git 历史中可回溯）
+- 本轮：按用户反馈正向回退 `2a42555..5d48a9f`，恢复至 `0230a73`（v6.9.0）
 
 ## 下一步最小动作（Next Action）
-1. 用户可在酒馆切 `dev` 分支更新实测 v7.0.0（剧情页顶栏「长篇蓝图」→ 填想法点「让编剧起草大纲」→ 审单落盘 / 一键直落或助手拆拍 / 收束本卷）；日常小修直接找轻模型 Worker（`FAST_TRACK`），新大需求找 Planner。
-2. 确认稳定且用户明确解禁 `main` 后：清理 `_agents/handoff/` + 重置本文件为空闲 → 常规 merge `dev` → `main` → 打 `v7.0.0` tag（当前 `main` 停 `v6.1.1` 禁推）。
+1. 用户可在酒馆 `dev` 分支直接点「更新（Update）」无缝恢复到 v6.9.0（原有聊天中若残留 `sjda_blueprint` 元数据会被静默忽略，不影响使用）。
+2. 如需针对长篇剧情的痛点重新设计更顺手的轻量方案，请先复盘实测不好用的具体点再立新任务；合入 `main` 仍需用户明确解禁（当前 `main` 停 `v6.1.1` 禁推）。
 
 ## 已拍板决策与避坑（勿推翻）
-- 新模块 `script/src/06-blueprint.js`（`bp*` / `sjda_blueprint`），严禁 `06-plot-engine.js` 与 `test-drift.mjs` 9 个旧引擎禁用符号；零倒计时/零自动推进；所有 `secret` 物理隔离永不进主 AI；`.sjda-bpbox` 绝不用 `.sjda-pfcard`；`长期规划` 仅编剧审单传 `allowAuthorPlan: true`；`09-panel.css` 禁反引号与反斜杠；`main` 禁推。
+- T-003（v7.0.0）重型长篇蓝图工作台实测体验不佳已回退，后续未经用户明确复盘确认不要重复堆砌同类重型蓝图表单。
+- 第 0 楼跳过自动整理+首轮并入+swipe 防抖 `1600ms`；助手三档硬拦截+`data-sig` 防并发覆盖；`09-panel.css` 禁反引号与反斜杠；严禁对 `dev` force-push；`main` 禁推。

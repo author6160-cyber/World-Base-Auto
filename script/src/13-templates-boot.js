@@ -1533,12 +1533,6 @@
         if (win && win.__sjdaAssistSetPerm) win.__sjdaAssistSetPerm = null;
         if (win && win.__sjdaAssistState) win.__sjdaAssistState = null;
         if (win && win.__sjdaAssistOpen) win.__sjdaAssistOpen = null;
-        if (win && win.__sjdaAssistSetMode) win.__sjdaAssistSetMode = null;
-        if (win && win.__sjdaBpRead) win.__sjdaBpRead = null;
-        if (win && win.__sjdaBpWrite) win.__sjdaBpWrite = null;
-        if (win && win.__sjdaBpDropNext) win.__sjdaBpDropNext = null;
-        if (win && win.__sjdaBpArchive) win.__sjdaBpArchive = null;
-        if (win && win.__sjdaBpInject) win.__sjdaBpInject = null;
       } catch (e) {}
       try {
         if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
@@ -1612,13 +1606,7 @@
   try { hostWin().__sjdaAssistUndo = (id) => assistUndoLast(id); } catch (e) {}
   try { hostWin().__sjdaAssistSetPerm = (p) => assistSetPerm(p); } catch (e) {}
   try { hostWin().__sjdaAssistState = () => ({ chat: assistReadChat(), snap: assistReadSnap(), busy: assistBusy, err: assistLastErr, checks: assistChecks }); } catch (e) {}
-  try { hostWin().__sjdaAssistOpen = (entry, opts) => openAssistSheet(entry, opts || {}); } catch (e) {}
-  try { hostWin().__sjdaAssistSetMode = (m) => assistSetMode(m); } catch (e) {}
-  try { hostWin().__sjdaBpRead = () => readBlueprint(); } catch (e) {}
-  try { hostWin().__sjdaBpWrite = (bp) => writeBlueprint(bp); } catch (e) {}
-  try { hostWin().__sjdaBpDropNext = (kind, id) => bpDropToNext(kind, id); } catch (e) {}
-  try { hostWin().__sjdaBpArchive = (opts) => bpArchiveVolume(opts || {}); } catch (e) {}
-  try { hostWin().__sjdaBpInject = (base) => bpInjectBlock(base); } catch (e) {}
+  try { hostWin().__sjdaAssistOpen = (entry) => openAssistSheet(entry); } catch (e) {}
   try { mgrSyncModeGlobal(); } catch (e) {}
 
   refreshButton();

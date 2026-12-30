@@ -426,7 +426,6 @@
     st.events = st.events.filter((e) => !(e && e.mkey && !alive[String(e.mkey)]));
     const scCh = storyPruneDeadSceneLog(st, alive);
     if (st.events.length !== before || scCh) writeStory(st);
-    try { if (typeof bpPruneDeadFloors === 'function') bpPruneDeadFloors(); } catch (e) {}
     return before - st.events.length;
   }
   function storyDropFloorKeys(keys) {
@@ -439,7 +438,6 @@
     const n = before - st.events.length;
     const scCh = storyRollbackSceneForKeys(st, kill);
     if (n || scCh) writeStory(st);
-    try { if (typeof bpDropFloorKeys === 'function') bpDropFloorKeys(keys); } catch (e) {}
     return n;
   }
   /* ---- `@ 场景` / `@ 事件` 语义行（副 API 管理员同一次调用输出；主 AI 协议 / weApply 不碰它们） ---- */
@@ -1340,16 +1338,15 @@
     const base = (v && v.base) || emptyBase();
     const body = (bodyOverride != null) ? bodyOverride : injectBody(base);
     const nextBlk = nextStoryBlock();
-    const bpBlk = (typeof bpInjectBlock === 'function') ? bpInjectBlock(readBase()) : '';
     const planBlk = planContextBlock(readBase());   // v6.6.0：在场判定用完整 base（不依赖触发词命中）
-    const hasAnyWorldContent = !!(body || nextBlk || bpBlk || planBlk);
+    const hasAnyWorldContent = !!(body || nextBlk || planBlk);
     const playBlk = hasAnyWorldContent ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
-    if (mgrIsSub()) return body + nextBlk + bpBlk + planBlk + playBlk;
+    if (mgrIsSub()) return body + nextBlk + planBlk + playBlk;
     /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
      * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
      * 设定方向就永远建不出来。 */
-    return body + nextBlk + bpBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
+    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
@@ -1465,7 +1462,6 @@
     try {
       UI.itemId = null; UI.catId = null; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
       UI.playerEdit = false; UI.nextDraft = null; UI.nextKeepDraft = null; UI.nextPrev = false; UI.mgrDetail = false; UI.sumOld = false; UI.sumDone = false;
-      UI.bpOpen = false; UI.bpTab = 'acts'; UI.bpActView = ''; UI.bpReveal = {};
       playerDraft = null; plotEdit = null;
       maintPreview = null; maintFormErr = '';
       if (typeof rlDlg !== 'undefined') rlDlg = null;
