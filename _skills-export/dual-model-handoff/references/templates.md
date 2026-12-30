@@ -1,15 +1,16 @@
 # Dual-Model Handoff 文件模板
 
-首次初始化或创建 `.ai-handoff/` 中的文件时，按以下结构填写。保持内容精简、可执行、高信噪比。
+首次初始化或创建 `<handoff-dir>/`（本地共享工作区为 `.ai-handoff/`；云端独立沙盒为工作分支受跟踪目录 `_agents/handoff/`）中的文件时，按以下结构填写。保持内容精简、可执行、高信噪比。
 
 ---
 
-## 1. `.ai-handoff/state.json`
+## 1. `<handoff-dir>/state.json`
 
 ```json
 {
   "schemaVersion": 1,
   "project": "<project-name>",
+  "storage": "local",
   "roles": {
     "planner": {
       "conversationId": "<planner-conversation-id>",
@@ -23,6 +24,7 @@
   "currentTask": {
     "id": "T-001",
     "title": "<short-task-title>",
+    "docPath": "",
     "mode": "planned",
     "phase": "READY_FOR_DEV",
     "round": 1,
@@ -32,12 +34,14 @@
 }
 ```
 
+- 合法 `storage` 值：`local`（本地共享工作区 `.ai-handoff/`）| `remote_git`（云端独立沙盒 `_agents/handoff/`，随工作分支推送）。
+- `docPath` 可选：仓库若同时在 `_docs/` 归档正式方案，可填相对路径（如 `_docs/方案-v6.8.0.md`）。
 - 合法 `mode` 值：`planned` | `fast_track`。
 - 合法 `phase` 值：`IDLE` | `FAST_TRACK` | `NEEDS_PLAN` | `PLANNING` | `READY_FOR_DEV` | `IN_DEV` | `READY_FOR_REVIEW` | `CHANGES_REQUESTED` | `BLOCKED` | `DONE`。
 
 ---
 
-## 2. `.ai-handoff/plan.md`（仅 Planner 写入）
+## 2. `<handoff-dir>/plan.md`（仅 Planner 写入）
 
 ```markdown
 # Task <T-XXX>: <任务标题>
@@ -72,7 +76,7 @@
 
 ---
 
-## 3. `.ai-handoff/report.md`（仅 Worker 写入，严格 ≤ 60 行）
+## 3. `<handoff-dir>/report.md`（仅 Worker 写入，严格 ≤ 60 行）
 
 ```markdown
 # Execution Report: <T-XXX> (Round <N>)
@@ -92,12 +96,12 @@
 | `<command 1>` | PASS / FAIL | 简短摘要（勿贴完整日志） |
 
 ## Deviations / Notes
-- 无（或简述与计划的微小偏差及原因；若 `BLOCKED`，注明已写入 `.ai-handoff/escalation.md`）
+- 无（或简述与计划的微小偏差及原因；若 `BLOCKED`，注明已写入 `<handoff-dir>/escalation.md`）
 ```
 
 ---
 
-## 4. `.ai-handoff/review.md`（仅 Planner 写入）
+## 4. `<handoff-dir>/review.md`（仅 Planner 写入）
 
 ```markdown
 # Review: <T-XXX> (Round <N>)
@@ -118,7 +122,7 @@
 
 ---
 
-## 5. `.ai-handoff/escalation.md`（仅 Worker 写入，严格 ≤ 60 行）
+## 5. `<handoff-dir>/escalation.md`（仅 Worker 写入，严格 ≤ 60 行）
 
 ```markdown
 # Escalation Brief: <T-XXX> (<任务简述>)
@@ -153,7 +157,7 @@
 
 ---
 
-## 6. Git Exclude 配置（不修改受跟踪的 `.gitignore`）
+## 6. Git Exclude 配置（仅本地共享工作区 `.ai-handoff/` 模式；云端 `_agents/handoff/` 不配置排除）
 
 仅在仓库根目录存在 `.git/info/exclude` 时执行，且先判断是否已包含 `.ai-handoff/`（幂等）：
 

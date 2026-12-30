@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "project": "World-Base-Auto",
+  "storage": "remote_git",
+  "roles": {
+    "planner": {
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/acc1737b-3af8-4303-97d8-d1b4ae1de3aa",
+      "modelHint": "heavy"
+    },
+    "worker": {
+      "conversationId": "",
+      "modelHint": "light"
+    }
+  },
+  "currentTask": {
+    "id": "T-001",
+    "title": "优化剧情页下一步剧情模块与副API设定/剧情写入（v6.8.0）",
+    "docPath": "_docs/方案-v6.8.0-下一步剧情与副API优化.md",
+    "mode": "planned",
+    "phase": "READY_FOR_DEV",
+    "round": 1,
+    "updatedAt": "2026-12-30T01:05:00Z",
+    "updatedBy": "planner"
+  }
+}

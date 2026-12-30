@@ -29,10 +29,11 @@ description: >-
 
 若你在同一项目中使用两个聊天会话（例如 Planner 重模型规划/验收 + Worker 轻模型执行）：
 
-- **职责分层**：`.ai-handoff/` 负责单任务级本地交接（须写入 `.git/info/exclude`，严禁提交进 Git）；`_agents/HANDOFF.md` 负责 Git 跟踪的仓库级里程碑与跨会话/跨设备接续。
-- **写锁串行**：同一时间只允许一个聊天修改受跟踪文件并推送 `checkpoint`；换另一聊天写代码前，确保上一侧已推送且工作区干净。
-- **避免空推送**：Planner 仅更新 `.ai-handoff/`（计划/验收单）时，不触发 `checkpoint`；若两个聊天在不同沙盒运行，验收前先执行 `status` 同步远端最新提交。
-- **防误提交护栏**：`relay.mjs checkpoint` 默认拦截未忽略的 `.ai-handoff/`，防止污染仓库历史。
+- **职责分层与拓扑适配**：
+  - **本地共享工作区**：`.ai-handoff/` 负责单任务级本地交接（须写入 `.git/info/exclude`，严禁提交进 Git）；Planner 仅更新 `.ai-handoff/` 时不触发 `checkpoint`。
+  - **云端独立沙盒（双 VM 磁盘不共享）**：单任务交接文件改放工作分支（如 `dev`）受跟踪目录 `_agents/handoff/`（可同步归档方案至 `_docs/`）；每次交接状态流转后必须更新 `_agents/HANDOFF.md` 并执行 `checkpoint` 推送远端，另一侧操作前先 `status` / `start` 拉齐最新提交；发版合入 `main` 前随 `HANDOFF.md` 归零清理 `_agents/handoff/`。
+- **写锁串行**：同一时间只允许一个聊天修改受跟踪文件并推送 `checkpoint`；换另一聊天写代码或规划前，确保上一侧已推送且工作区干净。
+- **防误提交护栏**：`relay.mjs checkpoint` 始终拦截未忽略的 `.ai-handoff/`，防止本地临时交接目录误入仓库历史（`_agents/handoff/` 为显式云端交接目录，允许按工作分支提交）。
 
 ## 脚本调用优先级
 

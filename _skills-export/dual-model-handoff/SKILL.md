@@ -1,34 +1,45 @@
 ---
 name: dual-model-handoff
 description: >-
-  双模型双会话协作调度技能（支持轻模型优先 Worker-First）：在轻模型会话（Worker，如 Helium，负责日常直修小 Bug/微调、代码开发与自测）与重模型会话（Planner，如 Neon，负责复杂任务规划、架构决策与验收）之间，通过项目根目录的 `.ai-handoff/` 协议文件实现角色自动识别、复杂度自评与超限文档化升级、任务派发、执行汇报与代码验收，隔离上下文以节省 Token 与额度。当用户提到双模型协作、修 bug/微调、规划/接单/验收/处理升级、planner/worker 分工或跨会话交接时激活。
+  双模型双会话协作调度技能（支持轻模型优先 Worker-First，兼容本地共享工作区与云端独立沙盒）：在轻模型会话（Worker，如 Helium，负责日常直修小 Bug/微调、代码开发与自测）与重模型会话（Planner，如 Neon，负责复杂任务规划、架构决策与验收）之间，通过交接协议目录（本地 `.ai-handoff/` 或云端独立沙盒工作分支 `_agents/handoff/`）实现角色自动识别、复杂度自评与超限文档化升级、任务派发、执行汇报与代码验收，隔离上下文以节省 Token 与额度。当用户提到双模型协作、修 bug/微调、规划/接单/验收/处理升级、planner/worker 分工或跨会话交接时激活。
 ---
 
 # Dual-Model Handoff（双模型双会话协作调度 · 轻模型优先）
 
-通过项目根目录的 `.ai-handoff/` 协议文件，支持 **轻模型优先（Worker-First）** 协作模式：日常小 Bug 和微调直接由轻模型 Worker 闭环完成；一旦超出复杂度阈值或触发执行熔断，Worker 先把需求与已探明的代码上下文总结成精简升级文档（`escalation.md`），再提醒你切到重模型 Planner 做规划与决策，最大化隔离上下文并节省额度。
+通过标准交接协议目录，支持 **轻模型优先（Worker-First）** 协作模式：日常小 Bug 和微调直接由轻模型 Worker 闭环完成；一旦超出复杂度阈值或触发执行熔断，Worker 先把需求与已探明的代码上下文总结成精简升级文档（`escalation.md`），再提醒你切到重模型 Planner 做规划与决策，最大化隔离上下文并节省额度。
 
-## 协作目录与文件职责（`.ai-handoff/`）
+## 协作目录选择与同步模式（本地 vs 云端独立沙盒）
 
-所有交接文件统一放在 `<workspace-root>/.ai-handoff/`：
+按当前运行环境自动选择交接目录 `<handoff-dir>`：
+
+1. **云端独立沙盒模式（Remote Git Handoff）**——满足任一条件即自动启用：
+   - 仓库存在 `_agents/PROTOCOL.md`，且当前运行在云端独立沙盒（如 `Conversation ID` 含 `remote` / `devbox`），或当前工作分支已存在 `_agents/handoff/`。
+   - **交接目录**：`<workspace-root>/_agents/handoff/`（**受 Git 跟踪，仅提交到工作分支如 `dev`，严禁推送保护分支 `main`/`master`**）。若目标仓库有 `_docs/` 方案归档习惯，Planner 可同步保存规划书至 `_docs/` 并在 `state.json` 的 `currentTask.docPath` 与 `_agents/HANDOFF.md` 中索引。
+   - **读前必拉**：每次唤醒执行规划、接单、处理升级、处理阻塞、验收或查状态前，先执行 `node _agents/scripts/relay.mjs status`（若处于保护分支或落后远端则执行 `start` / `git pull --ff-only`）对齐远端工作分支，再读取 `_agents/handoff/`（不存在时兼容回退 `.ai-handoff/`）。
+   - **写后必推**：每当 Planner 或 Worker 完成本轮交接文件写入与状态流转后，同步更新 `_agents/HANDOFF.md` 并执行 `node _agents/scripts/relay.mjs checkpoint "<简短摘要>"` 推送远端工作分支，确保另一侧云端沙盒拉取即可无缝接力。
+   - **发版合入主分支前**：随 `_agents/HANDOFF.md` 归零一并清理 `_agents/handoff/` 临时过程文件（保留 `_docs/` 正式文档）。
+2. **本地共享工作区模式（Local Workspace，默认兜底）**：
+   - 两个会话共享同一本地目录时，交接目录为 `<workspace-root>/.ai-handoff/`。
+   - **Git 卫生（不污染仓库）**：首次在 Git 仓库内初始化 `.ai-handoff/` 时，检查 `<workspace-root>/.git/info/exclude`；若尚未包含 `.ai-handoff/`，则追加一行 `.ai-handoff/`（详见 `references/templates.md`），不要修改受版本控制的 `.gitignore`。
+
+### 文件职责（位于 `<handoff-dir>/`）
 
 | 文件 | 唯一写入方 | 用途 |
 | :--- | :--- | :--- |
-| `state.json` | 双方按状态机更新 | 记录 `planner` / `worker` 绑定的 Conversation ID 与当前任务状态 |
+| `state.json` | 双方按状态机更新 | 记录 `planner` / `worker` 绑定的 Conversation ID、存储模式与当前任务状态 |
 | `plan.md` | **Planner** | 任务目标、关键决策、分步改动清单、目标文件/符号、验证命令、验收标准、熔断条件 |
 | `report.md` | **Worker** | 精简执行汇报（**严格 ≤ 60 行**）：状态、改动文件列表、验证摘要、偏差说明 |
 | `escalation.md` | **Worker** | 超复杂度或执行熔断时的升级摘要（**严格 ≤ 60 行**）：原始需求、已探明代码位置/上下文、触发升级原因、待重模型决策的问题（供 Planner 直接规划，省去重模型重复探索） |
 | `review.md` | **Planner** | 验收结论（`APPROVED` / `CHANGES_REQUESTED`）、精确到 `file:line` 的问题与修复要求 |
 
 - **模板按需读取**：首次初始化或新建上述文件时，先读取 [references/templates.md](./references/templates.md) 获取标准模板。
-- **Git 卫生（不污染仓库）**：首次在 Git 仓库内初始化 `.ai-handoff/` 时，检查 `<workspace-root>/.git/info/exclude`；若尚未包含 `.ai-handoff/`，则追加一行 `.ai-handoff/`（详见 `references/templates.md`），不要修改受版本控制的 `.gitignore`。
 
 ---
 
 ## Step 1：自动角色识别与绑定
 
 1. 从当前系统提示词 `<user_information>` 中直接读取本会话的 `Conversation ID`（**无需执行任何 Shell 命令**）。
-2. 读取 `<workspace-root>/.ai-handoff/state.json`（若存在）。
+2. 若命中「云端独立沙盒模式」，先拉齐远端工作分支（`node _agents/scripts/relay.mjs status`，落后或停在保护分支时 `start` 切至工作分支如 `dev`），再读取 `<handoff-dir>/state.json`（优先 `_agents/handoff/state.json`，其次 `.ai-handoff/state.json`）。
 3. 按以下优先级确定当前会话角色：
    1. **显式绑定/接管**（最高优先级）：用户明确要求 `初始化 planner` / `接管 planner` / `绑定重模型`，或 `初始化 worker` / `接管 worker` / `绑定轻模型` 时，将当前 `Conversation ID` 写入 `state.json` 对应角色的 `conversationId`（覆盖旧 ID，用于上下文过长时新开会话无缝接管）。
    2. **自动匹配 `state.json`**：
@@ -76,20 +87,22 @@ READY_FOR_REVIEW ──(Planner 要求修改, round + 1)──▶ CHANGES_REQUES
 ### 核心职责
 
 1. **规划（Plan / 处理升级 `NEEDS_PLAN`）**：
-   - 若 `.ai-handoff/escalation.md` 存在（尤其是 `phase == "NEEDS_PLAN"` 时），**优先读取 `escalation.md`**，直接复用 Worker 已探明的文件路径、关键符号和报错上下文，避免重模型重复全仓扫描。
-   - 若 `state.json` 显示上一个已完成任务为 `mode: "fast_track"`，顺手简读 `.ai-handoff/report.md` 了解近期直修变动。
+   - 若 `<handoff-dir>/escalation.md` 存在（尤其是 `phase == "NEEDS_PLAN"` 时），**优先读取 `escalation.md`**，直接复用 Worker 已探明的文件路径、关键符号和报错上下文，避免重模型重复全仓扫描。
+   - 若 `state.json` 显示上一个已完成任务为 `mode: "fast_track"`，顺手简读 `<handoff-dir>/report.md` 了解近期直修变动。
    - 仅补充读取决策所需的**最少文件**（禁止大段倾倒无关文件或跑 noisy 调试循环）。
-   - 在方案阶段把设计、接口契约、边界条件和文件落点一次决策清楚，写入自包含的 `.ai-handoff/plan.md`。
-   - 更新 `state.json`：`mode: "planned"`, `phase: "READY_FOR_DEV"`；新任务递增任务 ID（`T-001`, `T-002`…，若接管 `NEEDS_PLAN` 任务则沿用原 ID），重置 `round: 1`，并在 `escalation.md` 顶部标注已处理（或待下次升级覆盖）。
+   - 在方案阶段把设计、接口契约、边界条件和文件落点一次决策清楚，写入自包含的 `<handoff-dir>/plan.md`（若仓库有 `_docs/` 方案规范，可同步归档一份并在 `state.json.currentTask.docPath` 标注）。
+   - 更新 `<handoff-dir>/state.json`：`mode: "planned"`, `phase: "READY_FOR_DEV"`；新任务递增任务 ID（`T-001`, `T-002`…，若接管 `NEEDS_PLAN` 任务则沿用原 ID），重置 `round: 1`，并在 `escalation.md` 顶部标注已处理（或待下次升级覆盖）。
+   - **云端独立沙盒必做**：更新 `_agents/HANDOFF.md` 并执行 `node _agents/scripts/relay.mjs checkpoint "<摘要>"` 将规划推至远端工作分支（严禁碰 `main`）。
 2. **验收（Review）**：
-   - 优先阅读 `.ai-handoff/report.md`，再看 `git diff --stat` 与针对性的 `git diff`（非 Git 项目仅读改动文件）。
+   - 云端独立沙盒下先拉齐远端工作分支最新提交；优先阅读 `<handoff-dir>/report.md`，再看 `git diff --stat` 与针对性的 `git diff`（非 Git 项目仅读改动文件）。
    - 逐条核对 `plan.md` 的验收标准。默认信任 Worker 提供的精简验证输出，仅在结果可疑、不完整或高风险时补跑针对性命令。
-   - 写入 `.ai-handoff/review.md`：
+   - 写入 `<handoff-dir>/review.md`：
      - 全部通过 → `verdict: APPROVED`，更新 `state.json` 为 `phase: "DONE"`。
      - 存在问题 → `verdict: CHANGES_REQUESTED`，逐条列出 `file:line`、问题原因与明确修复指令，更新 `state.json` 为 `phase: "CHANGES_REQUESTED"` 且 `round` 加 1。
+   - **云端独立沙盒必做**：同步更新 `_agents/HANDOFF.md` 并推送 `checkpoint`。
 3. **处理阻塞（Unblock `BLOCKED`）**：
-   - 当 `phase == "BLOCKED"` 时，先读 `.ai-handoff/escalation.md`（若已更新）及 `.ai-handoff/report.md`，仅检查相关代码行。
-   - 做出架构/实现决策，更新 `plan.md`（追加 `## Unblock Decision` 或修订对应步骤），将 `state.json` 置回 `READY_FOR_DEV`。
+   - 当 `phase == "BLOCKED"` 时，先读 `<handoff-dir>/escalation.md`（若已更新）及 `<handoff-dir>/report.md`，仅检查相关代码行。
+   - 做出架构/实现决策，更新 `plan.md`（追加 `## Unblock Decision` 或修订对应步骤），将 `state.json` 置回 `READY_FOR_DEV`（云端模式同步推送 `checkpoint`）。
 
 ### 严格护栏（防越权 & 省额度）
 
@@ -118,19 +131,19 @@ READY_FOR_REVIEW ──(Planner 要求修改, round + 1)──▶ CHANGES_REQUES
 - **判定为可直做（`FAST_TRACK`）**：
   1. 递增任务 ID（`T-001`, `T-002`…），将 `state.json` 置为 `mode: "fast_track"`, `phase: "FAST_TRACK"`。
   2. 直接修改代码并运行针对性验证/测试。
-  3. 完成后写入极简 `.ai-handoff/report.md`（**严格 ≤ 60 行**），将 `state.json` 置为 `phase: "DONE"`。
-  4. **执行中若发现实际超限**（改动将超 3 个文件、必须动架构/公共 API、或同一根因报错连续修复 2 次失败）：**立即停止**，记录已做的局部改动（或按需回滚未完成改动），写入 `.ai-handoff/escalation.md` 并将状态置为 `NEEDS_PLAN` 升级给 Planner。
+  3. 完成后写入极简 `<handoff-dir>/report.md`（**严格 ≤ 60 行**），将 `state.json` 置为 `phase: "DONE"`（云端模式同步更新 `_agents/HANDOFF.md` 并推送 `checkpoint`）。
+  4. **执行中若发现实际超限**（改动将超 3 个文件、必须动架构/公共 API、或同一根因报错连续修复 2 次失败）：**立即停止**，记录已做的局部改动（或按需回滚未完成改动），写入 `<handoff-dir>/escalation.md` 并将状态置为 `NEEDS_PLAN` 升级给 Planner（云端模式同步推送 `checkpoint`）。
 - **判定为超复杂度（立即升级 `NEEDS_PLAN`，不盲目改代码）**：
-  1. 递增任务 ID，写入精简的 `.ai-handoff/escalation.md`（**严格 ≤ 60 行**）：原始需求/Bug、已探明的关键文件与符号、命中的超限标准、待重模型决策的问题（1–3 条）。
-  2. 更新 `state.json` 为 `mode: "planned"`, `phase: "NEEDS_PLAN"`。
+  1. 递增任务 ID，写入精简的 `<handoff-dir>/escalation.md`（**严格 ≤ 60 行**）：原始需求/Bug、已探明的关键文件与符号、命中的超限标准、待重模型决策的问题（1–3 条）。
+  2. 更新 `state.json` 为 `mode: "planned"`, `phase: "NEEDS_PLAN"`（云端模式同步推送 `checkpoint`）。
 
 ### 2. 按计划执行（`READY_FOR_DEV` / `CHANGES_REQUESTED`）
 
-1. 读取 `.ai-handoff/state.json` 和 `.ai-handoff/plan.md`；当 `phase == "CHANGES_REQUESTED"` 时同时读取 `.ai-handoff/review.md`。
+1. 云端独立沙盒下先拉齐远端工作分支，再读取 `<handoff-dir>/state.json` 和 `<handoff-dir>/plan.md`（若 `plan.md` 指向 `docPath` 一并读取）；当 `phase == "CHANGES_REQUESTED"` 时同时读取 `<handoff-dir>/review.md`。
 2. 将 `state.json` 更新为 `phase: "IN_DEV"`。
 3. 严格按 `plan.md` 步骤（或 `review.md` 修复项）执行：读目标文件 → 修改代码 → 运行指定的验证命令 → 在计划范围内修复常规语法、类型、lint、测试报错。
-4. 写入高信噪比、极简的 `.ai-handoff/report.md`（**严格 ≤ 60 行**）：最终状态、改动文件清单（每个文件一句话）、验证命令与简短通过/失败摘要（**禁止粘贴上百行原始日志**）、微小偏差说明。
-5. 更新 `state.json` 为 `READY_FOR_REVIEW`（或 `BLOCKED`）。
+4. 写入高信噪比、极简的 `<handoff-dir>/report.md`（**严格 ≤ 60 行**）：最终状态、改动文件清单（每个文件一句话）、验证命令与简短通过/失败摘要（**禁止粘贴上百行原始日志**）、微小偏差说明。
+5. 更新 `state.json` 为 `READY_FOR_REVIEW`（或 `BLOCKED`）；云端模式同步更新 `_agents/HANDOFF.md` 并执行 `relay.mjs checkpoint` 推送工作分支。
 
 ### 3. 严格护栏与熔断机制
 
@@ -139,14 +152,14 @@ READY_FOR_REVIEW ──(Planner 要求修改, round + 1)──▶ CHANGES_REQUES
   1. `plan.md` 存在影响设计的歧义、矛盾或遗漏需求；
   2. 解决问题必须非平凡地改动计划范围之外的模块/文件；
   3. 同一个构建/测试/运行根因报错在 **连续 2 次修复尝试后仍然失败**（禁止死循环烧 Token）。
-- 触发 `BLOCKED` 时，将最小报错片段（≤ 15 行）、已尝试的 2 次方案、已探明代码上下文及 1–2 个备选方向写入 `.ai-handoff/escalation.md`（严格 ≤ 60 行），同时在 `report.md` 简述状态为 `BLOCKED`。
+- 触发 `BLOCKED` 时，将最小报错片段（≤ 15 行）、已尝试的 2 次方案、已探明代码上下文及 1–2 个备选方向写入 `<handoff-dir>/escalation.md`（严格 ≤ 60 行），同时在 `report.md` 简述状态为 `BLOCKED`（云端模式同步推送 `checkpoint`）。
 
 ### 4. 必选结尾交接提示
 
-- `FAST_TRACK` 完成：`✅ 直做完成（<id>），已将改动与验证摘要写入 .ai-handoff/report.md，无需唤醒重模型（如需抽检可切重模型发「验收」）。`
-- 入口超复杂度升级：`⚠️ 任务 <id> 超出轻模型复杂度阈值（<简述原因>），已将需求与代码探明文档写入 .ai-handoff/escalation.md，请切到重模型 Planner 会话发送「处理升级」或「规划」。`
+- `FAST_TRACK` 完成：`✅ 直做完成（<id>），已将改动与验证摘要写入 <handoff-dir>/report.md，无需唤醒重模型（如需抽检可切重模型发「验收」）。`
+- 入口超复杂度升级：`⚠️ 任务 <id> 超出轻模型复杂度阈值（<简述原因>），已将需求与代码探明文档写入 <handoff-dir>/escalation.md，请切到重模型 Planner 会话发送「处理升级」或「规划」。`
 - 按计划开发完成：`➡️ 任务 <id> 开发与自测完成，请切到重模型 Planner 会话发送「验收」。`
-- 执行中触发熔断：`⚠️ 任务 <id> 触发熔断（BLOCKED），已将最小报错与上下文写入 .ai-handoff/escalation.md，请切到重模型 Planner 会话发送「处理阻塞」。`
+- 执行中触发熔断：`⚠️ 任务 <id> 触发熔断（BLOCKED），已将最小报错与上下文写入 <handoff-dir>/escalation.md，请切到重模型 Planner 会话发送「处理阻塞」。`
 
 ---
 
