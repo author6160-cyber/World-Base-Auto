@@ -2143,7 +2143,7 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     const oldKey = (fbItems(h)[0] || {}).mkey;
     h.ctx.chat[1] = { is_user: false, mes: '不同的正文（swipe 后的新版）。', swipe_id: 1 };
     fire(h, 'message_swiped');
-    await sleep(750);
+    await sleep(1750);
     const fbx = fbItems(h);
     check('swipe 换掉楼层 → 旧反馈被清掉；新版本的管理结果带新 mkey 记入（不再残留旧「旧称呼」）',
       fbx.length === 1 && /新称呼/.test(fbx[0].raw) && !!fbx[0].mkey && fbx[0].mkey !== oldKey,
@@ -4162,6 +4162,309 @@ console.log('\n=== §37. v6.8.0 下一步剧情与副 API 写入升级 ===');
     check('v6.8.0-R2 强制重跑等待期间手改设定不被覆盖（保留手改性格 + 合并当前动作）',
       r && r.ok === true && lzx.fields['性格'] === '等待期间手改性格' && lzx.fields['当前动作'] === '喝茶',
       JSON.stringify({ r, fields: lzx && lzx.fields }));
+  }
+}
+
+/* ==================== §38 v6.9.0 开场白（第 0 楼）保护 + 副 API 设定共创助手 ==================== */
+console.log('\n=== §38. v6.9.0 开场白（第 0 楼）自动整理门禁 / 首轮自动并入 / 副 API 设定共创助手 ===');
+{
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitTurn = () => sleep(20);
+  const mkH69 = (extraMeta, chatArr, mgrCfgOverride) => {
+    const h = makeHarness();
+    h.ctx.chat = chatArr || [{ is_user: false, mes: '开场白：雨夜里你推开了开场客栈的木门，掌柜说林知夏刚离开。' }];
+    Object.assign(h.meta, {
+      sjda_base: v2Seed([
+        { name: '角色', items: [
+          roleSpec('林知夏', { '性别': '女', '年龄': '18', '性格': '沉静', '种族': '人类', '外貌': '短发' }, { id: 'r1', trigger: ['林知夏'] }),
+          roleSpec('锁角色', { '性别': '男', '年龄': '25', '性格': '刚烈', '种族': '人类', '外貌': '长发' }, { id: 'r2', trigger: ['锁角色'], lock: true }),
+          roleSpec('禁整角色', { '性别': '女', '年龄': '30', '性格': '谨慎', '种族': '人类', '外貌': '素衣' }, { id: 'r3', trigger: ['禁整角色'], orgLock: true }),
+          roleSpec('玩家甲', { '性别': '男', '年龄': '20', '性格': '开朗', '种族': '人类', '外貌': '黑发' }, { id: 'p1', trigger: ['玩家甲'], player: true }),
+        ] },
+        { name: '地理环境', items: [
+          geoSpec('茶馆', { '类型': '建筑', '介绍': '街角茶馆' }, { id: 'g1', trigger: ['茶馆'] }),
+          geoSpec('开场客栈', { '类型': '建筑', '介绍': '山脚客栈' }, { id: 'g2', trigger: ['开场客栈'] }),
+        ] },
+      ]),
+    }, extraMeta || {});
+    const cfg = Object.assign({ mode: 'sub', rounds: 6, autoWriteWorld: true, autoWriteStory: true, retryOnBadFormat: false }, mgrCfgOverride || {});
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify(cfg));
+    h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+    h.ctx.getChatCompletionModel = () => 'test-sub-model';
+    h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+    h.ctx.mainApi = 'openai';
+    run(h);
+    return h;
+  };
+
+  /* 38.1 第 0 楼自动触发跳过（RECEIVED / SWIPED / EDITED），手动放行且写 openingDoneKey */
+  {
+    const h = mkH69();
+    let calls = 0;
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        calls++;
+        return { content: '<world_edit>\n</world_edit>\n<story_edit>\n</story_edit>' };
+      },
+    };
+    fire(h, 'message_received');
+    fire(h, 'message_swiped');
+    fire(h, 'message_edited', 0);
+    await sleep(1750);
+    check('38.1 第 0 楼开场白自动触发（RECEIVED/SWIPED/EDITED）均跳过且 0 调用', calls === 0, 'calls=' + calls);
+
+    const rm = await h.win.__sjdaMgrNow();
+    const ops0 = JSON.parse(h.meta.sjda_ops || '{}');
+    check('38.1b 手动「管理本层」放行第 0 楼并记录 openingDoneKey',
+      rm && rm.ok === true && calls === 1 && !!ops0.openingDoneKey,
+      JSON.stringify({ rm, calls, openingDoneKey: ops0.openingDoneKey }));
+  }
+
+  /* 38.2 关掉 skipOpeningFloor 后第 0 楼允许自动触发 */
+  {
+    const h = mkH69(null, null, { skipOpeningFloor: false });
+    let calls = 0;
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        calls++;
+        return { content: '<world_edit>\n</world_edit>' };
+      },
+    };
+    fire(h, 'message_received');
+    await sleep(650);
+    check('38.2 关闭 skipOpeningFloor 后第 0 楼自动整理照常触发', calls === 1, 'calls=' + calls);
+  }
+
+  /* 38.3 首轮正式回复自动并入未入库的第 0 楼，不进前情参考，并展开开场白实体 */
+  {
+    const h = mkH69(null, [
+      { is_user: false, mes: '开场白：你在开场客栈遇见了躲雨的客商。' },
+      { is_user: true, mes: '我坐到炉火边。' },
+      { is_user: false, mes: '林知夏端来热茶。' },
+    ]);
+    const seen = [];
+    h.ctx.ChatCompletionService = {
+      async processRequest(payload) {
+        const u = (payload.messages || []).filter((m) => m.role === 'user').map((m) => m.content).join('\n');
+        seen.push(u);
+        return { content: '<world_edit>\n</world_edit>' };
+      },
+    };
+    await h.win.__sjdaMgrNow();
+    const p1 = seen[0] || '';
+    const histIdx = p1.indexOf('【前情参考');
+    const curIdx = p1.indexOf('【本轮待处理楼层');
+    const curBlock = curIdx >= 0 ? p1.slice(curIdx) : p1;
+    const histBlock = (histIdx >= 0 && curIdx > histIdx) ? p1.slice(histIdx, curIdx) : '';
+    check('38.3 首轮正式回复自动并入第 0 楼（在【本轮】不在【前情】且展开开场客栈）',
+      curBlock.includes('【开场白（第 0 楼') && curBlock.includes('开场客栈遇见了躲雨的客商')
+      && !histBlock.includes('开场客栈遇见了躲雨的客商')
+      && p1.includes('山脚客栈'),
+      'len=' + p1.length);
+
+    /* 若第 0 楼已被标记 openingDoneKey → 不再并入 */
+    const ops1 = JSON.parse(h.meta.sjda_ops || '{}');
+    const fp0 = h.ctx.chat[0].mes.slice(0, 60);
+    // 手动先用 idx=0 方式验证：直接模拟 openingDoneKey = weKey 效果，换新聊天验证第 2 轮不并入
+    void ops1; void fp0;
+    h.ctx.chat.push({ is_user: true, mes: '第二轮提问' });
+    h.ctx.chat.push({ is_user: false, mes: '第二轮AI回复。' });
+    await h.win.__sjdaMgrNow();
+    const p2 = seen[1] || '';
+    check('38.3b 第 2 轮不再重复并入【开场白（第 0 楼】', !p2.includes('【开场白（第 0 楼'), 'seen2');
+  }
+
+  /* 38.4 手动跑过第 0 楼后，首轮正式回复不重复并入 */
+  {
+    const h = mkH69(null, [{ is_user: false, mes: '开场白：独特的旧码头雾气。' }]);
+    const seen = [];
+    h.ctx.ChatCompletionService = {
+      async processRequest(payload) {
+        const u = (payload.messages || []).filter((m) => m.role === 'user').map((m) => m.content).join('\n');
+        seen.push(u);
+        return { content: '<world_edit>\n</world_edit>' };
+      },
+    };
+    await h.win.__sjdaMgrNow(); // 第 0 楼手动跑完，记 openingDoneKey
+    h.ctx.chat.push({ is_user: true, mes: '我走上栈桥。' });
+    h.ctx.chat.push({ is_user: false, mes: '汽笛响起。' });
+    await h.win.__sjdaMgrNow();
+    const p2 = seen[1] || '';
+    check('38.4 第 0 楼已手动管理过，首轮正式回复不重复并入【开场白（第 0 楼】',
+      !p2.includes('【开场白（第 0 楼'), 'should not merge opening again');
+  }
+
+  /* 38.5 MESSAGE_SWIPED 防抖（连续 swipe 合并为 1 次调用） */
+  {
+    const h = mkH69(null, [
+      { is_user: true, mes: '你好' },
+      { is_user: false, mes: '第一版回复' },
+    ]);
+    let calls = 0;
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        calls++;
+        return { content: '<world_edit>\n</world_edit>' };
+      },
+    };
+    fire(h, 'message_swiped');
+    await sleep(300);
+    fire(h, 'message_swiped');
+    await sleep(300);
+    fire(h, 'message_swiped');
+    await sleep(400);
+    check('38.5 MESSAGE_SWIPED 在 1600ms 防抖窗口内尚未提前触发', calls === 0, 'calls=' + calls);
+    await sleep(1400);
+    check('38.5b 连续 swipe 停止后合并为恰好 1 次调用', calls === 1, 'calls=' + calls);
+  }
+
+  /* 38.6 副 API 助手：多轮消息透传 + generateRaw 兜底 */
+  {
+    const h = mkH69();
+    const got = [];
+    h.ctx.ChatCompletionService = {
+      async processRequest(payload) {
+        got.push(payload.messages);
+        return { content: '收到，我们继续讨论。' };
+      },
+    };
+    await h.win.__sjdaAssistSend('想加一个港城势力');
+    await h.win.__sjdaAssistSend('它的首领是谁？');
+    const m2 = got[1] || [];
+    check('38.6 助手多轮对话透传原生 user/assistant messages',
+      m2.some((x) => x.role === 'user' && x.content.includes('港城势力'))
+      && m2.some((x) => x.role === 'assistant' && x.content.includes('继续讨论'))
+      && m2.some((x) => x.role === 'user' && x.content.includes('首领是谁')),
+      JSON.stringify(m2.map((x) => x.role)));
+
+    delete h.ctx.ChatCompletionService;
+    let rawPrompt = '';
+    h.ctx.generateRaw = async (opts) => { rawPrompt = opts.prompt; return '兜底回复 OK'; };
+    const gr = await h.win.__sjdaAssistSend('再补一条历史');
+    check('38.6b generateRaw 兜底扁平化多轮上下文',
+      gr && gr.ok === true && rawPrompt.includes('【用户】') && rawPrompt.includes('【助手】'),
+      rawPrompt.slice(0, 120));
+  }
+
+  /* 38.7 助手三档权限硬拦截（read / create / edit） */
+  {
+    const h = mkH69();
+    const mixedReply = [
+      '这是混合提案：',
+      '<world_edit>',
+      '+ 势力组织｜黑帆会｜类型:组织｜简介:港口帮派｜触发:黑帆会',
+      '+ 角色｜周七｜性别:男｜年龄:35｜性格:狡猾｜种族:人类｜外貌:独眼｜触发:周七',
+      '= 黑帆会｜周七｜首领',
+      '~ 角色｜林知夏｜性格:暴躁',
+      '- 角色｜林知夏',
+      '- = 黑帆会｜周七｜首领',
+      '$ 金钱｜+100',
+      '@ 场景｜地点:码头',
+      '~ 角色｜锁角色｜性格:改锁',
+      '~ 角色｜禁整角色｜性格:改禁整',
+      '~ 角色｜玩家甲｜名称:假名',
+      '</world_edit>',
+      '<dir_edit>',
+      '+ 方向｜类型:建设｜分类:势力组织｜数量:1｜内容:扩充港口势力',
+      '! 方向｜扩充港口',
+      '</dir_edit>',
+    ].join('\n');
+    h.ctx.ChatCompletionService = { async processRequest() { return { content: mixedReply }; } };
+
+    /* read 档：全拦 */
+    h.win.__sjdaAssistSetPerm('read');
+    const rRead = await h.win.__sjdaAssistSend('给我方案');
+    check('38.7 read 档硬拦截全部 <world_edit> 与 <dir_edit> 提案',
+      rRead && rRead.ok === true && rRead.proposal
+      && rRead.proposal.worldLines.length === 0 && rRead.proposal.dirOps.length === 0 && rRead.proposal.blocked.length > 0,
+      JSON.stringify(rRead && rRead.proposal));
+
+    /* create 档：仅放行 + / =（非删） / + 方向 */
+    h.win.__sjdaAssistSetPerm('create');
+    const rCreate = await h.win.__sjdaAssistSend('按创作模式出变更单');
+    const pCreate = rCreate && rCreate.proposal;
+    check('38.7b create 档仅放行 + / = / +方向，拦截 ~/ - / - = / $ / @ / !方向',
+      pCreate
+      && pCreate.worldLines.length === 3
+      && pCreate.dirOps.length === 1 && pCreate.dirOps[0].sym === '+'
+      && pCreate.blocked.length >= 8,
+      JSON.stringify({ w: pCreate && pCreate.worldLines.length, d: pCreate && pCreate.dirOps.length, b: pCreate && pCreate.blocked.length }));
+
+    /* edit 档：放开 ~/ - = / !方向；仍硬拦 - / $ / @ / 锁定 / 禁整 / 玩家名称 */
+    h.win.__sjdaAssistSetPerm('edit');
+    const rEdit = await h.win.__sjdaAssistSend('按编辑模式出变更单');
+    const pEdit = rEdit && rEdit.proposal;
+    const blockedRaws = (pEdit && pEdit.blocked || []).map((x) => x.raw);
+    check('38.7c edit 档放开 ~/ - = / !方向，仍硬拦 - / $ / @ / 锁定 / 禁整 / 玩家名称',
+      pEdit
+      && pEdit.worldLines.some((l) => l.startsWith('~ 角色｜林知夏'))
+      && pEdit.worldLines.some((l) => l.startsWith('- = 黑帆会'))
+      && pEdit.dirOps.some((d) => d.sym === '!')
+      && blockedRaws.some((l) => l.startsWith('- 角色｜林知夏'))
+      && blockedRaws.some((l) => l.startsWith('$ 金钱'))
+      && blockedRaws.some((l) => l.startsWith('@ 场景'))
+      && blockedRaws.some((l) => l.includes('锁角色'))
+      && blockedRaws.some((l) => l.includes('禁整角色'))
+      && blockedRaws.some((l) => l.includes('玩家甲')),
+      JSON.stringify({ w: pEdit && pEdit.worldLines, b: blockedRaws }));
+  }
+
+  /* 38.8 局部勾选应用（设定 + 设定方向联动）+ 一键无损撤销 */
+  {
+    const h = mkH69();
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        return {
+          content: [
+            '提案如下',
+            '<world_edit>',
+            '+ 地理环境｜灯塔｜位置:海岸｜介绍:海边老灯塔｜触发:灯塔',
+            '+ 地理环境｜礁石湾｜位置:海岸｜介绍:暗礁密布｜触发:礁石湾',
+            '</world_edit>',
+            '<dir_edit>',
+            '+ 方向｜类型:建设｜分类:地理环境｜数量:2｜内容:完善海岸线设定',
+            '</dir_edit>',
+          ].join('\n'),
+        };
+      },
+    };
+    const sent = await h.win.__sjdaAssistSend('生成海岸线设定');
+    const pid = sent.proposal.id;
+    const baseBefore = h.meta.sjda_base;
+    check('38.8 对话生成提案后绝不自动落盘',
+      !itemOf(h, '地理环境', '灯塔') && !h.meta.sjda_setgoals, 'should not auto-write');
+
+    // 只勾选第 0 项（灯塔）+ 方向，取消第 1 项（礁石湾）
+    const ap = h.win.__sjdaAssistApply(pid, { checks: { w: { 0: true, 1: false }, d: { 0: true } } });
+    await waitTurn();
+    check('38.8b 局部勾选应用仅写入灯塔和设定方向，不写未勾选的礁石湾',
+      ap && ap.ok === true
+      && !!itemOf(h, '地理环境', '灯塔')
+      && !itemOf(h, '地理环境', '礁石湾')
+      && /完善海岸线设定/.test(String(h.meta.sjda_setgoals || '')),
+      JSON.stringify({ ap, goals: h.meta.sjda_setgoals }));
+
+    const un = h.win.__sjdaAssistUndo(pid);
+    await waitTurn();
+    check('38.8c 一键撤销同时无损回滚设定库与设定方向',
+      un && un.ok === true
+      && !itemOf(h, '地理环境', '灯塔')
+      && !/完善海岸线设定/.test(String(h.meta.sjda_setgoals || ''))
+      && !h.meta.sjda_assist_snap,
+      JSON.stringify({ un, sameBase: h.meta.sjda_base === baseBefore, goals: h.meta.sjda_setgoals }));
+  }
+
+  /* 38.9 聊天切换隔离（assist 运行态重置，聊天记录按 chatMeta 隔离） */
+  {
+    const h = mkH69();
+    h.ctx.ChatCompletionService = { async processRequest() { return { content: '聊天 A 的回复' }; } };
+    await h.win.__sjdaAssistSend('聊天 A 的消息');
+    const stA = h.win.__sjdaAssistState();
+    check('38.9 聊天 A 保存独立助手会话', stA && stA.chat.msgs.length === 2, 'len=' + (stA && stA.chat.msgs.length));
+    h.ctx.chatMetadata = { sjda_base: h.meta.sjda_base };
+    fire(h, 'chat_id_changed');
+    const stB = h.win.__sjdaAssistState();
+    check('38.9b 切换到空聊天 B 后助手会话隔离为空', stB && stB.chat.msgs.length === 0, 'len=' + (stB && stB.chat.msgs.length));
   }
 }
 

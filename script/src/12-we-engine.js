@@ -65,6 +65,8 @@
       orgState: (o && o.orgState && typeof o.orgState === 'object') ? o.orgState : null,
       /* v5.2.0：副 API 管理员最近一次状态（配置页显示；readOps 必须带出来，否则 writeOps 时会被丢） */
       mgrLast: (o && o.mgrLast && typeof o.mgrLast === 'object') ? o.mgrLast : null,
+      /* v6.9.0：第 0 楼开场白已完成标记（避免首轮正式回复重复并入） */
+      openingDoneKey: (o && typeof o.openingDoneKey === 'string') ? o.openingDoneKey : '',
       dirPatches: dirPatches,
       dirLast: (o && o.dirLast && typeof o.dirLast === 'object') ? o.dirLast : null,
       /* v6.0.0 P5：最近一次整库维护记录（必须带出，否则 writeOps 时会被丢） */

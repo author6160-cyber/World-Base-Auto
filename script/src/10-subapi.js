@@ -1053,9 +1053,15 @@
     const c = ctx();
     const cfg = orgCfg();
     const extras = orgPresetFragments();
+    const turnMsgs = (Array.isArray(opts.messages) && opts.messages.length)
+      ? opts.messages.map((m) => ({
+          role: (m && m.role === 'assistant') ? 'assistant' : 'user',
+          content: String((m && m.content) || ''),
+        })).filter((m) => m.content.trim())
+      : [];
     const msgs = [{ role: 'system', content: sys }]
       .concat(extras.map((e) => ({ role: (e.role === 'user' || e.role === 'assistant') ? e.role : 'system', content: e.content })))
-      .concat([{ role: 'user', content: user }]);
+      .concat(turnMsgs.length ? turnMsgs : [{ role: 'user', content: user }]);
     const useProfile = (opts.profile != null && String(opts.profile).trim() !== '') ? String(opts.profile).trim() : String(cfg.profile || '').trim();
     const customModel = (opts.model != null && String(opts.model).trim() !== '') ? String(opts.model).trim() : String(cfg.model || '').trim();
     const maxTok = Number.isFinite(Number(opts.maxTokens)) ? Math.max(256, Math.floor(Number(opts.maxTokens))) : (Number(cfg.maxTokens) || 8192);
@@ -1114,7 +1120,10 @@
         }
         /* generateRaw 只有 systemPrompt + prompt 两个槽：勾选的预设片段按顺序并在 systemPrompt 末尾 */
         const rawSys = extras.length ? [sys].concat(extras.map((e) => e.content)).join('\n\n') : sys;
-        const r = await c.generateRaw({ systemPrompt: rawSys, prompt: user, responseLength: maxTok });
+        const rawPrompt = turnMsgs.length
+          ? turnMsgs.map((m) => (m.role === 'assistant' ? '【助手】\n' : '【用户】\n') + m.content).join('\n\n')
+          : user;
+        const r = await c.generateRaw({ systemPrompt: rawSys, prompt: rawPrompt, responseLength: maxTok });
         return String(r == null ? '' : r);
       }
       throw new Error('当前酒馆没有可用的对话接口（ChatCompletionService / generateRaw 均不可用）');
@@ -1424,14 +1433,24 @@
   const MGR_DEFAULT_ROUNDS = 6;
   const MGR_MAX_ROUNDS = 20;
   const MGR_DELAY_MS = 500;
+  const MGR_SWIPE_DELAY_MS = 1600;
   let mgrBusy = false;
   let mgrPending = false;
   let mgrTimer = null;
   let mgrModeEpoch = 0;
   let mgrRunning = null;
 
+  function mgrIsOpeningOnly(arr, id) {
+    return Number(id) === 0 && Array.isArray(arr) && !!(arr[0] && !arr[0].is_user) && !arr.some((m) => m && m.is_user);
+  }
+  function mgrOpeningOnlyNow() {
+    try {
+      const arr = ctx().chat || [];
+      return arr.length > 0 && mgrIsOpeningOnly(arr, 0);
+    } catch (e) { return false; }
+  }
   function mgrCfg() {
-    const def = { mode: 'main', rounds: MGR_DEFAULT_ROUNDS, tidyWithFloor: false, autoWriteWorld: true, autoWriteStory: true, retryOnBadFormat: true };
+    const def = { mode: 'main', rounds: MGR_DEFAULT_ROUNDS, tidyWithFloor: false, autoWriteWorld: true, autoWriteStory: true, retryOnBadFormat: true, skipOpeningFloor: true };
     try {
       const gs = globalStore();
       if (!gs) return def;
@@ -1446,6 +1465,7 @@
         autoWriteWorld: (o && typeof o.autoWriteWorld === 'boolean') ? o.autoWriteWorld : true,
         autoWriteStory: (o && typeof o.autoWriteStory === 'boolean') ? o.autoWriteStory : true,
         retryOnBadFormat: (o && typeof o.retryOnBadFormat === 'boolean') ? o.retryOnBadFormat : true,
+        skipOpeningFloor: (o && typeof o.skipOpeningFloor === 'boolean') ? o.skipOpeningFloor : true,
       };
     } catch (e) { return def; }
   }
@@ -1461,6 +1481,7 @@
       autoWriteWorld: has('autoWriteWorld') ? !!patch.autoWriteWorld : cur.autoWriteWorld,
       autoWriteStory: has('autoWriteStory') ? !!patch.autoWriteStory : cur.autoWriteStory,
       retryOnBadFormat: has('retryOnBadFormat') ? !!patch.retryOnBadFormat : cur.retryOnBadFormat,
+      skipOpeningFloor: has('skipOpeningFloor') ? !!patch.skipOpeningFloor : cur.skipOpeningFloor,
     };
     try { const gs = globalStore(); if (gs) gs.set(MGR_CFG_KEY, JSON.stringify(next)); } catch (e) {}
     return next;
@@ -1763,11 +1784,32 @@
     try { arr = ctx().chat || []; } catch (e) { arr = []; }
     const targetIdx = (floorIdx != null && arr[floorIdx]) ? Number(floorIdx) : mgrLastAiIdx();
     if (!(targetIdx >= 0 && targetIdx < arr.length) || !arr[targetIdx]) {
-      return { historyText: mgrRecentDialogue(rounds), targetText: '', floorNum: 0, lastAiText: '', prevUserText: '' };
+      return { historyText: mgrRecentDialogue(rounds), targetText: '', floorNum: 0, lastAiText: '', prevUserText: '', openingIncluded: false, openingText: '' };
     }
     const startTarget = (targetIdx > 0 && arr[targetIdx - 1] && arr[targetIdx - 1].is_user) ? targetIdx - 1 : targetIdx;
     const histTake = Math.max(0, (Math.max(1, Number(rounds) || MGR_DEFAULT_ROUNDS) - 1) * 2);
-    const histSlice = histTake > 0 ? arr.slice(Math.max(0, startTarget - histTake), startTarget) : [];
+    let openingIncluded = false;
+    let openingText = '';
+    if (mgrCfg().skipOpeningFloor !== false && targetIdx > 0 && arr[0] && !arr[0].is_user) {
+      const noEarlierAi = !arr.slice(1, targetIdx).some((m) => m && !m.is_user);
+      if (noEarlierAi) {
+        const key0 = weKey(arr[0]);
+        let done0 = false;
+        try {
+          const o0 = readOps();
+          done0 = !!((o0.patches && o0.patches[key0]) || o0.openingDoneKey === key0);
+        } catch (e) {}
+        const txt0 = mgrStripEdit(arr[0].mes).trim();
+        if (!done0 && txt0) {
+          openingIncluded = true;
+          openingText = txt0;
+        }
+      }
+    }
+    const rawHistStart = Math.max(0, startTarget - histTake);
+    const histSlice = histTake > 0
+      ? arr.slice(rawHistStart, startTarget).filter((m, off) => !(openingIncluded && (rawHistStart + off) === 0))
+      : [];
     const fmt = (m) => {
       if (!m) return '';
       const txt = mgrStripEdit(m.mes).trim();
@@ -1775,10 +1817,13 @@
       return (m.is_user ? '【用户】\n' : '【AI 正文】\n') + txt;
     };
     const historyText = histSlice.map(fmt).filter(Boolean).join('\n\n');
-    const targetText = arr.slice(startTarget, targetIdx + 1).map(fmt).filter(Boolean).join('\n\n');
+    const coreTargetText = arr.slice(startTarget, targetIdx + 1).map(fmt).filter(Boolean).join('\n\n');
+    const targetText = openingIncluded
+      ? ('【开场白（第 0 楼 · 已定稿且尚未入库，请与本轮一并整理）】\n' + openingText + (coreTargetText ? ('\n\n' + coreTargetText) : ''))
+      : coreTargetText;
     const lastAiText = (!arr[targetIdx].is_user) ? mgrStripEdit(arr[targetIdx].mes || '').trim() : '';
     const prevUserText = (startTarget < targetIdx && arr[startTarget]) ? mgrStripEdit(arr[startTarget].mes || '').trim() : '';
-    return { historyText, targetText, floorNum: targetIdx + 1, lastAiText, prevUserText };
+    return { historyText, targetText, floorNum: targetIdx + 1, lastAiText, prevUserText, openingIncluded, openingText };
   }
   function mgrTieredBaseContext(base, lastAiText, prevUserText) {
     const hay = String(lastAiText || '') + '\n' + String(prevUserText || '');
@@ -1862,7 +1907,8 @@
     const dParts = dirOnly ? null : mgrFloorDialogueParts(cfg.rounds, floorIdx);
     const secs = [];
     if (!dirOnly && !tidy) {
-      const tier = mgrTieredBaseContext(base, dParts.lastAiText, dParts.prevUserText);
+      const matchAi = dParts.lastAiText + (dParts.openingText ? ('\n' + dParts.openingText) : '');
+      const tier = mgrTieredBaseContext(base, matchAi, dParts.prevUserText);
       secs.push('【设定库现状 · 在场与本轮相关条目（含玩家块）】\n' + tier.activeText);
       secs.push('【其余设定目录（精简索引；如本轮提及仍可用 ~ 修改）】\n' + tier.indexText);
     } else {
@@ -2082,6 +2128,10 @@
     const modeEpoch0 = mgrModeEpoch;
     try {
       const cfgRun = mgrCfg();
+      if (!manual && cfgRun.skipOpeningFloor !== false && mgrIsOpeningOnly(arr, id)) {
+        log('[副API管理] 第 0 楼为开场白且尚未开局，跳过自动整理');
+        return { ok: true, skipped: true, why: 'opening_floor' };
+      }
       const writeWorld = cfgRun.autoWriteWorld !== false;
       const writeStory = cfgRun.autoWriteStory !== false;
       if (!writeWorld && !writeStory) {
@@ -2230,6 +2280,7 @@
       if (evN) briefs.push('@ 事件 ' + evN + ' 条');
       const skipBriefs = r.skip.slice(0, 6).map((x) => String(x.why || x.raw || '').slice(0, 120));
       o.last = { mesId: id, key: key, fp: weFp(msg, id), snap: '', at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length, lines, src: 'sub' };
+      if (id === 0) o.openingDoneKey = key;
       o.mgrLast = {
         floor: id + 1, at: Date.now(), n: nDone, worldN, storyN, sceneCh, evN, skipN: nSkip,
         raw: ops.length, model: orgModelLabel(), err: '',
@@ -2406,9 +2457,10 @@
       }
     }
   }
-  function mgrAfterMessage() {
+  function mgrAfterMessage(opts) {
     if (!mgrIsSub()) return;
     if (mgrTimer) { clearTimeout(mgrTimer); mgrTimer = null; }
+    const waitMs = (opts && Number.isFinite(Number(opts.delayMs)) && Number(opts.delayMs) >= 0) ? Number(opts.delayMs) : MGR_DELAY_MS;
     const chatKey0 = orgChatKey();
     mgrTimer = setTimeout(() => {
       mgrTimer = null;
@@ -2417,7 +2469,7 @@
         if (chatKey0 && orgChatKey() !== chatKey0) return;
         mgrRunFloor(null, { manual: false });
       } catch (e) {}
-    }, MGR_DELAY_MS);
+    }, waitMs);
   }
   function mgrUndoFloor(idx) {
     const id = (idx == null) ? mgrLastAiIdx() : Number(idx);
@@ -2433,11 +2485,12 @@
           || (stU.sceneLog || []).some((x) => x && String(x.mkey || '') === key);
       } catch (e) { return false; }
     })();
-    if (!o.patches[key] && !hasStory) return { ok: false, why: 'no_patch' };
+    if (!o.patches[key] && !hasStory && !(id === 0 && o.openingDoneKey === key)) return { ok: false, why: 'no_patch' };
     const w = hostWin();
     if (w && typeof w.confirm === 'function' && !w.confirm('撤销第 ' + (id + 1) + ' 楼的副 API 管理结果？（回到本层之前的设定）')) return { ok: false, why: 'cancelled' };
     if (o.patches[key]) delete o.patches[key];
     if (o.dirPatches && o.dirPatches[key]) delete o.dirPatches[key];
+    if (id === 0 && o.openingDoneKey === key) delete o.openingDoneKey;
     const st = weRebuild(chatLen(), o);
     if (st) { WE_AI_WRITING = true; try { writeBase(st.base); } finally { WE_AI_WRITING = false; } }
     try { fbDropFloorKeys([key]); } catch (e) {}
@@ -2481,6 +2534,7 @@
               + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrstory="1"' + (cfg.autoWriteStory !== false ? ' checked' : '') + '><span>自动写剧情场景 / 事件（&lt;story_edit&gt;）</span></label>'
               + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrtidy="1"' + (cfg.tidyWithFloor ? ' checked' : '') + '><span>每轮顺手整理整库（默认关；关时仅增量记录，整库整理交给「整库维护」）</span></label>'
               + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrretry="1"' + (cfg.retryOnBadFormat !== false ? ' checked' : '') + '><span>格式失守时自动纠偏重试 1 次</span></label>'
+              + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrskip0="1"' + (cfg.skipOpeningFloor !== false ? ' checked' : '') + '><span>跳过开场白（第 0 楼）自动整理（默认开；选好开场白发出首条消息后自动并入首轮一并整理，也可点「管理本层」提前整理）</span></label>'
               + '</div>'
               + statusHtml
               + '<div class="sjda-itemrelacts" style="margin-top:6px"><button class="sjda-btn" data-sjda-mgrnow="1">立即管理本层</button><button class="sjda-btn" data-sjda-mgrundo="1">撤销本层管理</button></div>'

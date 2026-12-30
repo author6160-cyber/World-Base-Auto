@@ -2555,6 +2555,80 @@ console.log('\n=== 5ac. v6.6.0 人物长期规划：人物表单 / 玩家资料�
   closeP();
 }
 
+/* ==================== v6.9.0 UI：开场白保护开关 + 提示 + 副 API 设定助手抽屉 ==================== */
+{
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  openCur();
+  click(P().querySelector('[data-sjda-tab="cfg"]'));
+  const skip0Cb = P().querySelector('[data-sjda-mgrskip0="1"]');
+  check('v6.9.0 配置页存在「跳过开场白（第 0 楼）」开关且默认勾选', !!skip0Cb && skip0Cb.checked === true);
+  if (skip0Cb) {
+    skip0Cb.checked = false;
+    skip0Cb.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+    check('v6.9.0 取消跳过开场白开关后持久化 skipOpeningFloor=false',
+      JSON.parse(ctx.accountStorage.getItem('sjda_mgrcfg') || '{}').skipOpeningFloor === false);
+    const skip0Cb2 = P().querySelector('[data-sjda-mgrskip0="1"]');
+    if (skip0Cb2) {
+      skip0Cb2.checked = true;
+      skip0Cb2.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+    }
+  }
+
+  /* 第 0 楼开场白等待提示 */
+  const oldChat = ctx.chat.slice();
+  const oldOps = ctx.chatMetadata.sjda_ops;
+  ctx.chat.splice(0, ctx.chat.length, { is_user: false, mes: '这是开场白，还没开始第一轮对话。' });
+  delete ctx.chatMetadata.sjda_ops;
+  click(P().querySelector('[data-sjda-tab="story"]'));
+  const barText = (P().querySelector('[data-sjda-mgrbar="1"]') || {}).textContent || '';
+  check('v6.9.0 仅第 0 楼未开局时剧情页状态条提示等待开局', /等待开局/.test(barText), barText);
+  click(P().querySelector('[data-sjda-tab="inj"]'));
+  check('v6.9.0 仅第 0 楼未开局时注入页诊断卡提示等待开局', /等待开局/.test(P().textContent || ''));
+  ctx.chat.splice(0, ctx.chat.length, ...oldChat);
+  if (oldOps != null) ctx.chatMetadata.sjda_ops = oldOps;
+
+  /* 顶栏「助手」入口与设定方向页「💬 聊需求共创」入口 */
+  const hdrBtn = P().querySelector('.sjda-actions [data-sjda-assist="1"]');
+  check('v6.9.0 标题栏存在「助手」按钮', !!hdrBtn);
+  click(hdrBtn);
+  check('v6.9.0 点击顶栏「助手」打开助手抽屉（含三档权限胶囊）',
+    !!P().querySelector('.sjda-assistbox')
+    && !!P().querySelector('[data-sjda-assistperm="read"]')
+    && !!P().querySelector('[data-sjda-assistperm="create"]')
+    && !!P().querySelector('[data-sjda-assistperm="edit"]'));
+  click(P().querySelector('[data-sjda-assistperm="edit"]'));
+  check('v6.9.0 点击权限胶囊切换为 edit 并高亮',
+    P().querySelector('[data-sjda-assistperm="edit"]').classList.contains('is-on'));
+  click(P().querySelector('[data-sjda-sheetclose="1"]'));
+
+  click(P().querySelector('[data-sjda-tab="dirs"]'));
+  const dirAssistBtn = P().querySelector('[data-sjda-assist="dir"]');
+  check('v6.9.0 设定方向页存在「💬 聊需求共创」按钮', !!dirAssistBtn && /聊需求共创/.test(dirAssistBtn.textContent || ''));
+  click(dirAssistBtn);
+  check('v6.9.0 从设定方向页点击打开助手抽屉', !!P().querySelector('.sjda-assistbox'));
+
+  /* 提案卡片渲染、勾选、应用与撤销交互 */
+  ctx.ChatCompletionService = {
+    async processRequest() {
+      return {
+        content: '为你生成海岛设定：\n<world_edit>\n+ 地理环境｜青螺岛｜位置:海面｜介绍:雾中孤岛｜触发:青螺岛\n</world_edit>',
+      };
+    },
+  };
+  await parentWin.__sjdaAssistSend('帮我加个青螺岛');
+  await sleep(10);
+  const card = P().querySelector('[data-sjda-assistcard]');
+  const applyBtn = P().querySelector('[data-sjda-assistapply]');
+  check('v6.9.0 助手回复后渲染待审核变更单卡片与确认应用按钮', !!card && !!applyBtn);
+  click(applyBtn);
+  const undoBtn = P().querySelector('[data-sjda-assistundo]');
+  check('v6.9.0 点击确认应用后卡片显示撤销本次应用按钮', !!undoBtn);
+  click(undoBtn);
+  check('v6.9.0 点击撤销本次应用后回滚并恢复待审核状态',
+    !!P().querySelector('[data-sjda-assistapply]') && !P().querySelector('[data-sjda-assistundo]'));
+  closeP();
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

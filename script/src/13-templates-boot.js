@@ -1527,6 +1527,12 @@
         if (win && win.__sjdaMaintPreview) win.__sjdaMaintPreview = null;
         if (win && win.__sjdaMaintApply) win.__sjdaMaintApply = null;
         if (win && win.__sjdaMaintUndo) win.__sjdaMaintUndo = null;
+        if (win && win.__sjdaAssistSend) win.__sjdaAssistSend = null;
+        if (win && win.__sjdaAssistApply) win.__sjdaAssistApply = null;
+        if (win && win.__sjdaAssistUndo) win.__sjdaAssistUndo = null;
+        if (win && win.__sjdaAssistSetPerm) win.__sjdaAssistSetPerm = null;
+        if (win && win.__sjdaAssistState) win.__sjdaAssistState = null;
+        if (win && win.__sjdaAssistOpen) win.__sjdaAssistOpen = null;
       } catch (e) {}
       try {
         if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
@@ -1594,6 +1600,13 @@
   } catch (e) {}
   try { hostWin().__sjdaMaintApply = (opts) => { maintApply(opts || {}); return readOps().maint || null; }; } catch (e) {}
   try { hostWin().__sjdaMaintUndo = () => { maintUndo(); return true; }; } catch (e) {}
+  /* v6.9.0 排查/测试入口：副 API 设定共创助手 */
+  try { hostWin().__sjdaAssistSend = (txt, opts) => assistSend(txt, opts || {}); } catch (e) {}
+  try { hostWin().__sjdaAssistApply = (id, opts) => assistApplyProposal(id, opts || {}); } catch (e) {}
+  try { hostWin().__sjdaAssistUndo = (id) => assistUndoLast(id); } catch (e) {}
+  try { hostWin().__sjdaAssistSetPerm = (p) => assistSetPerm(p); } catch (e) {}
+  try { hostWin().__sjdaAssistState = () => ({ chat: assistReadChat(), snap: assistReadSnap(), busy: assistBusy, err: assistLastErr, checks: assistChecks }); } catch (e) {}
+  try { hostWin().__sjdaAssistOpen = (entry) => openAssistSheet(entry); } catch (e) {}
   try { mgrSyncModeGlobal(); } catch (e) {}
 
   refreshButton();

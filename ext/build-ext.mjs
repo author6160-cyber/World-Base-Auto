@@ -34,6 +34,7 @@ const EDITOR_MODULES = [
   '08-maint.js',
   '09-panel.css',
   '10-subapi.js',
+  '10b-assist.js',
   '11-sheets-export.js',
   '12-we-engine.js',
   '13-templates-boot.js',

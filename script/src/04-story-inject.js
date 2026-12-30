@@ -1466,6 +1466,7 @@
       maintPreview = null; maintFormErr = '';
       if (typeof rlDlg !== 'undefined') rlDlg = null;
       if (typeof relAddDlg !== 'undefined') relAddDlg = null;
+      if (typeof assistResetRuntime === 'function') assistResetRuntime();
       searchQuery = '';
     } catch (e) {}
     // 切到新聊天：本聊天为空 → 按当前用户绑定的模板（或默认模板）带入一份副本
@@ -1492,7 +1493,7 @@
     rebuildFromChat(); consumeWorldEdit();
     try { clearConsumedNextStory(); } catch (e) {}   // v6.0.0：swipe / 重新生成落地同样消耗「下一步剧情」
     inject(); rerender();
-    if (mgrIsSub()) { try { mgrAfterMessage(); } catch (e) {} }
+    if (mgrIsSub()) { try { mgrAfterMessage({ delayMs: MGR_SWIPE_DELAY_MS }); } catch (e) {} }
   });
   /* 删楼 / 编辑消息（v1.9.0）：这两个事件以前**根本没监听**，所以删掉几轮之后
    * 设定停在删除前的状态，用户只能手动删条目。现在按现存楼层重放即可自动回退。 */

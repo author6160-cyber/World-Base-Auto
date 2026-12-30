@@ -1618,6 +1618,8 @@
       const sn = ml.storyN != null ? ml.storyN : 0;
       const sk = ml.skipN || 0;
       text = '副 API · 第 ' + (ml.floor || '?') + ' 楼：设定 ' + wn + ' · 场景/事件 ' + sn + (sk ? ('（跳过 ' + sk + '）') : '') + (ml.undo ? ' · 已撤销' : '');
+    } else if (mgrOpeningOnlyNow() && mgrCfg().skipOpeningFloor !== false) {
+      text = '等待开局（第 0 楼未自动整理；选好开场白后可点「管理本层」或发首条消息后一并整理）';
     } else {
       text = '副 API：尚未处理过楼层';
     }

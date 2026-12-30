@@ -282,7 +282,7 @@
   <div class="sjda-box" role="dialog" aria-label="世界基底（自动）">
     <div class="sjda-head">
       <div class="sjda-title">世界基底（自动）<span class="sjda-ver">v${VERSION}</span><span class="sjda-count sjda-count-inj${nChars > SIZE_WARN ? ' sjda-count-warn' : ''}" title="${esc(injHint)}">注入 ${nInj} 条 · ${nChars} 字</span></div>
-      <div class="sjda-actions">${orgHdrBtns}<button class="sjda-gear" data-sjda-settings="1" title="设置（模板备份 / 最近删除）" aria-label="设置">⚙</button><button class="sjda-gear sjda-themebt" data-sjda-theme="1" title="${dark ? '切换为浅色主题' : '切换为深色主题'}" aria-label="切换主题">${dark ? '☀' : '☾'}</button><button class="sjda-btn sjda-btn-close" data-sjda-close="1">关闭</button></div>
+      <div class="sjda-actions">${orgHdrBtns}<button class="sjda-gear" data-sjda-assist="1" title="打开副 API 设定助手（多轮聊需求共创配套设定 / 审单勾选落盘）">助手</button><button class="sjda-gear" data-sjda-settings="1" title="设置（模板备份 / 最近删除）" aria-label="设置">⚙</button><button class="sjda-gear sjda-themebt" data-sjda-theme="1" title="${dark ? '切换为浅色主题' : '切换为深色主题'}" aria-label="切换主题">${dark ? '☀' : '☾'}</button><button class="sjda-btn sjda-btn-close" data-sjda-close="1">关闭</button></div>
     </div>
     <div class="sjda-tabs" role="tablist">
       <button class="sjda-tab${on('player')}" data-sjda-tab="player" role="tab" aria-selected="${UI.tab === 'player'}">玩家</button>
@@ -757,6 +757,7 @@
       + '<span class="sjda-secttitle">' + esc(DIR_CAT.name)
       + (n ? (' · 跟踪 ' + alive + '/' + n + ' 条') : '') + '</span>'
       + '<span class="sjda-grow"></span>'
+      + '<button class="sjda-btn" data-sjda-assist="dir" title="与副 API 多轮聊需求，自动配套创建设定与设定方向（先审单再落盘）">💬 聊需求共创</button>'
       + runBtn
       + '<button class="' + newBtnCls + '" data-sjda-plotnew="dirs">＋ '
       + esc(DIR_CAT.add) + '</button>'
@@ -854,7 +855,9 @@
       const o = readOps();
       const ml = o.mgrLast || null;
       let diag;
-      if (!ml) {
+      if (!ml && mgrOpeningOnlyNow() && mgrCfg().skipOpeningFloor !== false) {
+        diag = '等待开局（第 0 楼未自动整理；选好开场白后可点「管理本层」或发首条消息后一并整理）。';
+      } else if (!ml) {
         diag = '还没有管理员管理记录：主 AI 回复落定后会自动调用副 API 管理员；也可点标题栏「管理本层」。';
       } else if (ml.err) {
         diag = '最近一次管理（第 ' + (ml.floor || '?') + ' 楼）失败：' + String(ml.err);

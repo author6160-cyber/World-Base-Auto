@@ -1835,6 +1835,8 @@
       }
       /* v6.7.0 剧情页：下一步剧情节拍文本草稿（AI 重绘不丢字；保存才落盘） */
       if (t.getAttribute('data-sjda-beat-text') != null) { syncNextDraftFromDom(); refreshNextDraftUi(); return; }
+      /* v6.9.0 助手抽屉草稿 */
+      if (t.getAttribute('data-sjda-assistin') != null) { assistDraftInput = String(t.value || ''); return; }
       /* v6.0.0 分类浮层：提示词字数实时更新 */
       if (t.getAttribute('data-sjda-catprompt') != null) {
         const row = t.closest ? t.closest('[data-sjda-catcfgrow]') : null;
@@ -1924,6 +1926,23 @@
       if (t.getAttribute('data-sjda-mgrworld') != null) { mgrCfgSave({ autoWriteWorld: !!t.checked }); return; }
       if (t.getAttribute('data-sjda-mgrstory') != null) { mgrCfgSave({ autoWriteStory: !!t.checked }); return; }
       if (t.getAttribute('data-sjda-mgrretry') != null) { mgrCfgSave({ retryOnBadFormat: !!t.checked }); return; }
+      if (t.getAttribute('data-sjda-mgrskip0') != null) { mgrCfgSave({ skipOpeningFloor: !!t.checked }); try { rerender(); } catch (e) {} return; }
+      const achk = t.getAttribute('data-sjda-assistchk');
+      if (achk) {
+        const parts = String(achk).split(':');
+        if (parts.length === 3) {
+          const kind = parts[0] === 'd' ? 'd' : 'w';
+          const pid = parts[1];
+          const idx = Number(parts[2]);
+          const found = assistFindProposal(pid);
+          if (found) {
+            const cobj = assistGetChecks(found.proposal);
+            cobj[kind][idx] = !!t.checked;
+            try { paintAssistSheet(); } catch (e) {}
+          }
+        }
+        return;
+      }
       /* v6.0.0 P4 / v6.8.0：自动大总结开关（按聊天存 sjda_story.autoSum；默认关；开启后每 20 轮或未总结满 12 条触发） */
       if (t.getAttribute('data-sjda-sumauto') != null) {
         const stS = readStory();
@@ -2090,6 +2109,29 @@
       const SHEET_ACTIONS = {
         'data-sjda-sheetclose': () => closeSheet(),
         'data-sjda-psok':       () => promptSheetOk(),
+        'data-sjda-assist':     (v) => openAssistSheet(v === 'dir' ? 'dir' : ''),
+        'data-sjda-assistperm': (v) => assistSetPerm(v),
+        'data-sjda-assistclear': () => assistClear(),
+        'data-sjda-assiststop': () => assistStop(),
+        'data-sjda-assistapply': (v) => assistApplyProposal(v),
+        'data-sjda-assistundo': (v) => assistUndoLast(v),
+        'data-sjda-assistquick': (v) => { if (v) assistSend(v); },
+        'data-sjda-assistsend': () => {
+          const sh = sheetEl();
+          const inp = sh && sh.querySelector('[data-sjda-assistin]');
+          const txt = inp ? inp.value : assistDraftInput;
+          if (txt && String(txt).trim()) assistSend(txt);
+        },
+        'data-sjda-assistall': (v) => {
+          const btn = t.closest('[data-sjda-assistall]');
+          const on = !(btn && btn.getAttribute('data-v') === '0');
+          const found = assistFindProposal(v);
+          if (!found) return;
+          const cobj = assistGetChecks(found.proposal);
+          (found.proposal.worldLines || []).forEach((_, i) => { cobj.w[i] = on; });
+          (found.proposal.dirOps || []).forEach((_, i) => { cobj.d[i] = on; });
+          try { paintAssistSheet(); } catch (e) {}
+        },
         'data-sjda-tploldexp':  (v) => tplOldExport(tplLoadLib().lib, v),
         'data-sjda-itploldexp': (v) => tplOldExport(itplLoadLib().lib, v),
         'data-sjda-trash':      () => { closeSheet(); openTrashSheet(); },
@@ -2425,9 +2467,15 @@
     /* v6.5.0 无障碍：非 <button> 的 role="button" tabindex="0"（分类头等）支持 Enter / Space 触发点击 */
     root.addEventListener('keydown', (e) => {
       const key = String((e && e.key) || '');
-      if (key !== 'Enter' && key !== ' ' && key !== 'Spacebar') return;
       const rawT = e.target;
       const t = (rawT && rawT.nodeType === 3) ? rawT.parentElement : rawT;
+      if (t && t.getAttribute && t.getAttribute('data-sjda-assistin') != null && key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        const txt = String(t.value || '');
+        if (txt.trim()) assistSend(txt);
+        return;
+      }
+      if (key !== 'Enter' && key !== ' ' && key !== 'Spacebar') return;
       if (!t || !t.closest) return;
       const el = t.closest('[role="button"][tabindex="0"]');
       if (!el) return;
