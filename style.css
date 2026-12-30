@@ -70,3 +70,23 @@
   font-size: 12px;
   line-height: 1.5;
 }
+
+#sjda-plot-qr-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px 3px;
+  flex-wrap: wrap;
+}
+
+#sjda-plot-qr-bar .sjda-plot-qr-btn {
+  margin: 0;
+  padding: 2px 9px;
+  font-size: 12px;
+  line-height: 1.4;
+  border-radius: 6px;
+  width: auto;
+  min-width: 0;
+  flex: 0 0 auto;
+  cursor: pointer;
+}

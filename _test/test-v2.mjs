@@ -1663,7 +1663,7 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     fire(h, 'message_received');
     await sleep(750);
     check('副 API 模式下主 AI 正文里的 <world_edit> 被忽略（年龄仍是 35，不是 99）', itemOf(h, '角色', '姚曦').fields['年龄'] === '35', String(itemOf(h, '角色', '姚曦').fields['年龄']));
-    check('管理员返回空块 → 不算改动、不写新 patch', ccB.calls.length === 1 && (() => { const o = JSON.parse(h.meta.sjda_ops || '{}'); const n = Object.keys(o.patches || {}).length; return n === 1; })(), JSON.stringify(Object.keys(JSON.parse(h.meta.sjda_ops || '{}').patches || {})));
+    check('管理员返回空块 → 不算改动、写 noop:true 空补丁防重跑', ccB.calls.length === 1 && (() => { const o = JSON.parse(h.meta.sjda_ops || '{}'); const ps = Object.values(o.patches || {}); const nonNoop = ps.filter((p) => !p.noop); return nonNoop.length === 1 && ps.some((p) => p.noop === true && Array.isArray(p.lines) && p.lines.length === 0); })(), JSON.stringify(JSON.parse(h.meta.sjda_ops || '{}').patches || {}));
 
     /* C. 删楼回退：删第 3 层 → 设定仍含第 2 层管理结果；再删第 2 层 → 回到基线（全部复原） */
     h.ctx.chat.pop();
@@ -1986,7 +1986,7 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     const h = mkMgr();
     h.meta.sjda_setgoals = JSON.stringify({ v: 4, list: [
       { id: 'g1', kind: 'modify', text: '把姚曦的外貌改成银发', cat: '角色', sub: '人物', target: '姚曦', on: true, done: false, from: 0, base: 0 },
-      { id: 'g2', kind: 'build', text: '建一个反派王五', cat: '角色', sub: '人物', need: 1, on: true, done: false, from: 0, base: 3 },
+      { id: 'g2', kind: 'build', text: '建一个反派王五', cat: '角色', sub: '人物', need: 1, on: true, done: false, from: 0, base: 2 },
     ] });
     const cc = mkCC([
       '<world_edit>\n~ 角色｜姚曦｜外貌:银发\n+ 角色｜王五｜性别:男｜年龄:40｜性格:阴狠｜种族:人类｜外貌:刀疤｜类别:人物｜触发:王五\n</world_edit>',
@@ -3262,8 +3262,8 @@ console.log('\n=== 33. v6.5.0-P2 全插件 P1 关键回归（orgParseJson / Open
     globalThis.setTimeout = (fn, ms, ...args) => origST(fn, Math.min(Number(ms) || 0, 20), ...args);
     let r = null;
     try { r = await h.win.__sjdaOrgNow(); } finally { globalThis.setTimeout = origST; }
-    check('P2 超时：请求挂起触发超时错误（不重试，失败原因含「超时」）',
-      r && r.ok === false && /超时/.test(String(r.why || '')) && n === 1,
+    check('P2 超时：请求挂起触发超时错误（v6.10.0 重试 1 次共 2 次，失败原因含「超时」）',
+      r && r.ok === false && /超时/.test(String(r.why || '')) && n === 2,
       JSON.stringify({ n, r: r && { ok: r.ok, why: r.why } }));
   }
   {
@@ -4552,6 +4552,100 @@ console.log('\n=== §38. v6.9.0 开场白（第 0 楼）自动整理门禁 / 首
       ap && ap.ok === true && g0 && g0.base === 3,
       JSON.stringify({ ap, g0 }));
   }
+}
+
+/* ==================== §39 v6.10.0：剧情标记 / 自然因果 / P0 缺陷全量回归 ==================== */
+console.log('\n=== 39. v6.10.0：剧情标记 / 自然因果 / P0 缺陷全量回归 ===');
+{
+  const mkH610 = (mode = 'player') => {
+    const h = makeHarness();
+    h.meta.sjda_playmode = JSON.stringify(mode);
+    h.meta.sjda_base = JSON.stringify({
+      v: 2,
+      cats: [
+        { id: 'c_world', name: '世界规则', items: [{ id: 'w1', title: '灵气法则', fields: { '适用范围': '全城', '规则内容': '常驻' } }] },
+        { id: 'c_role', name: '角色', items: [
+          { id: 'p_user', title: '<user>', sub: '人物', player: true, lock: true, fields: { '性别': '女', '年龄': '18', '性格': '冷静' } },
+          { id: 'r1', title: '林知夏', sub: '人物', fields: { '性别': '女', '年龄': '20', '性格': '谨慎', '种族': '人', '外貌': '短发' }, trigger: ['林知夏'] },
+          { id: 'r2', title: '停用甲', sub: '人物', on: false, fields: { '性别': '男', '年龄': '30', '性格': '沉默', '种族': '人', '外貌': '灰衣' } },
+        ] },
+        { id: 'c_geo', name: '地理环境', items: [{ id: 'g1', title: '青石镇', fields: { '位置': '城南', '介绍': '小镇' } }] },
+        { id: 'c_rel', name: '人物关系', items: [
+          { id: 'rel1', title: '林知夏 ↔ 停用甲', rel: { kind: 'role', a: 'r1', b: 'r2', ab: '同门', ba: '师兄' }, on: false },
+        ] },
+      ],
+    });
+    h.ctx.chat = [{ is_user: false, mes: '开场白。' }, { is_user: true, mes: '我推门' }, { is_user: false, mes: '门开了。' }];
+    const patchedSrc = SRC.replace(/\}\)\(\);\s*$/, '\n;globalThis.__t610 = { inject, readBase, writeBase, readPlayCausal, writePlayCausal, playPerspectiveText, portableOfBase, parseImportEx, storyAtParse, relUpsert, goalProgress, weApply, weParseLine, assistFilterWorldOp, assistBaseSig, tplBackupObj, tplBackupParse, tplBackupApply };\n})();');
+    const sandbox = { SillyTavern: { getContext: () => h.ctx }, console: { log() {}, warn() {}, error() {} } };
+    sandbox.window = sandbox; sandbox.globalThis = sandbox; sandbox.addEventListener = () => {};
+    const fn = new Function('globalThis', 'window', 'document', 'navigator', 'SillyTavern', 'console', patchedSrc);
+    fn(sandbox, sandbox, undefined, undefined, sandbox.SillyTavern, sandbox.console);
+    h.win = sandbox;
+    h.api = sandbox.__t610;
+    return h;
+  };
+
+  const h = mkH610('player');
+  // 39.1 【剧情：…】注入 & 自然因果开关
+  const pDefault = h.api.playPerspectiveText();
+  check('39.1 默认玩家模式含【剧情：…】规则且不含自然因果',
+    /【输入标记 · 【剧情：…】】/.test(pDefault) && /必/.test(pDefault) && !/【行动结果 · 自然因果】/.test(pDefault));
+  h.api.writePlayCausal(true);
+  const pCausal = h.api.playPerspectiveText();
+  check('39.2 开启自然因果后注入双向护栏并替换讨好句',
+    /【行动结果 · 自然因果】/.test(pCausal) && /把 <user> 发起的言行与试探自然展开/.test(pCausal) && /充分展开/.test(pCausal));
+  const hGod = mkH610('god');
+  hGod.api.writePlayCausal(true);
+  const pGod = hGod.api.playPerspectiveText();
+  check('39.3 上帝模式不注入自然因果但保留【剧情：…】规则',
+    !/【行动结果 · 自然因果】/.test(pGod) && /【输入标记 · 【剧情：…】】/.test(pGod));
+
+  // 39.4 导出保留停用条目与停用关系
+  const port = h.api.portableOfBase(h.api.readBase());
+  check('39.4 portableOfBase 保留停用条目与停用关系（含 停用: true）',
+    (port.关系 || []).some((r) => r.类型 === '角色关系' && r.甲 === '林知夏' && r.乙 === '停用甲' && r.停用 === true),
+    JSON.stringify(port.关系));
+  const reImp = h.api.parseImportEx(JSON.stringify(port));
+  const reRel = reImp.ok && reImp.base.cats.find((c) => c.name === '人物关系');
+  check('39.5 parseImportEx 还原停用关系边 on === false',
+    !!(reRel && reRel.items && reRel.items.some((e) => e.on === false)),
+    JSON.stringify(reImp.error || reRel));
+
+  // 39.6 复合分类 角色·人物 无法穿透助手权限与锁定
+  const opBypass = h.api.weParseLine('~ 角色·人物｜林知夏｜年龄:99');
+  const whyBypass = h.api.assistFilterWorldOp(opBypass, 'create', h.api.readBase());
+  check('39.6 复合分类 角色·人物 在 create 档仍被拦截', !!whyBypass, whyBypass);
+
+  // 39.7 weUpdV2 锁定玩家不可改 + 禁 AI 自锁
+  const rLockPl = h.api.weApply([h.api.weParseLine('~ 角色｜<user>｜年龄:99')], { allowAdd: true, manual: true, base: JSON.parse(JSON.stringify(h.api.readBase())), dry: true });
+  check('39.7 weUpdV2 拦截修改已锁定的玩家条目', rLockPl.skip.length === 1 && /已锁定/.test(rLockPl.skip[0].why), JSON.stringify(rLockPl.skip));
+  const rSelfLock = h.api.weApply([h.api.weParseLine('+ 角色｜新角色｜性别:男｜年龄:20｜性格:冷｜种族:人｜外貌:高｜锁定:是')], { allowAdd: true, manual: true, base: JSON.parse(JSON.stringify(h.api.readBase())), dry: true });
+  check('39.8 weAddV2 禁止 AI 写入锁定控制项', rSelfLock.skip.length === 1 && /锁定/.test(rSelfLock.skip[0].why), JSON.stringify(rSelfLock.skip));
+
+  // 39.9 @ 事件保留空时间/地点段
+  const ev1 = h.api.storyAtParse('@ 事件｜｜青石镇｜突然下雨');
+  const ev2 = h.api.storyAtParse('@ 事件｜｜｜突然下雨');
+  check('39.9 storyAtParse 正确解析留空时间/地点的 @ 事件',
+    ev1 && ev1.time === '' && ev1.place === '青石镇' && ev1.text === '突然下雨'
+    && ev2 && ev2.time === '' && ev2.place === '' && ev2.text === '突然下雨',
+    JSON.stringify({ ev1, ev2 }));
+
+  // 39.10 relUpsert 反向更新不制造自环
+  const bRel = JSON.parse(JSON.stringify(h.api.readBase()));
+  h.api.relUpsert(bRel, 'role', 'r2', 'r1', '师兄', '师妹', { noFx: true });
+  const edgeAfter = bRel.cats.find((c) => c.name === '人物关系').items.find((x) => x.id === 'rel1');
+  check('39.10 relUpsert 反向更新不制造自环',
+    edgeAfter && edgeAfter.rel.a === 'r1' && edgeAfter.rel.b === 'r2' && edgeAfter.rel.a !== edgeAfter.rel.b,
+    JSON.stringify(edgeAfter));
+
+  // 39.11 goalProgress 排除玩家条目
+  const gp = h.api.goalProgress({ cat: '角色', sub: '人物', base: 0 });
+  check('39.11 goalProgress 计数排除玩家条目', gp && gp.n === 2, JSON.stringify(gp));
+
+  // 39.12 assistBaseSig 轻量哈希
+  const sig = h.api.assistBaseSig(h.api.readBase());
+  check('39.12 assistBaseSig 返回轻量 len:hash 字符串', /^\d+:[0-9a-z]+$/.test(sig) && sig.length < 32, sig);
 }
 
 console.log('\n----------------------------------------');

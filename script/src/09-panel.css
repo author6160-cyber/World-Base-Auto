@@ -206,6 +206,8 @@
 #${PANEL_ID} .sjda-pfacts{display:flex;gap:6px;flex:0 0 auto;}
 #${PANEL_ID} .sjda-pfcard{border:1px solid var(--sjda-border);border-radius:12px;background:var(--sjda-bg);padding:12px 14px;margin-bottom:10px;}
 #${PANEL_ID} .sjda-playmode-row{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 6px;}
+#${PANEL_ID} .sjda-playcausal{display:flex;align-items:center;gap:6px;margin:2px 0 6px;font-size:12px;cursor:pointer;user-select:none;}
+#${PANEL_ID} .sjda-playcausal input{margin:0;}
 #${PANEL_ID} .sjda-playmode-btn{border:1px solid var(--sjda-border);border-radius:999px;background:var(--sjda-bg);color:var(--sjda-text-2);font-size:12px;line-height:1.6;padding:3px 12px;cursor:pointer;}
 #${PANEL_ID} .sjda-playmode-on{color:var(--sjda-accent);border-color:var(--sjda-accent-bd);background:var(--sjda-accent-soft);font-weight:600;}
 #${PANEL_ID} .sjda-pfcard-h{display:flex;align-items:center;gap:6px;margin-bottom:6px;}
@@ -529,7 +531,7 @@
 #${PANEL_ID} .sjda-assistbubble{max-width:92%;padding:7px 10px;border-radius:10px;font-size:12.5px;line-height:1.55;overflow-wrap:anywhere;border:1px solid var(--sjda-border);background:var(--sjda-subtle);color:var(--sjda-text);}
 #${PANEL_ID} .sjda-assistmsg.is-user .sjda-assistbubble{background:var(--sjda-accent-bg);border-color:var(--sjda-accent-bd);color:var(--sjda-text);}
 #${PANEL_ID} .sjda-assistbubble.is-busy{color:var(--sjda-muted);font-style:italic;}
-#${PANEL_ID} .sjda-assistcard{width:100%;box-sizing:border-box;border:1px solid var(--sjda-border-strong);border-radius:10px;padding:8px 10px;background:var(--sjda-surface);font-size:12px;line-height:1.5;}
+#${PANEL_ID} .sjda-assistcard{width:100%;box-sizing:border-box;border:1px solid var(--sjda-border-strong);border-radius:10px;padding:8px 10px;background:var(--sjda-bg);font-size:12px;line-height:1.5;}
 #${PANEL_ID} .sjda-assistcard.is-applied{border-color:var(--sjda-accent-bd);background:var(--sjda-accent-bg);}
 #${PANEL_ID} .sjda-assistcard-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;font-size:12.5px;}
 #${PANEL_ID} .sjda-assiststale{font-size:11.5px;color:var(--sjda-warn);background:var(--sjda-warn-bg);border:1px solid var(--sjda-warn-bd);border-radius:6px;padding:4px 7px;margin:4px 0;}

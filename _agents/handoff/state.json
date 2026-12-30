@@ -8,7 +8,7 @@
       "modelHint": "heavy"
     },
     "worker": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/6041dbd5-25d9-4828-83e9-2853bf3638d4",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/4c8e6768-7fd4-4a79-8fcb-3674902d4657",
       "modelHint": "light"
     }
   },
@@ -17,9 +17,9 @@
     "title": "输入框【剧情】混写与自然因果开关、快捷按钮及P0缺陷全量修复（v6.10.0）",
     "docPath": "_docs/方案-v6.10.0-剧情标记自然因果与P0缺陷修复.md",
     "mode": "planned",
-    "phase": "READY_FOR_DEV",
+    "phase": "READY_FOR_REVIEW",
     "round": 1,
-    "updatedAt": "2026-12-30T10:28:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2026-12-30T10:58:00Z",
+    "updatedBy": "worker"
   }
 }

@@ -1275,10 +1275,19 @@
       god: '用户不扮演该角色：它按普通角色由 AI 自然演绎（无触发词则常驻）；玩家页仍可编辑资料、金钱与物品。',
     };
     const btn = (m) => '<button class="sjda-playmode-btn' + (cur === m ? ' sjda-playmode-on' : '') + '" data-sjda-playmode="' + m + '"' + (cur === m ? ' aria-pressed="true"' : '') + '>' + PLAY_MODE_LABEL[m] + '</button>';
+    const causalOn = readPlayCausal();
+    const causalHtml = cur === 'god' ? '' : (
+      '<label class="sjda-playcausal">'
+      + '<input type="checkbox" data-sjda-playcausal="1"' + (causalOn ? ' checked' : '') + '>'
+      + '<span>允许行动受阻（自然因果）</span>'
+      + '</label>'
+    );
     return '<div class="sjda-pfcard sjda-playmodecard" data-sjda-playmodebar="1">'
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">叙事视角</span><span class="sjda-pftag">每局独立 · 当前：' + esc(PLAY_MODE_LABEL[cur]) + '</span></div>'
       + '<div class="sjda-playmode-row">' + btn('player') + btn('observer') + btn('god') + '</div>'
+      + causalHtml
       + '<div class="sjda-formhint" data-sjda-playmodehint="1">' + esc(desc[cur] || desc.player) + '</div>'
+      + '<div class="sjda-formhint" data-sjda-plottag-hint="1">输入框混写提示：用 <code>【剧情：…】</code>（兼容 <code>[剧情：…]</code>）标出必落地、不可打断的走向裁定，允许扩写他人/环境与写自己行动。</div>'
       + '</div>';
   }
   function setPlayMode(m) {

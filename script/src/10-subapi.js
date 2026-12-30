@@ -974,14 +974,19 @@
     }
     return (mdl ? ('主 API 同配置 · ' + mdl) : '主 API（当前模型）') + suf;
   }
+  function mgrSameChat(chatKey0, metaRef0) {
+    if (chatKey0) return orgChatKey() === chatKey0;
+    return meta() === metaRef0;
+  }
   function orgIsTransientErr(e) {
     if (!e || e.name === 'AbortError') return false;
+    if (e.name === 'TimeoutError') return true;
     const st = Number(e.status || e.statusCode || (e.response && e.response.status) || 0);
     if (st === 429 || (st >= 500 && st < 600)) return true;
     if (st >= 400 && st < 500) return false;
     const m = String((e && e.message) || e || '');
     if (/\b(400|401|403|404|422)\b/.test(m)) return false;
-    return /\b(429|500|502|503|504)\b|timeout|timed out|network|fetch failed|ECONNRESET|rate.?limit/i.test(m);
+    return /\b(429|500|502|503|504)\b|timeout|timed out|超时|network|fetch failed|ECONNRESET|rate.?limit/i.test(m);
   }
   async function orgWithTimeout(fn, timeoutMs, extSignal) {
     if (extSignal && extSignal.aborted) {
@@ -1153,12 +1158,13 @@
     if (isLegacyChat()) { if (manual) toast('warning', '旧结构（只读）不参与自动整理。'); return { ok: false, why: 'legacy' }; }
     orgBusy = true;
     const chatKey0 = orgChatKey();
+    const metaRef0 = meta();
     try {
       const curBase = normBase(readBase());
       const cat = orgCatalog(curBase);
       if (!cat.items.length) { if (manual) toast('info', '还没有任何条目，没什么可整理的。'); return { ok: false, why: 'empty' }; }
       const rawTxt = await orgCallModel(orgSystemPrompt(), orgUserPrompt(cat));
-      if (chatKey0 && orgChatKey() !== chatKey0) { log('[自动整理] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
+      if (!mgrSameChat(chatKey0, metaRef0)) { log('[自动整理] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
       const latestBase = normBase(readBase());
       if (weStable(latestBase) !== weStable(curBase)) {
         const msgStale = '整理期间设定已发生变化，已放弃应用以防覆盖（可重新整理）。';
@@ -1215,6 +1221,7 @@
       log('[自动整理] 完成：' + sm + (batch.dropped.length ? ('；跳过：' + batch.dropped.slice(0, 4).join('；')) : ''));
       return { ok: true, batch, applied: true };
     } catch (e) {
+      if (!mgrSameChat(chatKey0, metaRef0)) return { ok: false, why: 'chat_changed' };
       const m = String((e && e.message) || e).slice(0, 160);
       try {
         const o = readOps();
@@ -1576,7 +1583,7 @@
       '【最高原则 · 最小改动】',
       dirOnly
         ? '1. 只处理【设定方向 · 跟踪中】列出的方向：按每条方向的要求把设定真的建出来 / 改到位（缺的用 + 新建、不符的用 ~ 改写）；不要处理最近对话里的其它新信息、不要顺手整理整库、不要预测或编造方向之外的内容。'
-        : '1. 记录只认「【本轮待处理楼层】明确写到的事实 / 变化 / 新名字 / 新揭示」；【前情参考】仅供理解上下文，严禁从中重复提取设定 / 事件 / 金钱变动；已存在且本轮没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写的一律不写。',
+        : '1. 记录只认「【本轮待处理楼层】明确写到的事实 / 变化 / 新名字 / 新揭示」；设定 / 金钱 / 物品 / 事件一律以 **【AI 正文】最终实际落地结果** 为准（若用户输入中的计划或【剧情：…】与正文落地不同或未写出，以正文实际发生为准）。【前情参考】仅供理解上下文，严禁从中重复提取设定 / 事件 / 金钱变动；已存在且本轮没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写的一律不写。',
       '2. 正文写明的照原文写；不许用「不详 / 未知 / 不明 / 未知晓」覆盖已有明确值；仅新建时正文完全没提的必填才写「不详」。',
       dirOnly
         ? '3. 只做方向要求的事：建设类按条数与分类用 + 新建（已有能补全的可用 ~ 补全，原有条目不算进度）；修改类用 ~ 改写目标条目（只写要改的字段，其余保留）；自动判断类自己看现有条目决定 + 新建或 ~ 改写；需要的关系用 = / - = 补上；达成后写 ! 设定方向｜方向原文｜达成。不要记录最近对话里的其它新信息、不要顺手整理整库。'
@@ -2077,14 +2084,33 @@
     const p = op.parts || [];
     try {
       if (sym === '~' || sym === '-' || sym === '+') {
-        const np = weNormCatField(p);
-        let c = String(np[0] || '').trim();
-        const t = String(np[1] || '').trim();
-        if (!c || !t) return '';
-        if (!catDef(c) && CAT_ALIAS[c]) c = CAT_ALIAS[c][0];
-        const loc = weLocateItem(base, c, t);
-        if (loc && loc.ok && loc.item && loc.item.orgLock === true) {
-          return '「' + String(loc.item.title || t) + '」标了「禁止整理」（禁整），副 API 管理员不改它';
+        const rc = weResolveCat(p[0]);
+        if (!rc || !rc.cat) return '';
+        const t = String(p[1] || '').trim();
+        if (!t) return '';
+        const sub = weCatExplicitSub(p[0]) ? rc.sub : '';
+        const loc = weLocateItem(base, rc.cat, t, sub);
+        if (loc && loc.ok && loc.item) {
+          if (loc.item.orgLock === true) {
+            return '「' + String(loc.item.title || t) + '」标了「禁止整理」（禁整），副 API 管理员不改它';
+          }
+          if (sym === '-' && rc.cat === '地理环境') {
+            const cObj = (base.cats || []).find((x) => x.name === '地理环境');
+            const queue = [loc.item];
+            const seen = new Set([loc.item.id]);
+            while (queue.length) {
+              const cur = queue.shift();
+              for (const x of ((cObj && cObj.items) || [])) {
+                if (x && x.parent === cur.id && !seen.has(x.id)) {
+                  if (x.orgLock === true) {
+                    return '子地理「' + String(x.title || '') + '」标了「禁止整理」（禁整），副 API 管理员不可连带删除';
+                  }
+                  seen.add(x.id);
+                  queue.push(x);
+                }
+              }
+            }
+          }
         }
       } else if (sym === '=') {
         const aTok = String(p[0] || '').trim();
@@ -2093,8 +2119,8 @@
         for (const tok of [aTok].concat(bToks)) {
           if (!tok) continue;
           const h = weRelResolve(base, tok);
-          if (h && h.ok && h.item && h.item.orgLock === true) {
-            return '「' + String(h.item.title || tok) + '」标了「禁止整理」（禁整），副 API 管理员不动与它相关的关系';
+          if (h && h.ok && h.item && (h.item.orgLock === true || h.item.lock === true)) {
+            return '「' + String(h.item.title || tok) + '」标了「' + (h.item.orgLock === true ? '禁止整理' : '锁定') + '」，副 API 管理员不动与它相关的关系';
           }
         }
       }
@@ -2125,6 +2151,7 @@
     mgrRunning = { floor: id + 1, at: Date.now() };
     try { if (panelRoot()) rerender(); } catch (e) {}
     const chatKey0 = orgChatKey();
+    const metaRef0 = meta();
     const modeEpoch0 = mgrModeEpoch;
     try {
       const cfgRun = mgrCfg();
@@ -2141,30 +2168,25 @@
       const o0 = readOps();
       if (!o0.basis) { o0.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() }; o0.patches = {}; o0.dirPatches = {}; writeOps(o0); }
       let forcedBase = null;
+      if (o0.patches[key] && !opts.force) return { ok: true, skipped: true, why: 'already' };
       if (o0.patches[key] && opts.force) {
-        delete o0.patches[key];
-        const stPre = weRebuild(id, o0) || { base: normBase(JSON.parse(JSON.stringify(readBase()))) };
+        const oSim = JSON.parse(JSON.stringify(o0));
+        delete oSim.patches[key];
+        const stPre = weRebuild(id, oSim) || { base: normBase(JSON.parse(JSON.stringify(readBase()))) };
         let baseNext = stPre.base;
-        const dBatches0 = (o0.dirPatches && Array.isArray(o0.dirPatches[key])) ? o0.dirPatches[key] : [];
+        const dBatches0 = (oSim.dirPatches && Array.isArray(oSim.dirPatches[key])) ? oSim.dirPatches[key] : [];
         if (dBatches0.length) {
           baseNext = normBase(JSON.parse(JSON.stringify(baseNext)));
           weApplyDirBatches(baseNext, dBatches0);
-          forcedBase = baseNext;
         }
-        WE_AI_WRITING = true;
-        try { writeBase(baseNext); } finally { WE_AI_WRITING = false; }
-        writeOps(o0);
+        forcedBase = baseNext;
       }
-      if (opts.force) {
-        try { storyDropFloorKeys([key]); } catch (e) {}
-      }
-      if (o0.patches[key] && !opts.force) return { ok: true, skipped: true, why: 'already' };
       if (o0.basis && !forcedBase) weAdoptExternal(o0, id);
       const baseSig0 = weStable(normBase(readBase()));
       const sceneAt0 = Number((readStory().scene || {}).at) || 0;
       let rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt('floor', id));
       if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) { log('[副API管理] 模式已切换，丢弃本次结果'); return { ok: false, why: 'mode_changed' }; }
-      if (chatKey0 && orgChatKey() !== chatKey0) { log('[副API管理] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
+      if (!mgrSameChat(chatKey0, metaRef0)) { log('[副API管理] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
       arr = []; try { arr = ctx().chat || []; } catch (e) { arr = []; }
       if (!arr[id] || weKey(arr[id]) !== key) { log('[副API管理] 楼层内容已变，丢弃本次结果'); return { ok: false, why: 'floor_changed' }; }
       let sections = mgrExtractSections(rawTxt);
@@ -2174,7 +2196,7 @@
           const retryUsr = '请严格按 <world_edit>…</world_edit>（设定变更）与 <story_edit>…</story_edit>（@ 场景 / @ 事件）格式重新输出以下内容：\n' + String(rawTxt).slice(0, 1200);
           rawTxt = await orgCallModel(retrySys, retryUsr);
           if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) return { ok: false, why: 'mode_changed' };
-          if (chatKey0 && orgChatKey() !== chatKey0) return { ok: false, why: 'chat_changed' };
+          if (!mgrSameChat(chatKey0, metaRef0)) return { ok: false, why: 'chat_changed' };
           arr = []; try { arr = ctx().chat || []; } catch (e) { arr = []; }
           if (!arr[id] || weKey(arr[id]) !== key) { log('[副API管理] 重试期间楼层内容已变，丢弃本次结果'); return { ok: false, why: 'floor_changed' }; }
           sections = mgrExtractSections(rawTxt);
@@ -2196,8 +2218,8 @@
       const st = forcedBase ? { base: forcedBase } : (weRebuild(id, o) || { base: normBase(JSON.parse(JSON.stringify(curBaseNow))) });
       /* v5.3.4：同一层重跑 → 先清掉这层上次留下的反馈 */
       fbDropFloorKeys([key]);
-      /* v6.0.0 P4：同层重跑先把这层上次记的事件与场景日志清掉 */
-      if (!opts.force && !sceneEditedWhileWaiting) {
+      /* v6.0.0 P4 / v6.10.0：同层重跑在拿到有效返回后才清掉上次记的事件与场景日志（失败无损） */
+      if (!sceneEditedWhileWaiting) {
         try { storyDropFloorKeys([key]); } catch (e) {}
       }
       const ops = [];
@@ -2270,9 +2292,11 @@
       const nDone = worldN + storyN, nSkip = r.skip.length;
       const lines = r.done.map((x) => x.raw).filter(Boolean);
       const idxs = r.done.map((x) => x.idx);
-      if (r.changed) weCommit({ base: work });
+      if (r.changed || forcedBase) weCommit({ base: work });
       if ((ops.length && lines.length) || storyN) {
         o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}) };
+      } else {
+        o.patches[key] = { fp: weFp(msg, id), lines: [], idxs: [], at: Date.now(), src: 'sub', noop: true, cap: MGR_MAX_OPS, model: orgModelLabel() };
       }
       const briefs = [];
       for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(String(b).slice(0, 80)); }
@@ -2307,6 +2331,7 @@
       try { storyMaybeAutoSummary(); } catch (e) {}
       return { ok: true, applied: !!(r.changed || storyN), done: nDone, worldN, storyN, sceneCh, evN, skipped: nSkip, story: storyN, lines };
     } catch (e) {
+      if (!mgrSameChat(chatKey0, metaRef0)) return { ok: false, why: 'chat_changed' };
       const msgErr = String((e && e.message) || e).slice(0, 180);
       try {
         const oe = readOps();
@@ -2439,6 +2464,7 @@
       }
       return { ok: true, applied: !!r.changed, done: nDone, skipped: nSkip, lines };
     } catch (e) {
+      if (!mgrSameChat(chatKey0, metaRef0)) return { ok: false, why: 'chat_changed' };
       const msgErr = String((e && e.message) || e).slice(0, 180);
       try {
         const oe = readOps();

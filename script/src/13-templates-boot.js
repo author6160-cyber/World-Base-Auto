@@ -320,7 +320,7 @@
     /* ② 只在完全没有设定时才动 —— v4 修复：normBase/emptyBase 恒带 8 个空分类，
      * 不能再判 cats.length（那样永远为真 → 模板从不自动套用）；只看有没有条目。 */
     const existing = readBase();
-    if (countItems(existing)) return false;
+    if (countItems(existing) || playerOf(existing)) return false;
     const r = tplLoadLib();
     if (r.unavailable) return false;
     const who = curPersona();
@@ -655,7 +655,7 @@
    * 给它加参数会牵动那条守卫；而这里只需要"结构相同、但更窄"的一套映射，单独写清楚更安全。 */
   function tplPortableOf(base) {
     const p = portableOfBase(normBase(JSON.parse(JSON.stringify(base || {}))));
-    const out = { 分类: p.分类, 关系: p.关系 };
+    const out = { 版本: 2, 分类: p.分类, 关系: p.关系 };
     if (p.玩家) out.玩家 = p.玩家;      // v5.0.0：玩家随基础模板保存 / 复用
     return out;
   }
@@ -744,6 +744,7 @@
     const one = (x, withPersona) => {
       const o = { 名称: x.name, 设定: tplPortableOf(x.base) };
       if (withPersona && x.persona) o.绑定用户 = { 名字: x.persona.name, 头像: x.persona.avatar };
+      if (withPersona && x.cats && typeof x.cats === 'object' && Object.keys(x.cats).length) o.分类配置 = x.cats;
       o.更新时间 = x.updatedAt || '';
       return o;
     };
@@ -790,16 +791,20 @@
         let obj = set;
         if (typeof obj === 'string') { try { obj = JSON.parse(obj); } catch (e) { obj = null; } }
         if (!obj || typeof obj !== 'object') { bad.push(nm); continue; }
+        const catsRaw = withPersona && x ? (x.分类配置 || x.cats || null) : null;
+        const catsMap = (catsRaw && typeof catsRaw === 'object' && !Array.isArray(catsRaw)) ? normCatsMapE(catsRaw) : {};
         if (ver === 2) {
           /* 版本 2：内层「设定」可以没有 版本 键（桌面编辑器产物），补上再走同一套校验。 */
           const wrapped = (obj.版本 === 2 || obj.v === 2) ? obj : Object.assign({ 版本: 2 }, obj);
           const r = parseImportEx(JSON.stringify(wrapped));
           if (!r.ok) { bad.push(nm); continue; }
-          list.push({
+          const rec = {
             name: nm, schema: 2, base: r.base,
             updatedAt: String((x && (x.更新时间 || x.updatedAt)) || ''),
             persona: withPersona ? tplNormPersona(x && (x.绑定用户 || x.persona)) : null,
-          });
+          };
+          if (withPersona && Object.keys(catsMap).length) rec.cats = catsMap;
+          list.push(rec);
         } else {
           /* 版本 1 / 无版本：旧格式模板原样收成只读（不自动迁移） */
           const base = (obj.v === 1 && Array.isArray(obj.cats)) ? obj : legacyBaseFromPortable(obj);
@@ -849,7 +854,8 @@
     const putT = (x) => {
       const hit = tplFind(libT, x.name);
       const rec = Object.assign({ name: x.name, schema: 2, base: x.base, updatedAt: x.updatedAt },
-        x.persona ? { persona: x.persona } : {});
+        x.persona ? { persona: x.persona } : {},
+        (x.cats && typeof x.cats === 'object' && Object.keys(x.cats).length) ? { cats: x.cats } : {});
       if (hit) {
         if (over) {
           const at = libT.list.indexOf(hit);
@@ -1476,6 +1482,10 @@
       if (bootToastTimer) { clearTimeout(bootToastTimer); bootToastTimer = null; }
       if (orgSchedTimer) { clearTimeout(orgSchedTimer); orgSchedTimer = null; }
       if (typeof mgrTimer !== 'undefined' && mgrTimer) { clearTimeout(mgrTimer); mgrTimer = null; }
+      if (typeof assistAbortCtrl !== 'undefined' && assistAbortCtrl) { try { assistAbortCtrl.abort(); } catch (e2) {} assistAbortCtrl = null; }
+      if (typeof assistBusy !== 'undefined') assistBusy = false;
+      if (typeof maintAbortCtrl !== 'undefined' && maintAbortCtrl) { try { maintAbortCtrl.abort(); } catch (e2) {} maintAbortCtrl = null; }
+      if (typeof maintBusy !== 'undefined') maintBusy = false;
       flushPersist();     // 卸载前把待写的一次性结清（先于清注入/关面板）
       const c = ctx();
       for (const [ev, cb] of hooked) {

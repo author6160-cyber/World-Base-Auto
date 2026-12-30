@@ -624,6 +624,67 @@ console.log('\n=== 9. 副 API 模式规则切换（v5.2.0）：01/02/03 换成 b
   }
 }
 
+console.log('\n=== 10. v6.10.0：stripPlotDirectives / insertPlotTagAtSelection / 历史标记剥离 / isUnmodifiedManagedWorldbook ===');
+{
+  check('stripPlotDirectives 剥离全角/半角/中英冒号标记并保护行内反引号',
+    extMod.stripPlotDirectives('前文【剧情：林知夏推门】中段[剧情:下雨]`【剧情：代码里】`尾段') === '前文中段`【剧情：代码里】`尾段');
+  check('stripPlotDirectives 无标记时原样返回',
+    extMod.stripPlotDirectives('普通对话内容') === '普通对话内容');
+
+  const insEmpty = extMod.insertPlotTagAtSelection('你好世界', 2, 2);
+  check('insertPlotTagAtSelection 无选区插入【剧情：】且光标落在冒号后',
+    insEmpty.value === '你好【剧情：】世界' && insEmpty.start === 6 && insEmpty.end === 6,
+    JSON.stringify(insEmpty));
+
+  const insWrap = extMod.insertPlotTagAtSelection('你好世界', 2, 4);
+  check('insertPlotTagAtSelection 有选区一键包裹并把光标移到】后',
+    insWrap.value === '你好【剧情：世界】' && insWrap.start === 9 && insWrap.end === 9,
+    JSON.stringify(insWrap));
+
+  // worldBaseAutoInterceptor: 仅剥离 < lastUserIdx 历史用户消息，不改原对象，不清空纯标记消息
+  const cMock = {
+    chatMetadata: { sjda_cats: { v: 1, cats: { '角色': { off: true } } } },
+    extensionSettings: { world_base_auto: { enableWorldBase: true, builtinWorldInfo: true, builtinHide: true, plotQuickBtn: true, stripOldPlotTags: true } },
+    event_types: {},
+    eventSource: { on() {}, removeListener() {}, makeLast() {} },
+    chat: [],
+    setExtensionPrompt() {},
+    messageFormatter: { addHook() {}, stage: { BEFORE_REGEX: 'beforeRegex' }, order: { EARLIEST: 0 } },
+  };
+  let hookAddCount = 0;
+  cMock.messageFormatter.addHook = () => { hookAddCount++; };
+  const prevST = globalThis.SillyTavern;
+  try {
+    globalThis.SillyTavern = { getContext: () => cMock };
+    extMod.activate();
+    extMod.teardownExtension();
+    extMod.activate();
+    check('反复启停扩展不会重复注册 messageFormatter 钩子', hookAddCount === 1, 'hookAddCount=' + hookAddCount);
+
+    const m0 = { is_user: true, mes: '旧发言【剧情：让守卫放行】继续' };
+    const m1 = { is_user: false, mes: 'AI 回复' };
+    const m2 = { is_user: true, mes: '【剧情：纯标记历史】' };
+    const m3 = { is_user: false, mes: 'AI 回复 2' };
+    const m4 = { is_user: true, mes: '最新发言【剧情：门外响起脚步声】' };
+    const chatReq = [m0, m1, m2, m3, m4];
+    await extMod.worldBaseAutoInterceptor(chatReq, 0, () => {}, 'normal');
+    check('拦截器剥离历史用户楼层【剧情：…】且不改原对象',
+      chatReq[0] !== m0 && chatReq[0].mes === '旧发言继续' && m0.mes === '旧发言【剧情：让守卫放行】继续',
+      JSON.stringify(chatReq[0]));
+    check('拦截器不清空纯标记历史用户消息',
+      chatReq[2] === m2 && chatReq[2].mes === '【剧情：纯标记历史】');
+    check('拦截器保留最新用户楼层的【剧情：…】标记',
+      chatReq[4] === m4 && chatReq[4].mes === '最新发言【剧情：门外响起脚步声】');
+
+    const cleanBook = extMod.buildRulesWorldbookObject({ enableWorldBase: true }, 'main', {});
+    check('isUnmodifiedManagedWorldbook 不受当前聊天 sjda_cats 干扰',
+      extMod.isUnmodifiedManagedWorldbook(cleanBook) === true);
+  } finally {
+    try { extMod.teardownExtension(); } catch (e) {}
+    globalThis.SillyTavern = prevST;
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log(`结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);

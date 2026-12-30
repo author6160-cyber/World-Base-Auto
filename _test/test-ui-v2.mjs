@@ -2647,6 +2647,31 @@ console.log('\n=== 5ac. v6.6.0 人物长期规划：人物表单 / 玩家资料�
   closeP();
 }
 
+console.log('\n=== v6.10.0：自然因果小开关 UI 与轻量 data-sig ===');
+{
+  const sigBtnCheck = async () => {
+    openP();
+    click(P().querySelector('[data-sjda-tab="player"]'));
+    await sleep(10);
+    const bar = P().querySelector('[data-sjda-playmodebar]');
+    const causalChk = P().querySelector('[data-sjda-playcausal="1"]');
+    check('v6.10.0 玩家模式渲染 3 颗模式按钮且显示自然因果复选框',
+      !!bar && P().querySelectorAll('[data-sjda-playmode]').length === 3 && !!causalChk);
+    if (causalChk) {
+      causalChk.checked = true;
+      causalChk.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      await sleep(10);
+      check('v6.10.0 勾选自然因果后写入 meta.sjda_playcausal = true', meta.sjda_playcausal === true || meta.sjda_playcausal === 'true');
+    }
+    click(P().querySelector('[data-sjda-playmode="god"]'));
+    await sleep(10);
+    check('v6.10.0 上帝模式隐藏自然因果复选框', !P().querySelector('[data-sjda-playcausal="1"]'));
+    click(P().querySelector('[data-sjda-playmode="player"]'));
+    closeP();
+  };
+  await sigBtnCheck();
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

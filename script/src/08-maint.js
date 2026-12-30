@@ -209,7 +209,7 @@
       }
       relIds.add(String(e.rel.a)); relIds.add(String(e.rel.b));
     }
-    const orphans = items.filter((x) => !relIds.has(String(x.it.id))).map((x) => x.cat + '｜' + x.title);
+    const orphans = items.filter((x) => canRelCat(x.cat) && !relIds.has(String(x.it.id))).map((x) => x.cat + '｜' + x.title);
     if (orphans.length) lines.push('无任何关系的条目（' + orphans.length + ' 条）：' + orphans.slice(0, 6).join('、') + (orphans.length > 6 ? ' 等' : ''));
     return lines;
   }
@@ -397,17 +397,18 @@
         doneLines = r.done.map((x) => x.raw).filter(Boolean);
         for (const s of r.skip) skips.push({ raw: s.raw, why: s.why });
         /* 修复模式：检测到成对 `- 旧分类｜标题` + `+ 新分类｜标题` 迁移时，自动生成关系迁移预览行（仅合法关系） */
+        let batchMigRels = [];
         if (mode === '修复' && delOpsThisBatch.length) {
           const rc = relCatOf(work);
-          const migRels = [];
           for (const dop of delOpsThisBatch) {
             const oldCat = String((dop.parts || [])[0] || '').trim();
             const migTitle = String((dop.parts || [])[1] || '').trim();
             if (!oldCat || !migTitle) continue;
             const addedMatch = ops.find((aop) => aop.sym === '+' && String((aop.parts || [])[1] || '').trim() === migTitle && String((aop.parts || [])[0] || '').trim() !== oldCat);
             if (!addedMatch) continue;
+            const newCat = String((addedMatch.parts || [])[0] || '').trim();
             const oldLoc = weLocateItem(work, oldCat, migTitle);
-            const newLoc = weLocateItem(work, String((addedMatch.parts || [])[0] || '').trim(), migTitle);
+            const newLoc = weLocateItem(work, newCat, migTitle);
             if (!oldLoc || !oldLoc.ok || !newLoc || !newLoc.ok || !rc) continue;
             for (const e of (rc.items || [])) {
               if (!e || !e.rel) continue;
@@ -418,24 +419,29 @@
               const nb = isB ? newLoc.item.id : e.rel.b;
               const resRel = relUpsert(work, e.rel.kind, na, nb, e.rel.ab, e.rel.ba, { dry: true, noFx: true });
               if (resRel && resRel.ok) {
-                const ta = maintFindTitle(work, na), tb = maintFindTitle(work, nb);
+                const locA = findItemById(work, na), locB = findItemById(work, nb);
+                const ta = (locA ? (locA.cat + '｜') : '') + maintFindTitle(work, na);
+                const tb = (locB ? (locB.cat + '｜') : '') + maintFindTitle(work, nb);
                 const def = REL_DEFS[e.rel.kind];
-                const relLine = '= ' + ta + '｜' + tb + (e.rel.ab ? ('｜甲称:' + e.rel.ab) : '') + (e.rel.ba ? ('｜乙称:' + e.rel.ba) : '') + (def && def.labelMode === 'none' ? ('｜' + def.label) : '');
-                migRels.push(relLine);
+                const needType = (def && def.labelMode === 'none') || (e.rel.kind === 'place' && !e.rel.ab);
+                const relLine = '= ' + ta + '｜' + tb + (e.rel.ab ? ('｜甲称:' + e.rel.ab) : '') + (e.rel.ba ? ('｜乙称:' + e.rel.ba) : '') + (needType ? ('｜' + (def ? def.label : '位置')) : '');
+                batchMigRels.push(relLine);
               }
             }
           }
-          if (migRels.length) doneLines = doneLines.concat(migRels);
         }
+      batches.push({ cat: cat, layerKey: layerKey, ops: doneLines, migRels: batchMigRels });
+      } else {
+        batches.push({ cat: cat, layerKey: layerKey, ops: doneLines, migRels: [] });
       }
-      batches.push({ cat: cat, layerKey: layerKey, ops: doneLines });
     }
     const diff = maintDiff(base0, work);
     const report = (mode === '整理') ? maintReportTidy(base0) : [];
     const remainReport = (mode === '整理') ? maintReportTidy(work) : [];
-    const canApply = (diff.changed.length + diff.added.length + diff.relsAdded.length + diff.relsRemoved.length + pendingDels.length) > 0;
+    const allMigRels = batches.reduce((acc, b) => acc.concat(b.migRels || []), []);
+    const canApply = (diff.changed.length + diff.added.length + diff.relsAdded.length + diff.relsRemoved.length + pendingDels.length + allMigRels.length) > 0;
     return {
-      mode: mode, cats: form.cats || [], add: form.add || '', model: modelLbl,
+      mode: mode, cats: form.cats || [], add: form.add || '', model: modelLbl, migRels: allMigRels,
       catsDone: targetCats, batches: batches, pendingDels: pendingDels, skips: skips,
       diff: diff, report: report, remainReport: remainReport, canApply: canApply, beforeSnap: base0, beforeRaw: String(meta()[KEY] || ''),
     };
@@ -488,7 +494,8 @@
     if (mode === '重建' && cats.length >= CAT_NAMES.length) { relLabelErr('「重建」请按分类进行（不要一次选全部 8 类），可分次重建。'); return; }
     maintForm = { mode: mode, cats: cats, add: add };
     maintBusy = true;
-    maintAbortCtrl = (typeof AbortController === 'function') ? new AbortController() : null;
+    const ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+    maintAbortCtrl = ctrl;
     openSheet({
       title: '整库维护 · 生成预览…',
       body: '<div class="sjda-formhint" data-sjda-maintloading="1">正在按分类调用副 API 模型（' + esc(mode) + '，' + (cats.length ? esc(cats.join('、')) : '全库') + '）…</div>',
@@ -496,22 +503,20 @@
     });
     try {
       const pv = await maintBuildPreview({ mode: mode, cats: cats, add: add }, {
-        signal: maintAbortCtrl ? maintAbortCtrl.signal : null,
+        signal: ctrl ? ctrl.signal : null,
         onProgress(cur, total, cat) {
           const sNow = sheetEl();
           const ld = sNow && sNow.querySelector ? sNow.querySelector('[data-sjda-maintloading]') : null;
           if (ld) ld.textContent = '正在按分类调用副 API 模型（' + mode + '，' + (cats.length ? cats.join('、') : '全库') + '）… 正在处理第 ' + cur + ' / ' + total + ' 批：' + cat;
         },
       });
-      maintBusy = false;
-      maintAbortCtrl = null;
+      if (maintAbortCtrl === ctrl) { maintBusy = false; maintAbortCtrl = null; }
       if (!sheetEl()) { maintPreview = null; return; }
       maintPreview = pv;
       openMaintPreviewSheet();
     } catch (e) {
       const aborted = (e && e.name === 'AbortError');
-      maintBusy = false;
-      maintAbortCtrl = null;
+      if (maintAbortCtrl === ctrl) { maintBusy = false; maintAbortCtrl = null; }
       if (aborted) return;
       const msg = String((e && e.message) || e).slice(0, 180);
       try { if (sheetEl()) openMaintSheet(msg); } catch (e2) {}
@@ -623,6 +628,11 @@
         const r = weApply(delOps, { allowAdd: false, manual: true, base: finalBase, dry: true, noFx: true, silent: true, layerKey: 'maint-del', maxOps: MGR_MAX_OPS, maxNew: 0 });
         nDone += r.done.length; skipped += r.skip.length;
       } else skipped += delOps.length;
+    }
+    const migRelOps = (Array.isArray(pv.migRels) ? pv.migRels : []).map((raw) => weParseLine(raw)).filter(Boolean);
+    if (migRelOps.length && delOn) {
+      const rm = weApply(migRelOps, { allowAdd: false, manual: true, base: finalBase, dry: true, noFx: true, silent: true, layerKey: 'maint-migrel', maxOps: MGR_MAX_OPS, maxNew: 0 });
+      nDone += rm.done.length; skipped += rm.skip.length;
     }
     if (weStable(finalBase) === weStable(beforeBase)) {
       maintPreview = null;

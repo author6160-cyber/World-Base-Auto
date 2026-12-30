@@ -91,6 +91,12 @@
   function assistNewId(prefix) {
     return (prefix || 'ap') + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
   }
+  function assistBaseSig(base) {
+    const s = String(weStable(normBase(base)) || '');
+    let h = 5381;
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    return s.length + ':' + h.toString(36);
+  }
   function assistSetPerm(perm) {
     const nextPerm = assistNormPerm(perm);
     const ch = assistReadChat();
@@ -103,6 +109,7 @@
     if (assistBusy) assistStop();
     assistChecks = {};
     assistLastErr = '';
+    assistWriteSnap(null);
     const ch = assistReadChat();
     assistWriteChat({ v: 1, perm: ch.perm, msgs: [] });
     try { paintAssistSheet(); } catch (e) {}
@@ -231,7 +238,11 @@
       '【输出协议】',
       '- 先用简短自然的中文解释你的思路或提案摘要；',
       '- 只有当用户明确要求创建/修改/整理成变更单时，才在回复末尾输出 <world_edit>…</world_edit> 和/或 <dir_edit>…</dir_edit>；纯讨论不要硬吐区块；',
-      '- <world_edit> 每行一条（与插件协议一致），最多 ' + ASSIST_MAX_OPS + ' 行；',
+      '- <world_edit> 每行一条（与插件协议一致），最多 ' + ASSIST_MAX_OPS + ' 行：',
+      '  + 分类｜标题｜字段:值｜…（新建）；~ 分类｜标题｜字段:值（局部修改）；= 甲｜乙｜关系类型（或 甲称:X｜乙称:Y）；- = 甲｜乙｜关系类型（解除关系）',
+      '  控制项：二级:… / 上级:…（仅地理） / 触发:词1,词2 / 粘性:数字 / 跟随:是 / 停用:是（严禁写 锁定 / 长期规划 / - / $ / @）',
+      '  8 种固定关系：角色关系(人-人,甲称/乙称) / 常住地址(人→地) / 归属(器物→人) / 隶属(人→势力,甲称) / 势力关系(势力-势力,甲称/乙称) / 位置(势力→地,甲称可选) / 主人(动物→人) / 关联(历史→目标)',
+      '  示例：\n  + 势力组织｜青云宗｜简介:隐世剑派｜位置:不写在此｜触发:青云宗\n  = 青云宗｜云顶峰｜位置｜甲称:山门',
       '- <dir_edit> 每行一条：',
       '  + 方向｜类型:自动|建设|修改｜分类:分类名｜二级:可选｜目标:可选｜数量:可选数字｜内容:目标说明（可简写：+ 方向｜目标说明）',
       '  ! 方向｜关键字（标记匹配到的活跃方向为已达成，仅 edit 模式可用）',
@@ -304,16 +315,21 @@
       }
     }
     if (sym === '+') {
-      const np = weNormCatField(op.parts || []);
-      let c = String(np[0] || '').trim();
-      const t = String(np[1] || '').trim();
-      if (c && !catDef(c) && CAT_ALIAS[c]) c = CAT_ALIAS[c][0];
+      const p0 = op.parts || [];
+      const rc = weResolveCat(p0[0]);
+      const c = (rc && rc.cat) ? rc.cat : '';
+      const sub = (rc && weCatExplicitSub(p0[0])) ? rc.sub : '';
+      const t = String(p0[1] || '').trim();
       if (c && isCatOff(c)) return '分类「' + c + '」已停用，助手不向已停用分类新增条目';
       const lockWhy = mgrOrgLockBlock(base, op);
       if (lockWhy) return lockWhy;
+      for (const seg of (p0.slice(2) || [])) {
+        const kv = weKV(seg);
+        if (kv && kv.k.replace(/\s+/g, '') === '锁定') return '助手不能写入「锁定」控制项';
+      }
       if (c && t) {
         let hit = null;
-        const loc = weLocateItem(base, c, t);
+        const loc = weLocateItem(base, c, t, sub);
         if (loc && loc.ok && loc.item) hit = loc.item;
         else if (c === '地理环境' && typeof weFindGeoByPath === 'function') {
           const segs = t.split(/\s*[>＞\/／]\s*/).map((x) => x.trim()).filter(Boolean);
@@ -330,7 +346,7 @@
             return '「' + String(hit.title || t) + '」已锁定，助手不改它';
           }
           if (isPlayerItem(hit)) {
-            for (const seg of (np.slice(2) || [])) {
+            for (const seg of (p0.slice(2) || [])) {
               const kv = weKV(seg);
               if (!kv) continue;
               const kk = kv.k.replace(/\s+/g, '');
@@ -347,16 +363,22 @@
       const lockWhy = mgrOrgLockBlock(base, op);
       if (lockWhy) return lockWhy;
       if (sym === '~') {
-        const np = weNormCatField(op.parts || []);
-        let c = String(np[0] || '').trim();
-        const t = String(np[1] || '').trim();
-        if (c && !catDef(c) && CAT_ALIAS[c]) c = CAT_ALIAS[c][0];
+        const p0 = op.parts || [];
+        const rc = weResolveCat(p0[0]);
+        const c = (rc && rc.cat) ? rc.cat : '';
+        const sub = (rc && weCatExplicitSub(p0[0])) ? rc.sub : '';
+        const t = String(p0[1] || '').trim();
+        if (c && isCatOff(c)) return '分类「' + c + '」已停用，助手不修改已停用分类条目';
+        for (const seg of (p0.slice(2) || [])) {
+          const kv = weKV(seg);
+          if (kv && kv.k.replace(/\s+/g, '') === '锁定') return '助手不能写入「锁定」控制项';
+        }
         if (c && t) {
-          const loc = weLocateItem(base, c, t);
+          const loc = weLocateItem(base, c, t, sub);
           if (loc && loc.ok && loc.item) {
             if (loc.item.lock === true) return '「' + String(loc.item.title || t) + '」已锁定，助手不改它';
             if (isPlayerItem(loc.item)) {
-              for (const seg of (np.slice(2) || [])) {
+              for (const seg of (p0.slice(2) || [])) {
                 const kv = weKV(seg);
                 if (!kv) continue;
                 const kk = kv.k.replace(/\s+/g, '');
@@ -445,7 +467,7 @@
     const proposal = hasProposal ? {
       id: assistNewId('ap'),
       perm,
-      baseSig: weStable(normBase(base)),
+      baseSig: assistBaseSig(base),
       worldLines,
       dirOps,
       blocked,
@@ -526,13 +548,16 @@
     const work = normBase(JSON.parse(JSON.stringify(baseNow)));
     const perm = assistNormPerm(proposal && proposal.perm);
     const chk = checks || assistGetChecks(proposal);
-    const stale = !!(proposal && proposal.baseSig && weStable(baseNow) !== proposal.baseSig);
+    const curSig = assistBaseSig(baseNow);
+    const curRaw = weStable(baseNow);
+    const stale = !!(proposal && proposal.baseSig && proposal.baseSig !== curSig && proposal.baseSig !== curRaw);
     const worldItems = [];
-    const selectedOps = [];
+    const batchOps = [];
+    const batchIdxMap = [];
     (proposal.worldLines || []).forEach((raw, idx) => {
       const checked = chk.w[idx] !== false;
       const op = weParseLine(raw);
-      const filterWhy = assistFilterWorldOp(op, perm, work);
+      const filterWhy = assistFilterWorldOp(op, perm, baseNow);
       const item = { idx, raw, checked, ok: true, skipWhy: '', label: raw };
       if (!checked) {
         item.ok = false;
@@ -541,23 +566,46 @@
         item.ok = false;
         item.skipWhy = filterWhy;
       } else if (op) {
-        const rOne = weApply([op], {
-          allowAdd: true, manual: true, base: work, dry: true, noFx: true, silent: true,
-          maxOps: ASSIST_MAX_OPS, maxNew: ASSIST_MAX_OPS,
-        });
-        if (rOne.done && rOne.done.length) {
-          const d0 = rOne.done[0];
-          const fmt = weFormatOpLabel(raw, d0.title, d0.updated);
-          item.label = fmt.brief || raw;
-          item.body = fmt.body || '';
-          selectedOps.push(op);
-        } else {
-          item.ok = false;
-          item.skipWhy = (rOne.skip && rOne.skip[0] && rOne.skip[0].why) || '无改动或前置条目未勾选';
-        }
+        op.idx = idx;
+        batchOps.push(op);
+        batchIdxMap.push(idx);
+      } else {
+        item.ok = false;
+        item.skipWhy = '无法解析';
       }
       worldItems.push(item);
     });
+    if (batchOps.length) {
+      const rAll = weApply(batchOps, {
+        allowAdd: true, manual: true, base: work, dry: true, noFx: true, silent: true,
+        maxOps: ASSIST_MAX_OPS, maxNew: ASSIST_MAX_OPS,
+      });
+      const doneByRaw = {};
+      for (const d0 of (rAll.done || [])) {
+        if (!doneByRaw[d0.raw]) doneByRaw[d0.raw] = [];
+        doneByRaw[d0.raw].push(d0);
+      }
+      const skipByRaw = {};
+      for (const s0 of (rAll.skip || [])) {
+        if (!skipByRaw[s0.raw]) skipByRaw[s0.raw] = [];
+        skipByRaw[s0.raw].push(s0);
+      }
+      for (const idx of batchIdxMap) {
+        const item = worldItems[idx];
+        const dList = doneByRaw[item.raw];
+        if (dList && dList.length) {
+          const d0 = dList.shift();
+          const fmt = weFormatOpLabel(item.raw, d0.title, d0.updated);
+          item.label = fmt.brief || item.raw;
+          item.body = fmt.body || '';
+        } else {
+          const sList = skipByRaw[item.raw];
+          const s0 = sList && sList.length ? sList.shift() : null;
+          item.ok = false;
+          item.skipWhy = (s0 && s0.why) || '无改动或前置条目未勾选';
+        }
+      }
+    }
     const diff = maintDiff(baseNow, work);
     const selDirOps = [];
     const dirItems = [];
@@ -609,10 +657,14 @@
     if (proposal.applied) return { ok: false, why: 'already_applied' };
     const baseNow = normBase(readBase());
     const goalsNow = readGoals();
-    if (opts.expectedRaw && weStable(baseNow) !== opts.expectedRaw) {
-      toast('warning', '设定库刚发生变化，请重新确认变更单后再应用。');
-      try { paintAssistSheet(); } catch (e) {}
-      return { ok: false, why: 'stale' };
+    if (opts.expectedRaw) {
+      const curSig = assistBaseSig(baseNow);
+      const curRaw = weStable(baseNow);
+      if (opts.expectedRaw !== curSig && opts.expectedRaw !== curRaw) {
+        toast('warning', '设定库刚发生变化，请重新确认变更单后再应用。');
+        try { paintAssistSheet(); } catch (e) {}
+        return { ok: false, why: 'stale' };
+      }
     }
     const checks = opts.checks || assistGetChecks(proposal);
     const prev = assistPreviewProposal(proposal, checks, baseNow, goalsNow);
@@ -630,6 +682,9 @@
       proposalId: proposal.id,
       base: JSON.parse(JSON.stringify(baseNow)),
       goals: JSON.parse(JSON.stringify(goalsNow)),
+      worldChanged: !!prev.worldChanged,
+      dirChanged: !!prev.dirChanged,
+      afterSig: assistBaseSig(prev.worldChanged ? prev.work : baseNow),
       at: Date.now(),
       summary,
     });
@@ -657,8 +712,13 @@
       toast('warning', '只能撤销最近一次助手应用。');
       return { ok: false, why: 'mismatch' };
     }
-    writeBase(normBase(snap.base));
-    writeGoals(normGoals(snap.goals));
+    const restoreBase = snap.worldChanged !== false;
+    if (restoreBase && snap.afterSig && assistBaseSig(normBase(readBase())) !== snap.afterSig) {
+      const ok = !hostWin().confirm || hostWin().confirm('撤销助手应用后发现设定库有新的修改，仍要还原吗？');
+      if (!ok) return { ok: false, why: 'cancelled' };
+    }
+    if (restoreBase) writeBase(normBase(snap.base));
+    if (snap.dirChanged !== false) writeGoals(normGoals(snap.goals));
     const found = assistFindProposal(snap.proposalId);
     if (found) {
       found.proposal.applied = false;
@@ -682,33 +742,56 @@
     if (assistBusy) { toast('info', '助手正在回复，请稍等…'); return { ok: false, why: 'busy' }; }
     if (isLegacyChat()) { toast('warning', '旧结构（只读）不支持设定助手。'); return { ok: false, why: 'legacy' }; }
     const chatKey0 = orgChatKey();
+    const metaRef0 = meta();
     const ch = assistReadChat();
     const perm = opts.perm ? assistNormPerm(opts.perm) : ch.perm;
     ch.perm = perm;
     const baseNow = normBase(readBase());
     const goalsNow = readGoals();
-    const turnMsgs = ch.msgs.slice(-20).map((m) => ({
-      role: m.role,
-      content: m.content,
-    })).concat([{ role: 'user', content: msgText }]);
+    const turnMsgs = ch.msgs.slice(-20).map((m) => {
+      let c = m.content || '';
+      if (m.role === 'assistant' && m.proposal) {
+        const p = m.proposal;
+        const wN = (p.worldLines || []).length;
+        const dN = (p.dirOps || []).length;
+        const stateTxt = p.applied ? ('已应用：' + (p.appliedSummary || '')) : (p.undone ? '已撤销' : '待审核');
+        c += '\n[提案摘要：设定 ' + wN + ' 条 · 方向 ' + dN + ' 条 · ' + stateTxt + ']';
+      }
+      return { role: m.role, content: c };
+    }).concat([{ role: 'user', content: msgText }]);
     const sys = assistSystemPrompt(perm, baseNow, goalsNow, turnMsgs);
 
     assistBusy = true;
     assistLastErr = '';
     const ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
     assistAbortCtrl = ctrl;
-    ch.msgs.push({ id: assistNewId('am'), role: 'user', content: msgText, at: Date.now() });
+    const userMsgId = assistNewId('am');
+    ch.msgs.push({ id: userMsgId, role: 'user', content: msgText, at: Date.now() });
     assistWriteChat(ch);
     assistDraftInput = '';
     try { paintAssistSheet(); } catch (e) {}
+
+    const rollbackUserMsg = () => {
+      if (!mgrSameChat(chatKey0, metaRef0)) return;
+      const chErr = assistReadChat();
+      const idxU = chErr.msgs.findIndex((m) => m && m.id === userMsgId);
+      if (idxU >= 0) {
+        chErr.msgs.splice(idxU, 1);
+        assistWriteChat(chErr);
+      }
+      if (!assistDraftInput) assistDraftInput = msgText;
+    };
 
     try {
       const rawTxt = await orgCallModel(sys, msgText, {
         messages: turnMsgs,
         ...(ctrl ? { signal: ctrl.signal } : {}),
       });
-      if (chatKey0 && orgChatKey() !== chatKey0) return { ok: false, why: 'chat_changed' };
-      if (ctrl && ctrl.signal.aborted) return { ok: false, why: 'aborted' };
+      if (!mgrSameChat(chatKey0, metaRef0)) return { ok: false, why: 'chat_changed' };
+      if (ctrl && ctrl.signal.aborted) {
+        rollbackUserMsg();
+        return { ok: false, why: 'aborted' };
+      }
       const parsed = assistParseReply(rawTxt, perm, normBase(readBase()));
       const ch2 = assistReadChat();
       ch2.msgs.push({
@@ -722,17 +805,22 @@
       if (parsed.proposal) assistGetChecks(parsed.proposal);
       return { ok: true, proposal: parsed.proposal, text: parsed.text };
     } catch (e) {
+      rollbackUserMsg();
       if (e && e.name === 'AbortError') {
-        assistLastErr = '已停止生成';
+        if (assistAbortCtrl === ctrl) assistLastErr = '已停止生成';
         return { ok: false, why: 'aborted' };
       }
       const errMsg = String((e && e.message) || e).slice(0, 180);
-      assistLastErr = errMsg;
-      toast('warning', '助手调用失败：' + errMsg);
+      if (assistAbortCtrl === ctrl) {
+        assistLastErr = errMsg;
+        toast('warning', '助手调用失败：' + errMsg);
+      }
       return { ok: false, why: errMsg };
     } finally {
-      if (assistAbortCtrl === ctrl) assistAbortCtrl = null;
-      assistBusy = false;
+      if (assistAbortCtrl === ctrl) {
+        assistAbortCtrl = null;
+        assistBusy = false;
+      }
       try { paintAssistSheet(); } catch (e) {}
     }
   }
@@ -742,7 +830,15 @@
     const baseNow = normBase(readBase());
     const goalsNow = readGoals();
     const checks = assistGetChecks(proposal);
-    const prev = assistPreviewProposal(proposal, checks, baseNow, goalsNow);
+    const prev = proposal.applied
+      ? {
+          stale: false,
+          worldItems: (proposal.worldLines || []).map((raw, idx) => ({ idx, raw, checked: checks.w[idx] !== false, ok: true, skipWhy: '', label: raw })),
+          dirItems: (proposal.dirOps || []).map((op, idx) => ({ idx, op, checked: checks.d[idx] !== false, ok: true, skipWhy: '' })),
+          diff: null,
+          canApply: false,
+        }
+      : assistPreviewProposal(proposal, checks, baseNow, goalsNow);
     const canUndo = !!(snap && snap.proposalId === proposal.id);
     const pid = esc(proposal.id);
     const headState = proposal.applied
@@ -821,7 +917,7 @@
     }
     h += '<div class="sjda-assistcard-f">';
     if (!proposal.applied) {
-      h += '<button class="sjda-btn sjda-btn-primary" data-sjda-assistapply="' + pid + '" data-sig="' + esc(weStable(baseNow)) + '"' + (prev.canApply ? '' : ' disabled') + '>确认应用</button>';
+      h += '<button class="sjda-btn sjda-btn-primary" data-sjda-assistapply="' + pid + '" data-sig="' + esc(assistBaseSig(baseNow)) + '"' + (prev.canApply ? '' : ' disabled') + '>确认应用</button>';
     }
     if (canUndo) {
       h += '<button class="sjda-btn" data-sjda-assistundo="' + pid + '">撤销本次应用</button>';
@@ -888,12 +984,16 @@
     const body = sh.querySelector('[data-sjda-assistwrap="1"]');
     if (!body) return;
     const msgsBefore = sh.querySelector('[data-sjda-assistmsgs="1"]');
+    const prevTop = msgsBefore ? msgsBefore.scrollTop : 0;
+    const prevCount = (msgsBefore && msgsBefore.querySelectorAll) ? msgsBefore.querySelectorAll('.sjda-assistmsg').length : 0;
     const inpBefore = sh.querySelector('[data-sjda-assistin="1"]');
     if (inpBefore) assistDraftInput = inpBefore.value;
     body.innerHTML = assistBodyHtml();
     const msgsAfter = sh.querySelector('[data-sjda-assistmsgs="1"]');
-    if (msgsAfter) { try { msgsAfter.scrollTop = msgsAfter.scrollHeight; } catch (e) {} }
-    void msgsBefore;
+    if (msgsAfter) {
+      const nextCount = msgsAfter.querySelectorAll ? msgsAfter.querySelectorAll('.sjda-assistmsg').length : 0;
+      try { msgsAfter.scrollTop = (nextCount > prevCount) ? msgsAfter.scrollHeight : prevTop; } catch (e) {}
+    }
   }
   function openAssistSheet(entry) {
     assistEntryCtx = entry || '';

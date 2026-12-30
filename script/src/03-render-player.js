@@ -325,6 +325,14 @@
   function readPlayMode() { try { return playModeSlot.read(); } catch (e) { return 'player'; } }
   function writePlayMode(m) { playModeSlot.write(PLAY_MODES.indexOf(String(m)) >= 0 ? String(m) : 'player'); }
   function isGodMode() { return readPlayMode() === 'god'; }
+  /* v6.10.0 自然因果（允许行动受阻）小开关：按聊天存（sjda_playcausal，默认关），仅玩家/观察模式生效 */
+  const PLAY_CAUSAL_KEY = 'sjda_playcausal';
+  const playCausalSlot = kvSlot(PLAY_CAUSAL_KEY,
+    () => false,
+    (o) => o === true || o === 'true' || o === 1,
+    (v) => !v);
+  function readPlayCausal() { try { return playCausalSlot.read() === true; } catch (e) { return false; } }
+  function writePlayCausal(on) { playCausalSlot.write(!!on); }
 
   function isPlayerItem(it) { return !!(it && it.player === true); }
   function isUserMacroName(s) {

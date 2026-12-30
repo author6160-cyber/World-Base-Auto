@@ -36,6 +36,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   enableWorldBase: true,
   builtinWorldInfo: true,
   builtinHide: true,
+  plotQuickBtn: true,
+  stripOldPlotTags: true,
 });
 
 const WE_OPEN_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
@@ -82,6 +84,35 @@ export function stripWorldEdit(text, opts = {}) {
     out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t\r\n]+$/, '');
   }
   return out;
+}
+
+const PLOT_TAG_OPEN_RE = /(?:【|\[)\s*剧情\s*[:：]/;
+const PLOT_TAG_RE = /(`[^`\n]*`)|[ \t]*(?:【\s*剧情\s*[:：][\s\S]*?】|\[\s*剧情\s*[:：][\s\S]*?\])[ \t]*/g;
+
+export function stripPlotDirectives(text) {
+  const raw = String(text == null ? '' : text);
+  if (!raw || !PLOT_TAG_OPEN_RE.test(raw)) return raw;
+  let out = raw.replace(PLOT_TAG_RE, (m, inlineCode) => (inlineCode ? m : ''));
+  if (out !== raw) {
+    out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  return out;
+}
+
+export function insertPlotTagAtSelection(value, selStart, selEnd) {
+  const str = String(value == null ? '' : value);
+  const len = str.length;
+  const rawStart = (typeof selStart === 'number' && Number.isFinite(selStart)) ? selStart : len;
+  const rawEnd = (typeof selEnd === 'number' && Number.isFinite(selEnd)) ? selEnd : rawStart;
+  const s = Math.max(0, Math.min(len, Math.min(rawStart, rawEnd)));
+  const e = Math.max(0, Math.min(len, Math.max(rawStart, rawEnd)));
+  const selected = str.slice(s, e);
+  const prefix = '【剧情：';
+  const suffix = '】';
+  const inserted = prefix + selected + suffix;
+  const nextValue = str.slice(0, s) + inserted + str.slice(e);
+  const caret = selected.length > 0 ? (s + inserted.length) : (s + prefix.length);
+  return { value: nextValue, start: caret, end: caret };
 }
 
 function normalizeProbeText(s) {
@@ -251,14 +282,17 @@ export function buildProtocolText(text, catsRaw) {
 
 /* 副 API 模式：01/02/03 三条规则换成 books/sub 下同名片段（主 AI 不再需要输出 <world_edit>）；
  * 位置 / 深度 / 顺序完全沿用主规则（同一 uid）。主模式下 03 按当前聊天的分类配置拼装。 */
-export function ruleContentForMode(r, mode) {
+export function ruleContentForMode(r, mode, catsOverride) {
   if (mode === 'sub' && r && SUB_RULES && SUB_RULES[r.file]) return String(SUB_RULES[r.file]);
   const content = r && r.content != null ? String(r.content) : '';
-  if (r && r.file === PROTOCOL_FILE) return buildProtocolText(content, readChatCatsMap());
+  if (r && r.file === PROTOCOL_FILE) {
+    const cats = catsOverride !== undefined ? catsOverride : readChatCatsMap();
+    return buildProtocolText(content, cats);
+  }
   return content;
 }
 
-export function buildRulesWorldbookObject(settings, modeOverride) {
+export function buildRulesWorldbookObject(settings, modeOverride, catsOverride) {
   const s = settings
     ? { ...DEFAULT_SETTINGS, ...settings }
     : { ...DEFAULT_SETTINGS, enableWorldBase: true };
@@ -272,7 +306,7 @@ export function buildRulesWorldbookObject(settings, modeOverride) {
       key: [],
       keysecondary: [],
       comment: String(r.comment || ''),
-      content: ruleContentForMode(r, mode),
+      content: ruleContentForMode(r, mode, catsOverride),
       constant: true,
       selective: false,
       selectiveLogic: 0,
@@ -391,11 +425,12 @@ export function isManagedWorldbookUpToDate(existing, desired) {
 
 export function isUnmodifiedManagedWorldbook(existing) {
   /* v6.5.0：同时比对主模式与副 API 模式的规则构建（任一逐条一致 = 未改动） */
+  /* v6.10.0：传空分类配置 {} 比对，避免当前聊天 sjda_cats 干扰未改动判定 */
   try {
-    if (matchesManagedEntries(existing, buildRulesWorldbookObject({ enableWorldBase: true }, 'main'), true)) return true;
-    return matchesManagedEntries(existing, buildRulesWorldbookObject({ enableWorldBase: true }, 'sub'), true);
+    if (matchesManagedEntries(existing, buildRulesWorldbookObject({ enableWorldBase: true }, 'main', {}), true)) return true;
+    return matchesManagedEntries(existing, buildRulesWorldbookObject({ enableWorldBase: true }, 'sub', {}), true);
   } catch (e) {
-    const standard = buildRulesWorldbookObject({ enableWorldBase: true });
+    const standard = buildRulesWorldbookObject({ enableWorldBase: true }, undefined, {});
     return matchesManagedEntries(existing, standard, true);
   }
 }
@@ -1245,14 +1280,33 @@ export async function worldBaseAutoInterceptor(chat, contextSize, abort, type) {
   if (!extActive) return;
   clearLegacyRuleSlots();
   try { await wbSyncChain; } catch (e) {}
-  if (!isBuiltinHideOn() || !Array.isArray(chat)) return;
-  for (let i = 0; i < chat.length; i++) {
-    const m = chat[i];
-    if (!m || m.is_user || typeof m.mes !== 'string') continue;
-    if (!WE_OPEN_RE.test(m.mes)) continue;
-    const cleaned = stripWorldEdit(m.mes, { streaming: true });
-    if (cleaned !== m.mes) {
-      chat[i] = { ...m, mes: cleaned };
+  if (!Array.isArray(chat)) return;
+  const s = readSettings();
+  if (isBuiltinHideOn()) {
+    for (let i = 0; i < chat.length; i++) {
+      const m = chat[i];
+      if (!m || m.is_user || typeof m.mes !== 'string') continue;
+      if (!WE_OPEN_RE.test(m.mes)) continue;
+      const cleaned = stripWorldEdit(m.mes, { streaming: true });
+      if (cleaned !== m.mes) {
+        chat[i] = { ...m, mes: cleaned };
+      }
+    }
+  }
+  if (s.enableWorldBase && s.stripOldPlotTags) {
+    let lastUserIdx = -1;
+    for (let i = chat.length - 1; i >= 0; i--) {
+      if (chat[i] && chat[i].is_user) { lastUserIdx = i; break; }
+    }
+    if (lastUserIdx > 0) {
+      for (let i = 0; i < lastUserIdx; i++) {
+        const m = chat[i];
+        if (!m || !m.is_user || typeof m.mes !== 'string') continue;
+        const cleaned = stripPlotDirectives(m.mes);
+        if (cleaned !== m.mes && cleaned.trim() !== '') {
+          chat[i] = { ...m, mes: cleaned };
+        }
+      }
     }
   }
 }
@@ -1395,6 +1449,7 @@ function bindDisplayHooks() {
     const retryMount = () => {
       if (!extActive) return;
       try { mountSettingsDrawer(); } catch (e) {}
+      try { syncPlotQuickBar(); } catch (e) {}
       try { startChatObserver(); } catch (e) {}
       if (retries-- > 0) setTimeout(retryMount, 300);
     };
@@ -1462,9 +1517,80 @@ function syncModules() {
   }
 
   syncRulesRuntime({ reason: 'sync_modules' });
+  syncPlotQuickBar();
   if (isBuiltinHideOn()) hideAllRenderedMessages();
   else restoreRenderedMessages();
   refreshSettingsDrawer();
+}
+
+const PLOT_QR_BAR_ID = 'sjda-plot-qr-bar';
+
+function mountPlotQuickBar() {
+  const doc = getChatDocument();
+  if (!doc) return false;
+  if (doc.getElementById(PLOT_QR_BAR_ID)) return true;
+  const formSheld = doc.getElementById('form_sheld');
+  const nonQr = doc.getElementById('nonQRFormItems');
+  const sendForm = doc.getElementById('send_form');
+  let host = null;
+  let before = null;
+  if (formSheld && nonQr && nonQr.parentNode === formSheld) {
+    host = formSheld;
+    before = nonQr;
+  } else if (sendForm && sendForm.parentNode) {
+    host = sendForm.parentNode;
+    before = sendForm;
+  } else if (formSheld) {
+    host = formSheld;
+    before = null;
+  }
+  if (!host) return false;
+
+  const bar = doc.createElement('div');
+  bar.id = PLOT_QR_BAR_ID;
+  bar.className = 'flex-container';
+  bar.innerHTML = '<button type="button" class="qr--button menu_button interactable sjda-plot-qr-btn" data-sjda-insert-plot="1" title="插入【剧情：…】走向标记（有选区时一键包裹）">【剧情】</button>';
+  bar.addEventListener('click', (ev) => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest('[data-sjda-insert-plot]') : null;
+    if (!btn) return;
+    if (typeof ev.preventDefault === 'function') ev.preventDefault();
+    const ta = doc.getElementById('send_textarea');
+    if (!ta) return;
+    const res = insertPlotTagAtSelection(ta.value, ta.selectionStart, ta.selectionEnd);
+    ta.value = res.value;
+    if (typeof ta.focus === 'function') {
+      try { ta.focus(); } catch (e) {}
+    }
+    if (typeof ta.setSelectionRange === 'function') {
+      try { ta.setSelectionRange(res.start, res.end); } catch (e) {}
+    }
+    if (typeof ta.dispatchEvent === 'function') {
+      const Ev = (typeof Event === 'function')
+        ? Event
+        : (typeof window !== 'undefined' && window.Event ? window.Event : null);
+      if (Ev) {
+        try { ta.dispatchEvent(new Ev('input', { bubbles: true })); } catch (e) {}
+      }
+    }
+  });
+  if (before && typeof host.insertBefore === 'function') host.insertBefore(bar, before);
+  else host.appendChild(bar);
+  return true;
+}
+
+function removePlotQuickBar() {
+  const doc = getChatDocument();
+  if (!doc) return;
+  const bar = doc.getElementById(PLOT_QR_BAR_ID);
+  if (bar && typeof bar.remove === 'function') bar.remove();
+}
+
+function syncPlotQuickBar() {
+  if (!extActive) { removePlotQuickBar(); return false; }
+  const s = readSettings();
+  if (s.enableWorldBase && s.plotQuickBtn) return mountPlotQuickBar();
+  removePlotQuickBar();
+  return false;
 }
 
 /* ---------- 7. ST 原生扩展设置抽屉 ---------- */
@@ -1539,6 +1665,10 @@ function mountSettingsDrawer() {
       '      <span><b>内置 ' + BUILTIN_RULES.length + ' 条常驻规则（原生世界书引擎注入）</b><span class="sjda-exts-sub">ST 1.14+ 通过 WORLDINFO_ENTRIES_LOADED 纯内存注入（Before Char + @D depth 1，零文件不占下拉框，共 ' + RULES_TOTAL_CHARS + ' 字）；旧版 ST 自动回退同步全局世界书</span></span></label>',
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="builtinHide">',
       '      <span><b>内置隐藏 &lt;world_edit&gt;</b><span class="sjda-exts-sub">聊天显示与历史提示词双隐藏，无需手动挂载全局正则</span></span></label>',
+      '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="plotQuickBtn">',
+      '      <span><b>显示输入框【剧情】快捷按钮</b><span class="sjda-exts-sub">在输入框上方挂载仿快速回复样式按钮；无选区插入【剧情：】，有选区一键包裹</span></span></label>',
+      '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="stripOldPlotTags">',
+      '      <span><b>自动剥离历史用户楼层的【剧情：…】标记</b><span class="sjda-exts-sub">发请求时浅克隆去掉更早用户楼层的旧标记，仅保留最新一条用户消息（绝不改原聊天记录）</span></span></label>',
       '    <div class="sjda-exts-warn" data-sjda-exts-warn style="display:none"></div>',
       '  </div>',
       '</div>',
@@ -1724,8 +1854,7 @@ export function teardownExtension() {
   memInjectedEntries = [];
   wbSyncState = { status: 'idle', selected: false, written: false, message: '' };
   warnedApiUnavailable = false;
-  formatterHookedObj = null;
-  hideDiag.hookReg = false; hideDiag.hookHits = 0; hideDiag.last = null;
+  hideDiag.hookHits = 0; hideDiag.last = null;
   stopChatObserver();
   globalThis.__sjdaExtBuiltinHide = false;
   unhookExtAll();
@@ -1735,6 +1864,7 @@ export function teardownExtension() {
     editorHandle = null;
   }
   restoreRenderedMessages();
+  removePlotQuickBar();
   removeSettingsDrawer();
   if (shouldUnselectFallback) {
     const unselectEpoch = wbSyncEpoch;

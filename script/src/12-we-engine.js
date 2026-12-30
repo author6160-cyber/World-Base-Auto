@@ -510,7 +510,10 @@
       if (k === '触发' || k === '触发词') { hasTriggerCtrl = true; trigger = weNormTriggers(v.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean)); continue; }
       if (k === '粘性') { const n = parseInt(v, 10); if (Number.isFinite(n) && n >= 0) sticky = Math.min(n, 9); continue; }
       if (k === '跟随' || k === '跟随关系') { follow = /^(是|true|1|y|yes)$/i.test(v); continue; }
-      if (k === '锁定') { lock = /^(是|true|1|y|yes)$/i.test(v); continue; }
+      if (k === '锁定') {
+        if (!ctx.replay) return { ok: false, why: 'AI 不能写入「锁定」控制项（只能由作者手动锁定）' };
+        lock = /^(是|true|1|y|yes)$/i.test(v); continue;
+      }
       if (k === '停用') { off = /^(是|true|1|y|yes)$/i.test(v); continue; }
       if (k === '类型' || k === '类别' || k === '二级') continue;
       if (k === '上级') { if (!def.tree) return { ok: false, why: '只有地理环境能写「上级」' }; parentTok = v.trim(); continue; }
@@ -613,8 +616,8 @@
     const loc = weLocateItem(base, cat, parts[1], weCatExplicitSub(parts[0]) ? rc.sub : '');
     if (!loc.ok) return loc;
     const it = loc.item;
-    if (isPlayerItem(it)) return weUpdV2Player(base, it, parts, ctx);
     if (it.lock === true) return { ok: false, why: '「' + it.title + '」已锁定，AI 不可修改' };
+    if (isPlayerItem(it)) return weUpdV2Player(base, it, parts, ctx);
     const oldTitleW = String(it.title || '').trim();
     const segs = weScanKV(parts, 2);
     const oldSub = def.subs ? String(it.sub || def.defaultSub || '') : '';
@@ -665,7 +668,10 @@
       if (k === '触发' || k === '触发词') { const arr = weNormTriggers(v.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean)); if (arr.length) draft.trigger = arr; else delete draft.trigger; touched++; continue; }
       if (k === '粘性') { const n = parseInt(v, 10); if (Number.isFinite(n) && n >= 0) draft.sticky = Math.min(n, 9); else delete draft.sticky; touched++; continue; }
       if (k === '跟随' || k === '跟随关系') { if (/^(是|true|1|y|yes)$/i.test(v)) draft.follow = true; else delete draft.follow; touched++; continue; }
-      if (k === '锁定') { if (/^(是|true|1|y|yes)$/i.test(v)) draft.lock = true; else delete draft.lock; touched++; continue; }
+      if (k === '锁定') {
+        if (!ctx.replay) return { ok: false, why: 'AI 不能写入「锁定」控制项（只能由作者手动锁定）' };
+        if (/^(是|true|1|y|yes)$/i.test(v)) draft.lock = true; else delete draft.lock; touched++; continue;
+      }
       if (k === '停用') { if (/^(是|true|1|y|yes)$/i.test(v)) draft.on = false; else delete draft.on; touched++; continue; }
       if (k === '关系') return { ok: false, why: '关系不写在 ~ 行：建用 = 行，删用 - = 行' };
       if (k === '正文') return { ok: false, why: '此分类没有自由正文；可用字段：' + weFieldListHint(cat, sub) };
@@ -1171,6 +1177,7 @@
       const B = weRelResolve(base, bt);
       if (!B.ok) return B;
       if (!ctx.replay && (isCatOff(A.cat) || isCatOff(B.cat))) return { ok: false, why: '分类「' + (isCatOff(A.cat) ? A.cat : B.cat) + '」已停用：AI 不能写涉及它的关系' };
+      if (!ctx.replay && (A.item.lock === true || B.item.lock === true)) return { ok: false, why: '「' + (A.item.lock === true ? A.item.title : B.item.title) + '」已锁定，AI 不可增删关系' };
       if (A.item.id === B.item.id) return { ok: false, why: '关系两端不能是同一条' };
       const kd = weRelKindFor(la0, { cat: B.cat, item: B.item }, multi ? (typeWord || '关联') : typeWord);
       if (!kd.kind) return { ok: false, why: kd.why };
@@ -1312,10 +1319,11 @@
     const noFx = !!opts.noFx;
     const silent = !!opts.silent;
     const replay = !!opts.replay;
-    const base = opts.base ? opts.base : readBase();
+    const base = opts.base ? opts.base : JSON.parse(JSON.stringify(readBase()));
     const layerKey = opts.layerKey || 'x';
     const done = [], skip = [];
     const deadIds = new Set();
+    let lastDelGroup = '';
     const pendingGeos = [];
     const relOps = [];
     let newCount = 0;
@@ -1342,7 +1350,10 @@
           r = weAddV2(base, op.parts, ctx);
           if (r && r.ok && r.newItem) newCount++;
         } else if (op.sym === '~') r = weUpdV2(base, op.parts, ctx);
-        else if (op.sym === '-') r = weDelV2(base, op.parts, deadIds, ctx);
+        else if (op.sym === '-') {
+          r = weDelV2(base, op.parts, deadIds, ctx);
+          if (r && r.ok && r.group) lastDelGroup = r.group;
+        }
         else if (op.sym === '#') r = weCat();
         else if (op.sym === '?') {
           const obj = String(op.parts[0] || '').trim();
@@ -1392,7 +1403,7 @@
     /* 后置重挂兜底（pendingGeos 已在 `=` 之前处理；此处只保留原注释位置避免重复调用）。 */
     if (done.length) {
       if (deadIds.size) {
-        try { dropRelsFor(base, deadIds, { dry: noFx }); } catch (e) {}
+        try { dropRelsFor(base, deadIds, { dry: noFx, group: noFx ? '' : lastDelGroup }); } catch (e) {}
       }
       /* v4.0.14：本轮新建 / 改上级（含 reparentPass 补挂）可能让地理树出现新的祖先链 →
        * 把位置关系里同链的上层地点归一掉（重放 / 中间态 noFx 时不写回收站）。 */

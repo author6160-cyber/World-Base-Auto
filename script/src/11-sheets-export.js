@@ -445,7 +445,7 @@
     if (!g.cat) return null;
     const c = ((readBase().cats) || []).find((x) => String(x.name || '').trim() === String(g.cat).trim());
     if (!c) return { n: 0, base: 0, added: 0, exists: false };
-    let items = (c.items || []).filter((it) => it && !it.rel);
+    let items = (c.items || []).filter((it) => it && !it.rel && !isPlayerItem(it));
     const sn = String(g.sub || '').trim();
     if (sn && String(g.cat).trim() !== '地理环境') items = items.filter((it) => String(it.sub || '') === sn);
     const n = items.length;
@@ -697,6 +697,8 @@
       const v = String(F[k] == null ? '' : F[k]);
       if (v.trim()) o[k] = v;
     }
+    if (Array.isArray(pl.trigger) && pl.trigger.length) o.触发词 = pl.trigger.slice();
+    if (pl.sticky != null && pl.sticky > 0) o.粘性 = pl.sticky;
     const m = ext.money;
     const curById = {}; for (const c of m.currencies) curById[c.id] = c;
     const baseCur = curById[m.base] || m.currencies[0] || null;
@@ -819,6 +821,14 @@
     if (!c) { errors.push('[' + W + '] 缺少角色分类'); return null; }
     c.items = c.items || [];
     const pi = { id: PLAYER_ID, title: name, sub: '人物', player: true, fields, playerExt: ext };
+    if (obj.触发词 != null) {
+      const tr = normTriggerList(obj.触发词);
+      if (tr.length) pi.trigger = tr;
+    }
+    if (obj.粘性 != null && obj.粘性 !== '') {
+      const st = normSticky(obj.粘性);
+      if (st > 0) pi.sticky = st;
+    }
     c.items.push(pi);
     return pi;
   }
@@ -854,7 +864,6 @@
         }),
       };
     });
-    const R = relIndex(base);
     const nm = (id) => titleOf(base, id) || '';
     /* v6.5.0：地理端点导出完整路径（同名地理可消歧） */
     const nmRel = (id) => {
@@ -863,42 +872,59 @@
       return nm(id);
     };
     const rels = [];
-    for (const r of (R.role || [])) {
-      const o = { 类型: '角色关系', 甲: nm(r.a), 乙: nm(r.b) };
-      if (r.ab) o.甲称 = r.ab;
-      if (r.ba) o.乙称 = r.ba;
+    const relCat = relCatOf(base);
+    const placeGroups = {};
+    for (const it of ((relCat && relCat.items) || [])) {
+      if (!it || !it.rel) continue;
+      const r = it.rel;
+      const la = findItemById(base, r.a), lb = findItemById(base, r.b);
+      if (!la || !lb || !relEndsOk(r.kind, la, lb)) continue;
+      const isOff = it.on === false;
+      let o = null;
+      if (r.kind === 'role') {
+        o = { 类型: '角色关系', 甲: nm(r.a), 乙: nm(r.b) };
+        if (r.ab) o.甲称 = r.ab;
+        if (r.ba) o.乙称 = r.ba;
+      } else if (r.kind === 'addr') {
+        o = { 类型: '常住地址', 角色: nm(r.a), 地点: nmRel(r.b) };
+      } else if (r.kind === 'own') {
+        o = { 类型: '归属', 角色: nm(r.b), 器物: nm(r.a) };
+      } else if (r.kind === 'affil') {
+        o = { 类型: '隶属', 角色: nm(r.a), 势力: nm(r.b), 称谓: r.ab || '' };
+      } else if (r.kind === 'orgrel') {
+        o = { 类型: '势力关系', 甲: nm(r.a), 乙: nm(r.b) };
+        if (r.ab) o.甲称 = r.ab;
+        if (r.ba) o.乙称 = r.ba;
+      } else if (r.kind === 'place') {
+        if (!placeGroups[r.a]) placeGroups[r.a] = [];
+        placeGroups[r.a].push({ edgeId: it.id, b: String(r.b), label: String(r.ab || ''), off: isOff });
+        continue;
+      } else if (r.kind === 'master') {
+        o = { 类型: '主人', 角色: nm(r.b), 动物: nm(r.a) };
+      } else if (r.kind === 'about') {
+        o = { 类型: '关联', 历史: nm(r.a), 对象: nmRel(r.b) };
+      }
+      if (!o) continue;
+      if (isOff) o.停用 = true;
       rels.push(o);
     }
-    for (const aId of Object.keys(R.addrBy || {})) {
-      const e = R.addrBy[aId];
-      if (e) rels.push({ 类型: '常住地址', 角色: nm(aId), 地点: nmRel(e.id) });
-    }
-    for (const aId of Object.keys(R.ownerOf || {})) {
-      const e = R.ownerOf[aId];
-      if (e) rels.push({ 类型: '归属', 角色: nm(e.id), 器物: nm(aId) });
-    }
-    for (const aId of Object.keys(R.affilBy || {})) {
-      for (const e of (R.affilBy[aId] || [])) rels.push({ 类型: '隶属', 角色: nm(aId), 势力: nm(e.id), 称谓: e.label || '' });
-    }
-    for (const r of (R.orgrel || [])) {
-      const o = { 类型: '势力关系', 甲: nm(r.a), 乙: nm(r.b) };
-      if (r.ab) o.甲称 = r.ab;
-      if (r.ba) o.乙称 = r.ba;
-      rels.push(o);
-    }
-    for (const aId of Object.keys(R.placeBy || {})) {
-      for (const e of (R.placeBy[aId] || [])) {
-        const o = { 类型: '位置', 势力: nm(aId), 地点: nmRel(e.id) };
-        if (e.label) o.称谓 = e.label;
+    for (const aId of Object.keys(placeGroups)) {
+      const group = placeGroups[aId];
+      const byId = {};
+      for (const g of group) byId[g.edgeId] = g;
+      const activeOnly = group.filter((g) => !g.off);
+      const offOnly = group.filter((g) => g.off);
+      const fold = activeOnly.length ? foldPlaceEdges(base, activeOnly) : { keep: [] };
+      for (const k of (fold.keep || [])) {
+        const o = { 类型: '位置', 势力: nm(aId), 地点: nmRel(k.b) };
+        if (k.label) o.称谓 = k.label;
         rels.push(o);
       }
-    }
-    for (const aId of Object.keys(R.masterOf || {})) {
-      const e = R.masterOf[aId];
-      if (e) rels.push({ 类型: '主人', 角色: nm(e.id), 动物: nm(aId) });
-    }
-    for (const aId of Object.keys(R.aboutOf || {})) {
-      for (const e of (R.aboutOf[aId] || [])) rels.push({ 类型: '关联', 历史: nm(aId), 对象: nmRel(e.id) });
+      for (const g of offOnly) {
+        const o = { 类型: '位置', 势力: nm(aId), 地点: nmRel(g.b), 停用: true };
+        if (g.label) o.称谓 = g.label;
+        rels.push(o);
+      }
     }
     const out = { 版本: 2, 分类: cats, 关系: rels };
     const pl = playerOf(base);
@@ -1130,6 +1156,11 @@
         if (A.item.id === B.item.id) { errors.push('[' + where + '] 关系两端不能是同一条'); continue; }
         const up = relUpsert(base, kind, A.item.id, B.item.id, ab, ba);
         if (!up.ok) errors.push('[' + where + '] ' + up.why);
+        else if (r.停用 === true && up.id) {
+          const rc = relCatOf(base);
+          const edge = rc && (rc.items || []).find((x) => x && x.id === up.id);
+          if (edge) edge.on = false;
+        }
       }
     }
     if (errors.length) {
@@ -1223,6 +1254,12 @@
   }
   function closeSheet() {
     const s = sheetEl();
+    if (s && s.querySelector && s.querySelector('[data-sjda-maintloading]')) {
+      try {
+        if (typeof maintAbortCtrl !== 'undefined' && maintAbortCtrl) { maintAbortCtrl.abort(); maintAbortCtrl = null; }
+        if (typeof maintBusy !== 'undefined') maintBusy = false;
+      } catch (e) {}
+    }
     if (s && s.remove) s.remove();
     removePickInput();   // 浮层关了就顺手把临时 file input 收掉
   }
@@ -1644,6 +1681,7 @@
   /* v6.5.0：应用导入文件里的可选附带项（分类配置 / 叙事视角） */
   function applyImportExtra(extra, merge) {
     if (!extra || typeof extra !== 'object') return;
+    if (merge) return;
     if (extra.catsCfg) {
       try { writeCatsCfg(extra.catsCfg); applyCatsRuntime(); } catch (e) {}
     }
@@ -1843,6 +1881,15 @@
         catCfgCountRow(row, t.getAttribute('data-sjda-catprompt'));
         return;
       }
+      /* v6.10.0 条目表单草稿实时同步（重绘 / 点关系不丢字） */
+      if (t.getAttribute('data-sjda-f') != null
+        || t.getAttribute('data-sjda-f-title') != null
+        || t.getAttribute('data-sjda-f-parent') != null
+        || t.getAttribute('data-sjda-f-trigger') != null
+        || t.getAttribute('data-sjda-f-sticky') != null) {
+        syncItemFormDraft(root);
+        return;
+      }
       /* 搜索框：随打随记（重绘不丢字；这里只影响筛选，不写盘） */
       if (t.getAttribute('data-sjda-search') == null) return;
       const v = String(t.value || '');
@@ -1856,11 +1903,62 @@
       rerenderBody();
     });
 
+    function syncItemFormDraft(curRoot) {
+      if (!curRoot || !UI.catId) return;
+      const prevFields = (UI.formDraft && UI.formDraft.catId === UI.catId && String(UI.formDraft.itemId || '') === String(UI.itemId || '') && UI.formDraft.fields) ? Object.assign({}, UI.formDraft.fields) : {};
+      if (curRoot.querySelectorAll) {
+        Array.from(curRoot.querySelectorAll('[data-sjda-f]')).forEach((el) => {
+          const k = el.getAttribute('data-sjda-f');
+          if (k) prevFields[k] = String(el.value == null ? '' : el.value);
+        });
+      }
+      const qv = (sel) => { const el = curRoot.querySelector ? curRoot.querySelector(sel) : null; return el ? String(el.value == null ? '' : el.value) : null; };
+      const qc = (sel) => { const el = curRoot.querySelector ? curRoot.querySelector(sel) : null; return el ? !!el.checked : null; };
+      const base = readBase();
+      const c = findCat(base, UI.catId);
+      const editing = (UI.itemId && c) ? (c.items || []).find((x) => x && x.id === UI.itemId) : null;
+      if (editing && editing.fields) {
+        for (const ek of Object.keys(editing.fields)) {
+          if (!Object.prototype.hasOwnProperty.call(prevFields, ek)) prevFields[ek] = String(editing.fields[ek] == null ? '' : editing.fields[ek]);
+        }
+      }
+      const titleV = qv('[data-sjda-f-title]');
+      const parentV = qv('[data-sjda-f-parent]');
+      const trigV = qv('[data-sjda-f-trigger]');
+      const stickyV = qv('[data-sjda-f-sticky]');
+      UI.formDraft = {
+        catId: UI.catId, itemId: UI.itemId || '',
+        title: titleV != null ? titleV : (editing ? String(editing.title || '') : ''),
+        parent: parentV != null ? parentV : (editing ? String(editing.parent || '') : ''),
+        trigger: trigV != null ? trigV : (editing && Array.isArray(editing.trigger) ? editing.trigger.join('，') : ''),
+        sticky: stickyV != null ? stickyV : (editing && editing.sticky != null ? String(editing.sticky) : ''),
+        follow: qc('[data-sjda-f-follow]') != null ? qc('[data-sjda-f-follow]') : !!(editing && editing.follow === true),
+        lock: qc('[data-sjda-f-lock]') != null ? qc('[data-sjda-f-lock]') : !!(editing && editing.lock === true),
+        orgLock: qc('[data-sjda-f-orglock]') != null ? qc('[data-sjda-f-orglock]') : !!(editing && editing.orgLock === true),
+        fields: prevFields,
+      };
+    }
+
     /* 勾选/取消「目标分类」→ 立刻进草稿（v1.9.0）。
      * 不存的话，切一次页回来勾选就全丢了 —— 而这是"我这次想让它写哪几类"的意图。 */
     root.addEventListener('change', (e) => {
       const t = e.target;
       if (!t || !t.getAttribute) return;
+      /* v6.10.0 玩家页「允许行动受阻（自然因果）」小开关 */
+      if (t.getAttribute('data-sjda-playcausal') != null) {
+        writePlayCausal(!!t.checked);
+        try { inject(); } catch (err) {}
+        rerender();
+        return;
+      }
+      /* v6.10.0 条目表单复选框/下拉实时同步草稿 */
+      if (t.getAttribute('data-sjda-f-follow') != null
+        || t.getAttribute('data-sjda-f-lock') != null
+        || t.getAttribute('data-sjda-f-orglock') != null
+        || t.getAttribute('data-sjda-f-parent') != null) {
+        syncItemFormDraft(root);
+        return;
+      }
       /* v6.7.0 剧情页：下一步剧情节拍类型（只记进草稿，不重绘免失焦；行顺序仍由 ↑ ↓ 决定） */
       if (t.getAttribute('data-sjda-beat-type') != null) {
         syncNextDraftFromDom();
@@ -2430,13 +2528,13 @@
       if (hitBtn('data-sjda-edititem')) {
         const id = val('data-sjda-edititem');
         UI.catId = catOfEl(id) || UI.catId;   // 条目卡带着所属分类
-        UI.itemId = id; rerender({ top: true });
+        UI.itemId = id; UI.formDraft = null; UI.subDraft = ''; UI.parentDraft = ''; rerender({ top: true });
         return;
       }
       if (hitBtn('data-sjda-delitem')) {
         const id = val('data-sjda-delitem');
         const ok = !hostWin().confirm || hostWin().confirm('删除该条目？');
-        if (ok) delItem(catOfEl(id) || UI.catId, id);
+        if (ok) { UI.formDraft = null; UI.subDraft = ''; UI.parentDraft = ''; delItem(catOfEl(id) || UI.catId, id); }
         return;
       }
       /* 「最近删除」的两条动作（v1.6.0）：恢复 / 清空记录。
@@ -2456,6 +2554,7 @@
         searchQuery = '';
         UI.catId = v.slice(0, k);
         UI.itemId = v.slice(k + 1) || null;   // 有 item 部 → 直接打开编辑页
+        UI.formDraft = null; UI.subDraft = ''; UI.parentDraft = '';
         rerender({ top: true });
         /* v6.5.0：不再强制 autofocus（移动端会立刻弹键盘把面板压成半屏） */
         return;

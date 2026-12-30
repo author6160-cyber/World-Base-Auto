@@ -602,7 +602,7 @@
       return true;
     }
     const cur = info.base;
-    if (!countItems(cur)) return false;      // 空设定没什么可救 → 不占额度
+    if (!countItems(cur) && !playerOf(cur)) return false;      // 空设定没什么可救 → 不占额度
     pushTrash({
       at: Date.now(),
       kind: 'all',

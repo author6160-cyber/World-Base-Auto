@@ -447,9 +447,9 @@
     const m = line.match(/^[@＠]\s*(.*)$/);
     if (!m) return null;
     let parts = String(m[1] || '').split(/\s*[｜|丨∣¦│‖]\s*/).map((x) => String(x || '').trim());
-    parts = parts.filter((x, i) => i === 0 || x !== '');
     const kind = parts.shift() || '';
     if (kind === '场景') {
+      parts = parts.filter((x) => x !== '');
       const alias = {
         '当前时间': '时间', '当前地点': '地点', '在场角色': '在场', '角色': '在场', '人物': '在场',
         '时间点': '时间', '地点位置': '地点',
@@ -822,8 +822,7 @@
         if (y) e.rel.ab = y; else delete e.rel.ab;
         if (x) e.rel.ba = x; else delete e.rel.ba;
       }
-      e.rel.b = e.rel.a === aId ? bId : e.rel.a;   // perA 替换时 b 可能变了
-      e.title = relTitle(titleOf(base, aId), titleOf(base, bId), e.rel.ab, e.rel.ba);
+      e.title = relTitle(titleOf(base, e.rel.a), titleOf(base, e.rel.b), e.rel.ab, e.rel.ba);
     };
     /* v4.0.14：R8 位置的写时归一 —— 同一势力同一地理链只保留最具体的一处（规则见 foldPlaceEdges）：
      *   · 同一 (势力, 地点) 已存在 → 改标签，再按树归一；
@@ -1316,9 +1315,28 @@
       '- <user> 的条目已作为普通角色列在设定中，照其性格、关系、处境演绎即可。',
     ].join('\n'),
   };
+  const PLAY_PLOT_TAG_RULE = [
+    '【输入标记 · 【剧情：…】】',
+    '- 若用户本条输入（<latest_input>）包含 `【剧情：…】`（兼容 `[剧情：…]` / `[剧情:...]` / `【剧情:...】`），标记内的内容为作者导演裁定：**必须落地、不可被打断**，优先级高于常规叙事视角限制与「自然因果」阻力。',
+    '- 标记内简略提及他人、环境或过程时，允许自然扩写与顺势续写；若写了 `<user>` 的行动，同样按必落地执行，第一人称「我」与 `<user>` 均指代 `<user>`（保持当前叙事人称）。',
+    '- 标记仅用于指导剧情推进，不要把标记括号或字面指令当作角色台词念出。',
+  ].join('\n');
+  const PLAY_CAUSAL_RULE = [
+    '【行动结果 · 自然因果】',
+    '- 日常合理、无明显冲突的举动默认顺利推进，不要刻意卡壳或强行制造摩擦。',
+    '- 仅当**标记外**的行动触及 <world_auto> 已有角色的性格、立场、戒心、利益或当前场景的客观限制时，才按人设独立回应，允许拒绝、盘问、提条件、打断或只部分达成。',
+    '- 严禁凭空编造无铺垫的意外或刻意刁难；`【剧情：…】` 标记内的内容免疫上述阻力。',
+  ].join('\n');
   function playPerspectiveText() {
-    let txt = PLAY_MODE_PROMPT[readPlayMode()] || PLAY_MODE_PROMPT.player;
+    const mode = readPlayMode();
+    let txt = PLAY_MODE_PROMPT[mode] || PLAY_MODE_PROMPT.player;
     if (!txt) return '';
+    const causal = (mode === 'player' || mode === 'observer') && readPlayCausal();
+    if (causal && mode === 'player') {
+      txt = txt.replace('把用户的意图自然演活', '把 <user> 发起的言行与试探自然展开');
+    }
+    if (causal) txt += '\n\n' + PLAY_CAUSAL_RULE;
+    txt += '\n\n' + PLAY_PLOT_TAG_RULE;
     try {
       const pl = playerOf(readBase());
       const t = pl ? String(pl.title || '').trim() : '';
@@ -1467,6 +1485,14 @@
       if (typeof rlDlg !== 'undefined') rlDlg = null;
       if (typeof relAddDlg !== 'undefined') relAddDlg = null;
       if (typeof assistResetRuntime === 'function') assistResetRuntime();
+      if (typeof maintAbortCtrl !== 'undefined' && maintAbortCtrl) {
+        try { maintAbortCtrl.abort(); } catch (e) {}
+        maintAbortCtrl = null;
+      }
+      if (typeof maintBusy !== 'undefined') maintBusy = false;
+      if (typeof mgrTimer !== 'undefined' && mgrTimer) { try { clearTimeout(mgrTimer); } catch (e) {} mgrTimer = null; }
+      if (typeof orgSchedTimer !== 'undefined' && orgSchedTimer) { try { clearTimeout(orgSchedTimer); } catch (e) {} orgSchedTimer = null; }
+      if (typeof mgrPending !== 'undefined') mgrPending = false;
       searchQuery = '';
     } catch (e) {}
     // 切到新聊天：本聊天为空 → 按当前用户绑定的模板（或默认模板）带入一份副本
@@ -1501,7 +1527,8 @@
   hookSave('MESSAGE_EDITED', (mesId) => {
     let arr0 = [];
     try { arr0 = ctx().chat || []; } catch (e) { arr0 = []; }
-    const idx0 = (typeof mesId === 'number' && mesId >= 0 && mesId < arr0.length) ? mesId : (arr0.length - 1);
+    const nId = (mesId != null && mesId !== '') ? Number(mesId) : NaN;
+    const idx0 = (Number.isInteger(nId) && nId >= 0 && nId < arr0.length) ? nId : (arr0.length - 1);
     const nonLast = idx0 >= 0 && idx0 < arr0.length - 1;
     /* v6.5.0：非末楼被编辑 → 清理失效补丁并重扫该楼 <world_edit>（末楼走原流程） */
     if (nonLast) {
