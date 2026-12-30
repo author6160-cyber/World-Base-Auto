@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   builtinHide: true,
   plotQuickBtn: true,
   stripOldPlotTags: true,
+  floatingBall: true,
 });
 
 const WE_OPEN_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
@@ -1450,6 +1451,7 @@ function bindDisplayHooks() {
       if (!extActive) return;
       try { mountSettingsDrawer(); } catch (e) {}
       try { syncPlotQuickBar(); } catch (e) {}
+      try { syncFloatingBall(); } catch (e) {}
       try { startChatObserver(); } catch (e) {}
       if (retries-- > 0) setTimeout(retryMount, 300);
     };
@@ -1518,6 +1520,7 @@ function syncModules() {
 
   syncRulesRuntime({ reason: 'sync_modules' });
   syncPlotQuickBar();
+  syncFloatingBall();
   if (isBuiltinHideOn()) hideAllRenderedMessages();
   else restoreRenderedMessages();
   refreshSettingsDrawer();
@@ -1590,6 +1593,241 @@ function syncPlotQuickBar() {
   const s = readSettings();
   if (s.enableWorldBase && s.plotQuickBtn) return mountPlotQuickBar();
   removePlotQuickBar();
+  return false;
+}
+
+/* ---------- 6b. 可拖拽贴边悬浮球入口（v6.11.0）---------- */
+
+const FLOATING_BALL_ID = 'sjda-fab';
+const FAB_POS_KEY = 'sjda_fab_pos';
+const FAB_DEFAULT_POS = Object.freeze({ side: 'right', yRatio: 0.72 });
+let fabCleanup = null;
+
+function fabBounds(vh, size) {
+  const safeH = Math.max(size + 16, Number(vh) || 0);
+  const topMin = safeH <= 160 ? 8 : 56;
+  const bottomPad = safeH <= 160 ? 8 : 76;
+  const maxY = Math.max(topMin, safeH - size - bottomPad);
+  return { topMin, maxY };
+}
+
+export function clampFloatingBallPos(x, y, vw, vh, size = 44) {
+  const s = (typeof size === 'number' && Number.isFinite(size) && size > 0) ? size : 44;
+  const W = (typeof vw === 'number' && Number.isFinite(vw) && vw > 0) ? vw : 1280;
+  const H = (typeof vh === 'number' && Number.isFinite(vh) && vh > 0) ? vh : 720;
+  const edge = 10;
+  const rawX = Number.isFinite(x) ? x : (W - s - edge);
+  const rawY = Number.isFinite(y) ? y : (H * FAB_DEFAULT_POS.yRatio);
+  const side = (rawX + s / 2 < W / 2) ? 'left' : 'right';
+  const snapX = side === 'left' ? edge : Math.max(edge, W - s - edge);
+  const { topMin, maxY } = fabBounds(H, s);
+  const clampedY = Math.max(topMin, Math.min(maxY, Math.round(rawY)));
+  const span = Math.max(1, maxY - topMin);
+  const yRatio = Math.max(0, Math.min(1, (clampedY - topMin) / span));
+  return { x: snapX, y: clampedY, side, yRatio };
+}
+
+function readFabPos() {
+  try {
+    const ls = typeof localStorage !== 'undefined' ? localStorage : null;
+    if (!ls || typeof ls.getItem !== 'function') return { ...FAB_DEFAULT_POS };
+    const raw = ls.getItem(FAB_POS_KEY);
+    if (!raw) return { ...FAB_DEFAULT_POS };
+    const o = JSON.parse(raw);
+    if (!o || typeof o !== 'object') return { ...FAB_DEFAULT_POS };
+    const side = o.side === 'left' ? 'left' : 'right';
+    const r = Number(o.yRatio);
+    const yRatio = Number.isFinite(r) ? Math.max(0, Math.min(1, r)) : FAB_DEFAULT_POS.yRatio;
+    return { side, yRatio };
+  } catch (e) { return { ...FAB_DEFAULT_POS }; }
+}
+
+function writeFabPos(pos) {
+  try {
+    const ls = typeof localStorage !== 'undefined' ? localStorage : null;
+    if (!ls || typeof ls.setItem !== 'function') return;
+    ls.setItem(FAB_POS_KEY, JSON.stringify({ side: pos.side, yRatio: pos.yRatio }));
+  } catch (e) {}
+}
+
+function fabViewport() {
+  const w = typeof window !== 'undefined' ? window : globalThis;
+  const vw = (w && typeof w.innerWidth === 'number' && w.innerWidth > 0) ? w.innerWidth : 1280;
+  const vh = (w && typeof w.innerHeight === 'number' && w.innerHeight > 0) ? w.innerHeight : 720;
+  return { vw, vh, size: vw <= 640 ? 42 : 44 };
+}
+
+function applyFabPosFromSaved(btn, saved) {
+  const { vw, vh, size } = fabViewport();
+  const { topMin, maxY } = fabBounds(vh, size);
+  const y = topMin + (maxY - topMin) * (Number.isFinite(saved.yRatio) ? saved.yRatio : FAB_DEFAULT_POS.yRatio);
+  const x = saved.side === 'left' ? 10 : Math.max(10, vw - size - 10);
+  const pos = clampFloatingBallPos(x, y, vw, vh, size);
+  if (btn.style) {
+    btn.style.left = pos.x + 'px';
+    btn.style.top = pos.y + 'px';
+    btn.style.right = 'auto';
+    btn.style.bottom = 'auto';
+  }
+  return pos;
+}
+
+function mountFloatingBall() {
+  const doc = getChatDocument();
+  if (!doc || !doc.body) return false;
+  if (doc.getElementById(FLOATING_BALL_ID)) return true;
+
+  const btn = doc.createElement('button');
+  btn.id = FLOATING_BALL_ID;
+  btn.type = 'button';
+  btn.className = 'sjda-fab';
+  btn.setAttribute('data-sjda-fab', '1');
+  btn.setAttribute('aria-label', '打开世界基底面板');
+  btn.setAttribute('title', '打开世界基底（自动）面板（可拖拽贴边）');
+  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<circle cx="12" cy="12" r="9"></circle>'
+    + '<path d="M3.6 9h16.8"></path><path d="M3.6 15h16.8"></path>'
+    + '<path d="M12 3a13.5 13.5 0 0 1 0 18"></path><path d="M12 3a13.5 13.5 0 0 0 0 18"></path>'
+    + '</svg>';
+
+  let curSaved = readFabPos();
+  applyFabPosFromSaved(btn, curSaved);
+
+  let drag = null;
+  let suppressClickUntil = 0;
+  let resizeTimer = null;
+
+  const onPointerDown = (ev) => {
+    if (ev && ev.button != null && ev.button !== 0 && ev.pointerType === 'mouse') return;
+    const { vw, vh, size } = fabViewport();
+    const curLeft = parseFloat(btn.style && btn.style.left) || (vw - size - 10);
+    const curTop = parseFloat(btn.style && btn.style.top) || Math.round(vh * FAB_DEFAULT_POS.yRatio);
+    drag = {
+      id: ev && ev.pointerId != null ? ev.pointerId : null,
+      startX: ev ? Number(ev.clientX) || 0 : 0,
+      startY: ev ? Number(ev.clientY) || 0 : 0,
+      origX: curLeft,
+      origY: curTop,
+      moved: false,
+    };
+    if (drag.id != null && typeof btn.setPointerCapture === 'function') {
+      try { btn.setPointerCapture(drag.id); } catch (e) {}
+    }
+  };
+
+  const onPointerMove = (ev) => {
+    if (!drag) return;
+    if (drag.id != null && ev && ev.pointerId != null && ev.pointerId !== drag.id) return;
+    const dx = (Number(ev && ev.clientX) || 0) - drag.startX;
+    const dy = (Number(ev && ev.clientY) || 0) - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    drag.moved = true;
+    if (btn.classList && typeof btn.classList.add === 'function') btn.classList.add('is-dragging');
+    const { vw, vh, size } = fabViewport();
+    const nx = Math.max(4, Math.min(vw - size - 4, drag.origX + dx));
+    const ny = Math.max(4, Math.min(vh - size - 4, drag.origY + dy));
+    if (btn.style) {
+      btn.style.left = Math.round(nx) + 'px';
+      btn.style.top = Math.round(ny) + 'px';
+    }
+  };
+
+  const onPointerUp = (ev) => {
+    if (!drag) return;
+    if (drag.id != null && ev && ev.pointerId != null && ev.pointerId !== drag.id) return;
+    const wasMoved = drag.moved;
+    const pid = drag.id;
+    drag = null;
+    if (pid != null && typeof btn.releasePointerCapture === 'function') {
+      try { btn.releasePointerCapture(pid); } catch (e) {}
+    }
+    if (btn.classList && typeof btn.classList.remove === 'function') btn.classList.remove('is-dragging');
+    if (wasMoved) {
+      const { vw, vh, size } = fabViewport();
+      const curLeft = parseFloat(btn.style && btn.style.left) || 0;
+      const curTop = parseFloat(btn.style && btn.style.top) || 0;
+      const snapped = clampFloatingBallPos(curLeft, curTop, vw, vh, size);
+      if (btn.style) {
+        btn.style.left = snapped.x + 'px';
+        btn.style.top = snapped.y + 'px';
+      }
+      curSaved = { side: snapped.side, yRatio: snapped.yRatio };
+      writeFabPos(curSaved);
+      suppressClickUntil = Date.now() + 50;
+    }
+  };
+
+  const onClick = (ev) => {
+    if (Date.now() < suppressClickUntil) {
+      if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+      return;
+    }
+    if (!editorHandle) {
+      const s = readSettings();
+      s.enableWorldBase = true;
+      saveSettings();
+      syncModules();
+    }
+    if (editorHandle && typeof editorHandle.openPanel === 'function') {
+      editorHandle.openPanel();
+    }
+  };
+
+  const w = typeof window !== 'undefined' ? window : null;
+  const onResize = () => {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      resizeTimer = null;
+      if (btn.parentNode) applyFabPosFromSaved(btn, curSaved);
+    }, 120);
+  };
+
+  if (typeof btn.addEventListener === 'function') {
+    btn.addEventListener('pointerdown', onPointerDown);
+    btn.addEventListener('click', onClick);
+  }
+  if (w && typeof w.addEventListener === 'function') {
+    w.addEventListener('pointermove', onPointerMove);
+    w.addEventListener('pointerup', onPointerUp);
+    w.addEventListener('pointercancel', onPointerUp);
+    w.addEventListener('resize', onResize);
+  }
+
+  fabCleanup = () => {
+    if (resizeTimer) { clearTimeout(resizeTimer); resizeTimer = null; }
+    if (typeof btn.removeEventListener === 'function') {
+      btn.removeEventListener('pointerdown', onPointerDown);
+      btn.removeEventListener('click', onClick);
+    }
+    if (w && typeof w.removeEventListener === 'function') {
+      w.removeEventListener('pointermove', onPointerMove);
+      w.removeEventListener('pointerup', onPointerUp);
+      w.removeEventListener('pointercancel', onPointerUp);
+      w.removeEventListener('resize', onResize);
+    }
+    if (typeof btn.remove === 'function') btn.remove();
+  };
+
+  doc.body.appendChild(btn);
+  return true;
+}
+
+function removeFloatingBall() {
+  if (typeof fabCleanup === 'function') {
+    try { fabCleanup(); } catch (e) {}
+    fabCleanup = null;
+  }
+  const doc = getChatDocument();
+  if (!doc) return;
+  const btn = doc.getElementById(FLOATING_BALL_ID);
+  if (btn && typeof btn.remove === 'function') btn.remove();
+}
+
+function syncFloatingBall() {
+  if (!extActive) { removeFloatingBall(); return false; }
+  const s = readSettings();
+  if (s.enableWorldBase && s.floatingBall) return mountFloatingBall();
+  removeFloatingBall();
   return false;
 }
 
@@ -1669,6 +1907,8 @@ function mountSettingsDrawer() {
       '      <span><b>显示输入框【剧情】快捷按钮</b><span class="sjda-exts-sub">在输入框上方挂载仿快速回复样式按钮；无选区插入【剧情：】，有选区一键包裹</span></span></label>',
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="stripOldPlotTags">',
       '      <span><b>自动剥离历史用户楼层的【剧情：…】标记</b><span class="sjda-exts-sub">发请求时浅克隆去掉更早用户楼层的旧标记，仅保留最新一条用户消息（绝不改原聊天记录）</span></span></label>',
+      '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="floatingBall">',
+      '      <span><b>显示页面入口悬浮球</b><span class="sjda-exts-sub">在页面边缘显示可拖拽贴边的悬浮球，一键打开世界基底面板（保留魔棒菜单入口）</span></span></label>',
       '    <div class="sjda-exts-warn" data-sjda-exts-warn style="display:none"></div>',
       '  </div>',
       '</div>',
@@ -1865,6 +2105,7 @@ export function teardownExtension() {
   }
   restoreRenderedMessages();
   removePlotQuickBar();
+  removeFloatingBall();
   removeSettingsDrawer();
   if (shouldUnselectFallback) {
     const unselectEpoch = wbSyncEpoch;

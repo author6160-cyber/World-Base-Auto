@@ -746,12 +746,12 @@
       : '';
     const newBtnCls = canRun ? 'sjda-btn' : 'sjda-btn sjda-btn-primary';
     const subHint = subMode
-      ? '<div class="sjda-formhint" style="margin-bottom:8px">副 API 托管中：设定方向随每轮管理员执行；点上方「立即执行」可让管理员现在只按方向建 / 改设定（不用等下一轮回复）。结果挂在最近一条 AI 楼层上，随删楼 / 撤销本层回退。</div>'
+      ? '<div class="sjda-formhint sjda-dirnote">副 API 托管中：设定方向随每轮管理员执行；点上方「立即执行」可让管理员现在只按方向建 / 改设定（不用等下一轮回复）。结果挂在最近一条 AI 楼层上，随删楼 / 撤销本层回退。</div>'
       : '';
     const lastHtml = dl
-      ? '<div class="sjda-formhint" data-sjda-dirlast="1" style="margin-bottom:8px">上次立即执行：' + esc(agoText(dl.at))
+      ? '<div class="sjda-formhint sjda-dirnote" data-sjda-dirlast="1">上次立即执行：' + esc(agoText(dl.at))
         + (dl.floor ? (' · 第 ' + dl.floor + ' 楼后') : '')
-        + (dl.err ? (' · <b style="color:var(--sjda-danger)">失败：' + esc(String(dl.err).slice(0, 100)) + '</b>')
+        + (dl.err ? (' · <b class="sjda-direrr">失败：' + esc(String(dl.err).slice(0, 100)) + '</b>')
           : (' · 生效 ' + (dl.n || 0) + ' 条' + (dl.skipN ? (' · 跳过 ' + dl.skipN + ' 条（反馈页可查）') : '')))
         + (dl.model ? (' · ' + esc(String(dl.model))) : '') + '</div>'
       : '';

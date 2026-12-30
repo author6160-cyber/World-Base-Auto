@@ -1,6 +1,7 @@
-/* 世界基底（自动） · ST 原生扩展样式
+/* 世界基底（自动） · ST 原生扩展样式（v6.11.0）
  * 1. 显示层防闪烁兜底：若浏览器把 <world_edit> 解析成自定义元素，第一时间隐藏
- * 2. 酒馆「扩展」面板内的原生设置抽屉样式 */
+ * 2. 酒馆「扩展」面板内的原生设置抽屉样式（适配深浅宿主主题）
+ * 3. 输入框【剧情】快捷条与可拖拽贴边悬浮球入口 #sjda-fab */
 
 .mes_text world_edit,
 .mes_text world-edit,
@@ -11,11 +12,11 @@
 
 #sjda-ext-settings .sjda-exts-meta {
   font-size: 12px;
-  opacity: 0.9;
-  margin: 4px 0 10px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(128, 128, 128, 0.25);
+  opacity: 0.92;
+  margin: 4px 0 8px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(128, 128, 128, 0.24);
   background: rgba(128, 128, 128, 0.08);
   line-height: 1.55;
 }
@@ -31,41 +32,52 @@
   margin: 0;
   flex: 1 1 140px;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: 9px;
+  padding: 6px 10px;
+  transition: transform 0.1s ease, opacity 0.14s ease;
+}
+
+#sjda-ext-settings .sjda-exts-actions .menu_button:active {
+  transform: translateY(0.5px);
 }
 
 #sjda-ext-settings .sjda-exts-row {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  margin: 6px 0;
-  padding: 5px 6px;
-  border-radius: 7px;
+  gap: 9px;
+  margin: 5px 0;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(128, 128, 128, 0.14);
+  background: rgba(128, 128, 128, 0.04);
   cursor: pointer;
   line-height: 1.48;
-  transition: background 0.14s ease;
+  transition: background 0.14s ease, border-color 0.14s ease;
 }
 
 #sjda-ext-settings .sjda-exts-row:hover {
-  background: rgba(128, 128, 128, 0.08);
+  background: rgba(128, 128, 128, 0.11);
+  border-color: rgba(128, 128, 128, 0.26);
 }
 
 #sjda-ext-settings .sjda-exts-row input[type="checkbox"] {
   margin-top: 3px;
   flex: 0 0 auto;
+  accent-color: #0f6e56;
 }
 
 #sjda-ext-settings .sjda-exts-sub {
   display: block;
-  font-size: 12px;
+  font-size: 11.5px;
   opacity: 0.78;
+  margin-top: 1px;
 }
 
 #sjda-ext-settings .sjda-exts-warn {
   margin-top: 8px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(217, 119, 6, 0.55);
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(217, 119, 6, 0.5);
   background: rgba(217, 119, 6, 0.12);
   font-size: 12px;
   line-height: 1.5;
@@ -74,19 +86,89 @@
 #sjda-plot-qr-bar {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 4px 3px;
+  gap: 6px;
+  padding: 3px 4px 4px;
   flex-wrap: wrap;
 }
 
 #sjda-plot-qr-bar .sjda-plot-qr-btn {
   margin: 0;
-  padding: 2px 9px;
+  padding: 3px 10px;
   font-size: 12px;
-  line-height: 1.4;
-  border-radius: 6px;
+  line-height: 1.45;
+  border-radius: 7px;
   width: auto;
   min-width: 0;
   flex: 0 0 auto;
   cursor: pointer;
+  transition: transform 0.1s ease, opacity 0.14s ease;
+}
+
+#sjda-plot-qr-bar .sjda-plot-qr-btn:active {
+  transform: translateY(0.5px);
+}
+
+/* 可拖拽贴边悬浮球入口（低于 #sjda-panel 的 2147483000，面板打开后自然退居遮罩下方） */
+#sjda-fab {
+  position: fixed;
+  z-index: 2147482000;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: linear-gradient(145deg, #158f70 0%, #0d624c 100%);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  opacity: 0.88;
+  box-shadow: 0 6px 18px rgba(10, 60, 46, 0.36), 0 2px 6px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: left 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), top 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.16s ease, transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.16s ease;
+}
+
+#sjda-fab:hover,
+#sjda-fab:focus-visible {
+  opacity: 1;
+  transform: scale(1.06);
+  outline: none;
+  box-shadow: 0 8px 22px rgba(10, 60, 46, 0.44), 0 0 0 3px rgba(21, 143, 112, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+}
+
+#sjda-fab.is-dragging {
+  cursor: grabbing;
+  opacity: 0.98;
+  transform: scale(1.08);
+  transition: opacity 0.1s ease, transform 0.1s ease, box-shadow 0.1s ease;
+  box-shadow: 0 12px 28px rgba(10, 60, 46, 0.48), 0 4px 10px rgba(0, 0, 0, 0.24);
+}
+
+#sjda-fab svg {
+  width: 21px;
+  height: 21px;
+  pointer-events: none;
+  display: block;
+}
+
+@media (max-width: 640px) {
+  #sjda-fab {
+    width: 42px;
+    height: 42px;
+  }
+  #sjda-fab svg {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #sjda-fab {
+    transition: none;
+  }
 }

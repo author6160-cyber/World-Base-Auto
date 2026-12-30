@@ -181,6 +181,11 @@ console.log('\n=== 6. v6.5.0 回潮与 CSS 括号守卫 ===');
   const srcAll = fs.readdirSync(path.join(ROOT, 'script', 'src')).filter((f) => f.endsWith('.js')).map((f) => fs.readFileSync(path.join(ROOT, 'script', 'src', f), 'utf8')).join('\n');
   check('★★ script/src 不再引用剧情引擎符号（plotBriefBlock / readPlot / plotSyncFloor / plotSplit / plotPageHtml / plotAtParse）',
     !/\b(plotBriefBlock|readPlot|writePlot|plotSyncFloor|plotSplit|plotPageHtml|plotAtParse|plotApplyAt|plotTickRounds)\b/.test(srcAll));
+  const v611CssNeed = ['.sjda-kpi-grid', '.sjda-cfgcard', '.sjda-setcard', '.sjda-plothint', '.sjda-georow-sub'];
+  check('★ v6.11.0 核心 UI 样式类存在（KPI 网格 / 配置卡 / 设置卡 / 混写提示 / 地理引导线）',
+    v611CssNeed.every((x) => css.includes(x)), v611CssNeed.filter((x) => !css.includes(x)).join(','));
+  const hostCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  check('★ v6.11.0 宿主 style.css 包含悬浮球 #sjda-fab 样式', hostCss.includes('#sjda-fab'));
 }
 
 console.log('\n----------------------------------------');

@@ -1341,23 +1341,21 @@
     const nTpl = (((bk.lib && bk.lib.list) || []).length) + (((bi.lib && bi.lib.list) || []).length);
     openSheet({
       title: '设置',
-      body: '<div class="sjda-sheetnote" style="margin-top:0">下面这些不属于「这一份设定」，所以放在这里。</div>'
+      body: '<div class="sjda-sheetnote sjda-cfgnote">下面这些不属于「这一份设定」，所以放在这里。</div>'
+        + '<div class="sjda-setcard">'
         + '<div class="sjda-setrow" data-sjda-tplbkp="1">'
-        + '<span class="sjda-setmain">模板备份<span class="sjda-setsub"> · ' + nTpl + ' 套</span></span>'
+        + '<span class="sjda-setmain"><span class="sjda-settitle">模板备份 · ' + nTpl + ' 套</span><span class="sjda-setsub">把基础模板 + 条目模板整体导出成一个文件；换设备 / 重装后导回来就行。</span></span>'
         + '<span class="sjda-setarr">›</span></div>'
-        + '<div class="sjda-sheetnote" style="margin-top:4px">把基础模板 + 条目模板整体导出成一个文件；换设备 / 重装后导回来就行。</div>'
         + '<div class="sjda-setrow" data-sjda-trash="1">'
-        + '<span class="sjda-setmain">最近删除<span class="sjda-setsub"> · ' + nTrash + ' 条</span></span>'
+        + '<span class="sjda-setmain"><span class="sjda-settitle">最近删除 · ' + nTrash + ' 条</span><span class="sjda-setsub">整体替换、删条目（含地理子树）、删关系都会留一份，可以恢复。</span></span>'
         + '<span class="sjda-setarr">›</span></div>'
-        + '<div class="sjda-sheetnote" style="margin-top:4px">整体替换、删条目（含地理子树）、删关系都会留一份，可以恢复。</div>'
         + '<div class="sjda-setrow" data-sjda-diaglog="1">'
-        + '<span class="sjda-setmain">诊断日志<span class="sjda-setsub"> · ' + nLog + ' 条</span></span>'
+        + '<span class="sjda-setmain"><span class="sjda-settitle">诊断日志 · ' + nLog + ' 条</span><span class="sjda-setsub">最近几十轮的 AI 写入结果、注入字数与警告。出问题时进来复制即可。</span></span>'
         + '<span class="sjda-setarr">›</span></div>'
-        + '<div class="sjda-sheetnote" style="margin-top:4px">最近几十轮的 AI 写入结果（哪行生效、哪行被挡及原因）、注入字数与警告。出问题时进来复制给我，不用截图。</div>'
-        + '<label class="sjda-setrow" style="cursor:pointer"><span class="sjda-setmain">注入玩家状态<span class="sjda-setsub"> · 把【玩家】块放在注入最前（常驻）</span></span>'
-        + '<input type="checkbox" data-sjda-pswitch="1"' + (playerInjectOn() ? ' checked' : '') + ' style="flex:0 0 auto"></label>'
-        + '<div class="sjda-sheetnote" style="margin-top:4px">关闭后不注入【玩家】块（玩家页照常可用）；该开关是全局设置，不随设定导出。</div>'
-        + '<div class="sjda-sheetnote" style="margin-top:6px">副 API（整理模型 / 破限片段）与「设定维护模式（主 API / 副 API）」已移到面板顶部「配置」页。</div>',
+        + '<label class="sjda-setrow"><span class="sjda-setmain"><span class="sjda-settitle">注入玩家状态</span><span class="sjda-setsub">把【玩家】块放在注入最前（常驻）；关闭后不注入（全局设置，不随导出）。</span></span>'
+        + '<input type="checkbox" data-sjda-pswitch="1"' + (playerInjectOn() ? ' checked' : '') + '></label>'
+        + '</div>'
+        + '<div class="sjda-sheetnote">副 API（整理模型 / 破限片段）与「设定维护模式（主 API / 副 API）」已移到面板顶部「配置」页。</div>',
       foot: '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
     });
   }

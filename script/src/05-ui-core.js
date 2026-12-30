@@ -432,7 +432,7 @@
       const live = on && (forcedNow || !hasTrig || isEntryActive(it, hits, len));
       const ind = Math.min(depth, 5) * 14;
       const fl = open ? itemFieldLines('地理环境', it).map((x) => `<div class="sjda-fv"><span class="sjda-fk">${esc(x.k)}：</span>${bodyHtml(x.v)}</div>`).join('') : '';
-      return `<div class="sjda-georow${on ? '' : ' sjda-item-off'}" data-sjda-itemcard="${esc(it.id)}" data-sjda-incat="${esc(c.id)}" style="padding-left:${ind}px">
+      return `<div class="sjda-georow${depth > 0 ? ' sjda-georow-sub' : ''}${on ? '' : ' sjda-item-off'}" data-sjda-itemcard="${esc(it.id)}" data-sjda-incat="${esc(c.id)}" style="padding-left:${ind}px">
         <div class="sjda-geohead">
           <span class="sjda-geotitle">${esc(it.title || '（无标题）')}</span>
           ${it.lock === true ? '<span class="sjda-lockbadge" title="已锁定：AI 不能改或删这一条">🔒</span>' : ''}
@@ -1287,7 +1287,7 @@
       + '<div class="sjda-playmode-row">' + btn('player') + btn('observer') + btn('god') + '</div>'
       + causalHtml
       + '<div class="sjda-formhint" data-sjda-playmodehint="1">' + esc(desc[cur] || desc.player) + '</div>'
-      + '<div class="sjda-formhint" data-sjda-plottag-hint="1">输入框混写提示：用 <code>【剧情：…】</code>（兼容 <code>[剧情：…]</code>）标出必落地、不可打断的走向裁定，允许扩写他人/环境与写自己行动。</div>'
+      + '<div class="sjda-formhint sjda-plothint" data-sjda-plottag-hint="1">输入框混写提示：用 <code>【剧情：…】</code>（兼容 <code>[剧情：…]</code>）标出必落地、不可打断的走向裁定，允许扩写他人/环境与写自己行动。</div>'
       + '</div>';
   }
   function setPlayMode(m) {
@@ -1368,10 +1368,18 @@
     const curById = {}; for (const c of mny.currencies) curById[c.id] = c;
     const baseCur = curById[mny.base] || mny.currencies[0] || null;
     const moneySummary = baseCur
-      ? '<div class="sjda-formhint"><b>资产合计</b> ' + esc(fmtMoney(baseCur, totalInBase(mny, baseCur, 'accounts')))
-        + '　<b>负债合计</b> ' + esc(fmtMoney(baseCur, totalInBase(mny, baseCur, 'debts')))
-        + '　<b>净资产</b> ' + esc((() => { const net = totalInBase(mny, baseCur, 'accounts') - totalInBase(mny, baseCur, 'debts'); return net < 0 ? '-' + fmtMoney(baseCur, -net) : fmtMoney(baseCur, net); })())
-        + '（按 ' + esc(baseCur.name) + ' 折算）</div>'
+      ? (() => {
+          const asset = totalInBase(mny, baseCur, 'accounts');
+          const debt = totalInBase(mny, baseCur, 'debts');
+          const net = asset - debt;
+          const netTxt = net < 0 ? '-' + fmtMoney(baseCur, -net) : fmtMoney(baseCur, net);
+          return '<div class="sjda-kpi-grid">'
+            + '<div class="sjda-kpi"><span class="sjda-kpi-k">资产合计</span> <b class="sjda-kpi-v">' + esc(fmtMoney(baseCur, asset)) + '</b></div>'
+            + '<div class="sjda-kpi"><span class="sjda-kpi-k">负债合计</span> <b class="sjda-kpi-v">' + esc(fmtMoney(baseCur, debt)) + '</b></div>'
+            + '<div class="sjda-kpi"><span class="sjda-kpi-k">净资产</span> <b class="sjda-kpi-v' + (net < 0 ? ' is-neg' : '') + '">' + esc(netTxt) + '</b></div>'
+            + '</div>'
+            + '<div class="sjda-kpi-sub">按 ' + esc(baseCur.name) + ' 折算</div>';
+        })()
       : '<div class="sjda-formhint">还没有币种。点下面「＋ 币种」添加（如 人民币：元,角:10,分:10）。</div>';
     const curRows = mny.currencies.map((c) => {
       const isBase = c.id === mny.base;
@@ -1618,29 +1626,35 @@
     if (!mgrIsSub()) return '';
     const ml = (readOps().mgrLast) || null;
     let text = '';
+    let stateCls = 'is-idle';
     if (mgrRunning && mgrRunning.floor) {
       text = '副 API：正在处理第 ' + mgrRunning.floor + ' 楼…';
+      stateCls = 'is-running';
     } else if (ml && ml.err) {
       text = '副 API · 第 ' + (ml.floor || '?') + ' 楼失败：' + String(ml.err).slice(0, 60);
+      stateCls = 'is-err';
     } else if (ml) {
       const wn = ml.worldN != null ? ml.worldN : (ml.n || 0);
       const sn = ml.storyN != null ? ml.storyN : 0;
       const sk = ml.skipN || 0;
       text = '副 API · 第 ' + (ml.floor || '?') + ' 楼：设定 ' + wn + ' · 场景/事件 ' + sn + (sk ? ('（跳过 ' + sk + '）') : '') + (ml.undo ? ' · 已撤销' : '');
+      stateCls = 'is-ok';
     } else if (mgrOpeningOnlyNow() && mgrCfg().skipOpeningFloor !== false) {
       text = '等待开局（第 0 楼未自动整理；选好开场白后可点「管理本层」或发首条消息后一并整理）';
+      stateCls = 'is-idle';
     } else {
       text = '副 API：尚未处理过楼层';
+      stateCls = 'is-idle';
     }
     const briefs = (ml && Array.isArray(ml.briefs)) ? ml.briefs : [];
     const skips = (ml && Array.isArray(ml.skips)) ? ml.skips : [];
     const detailHtml = (UI.mgrDetail && ml)
       ? '<div class="sjda-mgrdetail" data-sjda-mgrdetailbox="1">'
         + (briefs.length ? ('<div><b>生效：</b>' + briefs.map(esc).join('；') + '</div>') : '<div>无生效变更</div>')
-        + (skips.length ? ('<div style="margin-top:3px"><b>跳过：</b>' + skips.map(esc).join('；') + '</div>') : '')
+        + (skips.length ? ('<div><b>跳过：</b>' + skips.map(esc).join('；') + '</div>') : '')
         + '</div>'
       : '';
-    return '<div class="sjda-mgrbar" data-sjda-mgrbar="1">'
+    return '<div class="sjda-mgrbar ' + stateCls + '" data-sjda-mgrbar="1">'
       + '<div class="sjda-mgrbar-h"><span class="sjda-mgrbar-t">' + esc(text) + '</span>'
       + '<span class="sjda-grow"></span>'
       + (ml ? '<button class="sjda-mini" data-sjda-mgrdetail="1">' + (UI.mgrDetail ? '收起' : '明细') + '</button>' : '')
@@ -1683,7 +1697,7 @@
       + '<div class="sjda-formhint">按顺序给下一轮正文列节拍（动作 / 神态 / 台词 / 内心想法 / 环境 …）：一条一拍，<b>从上到下就是正文顺序</b>，需要交错就把某条移到对应位置。填了之后下一轮 AI 生成一定带上它；<b>' + (keepVal ? '已开启持续保留，直到你手动清空' : 'AI 回复落地后自动清空') + '</b>（删掉该回复也不会复活）。</div>'
       + listHtml
       + addHtml
-      + '<label class="sjda-mgrpick" style="margin-top:6px"><input type="checkbox" data-sjda-nextkeep="1"' + (keepVal ? ' checked' : '') + '><span>保留直到手动清空（不勾 = 本轮 AI 回复落地后自动清空）</span></label>'
+      + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-nextkeep="1"' + (keepVal ? ' checked' : '') + '><span>保留直到手动清空（不勾 = 本轮 AI 回复落地后自动清空）</span></label>'
       + '<div class="sjda-formhint">' + tip + '</div>'
       + '<div class="sjda-itemrelacts">'
       + '<button class="sjda-btn sjda-btn-primary" data-sjda-nextsave="1">保存</button>'

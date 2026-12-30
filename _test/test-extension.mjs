@@ -718,6 +718,63 @@ console.log('\n=== 10. v6.10.0：stripPlotDirectives / insertPlotTagAtSelection 
       globalThis.document = prevDoc;
       globalThis.window = prevWin;
     }
+
+    // v6.11.0: 悬浮球纯函数钳制与吸附 + 挂载 / 点击 / 开关隐显 / enableWorldBase 联动 / 卸载清理
+    check('DEFAULT_SETTINGS.floatingBall 默认开启', extMod.DEFAULT_SETTINGS.floatingBall === true);
+    const snapLeft = extMod.clampFloatingBallPos(80, 300, 1280, 720, 44);
+    check('clampFloatingBallPos 左半屏自动吸附左边距 10px',
+      snapLeft.side === 'left' && snapLeft.x === 10 && snapLeft.y === 300, JSON.stringify(snapLeft));
+    const snapRight = extMod.clampFloatingBallPos(900, 300, 1280, 720, 44);
+    check('clampFloatingBallPos 右半屏自动吸附右边距 10px',
+      snapRight.side === 'right' && snapRight.x === 1280 - 44 - 10 && snapRight.y === 300, JSON.stringify(snapRight));
+    const clampTop = extMod.clampFloatingBallPos(10, -50, 390, 844, 42);
+    check('clampFloatingBallPos 顶边安全钳制 >= 56px', clampTop.y === 56 && clampTop.yRatio === 0, JSON.stringify(clampTop));
+    const clampBot = extMod.clampFloatingBallPos(380, 9999, 390, 844, 42);
+    check('clampFloatingBallPos 底边安全钳制避开底部 76px',
+      clampBot.y === 844 - 42 - 76 && clampBot.yRatio === 1, JSON.stringify(clampBot));
+    const clampShort = extMod.clampFloatingBallPos(10, 999, 320, 120, 42);
+    check('clampFloatingBallPos 极矮视口安全退回 [8, vh-size-8]',
+      clampShort.y >= 8 && clampShort.y <= 120 - 42 - 8, JSON.stringify(clampShort));
+
+    const prevDoc2 = globalThis.document;
+    const prevWin2 = globalThis.window;
+    try {
+      const fabDom = new JSDOM('<!doctype html><html><body><div id="extensions_settings2"></div></body></html>');
+      globalThis.window = fabDom.window;
+      globalThis.document = fabDom.window.document;
+      extMod.teardownExtension();
+      cMock.extensionSettings.world_base_auto.enableWorldBase = true;
+      cMock.extensionSettings.world_base_auto.floatingBall = true;
+      extMod.activate();
+      const fab = fabDom.window.document.getElementById('sjda-fab');
+      check('默认挂载悬浮球 #sjda-fab', !!fab && fab.tagName === 'BUTTON' && fab.getAttribute('data-sjda-fab') === '1');
+      fab.click();
+      check('单击悬浮球可触发打开面板（#sjda-panel）', !!fabDom.window.document.getElementById('sjda-panel'));
+      const fabToggle = fabDom.window.document.querySelector('[data-sjda-exts-opt="floatingBall"]');
+      check('扩展设置抽屉包含 floatingBall 开关', !!fabToggle);
+      if (fabToggle) {
+        fabToggle.checked = false;
+        fabToggle.dispatchEvent(new fabDom.window.Event('change', { bubbles: true }));
+        check('关闭 floatingBall 开关后隐藏 #sjda-fab', !fabDom.window.document.getElementById('sjda-fab'));
+        fabToggle.checked = true;
+        fabToggle.dispatchEvent(new fabDom.window.Event('change', { bubbles: true }));
+        check('重新开启 floatingBall 开关后恢复 #sjda-fab', !!fabDom.window.document.getElementById('sjda-fab'));
+      }
+      const wbToggle = fabDom.window.document.querySelector('[data-sjda-exts-opt="enableWorldBase"]');
+      if (wbToggle) {
+        wbToggle.checked = false;
+        wbToggle.dispatchEvent(new fabDom.window.Event('change', { bubbles: true }));
+        check('关闭 enableWorldBase 开关后联动隐藏 #sjda-fab', !fabDom.window.document.getElementById('sjda-fab'));
+        wbToggle.checked = true;
+        wbToggle.dispatchEvent(new fabDom.window.Event('change', { bubbles: true }));
+        check('重新开启 enableWorldBase 开关后联动恢复 #sjda-fab', !!fabDom.window.document.getElementById('sjda-fab'));
+      }
+      extMod.teardownExtension();
+      check('卸载扩展后彻底清理 #sjda-fab', !fabDom.window.document.getElementById('sjda-fab'));
+    } finally {
+      globalThis.document = prevDoc2;
+      globalThis.window = prevWin2;
+    }
   } finally {
     try { extMod.teardownExtension(); } catch (e) {}
     globalThis.SillyTavern = prevST;

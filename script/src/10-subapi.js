@@ -2539,24 +2539,25 @@
     let statusHtml = '';
     if (sub) {
       statusHtml = ml
-        ? '<div class="sjda-formhint" data-sjda-mgrlast="1" style="margin-top:6px">最近一次管理：' + (ml.floor ? ('第 ' + ml.floor + ' 楼 · ') : '') + esc(agoText(ml.at))
-          + (ml.err ? (' · <b style="color:var(--sjda-danger)">失败：' + esc(String(ml.err).slice(0, 100)) + '</b>') : (' · 生效 ' + (ml.n || 0) + ' 条' + (ml.skipN ? (' · 跳过 ' + ml.skipN + ' 条（反馈页可查）') : '') + (ml.undo ? ' · 已撤销本层' : '')))
+        ? '<div class="sjda-formhint sjda-mgrlast" data-sjda-mgrlast="1">最近一次管理：' + (ml.floor ? ('第 ' + ml.floor + ' 楼 · ') : '') + esc(agoText(ml.at))
+          + (ml.err ? (' · <b class="sjda-direrr">失败：' + esc(String(ml.err).slice(0, 100)) + '</b>') : (' · 生效 ' + (ml.n || 0) + ' 条' + (ml.skipN ? (' · 跳过 ' + ml.skipN + ' 条（反馈页可查）') : '') + (ml.undo ? ' · 已撤销本层' : '')))
           + (ml.model ? (' · ' + esc(String(ml.model))) : '') + '</div>'
-        : '<div class="sjda-formhint" data-sjda-mgrlast="1" style="margin-top:6px">还没有管理记录。</div>';
+        : '<div class="sjda-formhint sjda-mgrlast" data-sjda-mgrlast="1">还没有管理记录。</div>';
     }
     return '<div class="sjda-cfgpage" data-sjda-cfgpage="1">'
-      + '<div class="sjda-sheetnote" style="margin-top:0">设定维护方式（全局设置，不随设定导出）。'
+      + '<div class="sjda-cfgcard">'
+      + '<div class="sjda-sheetnote sjda-cfgnote">设定维护方式（全局设置，不随设定导出）。'
       + '<b>主 API 写入</b> = 沿用现状：主 AI 在正文末尾输出 &lt;world_edit&gt;。'
       + '<b>副 API 接管</b> = 主 AI 只写正文，每轮回复落定后由副 API 管理员按双分区协议（&lt;world_edit&gt; + &lt;story_edit&gt;）自动记录设定变更与剧情场景 / 事件（单批最多 ' + MGR_MAX_OPS + ' 行，默认只做增量记录，整库整理交给「整库维护」，也可在下方开启每轮顺手整理）；人物的「长期规划」由你填写，管理员只在正文明确发生推进时更新「规划进展」（只记已发生，不改长期规划）。</div>'
-      + '<div class="sjda-field" data-sjda-mgrbox="1" style="margin-top:8px"><label class="sjda-flabel">设定维护模式</label>'
+      + '<div class="sjda-field" data-sjda-mgrbox="1"><label class="sjda-flabel">设定维护模式</label>'
       + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="main"' + (!sub ? ' checked' : '') + '><span><b>主 API 写入（现状）</b>：主 AI 在正文末尾写 &lt;world_edit&gt;；规则 01/02/03 为写入协议版。</span></label>'
       + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="sub"' + (sub ? ' checked' : '') + '><span><b>副 API 接管（每轮自动）</b>：主 AI 只写正文（不注入 &lt;world_edit_rule&gt; / 设定方向 / 玩家维护提示）；每轮 AI 回复落定后管理员自动增量记录设定与剧情；删楼 / 编辑 / swipe 自动回退本层改动与场景。</span></label>'
       + (sub
         ? (() => {
-            return '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">'
-              + '<span class="sjda-formhint">最近对话轮数</span><input class="sjda-input" type="number" min="1" max="' + MGR_MAX_ROUNDS + '" data-sjda-mgrrounds="1" value="' + cfg.rounds + '" style="width:84px;flex:0 0 auto">'
+            return '<div class="sjda-frow">'
+              + '<span class="sjda-formhint">最近对话轮数</span><input class="sjda-input" type="number" min="1" max="' + MGR_MAX_ROUNDS + '" data-sjda-mgrrounds="1" value="' + cfg.rounds + '" style="width:84px;flex:0 0 auto;margin-bottom:0">'
               + '<span class="sjda-formhint">（前情参考与本轮待处理楼层硬隔离）</span></div>'
-              + '<div class="sjda-mgrchecks" style="margin-top:8px;display:flex;flex-direction:column;gap:4px">'
+              + '<div class="sjda-mgrchecks">'
               + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrworld="1"' + (cfg.autoWriteWorld !== false ? ' checked' : '') + '><span>自动写设定（&lt;world_edit&gt;）</span></label>'
               + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrstory="1"' + (cfg.autoWriteStory !== false ? ' checked' : '') + '><span>自动写剧情场景 / 事件（&lt;story_edit&gt;）</span></label>'
               + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrtidy="1"' + (cfg.tidyWithFloor ? ' checked' : '') + '><span>每轮顺手整理整库（默认关；关时仅增量记录，整库整理交给「整库维护」）</span></label>'
@@ -2564,13 +2565,14 @@
               + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrskip0="1"' + (cfg.skipOpeningFloor !== false ? ' checked' : '') + '><span>跳过开场白（第 0 楼）自动整理（默认开；选好开场白发出首条消息后自动并入首轮一并整理，也可点「管理本层」提前整理）</span></label>'
               + '</div>'
               + statusHtml
-              + '<div class="sjda-itemrelacts" style="margin-top:6px"><button class="sjda-btn" data-sjda-mgrnow="1">立即管理本层</button><button class="sjda-btn" data-sjda-mgrundo="1">撤销本层管理</button></div>'
-              + '<div class="sjda-formhint" style="margin-top:4px">切换模式会把当前设定定为新基线（之前的楼层补丁 / 整理批次不再回退）。删楼回退按楼层生效（含场景日志）；删除条目进「最近删除」回收站。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增。</div>';
+              + '<div class="sjda-itemrelacts"><button class="sjda-btn" data-sjda-mgrnow="1">立即管理本层</button><button class="sjda-btn" data-sjda-mgrundo="1">撤销本层管理</button></div>'
+              + '<div class="sjda-formhint">切换模式会把当前设定定为新基线（之前的楼层补丁 / 整理批次不再回退）。删楼回退按楼层生效（含场景日志）；删除条目进「最近删除」回收站。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增。</div>';
           })()
         : '')
-      + '</div>'
-      + '<div class="sjda-secthead" style="margin-top:12px"><span class="sjda-secttitle">' + (sub ? '副 API 管理员 · 模型 / 破限' : '整理模型 / 破限（旧版整理）') + '</span></div>'
+      + '</div></div>'
+      + '<div class="sjda-cfgcard">'
+      + '<div class="sjda-secthead"><span class="sjda-secttitle">' + (sub ? '副 API 管理员 · 模型 / 破限' : '整理模型 / 破限（旧版整理）') + '</span></div>'
       + orgSheetHtml()
-      + '</div>';
+      + '</div></div>';
   }
 
