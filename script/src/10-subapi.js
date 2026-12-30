@@ -1808,7 +1808,7 @@
     for (const c of (base.cats || [])) {
       for (const it of (c.items || [])) {
         if (!it || !it.rel) continue;
-        const a = String(it.a || ''), b = String(it.b || '');
+        const a = String((it.rel && it.rel.a) || ''), b = String((it.rel && it.rel.b) || '');
         if (!a || !b) continue;
         const oa = byId[a], ob = byId[b];
         if (seedIds.has(a) && ob && ob.item && !ob.item.rel && !ob.item.lock && isItemOn(ob.item)) activeIds.add(b);
@@ -1821,7 +1821,8 @@
         items: (c.items || []).filter((it) => {
           if (!it) return false;
           if (!it.rel) return activeIds.has(it.id);
-          return activeIds.has(String(it.a || '')) && activeIds.has(String(it.b || ''));
+          const ra = String((it.rel && it.rel.a) || ''), rb = String((it.rel && it.rel.b) || '');
+          return activeIds.has(ra) && activeIds.has(rb);
         }),
       })),
       rels: Array.isArray(base.rels)
@@ -1837,8 +1838,13 @@
       const title = String(x.item.title || '').trim();
       if (!title) continue;
       const tr = Array.isArray(x.item.trigger) && x.item.trigger.length ? x.item.trigger.join(',') : '常驻';
-      const offTag = isCatOff(x.cat) ? '（分类已停用（提示词关闭，AI 不要写这类））' : (x.item.off ? '（停用）' : '');
-      idxLines.push('- ' + x.cat + (sub ? ('·' + sub) : '') + '｜' + title + '｜' + tr + offTag);
+      const tags = [];
+      if (isCatOff(x.cat)) tags.push('分类已停用（提示词关闭，AI 不要写这类）');
+      if (orgLockOf(x.item)) tags.push('禁整');
+      if (x.item.lock === true) tags.push('锁定');
+      if (x.item.on === false) tags.push('停用');
+      const tagTxt = tags.length ? ('｜' + tags.join('｜')) : '';
+      idxLines.push('- ' + x.cat + (sub ? ('·' + sub) : '') + '｜' + title + '｜' + tr + tagTxt);
     }
     return {
       activeText: activeText || '（本轮无在场/命中条目）',
@@ -2115,10 +2121,12 @@
       if (!sections && cfgRun.retryOnBadFormat !== false && String(rawTxt || '').trim()) {
         try {
           const retrySys = '你是格式修正助手。只把输入内容整理为 <world_edit>…</world_edit> 和 <story_edit>…</story_edit> 两个区块（不要解释、不要输出区块外文字；没有则留空块）。';
-          const retryUsr = '请严格按 <world_edit>…</world_edit>（设定变更）与 <story_edit>…</story_edit>（@ 场景 / @ 事件）格式重新输出以下内容：\n' + String(rawTxt).slice(0, 400);
+          const retryUsr = '请严格按 <world_edit>…</world_edit>（设定变更）与 <story_edit>…</story_edit>（@ 场景 / @ 事件）格式重新输出以下内容：\n' + String(rawTxt).slice(0, 1200);
           rawTxt = await orgCallModel(retrySys, retryUsr);
           if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) return { ok: false, why: 'mode_changed' };
           if (chatKey0 && orgChatKey() !== chatKey0) return { ok: false, why: 'chat_changed' };
+          arr = []; try { arr = ctx().chat || []; } catch (e) { arr = []; }
+          if (!arr[id] || weKey(arr[id]) !== key) { log('[副API管理] 重试期间楼层内容已变，丢弃本次结果'); return { ok: false, why: 'floor_changed' }; }
           sections = mgrExtractSections(rawTxt);
         } catch (e) {}
       }
@@ -2133,7 +2141,7 @@
         return { ok: false, why: err };
       }
       const curBaseNow = normBase(readBase());
-      const baseEditedWhileWaiting = !opts.force && weStable(curBaseNow) !== baseSig0;
+      const baseEditedWhileWaiting = weStable(curBaseNow) !== baseSig0;
       const sceneEditedWhileWaiting = (Number((readStory().scene || {}).at) || 0) !== sceneAt0;
       const st = forcedBase ? { base: forcedBase } : (weRebuild(id, o) || { base: normBase(JSON.parse(JSON.stringify(curBaseNow))) });
       /* v5.3.4：同一层重跑 → 先清掉这层上次留下的反馈 */

@@ -1834,7 +1834,7 @@
         return;
       }
       /* v6.7.0 剧情页：下一步剧情节拍文本草稿（AI 重绘不丢字；保存才落盘） */
-      if (t.getAttribute('data-sjda-beat-text') != null) { syncNextDraftFromDom(); return; }
+      if (t.getAttribute('data-sjda-beat-text') != null) { syncNextDraftFromDom(); refreshNextDraftUi(); return; }
       /* v6.0.0 分类浮层：提示词字数实时更新 */
       if (t.getAttribute('data-sjda-catprompt') != null) {
         const row = t.closest ? t.closest('[data-sjda-catcfgrow]') : null;
@@ -1865,9 +1865,10 @@
         const row = t.closest ? t.closest('[data-sjda-beat-row]') : null;
         const ta = row && row.querySelector ? row.querySelector('[data-sjda-beat-text]') : null;
         if (ta) ta.placeholder = nextBeatPlaceholder(t.value);
+        refreshNextDraftUi();
         return;
       }
-      if (t.getAttribute('data-sjda-beat-actor') != null) { syncNextDraftFromDom(); return; }
+      if (t.getAttribute('data-sjda-beat-actor') != null) { syncNextDraftFromDom(); refreshNextDraftUi(); return; }
       if (t.getAttribute('data-sjda-nextkeep') != null) {
         syncNextDraftFromDom();
         UI.nextKeepDraft = !!t.checked;

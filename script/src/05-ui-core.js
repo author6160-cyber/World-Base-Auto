@@ -1548,6 +1548,37 @@
     const curNorm = storyNextBeatsNorm(rows);
     return JSON.stringify(savedNorm) !== JSON.stringify(curNorm) || (stNx.keep === true) !== !!keepVal;
   }
+  function refreshNextDraftUi() {
+    const root = panelRoot();
+    if (!root) return;
+    const card = root.querySelector('[data-sjda-nextcard]');
+    if (!card) return;
+    const rows = nextBeatRowsRender();
+    const keepVal = nextKeepRender();
+    const dirty = nextDraftDirty(rows, keepVal);
+    const savedNorm = storyNextBeatsNorm(rows);
+    const statusText = dirty ? '有未保存修改' : (savedNorm.length ? ('待生效 · ' + savedNorm.length + ' 拍') : '');
+    let badge = card.querySelector('[data-sjda-nbstatus]');
+    if (statusText) {
+      if (!badge) {
+        const hdr = card.querySelector('.sjda-pfcard-h');
+        if (hdr) {
+          badge = root.ownerDocument.createElement('span');
+          badge.className = 'sjda-nbstatus';
+          badge.setAttribute('data-sjda-nbstatus', '1');
+          hdr.appendChild(badge);
+        }
+      }
+      if (badge) {
+        badge.textContent = statusText;
+        if (badge.classList) badge.classList.toggle('is-dirty', !!dirty);
+      }
+    } else if (badge && badge.parentNode) {
+      badge.parentNode.removeChild(badge);
+    }
+    const prevBox = card.querySelector('[data-sjda-nextprevbox]');
+    if (prevBox) prevBox.textContent = nextStoryBlock(rows) || '（当前草稿为空，不会注入）';
+  }
   function nextBeatPlaceholder(type) {
     return (type === '整段')
       ? '整段自由文本（不编号，按原来的单块方式引导）'

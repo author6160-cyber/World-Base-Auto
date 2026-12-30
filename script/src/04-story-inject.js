@@ -388,21 +388,32 @@
   function storyPruneDeadSceneLog(st, alive) {
     const logArr = Array.isArray(st.sceneLog) ? st.sceneLog : [];
     if (!logArr.length) return false;
-    const dead = logArr.filter((x) => x && x.mkey && !alive[String(x.mkey)]);
-    if (!dead.length) return false;
+    const isDead = (x) => !!(x && x.mkey && !alive[String(x.mkey)]);
+    if (!logArr.some(isDead)) return false;
     const lastLog = logArr[logArr.length - 1];
-    const userEdited = lastLog && Number(st.scene && st.scene.at) > Number(lastLog.appliedAt || 0);
-    if (!userEdited) st.scene = storySceneNorm(dead[0].prev);
-    st.sceneLog = logArr.filter((x) => !(x && x.mkey && !alive[String(x.mkey)]));
+    if (isDead(lastLog)) {
+      const userEdited = Number(st.scene && st.scene.at) > Number(lastLog.appliedAt || 0);
+      if (!userEdited) {
+        let i = logArr.length - 1;
+        while (i > 0 && isDead(logArr[i - 1])) i--;
+        st.scene = storySceneNorm(logArr[i].prev);
+      }
+    }
+    st.sceneLog = logArr.filter((x) => !isDead(x));
     return true;
   }
   function storyRollbackSceneForKeys(st, kill) {
     const logArr = Array.isArray(st.sceneLog) ? st.sceneLog : [];
     if (!logArr.length) return false;
-    const hits = logArr.filter((x) => x && x.mkey && kill[String(x.mkey)]);
-    if (!hits.length) return false;
-    st.scene = storySceneNorm(hits[0].prev);
-    st.sceneLog = logArr.filter((x) => !(x && x.mkey && kill[String(x.mkey)]));
+    const isHit = (x) => !!(x && x.mkey && kill[String(x.mkey)]);
+    if (!logArr.some(isHit)) return false;
+    const lastLog = logArr[logArr.length - 1];
+    if (isHit(lastLog)) {
+      let i = logArr.length - 1;
+      while (i > 0 && isHit(logArr[i - 1])) i--;
+      st.scene = storySceneNorm(logArr[i].prev);
+    }
+    st.sceneLog = logArr.filter((x) => !isHit(x));
     return true;
   }
   function storyPruneDeadEvents() {
@@ -1450,7 +1461,7 @@
     try { closeSheet(); } catch (e) {}
     try {
       UI.itemId = null; UI.catId = null; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
-      UI.playerEdit = false; UI.nextDraft = null; UI.sumOld = false; UI.sumDone = false;
+      UI.playerEdit = false; UI.nextDraft = null; UI.nextKeepDraft = null; UI.nextPrev = false; UI.mgrDetail = false; UI.sumOld = false; UI.sumDone = false;
       playerDraft = null; plotEdit = null;
       maintPreview = null; maintFormErr = '';
       if (typeof rlDlg !== 'undefined') rlDlg = null;

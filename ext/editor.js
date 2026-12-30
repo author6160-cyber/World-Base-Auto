@@ -2419,21 +2419,32 @@ export function bootEditor() {
   function storyPruneDeadSceneLog(st, alive) {
     const logArr = Array.isArray(st.sceneLog) ? st.sceneLog : [];
     if (!logArr.length) return false;
-    const dead = logArr.filter((x) => x && x.mkey && !alive[String(x.mkey)]);
-    if (!dead.length) return false;
+    const isDead = (x) => !!(x && x.mkey && !alive[String(x.mkey)]);
+    if (!logArr.some(isDead)) return false;
     const lastLog = logArr[logArr.length - 1];
-    const userEdited = lastLog && Number(st.scene && st.scene.at) > Number(lastLog.appliedAt || 0);
-    if (!userEdited) st.scene = storySceneNorm(dead[0].prev);
-    st.sceneLog = logArr.filter((x) => !(x && x.mkey && !alive[String(x.mkey)]));
+    if (isDead(lastLog)) {
+      const userEdited = Number(st.scene && st.scene.at) > Number(lastLog.appliedAt || 0);
+      if (!userEdited) {
+        let i = logArr.length - 1;
+        while (i > 0 && isDead(logArr[i - 1])) i--;
+        st.scene = storySceneNorm(logArr[i].prev);
+      }
+    }
+    st.sceneLog = logArr.filter((x) => !isDead(x));
     return true;
   }
   function storyRollbackSceneForKeys(st, kill) {
     const logArr = Array.isArray(st.sceneLog) ? st.sceneLog : [];
     if (!logArr.length) return false;
-    const hits = logArr.filter((x) => x && x.mkey && kill[String(x.mkey)]);
-    if (!hits.length) return false;
-    st.scene = storySceneNorm(hits[0].prev);
-    st.sceneLog = logArr.filter((x) => !(x && x.mkey && kill[String(x.mkey)]));
+    const isHit = (x) => !!(x && x.mkey && kill[String(x.mkey)]);
+    if (!logArr.some(isHit)) return false;
+    const lastLog = logArr[logArr.length - 1];
+    if (isHit(lastLog)) {
+      let i = logArr.length - 1;
+      while (i > 0 && isHit(logArr[i - 1])) i--;
+      st.scene = storySceneNorm(logArr[i].prev);
+    }
+    st.sceneLog = logArr.filter((x) => !isHit(x));
     return true;
   }
   function storyPruneDeadEvents() {
@@ -3481,7 +3492,7 @@ export function bootEditor() {
     try { closeSheet(); } catch (e) {}
     try {
       UI.itemId = null; UI.catId = null; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
-      UI.playerEdit = false; UI.nextDraft = null; UI.sumOld = false; UI.sumDone = false;
+      UI.playerEdit = false; UI.nextDraft = null; UI.nextKeepDraft = null; UI.nextPrev = false; UI.mgrDetail = false; UI.sumOld = false; UI.sumDone = false;
       playerDraft = null; plotEdit = null;
       maintPreview = null; maintFormErr = '';
       if (typeof rlDlg !== 'undefined') rlDlg = null;
@@ -5096,6 +5107,37 @@ export function bootEditor() {
       : (String(stNx.text || '').trim() ? [{ type: '整段', text: String(stNx.text).trim() }] : []));
     const curNorm = storyNextBeatsNorm(rows);
     return JSON.stringify(savedNorm) !== JSON.stringify(curNorm) || (stNx.keep === true) !== !!keepVal;
+  }
+  function refreshNextDraftUi() {
+    const root = panelRoot();
+    if (!root) return;
+    const card = root.querySelector('[data-sjda-nextcard]');
+    if (!card) return;
+    const rows = nextBeatRowsRender();
+    const keepVal = nextKeepRender();
+    const dirty = nextDraftDirty(rows, keepVal);
+    const savedNorm = storyNextBeatsNorm(rows);
+    const statusText = dirty ? '有未保存修改' : (savedNorm.length ? ('待生效 · ' + savedNorm.length + ' 拍') : '');
+    let badge = card.querySelector('[data-sjda-nbstatus]');
+    if (statusText) {
+      if (!badge) {
+        const hdr = card.querySelector('.sjda-pfcard-h');
+        if (hdr) {
+          badge = root.ownerDocument.createElement('span');
+          badge.className = 'sjda-nbstatus';
+          badge.setAttribute('data-sjda-nbstatus', '1');
+          hdr.appendChild(badge);
+        }
+      }
+      if (badge) {
+        badge.textContent = statusText;
+        if (badge.classList) badge.classList.toggle('is-dirty', !!dirty);
+      }
+    } else if (badge && badge.parentNode) {
+      badge.parentNode.removeChild(badge);
+    }
+    const prevBox = card.querySelector('[data-sjda-nextprevbox]');
+    if (prevBox) prevBox.textContent = nextStoryBlock(rows) || '（当前草稿为空，不会注入）';
   }
   function nextBeatPlaceholder(type) {
     return (type === '整段')
@@ -9796,7 +9838,7 @@ export function bootEditor() {
     for (const c of (base.cats || [])) {
       for (const it of (c.items || [])) {
         if (!it || !it.rel) continue;
-        const a = String(it.a || ''), b = String(it.b || '');
+        const a = String((it.rel && it.rel.a) || ''), b = String((it.rel && it.rel.b) || '');
         if (!a || !b) continue;
         const oa = byId[a], ob = byId[b];
         if (seedIds.has(a) && ob && ob.item && !ob.item.rel && !ob.item.lock && isItemOn(ob.item)) activeIds.add(b);
@@ -9809,7 +9851,8 @@ export function bootEditor() {
         items: (c.items || []).filter((it) => {
           if (!it) return false;
           if (!it.rel) return activeIds.has(it.id);
-          return activeIds.has(String(it.a || '')) && activeIds.has(String(it.b || ''));
+          const ra = String((it.rel && it.rel.a) || ''), rb = String((it.rel && it.rel.b) || '');
+          return activeIds.has(ra) && activeIds.has(rb);
         }),
       })),
       rels: Array.isArray(base.rels)
@@ -9825,8 +9868,13 @@ export function bootEditor() {
       const title = String(x.item.title || '').trim();
       if (!title) continue;
       const tr = Array.isArray(x.item.trigger) && x.item.trigger.length ? x.item.trigger.join(',') : '常驻';
-      const offTag = isCatOff(x.cat) ? '（分类已停用（提示词关闭，AI 不要写这类））' : (x.item.off ? '（停用）' : '');
-      idxLines.push('- ' + x.cat + (sub ? ('·' + sub) : '') + '｜' + title + '｜' + tr + offTag);
+      const tags = [];
+      if (isCatOff(x.cat)) tags.push('分类已停用（提示词关闭，AI 不要写这类）');
+      if (orgLockOf(x.item)) tags.push('禁整');
+      if (x.item.lock === true) tags.push('锁定');
+      if (x.item.on === false) tags.push('停用');
+      const tagTxt = tags.length ? ('｜' + tags.join('｜')) : '';
+      idxLines.push('- ' + x.cat + (sub ? ('·' + sub) : '') + '｜' + title + '｜' + tr + tagTxt);
     }
     return {
       activeText: activeText || '（本轮无在场/命中条目）',
@@ -10103,10 +10151,12 @@ export function bootEditor() {
       if (!sections && cfgRun.retryOnBadFormat !== false && String(rawTxt || '').trim()) {
         try {
           const retrySys = '你是格式修正助手。只把输入内容整理为 <world_edit>…</world_edit> 和 <story_edit>…</story_edit> 两个区块（不要解释、不要输出区块外文字；没有则留空块）。';
-          const retryUsr = '请严格按 <world_edit>…</world_edit>（设定变更）与 <story_edit>…</story_edit>（@ 场景 / @ 事件）格式重新输出以下内容：\n' + String(rawTxt).slice(0, 400);
+          const retryUsr = '请严格按 <world_edit>…</world_edit>（设定变更）与 <story_edit>…</story_edit>（@ 场景 / @ 事件）格式重新输出以下内容：\n' + String(rawTxt).slice(0, 1200);
           rawTxt = await orgCallModel(retrySys, retryUsr);
           if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) return { ok: false, why: 'mode_changed' };
           if (chatKey0 && orgChatKey() !== chatKey0) return { ok: false, why: 'chat_changed' };
+          arr = []; try { arr = ctx().chat || []; } catch (e) { arr = []; }
+          if (!arr[id] || weKey(arr[id]) !== key) { log('[副API管理] 重试期间楼层内容已变，丢弃本次结果'); return { ok: false, why: 'floor_changed' }; }
           sections = mgrExtractSections(rawTxt);
         } catch (e) {}
       }
@@ -10121,7 +10171,7 @@ export function bootEditor() {
         return { ok: false, why: err };
       }
       const curBaseNow = normBase(readBase());
-      const baseEditedWhileWaiting = !opts.force && weStable(curBaseNow) !== baseSig0;
+      const baseEditedWhileWaiting = weStable(curBaseNow) !== baseSig0;
       const sceneEditedWhileWaiting = (Number((readStory().scene || {}).at) || 0) !== sceneAt0;
       const st = forcedBase ? { base: forcedBase } : (weRebuild(id, o) || { base: normBase(JSON.parse(JSON.stringify(curBaseNow))) });
       /* v5.3.4：同一层重跑 → 先清掉这层上次留下的反馈 */
@@ -12309,7 +12359,7 @@ export function bootEditor() {
         return;
       }
       /* v6.7.0 剧情页：下一步剧情节拍文本草稿（AI 重绘不丢字；保存才落盘） */
-      if (t.getAttribute('data-sjda-beat-text') != null) { syncNextDraftFromDom(); return; }
+      if (t.getAttribute('data-sjda-beat-text') != null) { syncNextDraftFromDom(); refreshNextDraftUi(); return; }
       /* v6.0.0 分类浮层：提示词字数实时更新 */
       if (t.getAttribute('data-sjda-catprompt') != null) {
         const row = t.closest ? t.closest('[data-sjda-catcfgrow]') : null;
@@ -12340,9 +12390,10 @@ export function bootEditor() {
         const row = t.closest ? t.closest('[data-sjda-beat-row]') : null;
         const ta = row && row.querySelector ? row.querySelector('[data-sjda-beat-text]') : null;
         if (ta) ta.placeholder = nextBeatPlaceholder(t.value);
+        refreshNextDraftUi();
         return;
       }
-      if (t.getAttribute('data-sjda-beat-actor') != null) { syncNextDraftFromDom(); return; }
+      if (t.getAttribute('data-sjda-beat-actor') != null) { syncNextDraftFromDom(); refreshNextDraftUi(); return; }
       if (t.getAttribute('data-sjda-nextkeep') != null) {
         syncNextDraftFromDom();
         UI.nextKeepDraft = !!t.checked;

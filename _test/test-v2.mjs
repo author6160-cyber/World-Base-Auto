@@ -4040,6 +4040,129 @@ console.log('\n=== §37. v6.8.0 下一步剧情与副 API 写入升级 ===');
       cc.calls.length === 2 && (st.summaries || []).length === 1 && /12 条事件大总结/.test(st.summaries[0].text),
       JSON.stringify({ calls: cc.calls.length, sums: st.summaries }));
   }
+
+  /* H. Review#1/#2：分层上下文读取 it.rel.a/b + 1 跳扩展 + 精简目录停用/锁定/禁整标签 */
+  {
+    const seed = JSON.parse(v2Seed([
+      { name: '角色', items: [
+        roleSpec('林知夏', { '性别': '女', '年龄': '18', '性格': '沉静', '种族': '人类', '外貌': '短发' }, { id: 'r1', trigger: ['林知夏'] }),
+        roleSpec('关联人', { '性别': '男', '年龄': '28', '性格': '温厚', '种族': '人类', '外貌': '长袍' }, { id: 'r_hop', trigger: ['关联人'] }),
+        roleSpec('休眠甲', { '性别': '男', '年龄': '40', '性格': '冷', '种族': '人类', '外貌': '疤痕' }, { id: 'r_off', on: false, trigger: ['休眠甲'] }),
+        roleSpec('锁住乙', { '性别': '女', '年龄': '22', '性格': '稳', '种族': '人类', '外貌': '短剑' }, { id: 'r_lock', lock: true, trigger: ['锁住乙'] }),
+        roleSpec('禁整丙', { '性别': '男', '年龄': '35', '性格': '谨', '种族': '人类', '外貌': '眼镜' }, { id: 'r_org', orgLock: true, trigger: ['禁整丙'] }),
+      ] },
+      { name: '人物关系', items: [
+        { id: 'rel1', title: '林知夏-关联人', rel: { kind: 'role', a: 'r1', b: 'r_hop', ab: '徒弟', ba: '师父' } },
+      ] },
+    ]));
+    const h = mkH68(
+      {
+        sjda_base: JSON.stringify(seed),
+        sjda_story: JSON.stringify({
+          scene: { time: '夜', place: '茶馆', present: ['r1'], note: '', at: 1 },
+          next: { text: '', beats: [], at: 0 }, events: [], summaries: [],
+        }),
+      },
+      [{ is_user: true, mes: '开始' }, { is_user: false, mes: '林知夏独自坐着。' }],
+      true,
+    );
+    const cc = mkCC68(['<world_edit></world_edit>\n<story_edit></story_edit>']);
+    h.ctx.ChatCompletionService = cc.svc;
+    await h.win.__sjdaMgrNow();
+    const usr = String(((cc.calls[0] || {}).msgs[1] || {}).content || '');
+    const activePart = usr.split('【其余设定目录')[0] || '';
+    const idxPart = (usr.split('【其余设定目录')[1] || '').split('【当前场景')[0] || '';
+    check('v6.8.0-R2 分层上下文保留 it.rel.a/b 关系并通过 1 跳带入关联条目',
+      /关联人/.test(activePart) && /师父/.test(activePart) && /徒弟/.test(activePart),
+      activePart.slice(0, 400));
+    check('v6.8.0-R2 精简目录正确标注 停用(on:false) / 锁定 / 禁整',
+      /休眠甲.*停用/.test(idxPart) && /锁住乙.*锁定/.test(idxPart) && /禁整丙.*禁整/.test(idxPart),
+      idxPart);
+  }
+
+  /* I. Review#3：删/编中间楼层不回退末楼当前场景；删末楼正确回退 */
+  {
+    const h = mkMgr68(
+      {
+        sjda_story: JSON.stringify({
+          scene: { time: '夜', place: '地点4', present: ['r1'], note: '', at: 400 },
+          sceneLog: [
+            { mkey: 'MK_2', floor: '2', prev: { time: '晨', place: '地点1', present: [], note: '', at: 100 }, appliedAt: 200 },
+            { mkey: 'MK_3', floor: '3', prev: { time: '午', place: '地点2', present: [], note: '', at: 200 }, appliedAt: 300 },
+            { mkey: 'MK_4', floor: '4', prev: { time: '暮', place: '地点3', present: [], note: '', at: 300 }, appliedAt: 400 },
+          ],
+          next: { text: '', beats: [], at: 0 }, events: [], summaries: [],
+        }),
+      },
+      {
+        chat: [
+          { is_user: true, mes: 'u1' },
+          { is_user: false, mes: 'm2_old' },
+          { is_user: false, mes: 'm3' },
+          { is_user: false, mes: 'm4' },
+        ],
+      },
+    );
+    /* 用真实 weKey 写入 sceneLog */
+    const bStr = (s) => {
+      let hh = 0; for (let i = 0; i < s.length; i++) hh = ((hh * 31) + s.charCodeAt(i)) | 0;
+      return hh + '|0|' + s.length;
+    };
+    const k2 = bStr('m2_old'), k3 = bStr('m3'), k4 = bStr('m4');
+    const sInit = storyOf68(h);
+    sInit.sceneLog[0].mkey = k2; sInit.sceneLog[1].mkey = k3; sInit.sceneLog[2].mkey = k4;
+    h.meta.sjda_story = JSON.stringify(sInit);
+    /* 编辑中间第 2 楼 → mkey 变化，但末楼仍存活 → 当前场景必须保留 地点4 */
+    h.ctx.chat[1].mes = 'm2_edited_long_content';
+    fire(h, 'message_edited');
+    const sMid = storyOf68(h);
+    check('v6.8.0-R2 编辑中间楼层只清死日志项，保留末楼当前场景（地点4）',
+      sMid.scene.place === '地点4' && (sMid.sceneLog || []).length === 2,
+      JSON.stringify({ place: sMid.scene.place, log: sMid.sceneLog }));
+    /* 删除末楼第 4 楼 → 正确回退到地点3 */
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    const sEnd = storyOf68(h);
+    check('v6.8.0-R2 删除末楼后当前场景正确回退至 地点3',
+      sEnd.scene.place === '地点3' && (sEnd.sceneLog || []).length === 1,
+      JSON.stringify({ place: sEnd.scene.place, log: sEnd.sceneLog }));
+  }
+
+  /* J. Review#4：纠偏重试期间楼层变化丢弃结果；强制重跑等待期间保护手改 */
+  {
+    const h = mkMgr68();
+    let callN = 0;
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        callN++;
+        if (callN === 1) return { content: '格式不对，没有标签' };
+        h.ctx.chat[h.ctx.chat.length - 1].mes = '楼层在重试期间被替换了！';
+        return { content: '<world_edit>\n~ 角色｜林知夏｜当前动作:不该写入\n</world_edit>' };
+      },
+    };
+    const r = await h.win.__sjdaMgrNow();
+    check('v6.8.0-R2 纠偏重试期间楼层变化返回 floor_changed 且不落盘',
+      callN === 2 && r && r.ok === false && r.why === 'floor_changed'
+      && itemOf(h, '角色', '林知夏').fields['当前动作'] !== '不该写入',
+      JSON.stringify({ callN, r }));
+  }
+  {
+    const h = mkMgr68();
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        const b = JSON.parse(h.meta.sjda_base);
+        const r1 = b.cats.find((c) => c.name === '角色').items.find((x) => x.title === '林知夏');
+        r1.fields['性格'] = '等待期间手改性格';
+        h.meta.sjda_base = JSON.stringify(b);
+        return { content: '<world_edit>\n~ 角色｜林知夏｜当前动作:喝茶\n</world_edit>' };
+      },
+    };
+    const r = await h.win.__sjdaMgrNow();
+    const lzx = itemOf(h, '角色', '林知夏');
+    check('v6.8.0-R2 强制重跑等待期间手改设定不被覆盖（保留手改性格 + 合并当前动作）',
+      r && r.ok === true && lzx.fields['性格'] === '等待期间手改性格' && lzx.fields['当前动作'] === '喝茶',
+      JSON.stringify({ r, fields: lzx && lzx.fields }));
+  }
 }
 
 console.log('\n----------------------------------------');

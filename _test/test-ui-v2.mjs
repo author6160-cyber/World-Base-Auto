@@ -2533,6 +2533,18 @@ console.log('\n=== 5ac. v6.6.0 人物长期规划：人物表单 / 玩家资料�
   check('5ae 批量拆拍替换草稿为 3 拍',
     P().querySelectorAll('[data-sjda-beat-row]').length === 3
     && P().querySelector('[data-sjda-beat-text="2"]').value === '丙拍');
+  const taLive = P().querySelector('[data-sjda-beat-text="0"]');
+  taLive.value = '实时预览修改';
+  taLive.dispatchEvent(new parentWin.Event('input', { bubbles: true }));
+  check('5ae 编辑草稿就地刷新预览与未保存徽标（不整页重绘、输入框节点未变）',
+    P().querySelector('[data-sjda-beat-text="0"]') === taLive
+    && /有未保存修改/.test((P().querySelector('[data-sjda-nbstatus="1"]') || {}).textContent || '')
+    && /实时预览修改/.test((P().querySelector('[data-sjda-nextprevbox="1"]') || {}).textContent || ''));
+  fire('chat_id_changed');
+  check('5ae CHAT_CHANGED 清空 nextKeepDraft / nextPrev / mgrDetail（切聊天不串状态）',
+    !P().querySelector('[data-sjda-nextprevbox="1"]')
+    && !P().querySelector('[data-sjda-mgrdetailbox="1"]')
+    && /一次性/.test((P().querySelector('[data-sjda-nextcard="1"]') || {}).textContent || ''));
   click(P().querySelector('[data-sjda-tab="cfg"]'));
   const tidyCb = P().querySelector('[data-sjda-mgrtidy="1"]');
   check('5ae 配置页新开关存在（默认 tidyWithFloor=false）',
