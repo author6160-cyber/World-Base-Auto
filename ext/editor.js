@@ -757,6 +757,7 @@ export function bootEditor() {
                 dstPlayer.fields[fk] = sf[fk]; merged = true;
               }
             }
+            if (merged) report.addedItems++;
             if (fieldsSig(dstPlayer) === fieldsSig(sit) || !merged) {
               report.skipped.push({ kind: 'identical', cat: sc.name, title: sit.title });
             } else {
@@ -5994,6 +5995,7 @@ export function bootEditor() {
       }));
     }
     writeFb(o);
+    if (r.done.length) { try { weMarkBasis(); } catch (e) {} }
     try { inject(); } catch (e) {}
     rerender();
     if (r.done.length) {
@@ -6043,6 +6045,7 @@ export function bootEditor() {
       /* v6.5.0：同原文的旧 open 提示一并清理，避免重复堆积 */
       o.items = o.items.filter((x) => x === it || !(x && x.state === 'open' && String(x.raw || '') === String(it.raw || '')));
       writeFb(o);
+      try { weMarkBasis(); } catch (e) {}
       try { inject(); } catch (e) {}
       rerender();
       toast('success', '已重试并写入：' + (r.done[0].title || '（无标题）'));
@@ -9945,14 +9948,15 @@ export function bootEditor() {
     const histSlice = histTake > 0
       ? arr.slice(rawHistStart, startTarget).filter((m, off) => !(openingIncluded && (rawHistStart + off) === 0))
       : [];
-    const fmt = (m) => {
+    const fmt = (m, isTarget) => {
       if (!m) return '';
       const txt = mgrStripEdit(m.mes).trim();
       if (!txt) return '';
-      return (m.is_user ? '【用户】\n' : '【AI 正文】\n') + txt;
+      const userHdr = isTarget ? '【用户输入（行动意图 / 可选【剧情】引导，最终结果以 AI 正文为准）】\n' : '【用户】\n';
+      return (m.is_user ? userHdr : '【AI 正文】\n') + txt;
     };
-    const historyText = histSlice.map(fmt).filter(Boolean).join('\n\n');
-    const coreTargetText = arr.slice(startTarget, targetIdx + 1).map(fmt).filter(Boolean).join('\n\n');
+    const historyText = histSlice.map((m) => fmt(m, false)).filter(Boolean).join('\n\n');
+    const coreTargetText = arr.slice(startTarget, targetIdx + 1).map((m) => fmt(m, true)).filter(Boolean).join('\n\n');
     const targetText = openingIncluded
       ? ('【开场白（第 0 楼 · 已定稿且尚未入库，请与本轮一并整理）】\n' + openingText + (coreTargetText ? ('\n\n' + coreTargetText) : ''))
       : coreTargetText;
@@ -10031,13 +10035,13 @@ export function bootEditor() {
       indexText: idxLines.length ? idxLines.join('\n') : '（无其他条目）',
     };
   }
-  function mgrUserPrompt(task, floorIdx) {
+  function mgrUserPrompt(task, floorIdx, baseOverride) {
     const dirOnly = task === 'dir';
     const cfg = mgrCfg();
     const tidy = !dirOnly && cfg.tidyWithFloor === true;
     const writeWorld = dirOnly || cfg.autoWriteWorld !== false;
     const writeStory = !dirOnly && cfg.autoWriteStory !== false;
-    const base = normBase(readBase());
+    const base = baseOverride ? normBase(baseOverride) : normBase(readBase());
     const goals = (readGoals().list || []).filter(goalAlive);
     const dParts = dirOnly ? null : mgrFloorDialogueParts(cfg.rounds, floorIdx);
     const secs = [];
@@ -10312,7 +10316,7 @@ export function bootEditor() {
       if (o0.basis && !forcedBase) weAdoptExternal(o0, id);
       const baseSig0 = weStable(normBase(readBase()));
       const sceneAt0 = Number((readStory().scene || {}).at) || 0;
-      let rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt('floor', id));
+      let rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt('floor', id, forcedBase || null));
       if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) { log('[副API管理] 模式已切换，丢弃本次结果'); return { ok: false, why: 'mode_changed' }; }
       if (!mgrSameChat(chatKey0, metaRef0)) { log('[副API管理] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
       arr = []; try { arr = ctx().chat || []; } catch (e) { arr = []; }
@@ -10800,6 +10804,12 @@ export function bootEditor() {
     for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
     return s.length + ':' + h.toString(36);
   }
+  function assistStateSig(base, goals) {
+    const gStr = JSON.stringify(normGoals(goals || { v: 4, list: [] }));
+    let gh = 5381;
+    for (let i = 0; i < gStr.length; i++) gh = ((gh << 5) + gh + gStr.charCodeAt(i)) >>> 0;
+    return assistBaseSig(base) + '|g' + gStr.length + ':' + gh.toString(36);
+  }
   function assistSetPerm(perm) {
     const nextPerm = assistNormPerm(perm);
     const ch = assistReadChat();
@@ -10945,7 +10955,7 @@ export function bootEditor() {
       '  + 分类｜标题｜字段:值｜…（新建）；~ 分类｜标题｜字段:值（局部修改）；= 甲｜乙｜关系类型（或 甲称:X｜乙称:Y）；- = 甲｜乙｜关系类型（解除关系）',
       '  控制项：二级:… / 上级:…（仅地理） / 触发:词1,词2 / 粘性:数字 / 跟随:是 / 停用:是（严禁写 锁定 / 长期规划 / - / $ / @）',
       '  8 种固定关系：角色关系(人-人,甲称/乙称) / 常住地址(人→地) / 归属(器物→人) / 隶属(人→势力,甲称) / 势力关系(势力-势力,甲称/乙称) / 位置(势力→地,甲称可选) / 主人(动物→人) / 关联(历史→目标)',
-      '  示例：\n  + 势力组织｜青云宗｜简介:隐世剑派｜位置:不写在此｜触发:青云宗\n  = 青云宗｜云顶峰｜位置｜甲称:山门',
+      '  示例：\n  + 势力组织｜青云宗｜类型:宗门帮派｜介绍:隐世剑派｜触发:青云宗\n  = 青云宗｜云顶峰｜位置｜甲称:山门',
       '- <dir_edit> 每行一条：',
       '  + 方向｜类型:自动|建设|修改｜分类:分类名｜二级:可选｜目标:可选｜数量:可选数字｜内容:目标说明（可简写：+ 方向｜目标说明）',
       '  ! 方向｜关键字（标记匹配到的活跃方向为已达成，仅 edit 模式可用）',
@@ -11001,7 +11011,12 @@ export function bootEditor() {
     }
     if (!text && free.length) text = free.join(' ').slice(0, GOAL_TEXT_MAX);
     if (!text) return null;
-    if (cat && !catDef(cat) && CAT_ALIAS[cat]) cat = CAT_ALIAS[cat][0];
+    if (cat) {
+      const origCat = cat;
+      const rc = weResolveCat(origCat);
+      if (rc && rc.cat) { cat = rc.cat; if (!sub && weCatExplicitSub(origCat) && rc.sub) sub = rc.sub; }
+      else if (!catDef(cat) && CAT_ALIAS[cat]) cat = CAT_ALIAS[cat][0];
+    }
     return { sym: '+', raw: line, kind, cat, sub, target, need: kind === 'build' ? need : 0, text };
   }
   function assistFilterWorldOp(op, perm, base) {
@@ -11113,7 +11128,11 @@ export function bootEditor() {
     if (!op) return '无法解析方向行';
     if (perm === 'read') return '当前处于「仅讨论」模式，已拦截设定方向提案';
     if (op.sym === '!' && perm !== 'edit') return '当前处于「设定创作」模式，仅允许新增设定方向（标记达成需切至「设定编辑」）';
-    if (op.sym === '+' && op.cat && isCatOff(op.cat)) return '分类「' + op.cat + '」已停用，已拦截新增方向';
+    if (op.sym === '+' && op.cat) {
+      const rc = weResolveCat(op.cat);
+      const cName = (rc && rc.cat) ? rc.cat : op.cat;
+      if (isCatOff(cName)) return '分类「' + cName + '」已停用，已拦截新增方向';
+    }
     return '';
   }
   function assistParseReply(raw, perm, base) {
@@ -11361,9 +11380,10 @@ export function bootEditor() {
     const baseNow = normBase(readBase());
     const goalsNow = readGoals();
     if (opts.expectedRaw) {
+      const curStateSig = assistStateSig(baseNow, goalsNow);
       const curSig = assistBaseSig(baseNow);
       const curRaw = weStable(baseNow);
-      if (opts.expectedRaw !== curSig && opts.expectedRaw !== curRaw) {
+      if (opts.expectedRaw !== curStateSig && opts.expectedRaw !== curSig && opts.expectedRaw !== curRaw) {
         toast('warning', '设定库刚发生变化，请重新确认变更单后再应用。');
         try { paintAssistSheet(); } catch (e) {}
         return { ok: false, why: 'stale' };
@@ -11620,7 +11640,7 @@ export function bootEditor() {
     }
     h += '<div class="sjda-assistcard-f">';
     if (!proposal.applied) {
-      h += '<button class="sjda-btn sjda-btn-primary" data-sjda-assistapply="' + pid + '" data-sig="' + esc(assistBaseSig(baseNow)) + '"' + (prev.canApply ? '' : ' disabled') + '>确认应用</button>';
+      h += '<button class="sjda-btn sjda-btn-primary" data-sjda-assistapply="' + pid + '" data-sig="' + esc(assistStateSig(baseNow, goalsNow)) + '"' + (prev.canApply ? '' : ' disabled') + '>确认应用</button>';
     }
     if (canUndo) {
       h += '<button class="sjda-btn" data-sjda-assistundo="' + pid + '">撤销本次应用</button>';
@@ -12417,7 +12437,7 @@ export function bootEditor() {
       if (v.trim()) o[k] = v;
     }
     if (Array.isArray(pl.trigger) && pl.trigger.length) o.触发词 = pl.trigger.slice();
-    if (pl.sticky != null && pl.sticky > 0) o.粘性 = pl.sticky;
+    if (pl.sticky != null && pl.sticky !== '') o.粘性 = pl.sticky;
     const m = ext.money;
     const curById = {}; for (const c of m.currencies) curById[c.id] = c;
     const baseCur = curById[m.base] || m.currencies[0] || null;
@@ -12545,8 +12565,8 @@ export function bootEditor() {
       if (tr.length) pi.trigger = tr;
     }
     if (obj.粘性 != null && obj.粘性 !== '') {
-      const st = normSticky(obj.粘性);
-      if (st > 0) pi.sticky = st;
+      const st = Math.floor(Number(obj.粘性));
+      if (Number.isFinite(st) && st >= 0) pi.sticky = Math.min(st, 9);
     }
     c.items.push(pi);
     return pi;
@@ -12629,14 +12649,24 @@ export function bootEditor() {
     }
     for (const aId of Object.keys(placeGroups)) {
       const group = placeGroups[aId];
-      const byId = {};
-      for (const g of group) byId[g.edgeId] = g;
       const activeOnly = group.filter((g) => !g.off);
       const offOnly = group.filter((g) => g.off);
-      const fold = activeOnly.length ? foldPlaceEdges(base, activeOnly) : { keep: [] };
+      const activeGeoOn = [];
+      const activeGeoOff = [];
+      for (const g of activeOnly) {
+        const tLoc = findItemById(base, g.b);
+        if (tLoc && tLoc.item && isItemOn(tLoc.item)) activeGeoOn.push(g);
+        else activeGeoOff.push(g);
+      }
+      const fold = activeGeoOn.length ? foldPlaceEdges(base, activeGeoOn) : { keep: [] };
       for (const k of (fold.keep || [])) {
         const o = { 类型: '位置', 势力: nm(aId), 地点: nmRel(k.b) };
         if (k.label) o.称谓 = k.label;
+        rels.push(o);
+      }
+      for (const g of activeGeoOff) {
+        const o = { 类型: '位置', 势力: nm(aId), 地点: nmRel(g.b) };
+        if (g.label) o.称谓 = g.label;
         rels.push(o);
       }
       for (const g of offOnly) {
@@ -15530,6 +15560,7 @@ export function bootEditor() {
       const B = weRelResolve(base, bt);
       if (!B.ok) return B;
       if (!ctx.replay && (isCatOff(A.cat) || isCatOff(B.cat))) return { ok: false, why: '分类「' + (isCatOff(A.cat) ? A.cat : B.cat) + '」已停用：AI 不能写涉及它的关系' };
+      if (!ctx.replay && (A.item.lock === true || B.item.lock === true)) return { ok: false, why: '「' + (A.item.lock === true ? A.item.title : B.item.title) + '」已锁定，AI 不可增删关系' };
       if (A.item.id === B.item.id) return { ok: false, why: '关系两端不能是同一条' };
       const kd = weRelKindFor({ cat: A.cat, item: A.item }, { cat: B.cat, item: B.item }, typeWord);
       if (!kd.kind) return { ok: false, why: kd.why };

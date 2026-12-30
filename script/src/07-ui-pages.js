@@ -470,6 +470,7 @@
       }));
     }
     writeFb(o);
+    if (r.done.length) { try { weMarkBasis(); } catch (e) {} }
     try { inject(); } catch (e) {}
     rerender();
     if (r.done.length) {
@@ -519,6 +520,7 @@
       /* v6.5.0：同原文的旧 open 提示一并清理，避免重复堆积 */
       o.items = o.items.filter((x) => x === it || !(x && x.state === 'open' && String(x.raw || '') === String(it.raw || '')));
       writeFb(o);
+      try { weMarkBasis(); } catch (e) {}
       try { inject(); } catch (e) {}
       rerender();
       toast('success', '已重试并写入：' + (r.done[0].title || '（无标题）'));

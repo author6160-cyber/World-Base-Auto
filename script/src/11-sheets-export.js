@@ -698,7 +698,7 @@
       if (v.trim()) o[k] = v;
     }
     if (Array.isArray(pl.trigger) && pl.trigger.length) o.触发词 = pl.trigger.slice();
-    if (pl.sticky != null && pl.sticky > 0) o.粘性 = pl.sticky;
+    if (pl.sticky != null && pl.sticky !== '') o.粘性 = pl.sticky;
     const m = ext.money;
     const curById = {}; for (const c of m.currencies) curById[c.id] = c;
     const baseCur = curById[m.base] || m.currencies[0] || null;
@@ -826,8 +826,8 @@
       if (tr.length) pi.trigger = tr;
     }
     if (obj.粘性 != null && obj.粘性 !== '') {
-      const st = normSticky(obj.粘性);
-      if (st > 0) pi.sticky = st;
+      const st = Math.floor(Number(obj.粘性));
+      if (Number.isFinite(st) && st >= 0) pi.sticky = Math.min(st, 9);
     }
     c.items.push(pi);
     return pi;
@@ -910,14 +910,24 @@
     }
     for (const aId of Object.keys(placeGroups)) {
       const group = placeGroups[aId];
-      const byId = {};
-      for (const g of group) byId[g.edgeId] = g;
       const activeOnly = group.filter((g) => !g.off);
       const offOnly = group.filter((g) => g.off);
-      const fold = activeOnly.length ? foldPlaceEdges(base, activeOnly) : { keep: [] };
+      const activeGeoOn = [];
+      const activeGeoOff = [];
+      for (const g of activeOnly) {
+        const tLoc = findItemById(base, g.b);
+        if (tLoc && tLoc.item && isItemOn(tLoc.item)) activeGeoOn.push(g);
+        else activeGeoOff.push(g);
+      }
+      const fold = activeGeoOn.length ? foldPlaceEdges(base, activeGeoOn) : { keep: [] };
       for (const k of (fold.keep || [])) {
         const o = { 类型: '位置', 势力: nm(aId), 地点: nmRel(k.b) };
         if (k.label) o.称谓 = k.label;
+        rels.push(o);
+      }
+      for (const g of activeGeoOff) {
+        const o = { 类型: '位置', 势力: nm(aId), 地点: nmRel(g.b) };
+        if (g.label) o.称谓 = g.label;
         rels.push(o);
       }
       for (const g of offOnly) {

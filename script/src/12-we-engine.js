@@ -1222,6 +1222,7 @@
       const B = weRelResolve(base, bt);
       if (!B.ok) return B;
       if (!ctx.replay && (isCatOff(A.cat) || isCatOff(B.cat))) return { ok: false, why: '分类「' + (isCatOff(A.cat) ? A.cat : B.cat) + '」已停用：AI 不能写涉及它的关系' };
+      if (!ctx.replay && (A.item.lock === true || B.item.lock === true)) return { ok: false, why: '「' + (A.item.lock === true ? A.item.title : B.item.title) + '」已锁定，AI 不可增删关系' };
       if (A.item.id === B.item.id) return { ok: false, why: '关系两端不能是同一条' };
       const kd = weRelKindFor({ cat: A.cat, item: A.item }, { cat: B.cat, item: B.item }, typeWord);
       if (!kd.kind) return { ok: false, why: kd.why };

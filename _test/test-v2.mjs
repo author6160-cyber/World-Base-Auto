@@ -4576,7 +4576,7 @@ console.log('\n=== 39. v6.10.0：剧情标记 / 自然因果 / P0 缺陷全量�
       ],
     });
     h.ctx.chat = [{ is_user: false, mes: '开场白。' }, { is_user: true, mes: '我推门' }, { is_user: false, mes: '门开了。' }];
-    const patchedSrc = SRC.replace(/\}\)\(\);\s*$/, '\n;globalThis.__t610 = { inject, readBase, writeBase, readPlayCausal, writePlayCausal, playPerspectiveText, portableOfBase, parseImportEx, storyAtParse, relUpsert, goalProgress, weApply, weParseLine, assistFilterWorldOp, assistBaseSig, tplBackupObj, tplBackupParse, tplBackupApply };\n})();');
+    const patchedSrc = SRC.replace(/\}\)\(\);\s*$/, '\n;globalThis.__t610 = { inject, readBase, writeBase, readPlayCausal, writePlayCausal, playPerspectiveText, portableOfBase, parseImportEx, storyAtParse, relUpsert, goalProgress, weApply, weParseLine, assistFilterWorldOp, assistParseDirLine, assistFilterDirOp, assistBaseSig, assistStateSig, assistPreviewProposal, assistParseReply, assistApplyProposal, assistUndoLast, assistSend, assistReadChat, assistReadSnap, mergeBase, tplBackupObj, tplBackupParse, tplBackupApply, readTrash, mgrUserPrompt, mgrFloorDialogueParts, mgrRunFloor, readOps, writeOps, readStory, writeStory, writeGoals, readGoals };\n})();');
     const sandbox = { SillyTavern: { getContext: () => h.ctx }, console: { log() {}, warn() {}, error() {} } };
     sandbox.window = sandbox; sandbox.globalThis = sandbox; sandbox.addEventListener = () => {};
     const fn = new Function('globalThis', 'window', 'document', 'navigator', 'SillyTavern', 'console', patchedSrc);
@@ -4643,9 +4643,122 @@ console.log('\n=== 39. v6.10.0：剧情标记 / 自然因果 / P0 缺陷全量�
   const gp = h.api.goalProgress({ cat: '角色', sub: '人物', base: 0 });
   check('39.11 goalProgress 计数排除玩家条目', gp && gp.n === 2, JSON.stringify(gp));
 
-  // 39.12 assistBaseSig 轻量哈希
+  // 39.12 assistBaseSig / assistStateSig 轻量哈希
   const sig = h.api.assistBaseSig(h.api.readBase());
-  check('39.12 assistBaseSig 返回轻量 len:hash 字符串', /^\d+:[0-9a-z]+$/.test(sig) && sig.length < 32, sig);
+  const sSig = h.api.assistStateSig(h.api.readBase(), h.api.readGoals());
+  check('39.12 assistBaseSig / assistStateSig 返回轻量哈希',
+    /^\d+:[0-9a-z]+$/.test(sig) && sig.length < 32 && sSig.startsWith(sig + '|g'), sSig);
+
+  // 39.13 Round 2: 玩家.触发词 + 玩家.粘性（0 与 2）导出→导入往返不抛错
+  for (const stVal of [0, 2]) {
+    const bPl = JSON.parse(JSON.stringify(h.api.readBase()));
+    const pl = bPl.cats.find((c) => c.name === '角色').items.find((x) => x.player);
+    pl.trigger = ['主角'];
+    pl.sticky = stVal;
+    const pPl = h.api.portableOfBase(bPl);
+    const rPl = h.api.parseImportEx(JSON.stringify(pPl));
+    const plBack = rPl.ok && rPl.base.cats.find((c) => c.name === '角色').items.find((x) => x.player);
+    check('39.13 玩家触发词/粘性=' + stVal + ' 往返不抛错且数值一致',
+      rPl.ok && pPl.玩家 && pPl.玩家.粘性 === stVal && plBack && plBack.sticky === stVal && Array.isArray(plBack.trigger) && plBack.trigger[0] === '主角',
+      JSON.stringify({ err: rPl.error, out: pPl.玩家, back: plBack && { trigger: plBack.trigger, sticky: plBack.sticky } }));
+  }
+
+  // 39.14 Round 2: weRelDelV2 拦截删除锁定条目关系
+  const bLkRel = JSON.parse(JSON.stringify(h.api.readBase()));
+  bLkRel.cats.find((c) => c.name === '角色').items.find((x) => x.id === 'r1').lock = true;
+  const rDelLk = h.api.weApply([h.api.weParseLine('- = 林知夏｜停用甲｜角色关系')], { allowAdd: true, manual: true, base: bLkRel, dry: true });
+  check('39.14 weRelDelV2 拦截删除锁定条目关系',
+    rDelLk.skip.length === 1 && /已锁定/.test(rDelLk.skip[0].why),
+    JSON.stringify(rDelLk.skip));
+
+  // 39.15 Round 2: portableOfBase 保留指向已停用地理的 位置 边
+  const bDisGeo = JSON.parse(JSON.stringify(h.api.readBase()));
+  bDisGeo.cats.push({ id: 'c_org', name: '势力组织', items: [{ id: 'o1', title: '青云宗', sub: '宗门帮派', fields: { '介绍': '剑派' } }] });
+  bDisGeo.cats.find((c) => c.name === '地理环境').items.push({ id: 'g_off', title: '废墟谷', on: false, fields: { '位置': '北境', '介绍': '废弃山谷' } });
+  bDisGeo.cats.find((c) => c.name === '人物关系').items.push({ id: 'rel_place_off', title: '青云宗 ↔ 废墟谷', rel: { kind: 'place', a: 'o1', b: 'g_off', ab: '旧址' } });
+  const pDisGeo = h.api.portableOfBase(bDisGeo);
+  check('39.15 portableOfBase 保留指向已停用地理的位置边',
+    (pDisGeo.关系 || []).some((r) => r.类型 === '位置' && r.势力 === '青云宗' && r.地点 === '废墟谷' && r.称谓 === '旧址'),
+    JSON.stringify(pDisGeo.关系));
+
+  // 39.16 Round 2: mgrUserPrompt 支持 baseOverride 且标注用户输入以 AI 正文落地为准
+  const bOv = JSON.parse(JSON.stringify(h.api.readBase()));
+  bOv.cats.find((c) => c.name === '角色').items.push({ id: 'r_ov', title: '快照专属', sub: '人物', fields: { '性别': '男', '年龄': '40', '性格': '稳重', '种族': '人', '外貌': '长须' } });
+  const uPrompt = h.api.mgrUserPrompt('floor', 2, bOv);
+  check('39.16 mgrUserPrompt 使用 baseOverride 且标注用户输入以 AI 正文为准',
+    uPrompt.includes('快照专属') && uPrompt.includes('【用户输入（行动意图 / 可选【剧情】引导，最终结果以 AI 正文为准）】'),
+    uPrompt.slice(0, 200));
+
+  // 39.17 Round 2: weDelV2 删除带 >=5 条关系条目时本体与关系同组防挤出回收站
+  const hDel = mkH610('player');
+  const bMany = JSON.parse(JSON.stringify(hDel.api.readBase()));
+  const roleItems = bMany.cats.find((c) => c.name === '角色').items;
+  const relItems = bMany.cats.find((c) => c.name === '人物关系').items;
+  for (let i = 1; i <= 6; i++) {
+    const rid = 'rn' + i;
+    roleItems.push({ id: rid, title: '路人' + i, sub: '人物', fields: { '性别': '男', '年龄': '20', '性格': '平', '种族': '人', '外貌': '普' } });
+    relItems.push({ id: 'rm' + i, title: '林知夏 ↔ 路人' + i, rel: { kind: 'role', a: 'r1', b: rid, ab: '友', ba: '友' } });
+  }
+  hDel.api.writeBase(bMany);
+  hDel.api.weApply([hDel.api.weParseLine('- 角色｜林知夏')], { allowAdd: true, manual: true, layerKey: 'del_many' });
+  const trash = hDel.api.readTrash();
+  const mainRec = trash.find((x) => x && x.item && x.item.id === 'r1');
+  const relRecs = trash.filter((x) => x && x.item && x.item.rel && x.group && mainRec && x.group === mainRec.group);
+  check('39.17 weDelV2 删除带 >=5 条关系条目时本体仍在回收站且同组',
+    !!mainRec && relRecs.length >= 6,
+    JSON.stringify({ trashLen: trash.length, hasMain: !!mainRec, sameGroupRels: relRecs.length }));
+
+  // 39.18 Round 2: assist 批量预演跨行依赖（先 = 后 +）与 assistParseDirLine/assistFilterDirOp 复合分类拦截
+  const hAs = mkH610('player');
+  hAs.meta.sjda_cats = JSON.stringify({ v: 1, cats: { '角色': { off: true } } });
+  const dOp = hAs.api.assistParseDirLine('+ 方向｜分类:角色·人物｜内容:加一个角色');
+  const dWhy = hAs.api.assistFilterDirOp(dOp, 'create');
+  check('39.18 assistParseDirLine/assistFilterDirOp 拦截复合停用分类 角色·人物',
+    !!dWhy && /角色/.test(dWhy), dWhy);
+  delete hAs.meta.sjda_cats;
+  const pBatch = hAs.api.assistParseReply('<world_edit>\n= 新剑｜林知夏｜归属\n+ 器物｜新剑｜介绍:古剑｜触发:新剑\n</world_edit>', 'create', hAs.api.readBase());
+  const prevBatch = hAs.api.assistPreviewProposal(pBatch.proposal, null, hAs.api.readBase(), hAs.api.readGoals());
+  check('39.19 assistPreviewProposal 批量预演支持先 = 后 + 跨行依赖',
+    prevBatch.worldItems.every((x) => x.ok),
+    JSON.stringify(prevBatch.worldItems));
+
+  // 39.20 Round 2: assistSend 失败撤回孤儿 user 消息；纯方向提案撤销不覆盖 base
+  const hAs2 = mkH610('player');
+  hAs2.ctx.ChatCompletionService = { async processRequest() { throw new Error('模拟网络错误'); } };
+  const failRes = await hAs2.api.assistSend('失败应该撤回');
+  check('39.20 assistSend 失败后撤回孤儿 user 消息',
+    !failRes.ok && hAs2.api.assistReadChat().msgs.length === 0,
+    JSON.stringify({ failRes, msgs: hAs2.api.assistReadChat().msgs }));
+  const hAs3 = mkH610('player');
+  hAs3.ctx.getChatCompletionModel = () => 'test-sub-model';
+  hAs3.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+  hAs3.ctx.mainApi = 'openai';
+  hAs3.ctx.ChatCompletionService = { async processRequest() { return { content: '<dir_edit>\n+ 方向｜类型:自动｜内容:测试纯方向\n</dir_edit>' }; } };
+  const dirSent = await hAs3.api.assistSend('仅加方向');
+  check('39.21 纯方向提案发送成功并生成提案',
+    !!(dirSent && dirSent.ok && dirSent.proposal && dirSent.proposal.id),
+    JSON.stringify(dirSent));
+  if (dirSent && dirSent.proposal) {
+    hAs3.api.assistApplyProposal(dirSent.proposal.id);
+    const snapDir = hAs3.api.assistReadSnap();
+    const bMod = JSON.parse(JSON.stringify(hAs3.api.readBase()));
+    bMod.cats.find((c) => c.name === '地理环境').items.push({ id: 'g_new', title: '外部新增', fields: { '位置': '东', '介绍': '新地' } });
+    hAs3.api.writeBase(bMod);
+    hAs3.api.assistUndoLast(dirSent.proposal.id);
+    check('39.21b 纯方向提案撤销不覆盖期间对 base 的修改',
+      snapDir && snapDir.worldChanged === false && hAs3.api.readBase().cats.find((c) => c.name === '地理环境').items.some((x) => x.title === '外部新增'));
+  }
+
+  // 39.22 Round 2: mergeBase 补入玩家空字段递增 addedItems
+  const hMg = mkH610('player');
+  const bDst = JSON.parse(JSON.stringify(hMg.api.readBase()));
+  const bAdd = JSON.parse(JSON.stringify(hMg.api.readBase()));
+  bAdd.cats.find((c) => c.name === '角色').items.find((x) => x.player).fields['爱好'] = '下棋';
+  const mgRes = hMg.api.mergeBase(bDst, bAdd);
+  check('39.22 mergeBase 补入玩家空字段时递增 addedItems',
+    mgRes && mgRes.report && mgRes.report.addedItems >= 1
+    && mgRes.base.cats.find((c) => c.name === '角色').items.find((x) => x.player).fields['爱好'] === '下棋',
+    JSON.stringify(mgRes && mgRes.report));
 }
 
 console.log('\n----------------------------------------');

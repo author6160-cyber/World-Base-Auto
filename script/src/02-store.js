@@ -332,6 +332,7 @@
                 dstPlayer.fields[fk] = sf[fk]; merged = true;
               }
             }
+            if (merged) report.addedItems++;
             if (fieldsSig(dstPlayer) === fieldsSig(sit) || !merged) {
               report.skipped.push({ kind: 'identical', cat: sc.name, title: sit.title });
             } else {

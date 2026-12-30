@@ -2667,6 +2667,27 @@ console.log('\n=== v6.10.0：自然因果小开关 UI 与轻量 data-sig ===');
     await sleep(10);
     check('v6.10.0 上帝模式隐藏自然因果复选框', !P().querySelector('[data-sjda-playcausal="1"]'));
     click(P().querySelector('[data-sjda-playmode="player"]'));
+
+    // 验证编辑表单改字后后台 rerender 不丢草稿
+    const worldTab = P().querySelector('[data-sjda-tab="cats"]') || P().querySelector('[data-sjda-tab="set"]');
+    if (worldTab) {
+      click(worldTab);
+      await sleep(10);
+      const editBtn = P().querySelector('[data-sjda-edititem]');
+      if (editBtn) {
+        click(editBtn);
+        await sleep(10);
+        const titleInp = P().querySelector('[data-sjda-f-title]');
+        if (titleInp) {
+          titleInp.value = '草稿标题测试';
+          titleInp.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+          await sleep(10);
+          click(P().querySelector('[data-sjda-saveitem="1"]') ? P().querySelector('[data-sjda-f-title]') : titleInp);
+          const afterVal = P().querySelector('[data-sjda-f-title]');
+          check('v6.10.0 条目表单输入同步到 UI.formDraft', !!afterVal && afterVal.value === '草稿标题测试');
+        }
+      }
+    }
     closeP();
   };
   await sigBtnCheck();

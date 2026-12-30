@@ -1817,14 +1817,15 @@
     const histSlice = histTake > 0
       ? arr.slice(rawHistStart, startTarget).filter((m, off) => !(openingIncluded && (rawHistStart + off) === 0))
       : [];
-    const fmt = (m) => {
+    const fmt = (m, isTarget) => {
       if (!m) return '';
       const txt = mgrStripEdit(m.mes).trim();
       if (!txt) return '';
-      return (m.is_user ? '【用户】\n' : '【AI 正文】\n') + txt;
+      const userHdr = isTarget ? '【用户输入（行动意图 / 可选【剧情】引导，最终结果以 AI 正文为准）】\n' : '【用户】\n';
+      return (m.is_user ? userHdr : '【AI 正文】\n') + txt;
     };
-    const historyText = histSlice.map(fmt).filter(Boolean).join('\n\n');
-    const coreTargetText = arr.slice(startTarget, targetIdx + 1).map(fmt).filter(Boolean).join('\n\n');
+    const historyText = histSlice.map((m) => fmt(m, false)).filter(Boolean).join('\n\n');
+    const coreTargetText = arr.slice(startTarget, targetIdx + 1).map((m) => fmt(m, true)).filter(Boolean).join('\n\n');
     const targetText = openingIncluded
       ? ('【开场白（第 0 楼 · 已定稿且尚未入库，请与本轮一并整理）】\n' + openingText + (coreTargetText ? ('\n\n' + coreTargetText) : ''))
       : coreTargetText;
@@ -1903,13 +1904,13 @@
       indexText: idxLines.length ? idxLines.join('\n') : '（无其他条目）',
     };
   }
-  function mgrUserPrompt(task, floorIdx) {
+  function mgrUserPrompt(task, floorIdx, baseOverride) {
     const dirOnly = task === 'dir';
     const cfg = mgrCfg();
     const tidy = !dirOnly && cfg.tidyWithFloor === true;
     const writeWorld = dirOnly || cfg.autoWriteWorld !== false;
     const writeStory = !dirOnly && cfg.autoWriteStory !== false;
-    const base = normBase(readBase());
+    const base = baseOverride ? normBase(baseOverride) : normBase(readBase());
     const goals = (readGoals().list || []).filter(goalAlive);
     const dParts = dirOnly ? null : mgrFloorDialogueParts(cfg.rounds, floorIdx);
     const secs = [];
@@ -2184,7 +2185,7 @@
       if (o0.basis && !forcedBase) weAdoptExternal(o0, id);
       const baseSig0 = weStable(normBase(readBase()));
       const sceneAt0 = Number((readStory().scene || {}).at) || 0;
-      let rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt('floor', id));
+      let rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt('floor', id, forcedBase || null));
       if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) { log('[副API管理] 模式已切换，丢弃本次结果'); return { ok: false, why: 'mode_changed' }; }
       if (!mgrSameChat(chatKey0, metaRef0)) { log('[副API管理] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
       arr = []; try { arr = ctx().chat || []; } catch (e) { arr = []; }

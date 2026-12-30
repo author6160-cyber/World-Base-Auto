@@ -679,6 +679,45 @@ console.log('\n=== 10. v6.10.0：stripPlotDirectives / insertPlotTagAtSelection 
     const cleanBook = extMod.buildRulesWorldbookObject({ enableWorldBase: true }, 'main', {});
     check('isUnmodifiedManagedWorldbook 不受当前聊天 sjda_cats 干扰',
       extMod.isUnmodifiedManagedWorldbook(cleanBook) === true);
+
+    // DOM: #sjda-plot-qr-bar 挂载 / 点击插入 / 选区包裹 / 开关隐显 / 卸载清理
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    try {
+      const qrDom = new JSDOM('<!doctype html><html><body><div id="form_sheld"><div id="qr--bar"></div><div id="nonQRFormItems"><form id="send_form"><textarea id="send_textarea"></textarea></form></div></div><div id="extensions_settings2"></div></body></html>');
+      globalThis.window = qrDom.window;
+      globalThis.document = qrDom.window.document;
+      extMod.teardownExtension();
+      cMock.extensionSettings.world_base_auto.plotQuickBtn = true;
+      extMod.activate();
+      const bar = qrDom.window.document.getElementById('sjda-plot-qr-bar');
+      const qrInner = qrDom.window.document.getElementById('qr--bar');
+      const btn = bar && bar.querySelector('[data-sjda-insert-plot="1"]');
+      check('#sjda-plot-qr-bar 独立挂载且不寄生于 #qr--bar 内', !!bar && !!btn && !qrInner.contains(bar));
+      const ta = qrDom.window.document.getElementById('send_textarea');
+      ta.value = '推开木门';
+      ta.selectionStart = 2;
+      ta.selectionEnd = 4;
+      let inputFired = false;
+      ta.addEventListener('input', () => { inputFired = true; });
+      btn.click();
+      check('点击【剧情】按钮包裹选区并派发 input 事件',
+        ta.value === '推开【剧情：木门】' && inputFired, ta.value);
+      const toggle = qrDom.window.document.querySelector('[data-sjda-exts-opt="plotQuickBtn"]');
+      if (toggle) {
+        toggle.checked = false;
+        toggle.dispatchEvent(new qrDom.window.Event('change', { bubbles: true }));
+        check('关闭 plotQuickBtn 开关后隐藏 #sjda-plot-qr-bar', !qrDom.window.document.getElementById('sjda-plot-qr-bar'));
+        toggle.checked = true;
+        toggle.dispatchEvent(new qrDom.window.Event('change', { bubbles: true }));
+        check('重新开启 plotQuickBtn 开关后恢复 #sjda-plot-qr-bar', !!qrDom.window.document.getElementById('sjda-plot-qr-bar'));
+      }
+      extMod.teardownExtension();
+      check('卸载扩展后清理 #sjda-plot-qr-bar', !qrDom.window.document.getElementById('sjda-plot-qr-bar'));
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+    }
   } finally {
     try { extMod.teardownExtension(); } catch (e) {}
     globalThis.SillyTavern = prevST;
