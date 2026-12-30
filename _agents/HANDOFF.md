@@ -4,17 +4,17 @@
 
 - **活跃分支**：dev（`main` 禁推；严禁触碰 `main`）
 - **当前目标**：Task **T-004（v6.10.0）**——输入框 `【剧情：…】` 混写协议 + `自然因果` 小开关 + 仿原生 QR 快捷按钮 + 12 项 P0 高危缺陷全量修复
-- **当前状态**：**READY_FOR_REVIEW（T-004 Round 2 修复与自测完成，待 Planner 复验）**；汇报见 `_agents/handoff/report.md`，验收单见 `_agents/handoff/review.md`
+- **当前状态**：**DONE · v6.10.0（T-004 Round 2 复验通过 APPROVED，待用户酒馆 `dev` 分支真机实测）**；`VERSION` / `manifest.json` = **6.10.0**；`test-v2` 579 通过 / 0 失败，`test-drift` 55 通过 / 0 失败
 - **最近更新**：2026-12-30
 
 ## 已完成（近期 commit）
-- `a93cddc`：T-004（v6.10.0）Round 1 开发与自测完成
-- `4be89e1`：Planner Round 1 验收（CHANGES_REQUESTED，7 项）
-- 本轮：完成 Round 2 全部 7 项 review 修复、产物重建与 `test-v2.mjs`（579/0）+ `check-world.mjs`（0/0）验证
+- `f4507ea`：T-004（v6.10.0）方案规划完成（归档于 `_docs/方案-v6.10.0-剧情标记自然因果与P0缺陷修复.md`）
+- `a93cddc` → `4be89e1` → `fc70b32`：T-004 Round 1 实现 → Round 1 验收发现 7 项缺陷 → Round 2 全部修复并补齐回归
+- 本轮：Planner Round 2 复验通过（`APPROVED / DONE`）
 
 ## 下一步最小动作（Next Action）
-1. 切回重模型 Planner 会话发送「验收」，复核 `_agents/handoff/report.md` 与 Round 2 改动。
-2. 验收通过后由用户决定何时合入 `main`（严禁未经解禁碰 `main`）。
+1. 用户可在酒馆 `dev` 分支直接点「更新（Update）」实测 v6.10.0（重点体验输入框上方 `【剧情】` 按钮、`【剧情：…】` 混写与玩家页「允许行动受阻（自然因果）」小开关）。
+2. 如需继续推进体检报告中的第二批/第三批优化（如模型兼容/Token 预算 LOD/整局备份）或合入 `main`（当前 `main` 停 `v6.1.1` 禁推），请明确指示后再立新任务。
 
 ## 已拍板决策与避坑（勿推翻）
 - `【剧情：…】` 必落地防打断（可写自己行动、允许扩写他人/环境、第一/第三人称通用）；`自然因果` 默认关小开关且标记内免疫阻力、禁凭空刁难；扩展自带仿原生 QR 快捷按钮（不寄生 `#qr--bar`）；历史用户楼层标记浅克隆剥离；副 API 以 AI 正文落地为准。

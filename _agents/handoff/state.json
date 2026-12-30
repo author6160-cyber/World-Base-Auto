@@ -17,9 +17,9 @@
     "title": "输入框【剧情】混写与自然因果开关、快捷按钮及P0缺陷全量修复（v6.10.0）",
     "docPath": "_docs/方案-v6.10.0-剧情标记自然因果与P0缺陷修复.md",
     "mode": "planned",
-    "phase": "READY_FOR_REVIEW",
+    "phase": "DONE",
     "round": 2,
-    "updatedAt": "2026-12-30T12:20:00Z",
-    "updatedBy": "worker"
+    "updatedAt": "2026-12-30T12:27:00Z",
+    "updatedBy": "planner"
   }
 }
