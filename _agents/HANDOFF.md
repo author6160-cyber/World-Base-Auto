@@ -4,19 +4,19 @@
 
 - **活跃分支**：dev（`main` 禁推；严禁触碰 `main`）
 - **当前目标**：T-002（v6.9.0）开场白（第 0 楼）自动整理门禁+首轮自动并入，以及副 API 设定共创助手（三档权限硬锁 + 沙盒 Diff 逐项勾选审单 + 一键撤销）
-- **当前状态**：**CHANGES_REQUESTED（T-002 Round 2）** — Planner Round 1 验收发现 5 项缺陷（详见 `_agents/handoff/review.md`），待轻模型 Worker 修复后复验
+- **当前状态**：**READY_FOR_REVIEW（T-002 Round 2）** — Worker 已按 Round 1 `review.md` 修完 5 项缺陷并补齐回归测试（`test-v2` 555/0、`test-ui-v2` 372/0、`test-drift` 55/0），待 Planner 复验
 - **最近更新**：2026-12-30
 
 ## 已完成（近期 commit）
-- `b01f2f9`：Planner 完成 T-002（v6.9.0）方案规划（`_docs/方案-v6.9.0-开场白保护与副API助手.md` + `plan.md`）
-- `0423b5f`：Worker 完成 T-002 Round 1 全量实现与测试（26 支 1596 项 0 失败）
-- 本轮：Planner Round 1 代码验收指出 5 项具体缺陷（`CHANGES_REQUESTED`）
+- `0423b5f`：T-002（v6.9.0）Round 1 实现（26 支 1596 项 0 失败 0 SKIP）
+- `1c8b2e1`：T-002 Round 1 Planner 验收（`CHANGES_REQUESTED`，5 项缺陷）
+- 本轮：Worker 修复全部 5 项缺陷并补齐 `§38.10~38.12` 与 UI `stale` 断言，见 `_agents/handoff/report.md`
 
 ## 下一步最小动作（Next Action）
-1. 轻模型 Worker 拉齐 `origin/dev`，读取 `_agents/handoff/review.md`，逐项修复全部 5 项问题（`10b-assist.js` + `11-sheets-export.js`）并补齐 `test-v2 §38` / `test-ui-v2` 回归断言。
-2. 重新运行 `node ext/build-ext.mjs`、`node ext/build-ext.mjs --check`、`node books/build.mjs --check`、`node _test/test-drift.mjs`、全量 `_test/test-*.mjs` 与 `node _test/audit-injection.mjs`，更新 `report.md` 置 `READY_FOR_REVIEW` 并推送 `dev`。
+1. Planner 切回重模型会话，执行 `node _agents/scripts/relay.mjs status` 拉齐 `origin/dev`。
+2. 阅读 `_agents/handoff/report.md` 与 `git diff 1c8b2e1..HEAD`，复验 5 项修复并写入 Round 2 `review.md`。
 
 ## 已拍板决策与避坑（勿推翻）
-- `create` 档 `+` 撞已有同名条目必须硬拦截（`weAddV2` 默认会合并覆写）；v2 关系须从 `relItems(base)` 读取（非 `base.rels`）。
-- 助手 `assistSystemPrompt` 必须包含本轮 `msgText` 参与命中展开；审单须可见新增字段与关系称谓，且 UI 应用按钮须透传 `data-sig` 作为 `expectedRaw`。
-- `09-panel.css` 禁反引号与反斜杠；全仓纯 LF；`main` 禁推。
+- `relItems(base)` 返回 `{ cat, item }`，读取关系用 `e.item.rel`；`REL_CAT_NAME = '人物关系'`。
+- `assistFilterWorldOp` 在 `sym === '+'` 拦截 `create` 档同名覆盖及 `edit` 档锁定/玩家控制项；应用按钮必带 `data-sig`。
+- `readOps()` 必须保留 `openingDoneKey`；`09-panel.css` 禁反引号与反斜杠；全仓纯 LF；`main` 禁推。

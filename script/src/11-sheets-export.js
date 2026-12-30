@@ -2113,7 +2113,11 @@
         'data-sjda-assistperm': (v) => assistSetPerm(v),
         'data-sjda-assistclear': () => assistClear(),
         'data-sjda-assiststop': () => assistStop(),
-        'data-sjda-assistapply': (v) => assistApplyProposal(v),
+        'data-sjda-assistapply': (v) => {
+          const btn = t.closest('[data-sjda-assistapply]');
+          const sig = btn ? String(btn.getAttribute('data-sig') || '') : '';
+          assistApplyProposal(v, sig ? { expectedRaw: sig } : {});
+        },
         'data-sjda-assistundo': (v) => assistUndoLast(v),
         'data-sjda-assistquick': (v) => { if (v) assistSend(v); },
         'data-sjda-assistsend': () => {

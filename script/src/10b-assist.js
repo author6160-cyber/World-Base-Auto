@@ -141,11 +141,13 @@
     const subBase = {
       cats: (base.cats || []).map((c) => ({
         name: c.name,
-        items: (c.items || []).filter((it) => it && !it.rel && ids.has(it.id)),
+        items: (c.items || []).filter((it) => {
+          if (!it) return false;
+          if (!it.rel) return ids.has(it.id);
+          const ra = String((it.rel && it.rel.a) || ''), rb = String((it.rel && it.rel.b) || '');
+          return ids.has(ra) && ids.has(rb);
+        }),
       })),
-      rels: Array.isArray(base.rels)
-        ? base.rels.filter((r) => r && ids.has(String(r.a || '')) && ids.has(String(r.b || '')))
-        : [],
     };
     return coreText(subBase, base, undefined, false, true) || '（无）';
   }
@@ -176,11 +178,16 @@
       }
     }
     const out = [];
-    for (const r of (Array.isArray(base.rels) ? base.rels : [])) {
+    const list = (typeof relItems === 'function') ? relItems(base) : [];
+    for (const e of list) {
+      const r = e && (e.rel || (e.item && e.item.rel));
       if (!r) continue;
       const a = byId[r.a] || '', b = byId[r.b] || '';
       if (!a || !b) continue;
-      out.push('- ' + a + ' ↔ ' + b + (r.type ? ('：' + r.type) : ''));
+      const def = (typeof REL_DEFS !== 'undefined' && REL_DEFS) ? REL_DEFS[r.kind] : null;
+      const lbl = (def && def.label) || String(r.kind || '');
+      const roleTxt = [r.ab ? (a + ':' + r.ab) : '', r.ba ? (b + ':' + r.ba) : ''].filter(Boolean).join(' / ');
+      out.push('- ' + a + ' ↔ ' + b + (lbl ? (' [' + lbl + ']') : '') + (roleTxt ? ('（' + roleTxt + '）') : ''));
       if (out.length >= 40) break;
     }
     return out.length ? out.join('\n') : '（暂无关系）';
@@ -299,10 +306,41 @@
     if (sym === '+') {
       const np = weNormCatField(op.parts || []);
       let c = String(np[0] || '').trim();
+      const t = String(np[1] || '').trim();
       if (c && !catDef(c) && CAT_ALIAS[c]) c = CAT_ALIAS[c][0];
       if (c && isCatOff(c)) return '分类「' + c + '」已停用，助手不向已停用分类新增条目';
       const lockWhy = mgrOrgLockBlock(base, op);
       if (lockWhy) return lockWhy;
+      if (c && t) {
+        let hit = null;
+        const loc = weLocateItem(base, c, t);
+        if (loc && loc.ok && loc.item) hit = loc.item;
+        else if (c === '地理环境' && typeof weFindGeoByPath === 'function') {
+          const segs = t.split(/\s*[>＞\/／]\s*/).map((x) => x.trim()).filter(Boolean);
+          if (segs.length) {
+            const g = weFindGeoByPath(base, segs);
+            if (g && g.item) hit = g.item;
+          }
+        }
+        if (hit) {
+          if (perm === 'create') {
+            return '当前处于「设定创作」模式，条目「' + String(hit.title || t) + '」已存在，禁止用 + 覆盖修改';
+          }
+          if (hit.lock === true) {
+            return '「' + String(hit.title || t) + '」已锁定，助手不改它';
+          }
+          if (isPlayerItem(hit)) {
+            for (const seg of (np.slice(2) || [])) {
+              const kv = weKV(seg);
+              if (!kv) continue;
+              const kk = kv.k.replace(/\s+/g, '');
+              if (/^(名称|标题|性别|触发|触发词)$/.test(kk)) {
+                return '助手不修改玩家的「' + kk + '」控制项';
+              }
+            }
+          }
+        }
+      }
       return '';
     }
     if (sym === '~' || sym === '=') {
@@ -430,6 +468,16 @@
     }
     return assistChecks[proposal.id];
   }
+  function assistCatCount(base, catName, subName) {
+    const nm = String(catName || '').trim();
+    if (!nm || !base) return 0;
+    const c = (base.cats || []).find((x) => String(x.name || '').trim() === nm);
+    if (!c) return 0;
+    let items = (c.items || []).filter((it) => it && !it.rel && !isPlayerItem(it));
+    const sn = String(subName || '').trim();
+    if (sn && nm !== '地理环境') items = items.filter((it) => String(it.sub || '') === sn);
+    return items.length;
+  }
   function assistApplyDirOpsToList(goals, dirOps, base) {
     const next = normGoals(JSON.parse(JSON.stringify(goals || { v: 4, list: [] })));
     const statuses = [];
@@ -447,7 +495,7 @@
           on: true,
           done: false,
           from: 0,
-          base: op.kind === 'build' ? goalCatCount(op.cat || '', op.sub || '') : 0,
+          base: op.kind === 'build' ? assistCatCount(base, op.cat || '', op.sub || '') : 0,
         };
         const beforeLen = next.list.length;
         next.list.push(item);
@@ -499,7 +547,9 @@
         });
         if (rOne.done && rOne.done.length) {
           const d0 = rOne.done[0];
-          item.label = weFormatOpLabel(raw, d0.title, d0.updated).brief || raw;
+          const fmt = weFormatOpLabel(raw, d0.title, d0.updated);
+          item.label = fmt.brief || raw;
+          item.body = fmt.body || '';
           selectedOps.push(op);
         } else {
           item.ok = false;
@@ -637,11 +687,11 @@
     ch.perm = perm;
     const baseNow = normBase(readBase());
     const goalsNow = readGoals();
-    const sys = assistSystemPrompt(perm, baseNow, goalsNow, ch.msgs);
     const turnMsgs = ch.msgs.slice(-20).map((m) => ({
       role: m.role,
       content: m.content,
     })).concat([{ role: 'user', content: msgText }]);
+    const sys = assistSystemPrompt(perm, baseNow, goalsNow, turnMsgs);
 
     assistBusy = true;
     assistLastErr = '';
@@ -712,9 +762,10 @@
     if (prev.worldItems.length) {
       h += '<div class="sjda-assistsec"><div class="sjda-assistsect">设定条目 / 关系（' + prev.worldItems.length + '）</div>';
       for (const it of prev.worldItems) {
+        const bodyBit = (!it.skipWhy && it.body) ? (' <em class="sjda-assistwhy">· ' + esc(String(it.body).slice(0, 72)) + '</em>') : '';
         h += '<label class="sjda-assistrow' + (it.ok ? '' : ' is-skip') + '">'
           + '<input type="checkbox" data-sjda-assistchk="w:' + pid + ':' + it.idx + '"' + (it.checked ? ' checked' : '') + (proposal.applied ? ' disabled' : '') + '>'
-          + '<span class="sjda-assistrow-t">' + esc(it.label || it.raw) + (it.skipWhy ? (' <em class="sjda-assistwhy">（' + esc(it.skipWhy) + '）</em>') : '') + '</span>'
+          + '<span class="sjda-assistrow-t">' + esc(it.label || it.raw) + bodyBit + (it.skipWhy ? (' <em class="sjda-assistwhy">（' + esc(it.skipWhy) + '）</em>') : '') + '</span>'
           + '</label>';
       }
       h += '</div>';
@@ -730,14 +781,34 @@
       }
       h += '</div>';
     }
-    if (!proposal.applied && prev.diff && prev.diff.changed && prev.diff.changed.length) {
-      h += '<details class="sjda-assistdet"><summary>字段改动预览（' + prev.diff.changed.length + ' 条）</summary>';
-      for (const ch of prev.diff.changed) {
-        h += '<div class="sjda-assistdiff"><b>' + esc(ch.cat + ' · ' + ch.title) + '</b>';
+    const df = prev.diff || {};
+    const dAdded = Array.isArray(df.added) ? df.added : [];
+    const dChanged = Array.isArray(df.changed) ? df.changed : [];
+    const dRelAdd = Array.isArray(df.relsAdded) ? df.relsAdded : [];
+    const dRelRem = Array.isArray(df.relsRemoved) ? df.relsRemoved : [];
+    const dTotal = dAdded.length + dChanged.length + dRelAdd.length + dRelRem.length;
+    if (!proposal.applied && dTotal > 0) {
+      h += '<details class="sjda-assistdet"><summary>变更明细预览（' + dTotal + ' 项）</summary>';
+      for (const ad of dAdded) {
+        h += '<div class="sjda-assistdiff"><b>＋ ' + esc(ad.cat + (ad.sub ? ('·' + ad.sub) : '') + ' · ' + ad.title) + '</b>'
+          + (ad.fields ? ('<div>' + esc(String(ad.fields).slice(0, 140)) + '</div>') : '') + '</div>';
+      }
+      for (const ch of dChanged) {
+        h += '<div class="sjda-assistdiff"><b>～ ' + esc(ch.cat + ' · ' + ch.title) + '</b>';
         for (const f of (ch.fields || []).concat(ch.ctrls || [])) {
           h += '<div>' + esc(f.k) + '：' + esc(String(f.old || '空').slice(0, 60)) + ' → <b>' + esc(String(f.new || '空').slice(0, 60)) + '</b></div>';
         }
         h += '</div>';
+      }
+      for (const ra of dRelAdd) {
+        const roles = [ra.ab ? (ra.a + ':' + ra.ab) : '', ra.ba ? (ra.b + ':' + ra.ba) : ''].filter(Boolean).join(' / ');
+        h += '<div class="sjda-assistdiff"><b>＋ 关系 · ' + esc(ra.a + ' ↔ ' + ra.b + (ra.label ? (' [' + ra.label + ']') : '')) + '</b>'
+          + (roles ? ('<div>' + esc(roles) + '</div>') : '') + '</div>';
+      }
+      for (const rr of dRelRem) {
+        const roles = [rr.ab ? (rr.a + ':' + rr.ab) : '', rr.ba ? (rr.b + ':' + rr.ba) : ''].filter(Boolean).join(' / ');
+        h += '<div class="sjda-assistdiff"><b>－ 关系 · ' + esc(rr.a + ' ↔ ' + rr.b + (rr.label ? (' [' + rr.label + ']') : '')) + '</b>'
+          + (roles ? ('<div>' + esc(roles) + '</div>') : '') + '</div>';
       }
       h += '</details>';
     }
@@ -750,7 +821,7 @@
     }
     h += '<div class="sjda-assistcard-f">';
     if (!proposal.applied) {
-      h += '<button class="sjda-btn sjda-btn-primary" data-sjda-assistapply="' + pid + '"' + (prev.canApply ? '' : ' disabled') + '>确认应用</button>';
+      h += '<button class="sjda-btn sjda-btn-primary" data-sjda-assistapply="' + pid + '" data-sig="' + esc(weStable(baseNow)) + '"' + (prev.canApply ? '' : ' disabled') + '>确认应用</button>';
     }
     if (canUndo) {
       h += '<button class="sjda-btn" data-sjda-assistundo="' + pid + '">撤销本次应用</button>';

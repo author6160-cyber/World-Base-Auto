@@ -2619,8 +2619,26 @@ console.log('\n=== 5ac. v6.6.0 人物长期规划：人物表单 / 玩家资料�
   await sleep(10);
   const card = P().querySelector('[data-sjda-assistcard]');
   const applyBtn = P().querySelector('[data-sjda-assistapply]');
-  check('v6.9.0 助手回复后渲染待审核变更单卡片与确认应用按钮', !!card && !!applyBtn);
+  check('v6.9.0 助手回复后渲染待审核变更单卡片与确认应用按钮（含新增明细与 data-sig）',
+    !!card && !!applyBtn
+    && !!applyBtn.getAttribute('data-sig')
+    && /变更明细预览/.test(card.textContent || '')
+    && /青螺岛/.test(card.textContent || '')
+    && /雾中孤岛/.test(card.textContent || ''));
+
+  /* R2：模拟后台/手动改库后点击旧预览按钮 → 触发 stale 拦截不覆写 */
+  const baseBeforeStale = meta.sjda_base;
+  const bStale = JSON.parse(meta.sjda_base);
+  bStale.cats.find((c) => c.name === '地理环境').items.push({ id: 'g_stale', title: '并发新增', fields: { '位置': '城外', '介绍': '手改' }, trigger: ['并发新增'] });
+  meta.sjda_base = JSON.stringify(bStale);
   click(applyBtn);
+  check('v6.9.0-R2 预览过期后点击应用被 data-sig/expectedRaw 拦截（未落盘青螺岛）',
+    !/青螺岛/.test(meta.sjda_base) && !!P().querySelector('[data-sjda-assistapply]'));
+  meta.sjda_base = baseBeforeStale;
+  click(P().querySelector('[data-sjda-assistperm="create"]')); // 重绘刷新按钮 data-sig
+
+  const freshApplyBtn = P().querySelector('[data-sjda-assistapply]');
+  click(freshApplyBtn);
   const undoBtn = P().querySelector('[data-sjda-assistundo]');
   check('v6.9.0 点击确认应用后卡片显示撤销本次应用按钮', !!undoBtn);
   click(undoBtn);

@@ -4466,6 +4466,92 @@ console.log('\n=== §38. v6.9.0 开场白（第 0 楼）自动整理门禁 / 首
     const stB = h.win.__sjdaAssistState();
     check('38.9b 切换到空聊天 B 后助手会话隔离为空', stB && stB.chat.msgs.length === 0, 'len=' + (stB && stB.chat.msgs.length));
   }
+
+  /* 38.10 Round 2: create 档硬拦 + 同名覆写；edit 档 + 同名仍拦锁/玩家控制项 */
+  {
+    const h = mkH69();
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        return {
+          content: [
+            '<world_edit>',
+            '+ 角色｜林知夏｜性格:被覆写',
+            '+ 角色｜锁角色｜性格:改锁',
+            '+ 角色｜玩家甲｜名称:假名',
+            '+ 地理环境｜茶馆｜介绍:被覆写茶馆',
+            '</world_edit>',
+          ].join('\n'),
+        };
+      },
+    };
+    h.win.__sjdaAssistSetPerm('create');
+    const rC = await h.win.__sjdaAssistSend('试试同名覆盖');
+    const bC = (rC.proposal && rC.proposal.blocked || []).map((x) => x.raw);
+    check('38.10 create 档硬拦截全部 + 撞同名覆盖（林知夏/锁角色/玩家甲/茶馆）',
+      rC.proposal && rC.proposal.worldLines.length === 0 && bC.length === 4,
+      JSON.stringify({ w: rC.proposal && rC.proposal.worldLines, b: bC }));
+
+    h.win.__sjdaAssistSetPerm('edit');
+    const rE = await h.win.__sjdaAssistSend('编辑档同名检查');
+    const bE = (rE.proposal && rE.proposal.blocked || []).map((x) => x.raw);
+    check('38.10b edit 档对 + 同名仍硬拦锁定角色与玩家控制项',
+      rE.proposal
+      && bE.some((x) => x.includes('锁角色'))
+      && bE.some((x) => x.includes('玩家甲'))
+      && rE.proposal.worldLines.some((x) => x.includes('林知夏')),
+      JSON.stringify({ w: rE.proposal && rE.proposal.worldLines, b: bE }));
+  }
+
+  /* 38.11 Round 2: 首轮 systemPrompt 读取 v2 真实关系并展开本轮消息命中的条目 */
+  {
+    const h = mkH69();
+    const b = JSON.parse(h.meta.sjda_base);
+    b.cats.push({
+      id: 'relcat',
+      name: '人物关系',
+      items: [{ id: 'rel1', title: '', rel: { kind: 'bond', a: 'r1', b: 'r2', ab: '师妹', ba: '师兄' } }],
+    });
+    h.meta.sjda_base = JSON.stringify(b);
+    let capturedSys = '';
+    h.ctx.ChatCompletionService = {
+      async processRequest(payload) {
+        capturedSys = (payload.messages || []).filter((m) => m.role === 'system').map((m) => m.content).join('\n');
+        return { content: '明白。' };
+      },
+    };
+    await h.win.__sjdaAssistSend('请帮我扩写林知夏和锁角色的故事');
+    check('38.11 首轮 systemPrompt 展开本轮消息命中的条目正文并读取 v2 真实关系',
+      capturedSys.includes('林知夏') && capturedSys.includes('短发')
+      && capturedSys.includes('师妹') && capturedSys.includes('师兄')
+      && !capturedSys.includes('（暂无关系）'),
+      capturedSys.slice(0, 260));
+  }
+
+  /* 38.12 Round 2: 同批新建条目 + 建设方向使用工作副本基线（不含错算进度） */
+  {
+    const h = mkH69();
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        return {
+          content: [
+            '<world_edit>',
+            '+ 地理环境｜新码头｜位置:海岸｜介绍:繁忙渔港｜触发:新码头',
+            '</world_edit>',
+            '<dir_edit>',
+            '+ 方向｜类型:建设｜分类:地理环境｜数量:2｜内容:再补两个海岸地点',
+            '</dir_edit>',
+          ].join('\n'),
+        };
+      },
+    };
+    const sent = await h.win.__sjdaAssistSend('加新码头并建海岸线方向');
+    const ap = h.win.__sjdaAssistApply(sent.proposal.id);
+    const goalsAfter = JSON.parse(h.meta.sjda_setgoals || '{"list":[]}');
+    const g0 = (goalsAfter.list || [])[0];
+    check('38.12 同批新建 1 条地理环境 + 建设方向，方向 base=3（已含新码头）',
+      ap && ap.ok === true && g0 && g0.base === 3,
+      JSON.stringify({ ap, g0 }));
+  }
 }
 
 console.log('\n----------------------------------------');
