@@ -1,69 +1,98 @@
-# Task T-002: 开场白（第 0 楼）自动整理保护与副 API 设定共创助手（v6.9.0）
+# Task T-003: 长篇剧情蓝图、伏笔记忆与编剧共创体系（v7.0.0）
 
-> 完整归档方案见：`_docs/方案-v6.9.0-开场白保护与副API助手.md`（与本任务单同步，请以本清单逐步落地并补齐测试）。
+> 完整归档方案见：`_docs/方案-v7.0.0-长篇剧情蓝图与编剧共创.md`（与本任务单同步，请严格按步骤与护栏落地并补齐回归测试）。
 
 ## 1. Goal（目标）
-在 `dev` 分支落地 v6.9.0：
-1. **开场白（第 0 楼）自动整理保护**：未开局的第 0 楼跳过副 API 自动触发（含新聊天与开场白 swipe），首轮正式回复时自动并入未入库的第 0 楼一并整理；手动「管理本层」仍可随时整理第 0 楼；`MESSAGE_SWIPED` 加长防抖；配置页提供开关（默认开）。
-2. **副 API 设定共创助手（受控审单流）**：新增统一助手聊天抽屉（标题栏「助手」+ 设定方向页「💬 聊需求共创」快捷入口），支持多轮沟通共创配套设定条目 / 关系 / 设定方向；通过「默认零写入 + 三档权限代码级硬锁（`read` / `create` / `edit`）+ 沙盒 Diff 逐项勾选审单 + 防覆盖 + 一键撤销」防止乱改。
+在 `dev` 分支落地 **v7.0.0 完整长篇剧情体系（方案 B）**，彻底解决旧剧情引擎（自动强推/抢戏/跳时间）与当前版本（缺宏观骨架/伏笔压缩丢失/无编剧共创）的双重缺陷：
+1. **长篇蓝图（`sjda_blueprint`）**：总纲（想法/大纲/基调/全局真相）+ 分幕（Act）+ 里程碑节点（Milestone）+ 伏笔台账（Foreshadowing）+ 分卷归档记忆（Volumes）。**零倒计时、零每轮递增、零自动跳幕**；按触发词/在场场景/钉选按需软注入（单轮 ≤2 节点 + ≤2 伏笔 + ≤1 归档卷），**物理隔离所有 `secret` 幕后真相永不进主 AI**，三模式（玩家为主 / 观察 / 上帝）差异化护栏。
+2. **副 API 每轮事实核销与楼层回退**：复用 `<story_edit>`，仅当正文明确演出时用 `@ 节点` / `@ 伏笔` 核销进展/埋设/回收，绑定 `floorLog` 随删楼 / swipe / 编辑 / 重跑 / 撤销自动回退，绝不改写作者大纲或编造下一步。
+3. **编剧共创工作台（升级 `10b-assist.js`）**：支持「作者写简单想法 → 副 API 编剧出草案（`<blueprint_edit>` / `<next_edit>` / 可选 `<world_edit>` 含审单确认后的 `长期规划`）→ 多轮批阅修改 → 沙盒 Diff 逐项勾选应用 → 一键原子撤销」；支持节点/伏笔「⚡ 直接落拍」与「🎬 助手拆拍」无缝接入「下一步剧情」。
+4. **分卷归档记忆**：收束一卷时一键将当前大总结固化为带关键词的历史卷摘要并可选清空旧大总结开启新卷，突破 400 字单总结瓶颈。
 
-## 2. Architecture & Key Decisions（关键决策）
-- **决策 1（第 0 楼门禁与首轮自动并入）**：
-  - `mgrCfg()` 新增 `skipOpeningFloor: true`；自动触发（`!manual`）命中 `id === 0 && !arr.some(m => m && m.is_user)` 时返回 `{ ok: true, skipped: true, why: 'opening_floor' }`，不调模型不报错。
-  - 手动整理第 0 楼后在 `sjda_ops` 记录 `openingDoneKey = key0`（撤销第 0 楼时清除）。
-  - 首轮正式 AI 回复（`targetIdx > 0`、`arr[0]` 为 AI 开场白、`arr.slice(1, targetIdx)` 无其它 AI 消息、且 `arr[0]` 无补丁且 `o.openingDoneKey !== key0`）自动将 `arr[0]` 并入 `targetText`（从 `histSlice` 排除，避免在前情参考重复），并纳入 `mgrTieredBaseContext` 匹配文本。
-  - `MESSAGE_SWIPED` 防抖 `MGR_SWIPE_DELAY_MS = 1600`（`MESSAGE_RECEIVED` 保持 `500ms`）。
-- **决策 2（独立模块 `script/src/10b-assist.js`）**：
-  - 注册到 `ext/build-ext.mjs` 的 `EDITOR_MODULES`（紧跟 `'10-subapi.js'` 后）。
-  - 扩展 `10-subapi.js` 的 `orgCallModel(sys, user, opts)` 支持 `opts.messages` 多轮数组（`ConnectionManager` / `ChatCompletionService` 原生多轮，`generateRaw` 文本拼接兜底）。
-- **决策 3（防乱改四道硬闸门）**：
-  - 对话永不自动落盘；三档权限均为 JS 代码级硬拦截：`read`（全拦）、`create`（默认：仅放行 `+` / `=` / `<dir_edit>` 新增方向，拦 `~`/`-`/`- =`/`$`/`@`）、`edit`（放开 `~` / `- =` / `<dir_edit>` 标记达成，硬拦 `-` 删条目 / `$` / `@` / `lock` / `orgLock` / 玩家名称·性别·触发词 / 已停用分类新增）。
-  - 沙盒 `dry-run` 预演 + 逐项复选框审单；应用前存独立快照 `sjda_assist_snap`（`{ proposalId, base, goals, at, summary }`，不碰 `sjda_maint_snap`），支持一键撤销；聊天记录存 `sjda_assist_chat`（按聊天隔离，上限 32 条，不注入、不随导出）。
-- **不做什么（Out of Scope）**：
-  - 本期不做全插件操作（剧情写入、玩家账目写入、删除条目、分类停用开关）；
-  - 不改 `books/frag/*.md`、`books/sub/*.md`、`桌面编辑器.html`；严禁触碰 `main`。
+## 2. Architecture & Key Decisions（关键决策与硬红线）
+- **红线 1（防旧引擎回潮守卫）**：`_test/test-drift.mjs` 禁止 `06-plot-engine.js` 及 `plotBriefBlock|readPlot|writePlot|plotSyncFloor|plotSplit|plotPageHtml|plotAtParse|plotApplyAt|plotTickRounds`。新模块必须命名为 **`script/src/06-blueprint.js`**，全套符号使用 **`bp*`** 前缀，存储键 **`sjda_blueprint`**。
+- **红线 2（剧情页 4 卡断言保护）**：`_test/test-ui-v2.mjs` 断言 `[data-sjda-story] > .sjda-pfcard` 恰好为 4 张（`next`/`scene`/`sum`/`ev`）。剧情页蓝图工作台容器**必须使用 `.sjda-bpbox`（严禁加 `.sjda-pfcard`）**，置于 `storyMgrBarHtml()` 之后、`[data-sjda-nextcard]` 之前。
+- **红线 3（幕后真相物理隔离）**：`premise.secret`、`node.secret`、`foreshadow.secret` **严禁出现在 `bpInjectBlock()` 与主 AI 注入中**，仅作者面板（默认折叠点👁查看）和副 API 编剧模式可见。
+- **红线 4（人物「长期规划」锁定不降级）**：`12-we-engine.js` 的 `weAddV2`/`weUpdV2`/`weUpdV2Player` 仅在显式传 `opts.allowAuthorPlan === true` 时放行 `长期规划`；该标记**仅允许** `10b-assist.js` 在 `story` 模式审单预演/应用时传入（必须经用户勾选点击确认应用），主 AI 与副 API 每轮管理依然 100% 硬拦。
+- **红线 5（零回归与范围边界）**：空蓝图下 `bpInjectBlock()` 与 `bpMgrVerifyContextText()` 均返回 `''`，对既有 555 项 `test-v2` 与 372 项 `test-ui-v2` 零干扰；不改 `books/frag/*.md`、`books/sub/*.md`、`桌面编辑器.html`、`index.js`；**严禁触碰 `main`**。
 
-## 3. Ordered Steps（执行步骤）
-1. **`script/src/00-header.js` + `ext/build-ext.mjs`**
-   - `VERSION` 升为 `'6.9.0'`（2 空格缩进）；`EDITOR_MODULES` 在 `'10-subapi.js'` 后注册 `'10b-assist.js'`。
-2. **`script/src/10-subapi.js` + `script/src/04-story-inject.js` + `script/src/05-ui-core.js` + `script/src/07-ui-pages.js` + `script/src/11-sheets-export.js`**
-   - `mgrCfg` / `mgrCfgSave` / `cfgPageHtml` 增加 `skipOpeningFloor: true` 及复选框 `data-sjda-mgrskip0="1"`（在 `11-sheets-export.js` 绑定 `change`）。
-   - `mgrRunFloor` 增加开场白门禁（`mgrIsOpeningOnly(arr, id)`）与 `o.openingDoneKey` 标记；`mgrUndoFloor` 撤销第 0 楼时清除 `o.openingDoneKey`。
-   - `mgrFloorDialogueParts` / `mgrUserPrompt` 在首轮正式回复自动并入未入库的第 0 楼（含从 `histSlice` 去重及并入 `mgrTieredBaseContext` 匹配文本）。
-   - `mgrAfterMessage(opts)` 支持 `delayMs`，`04-story-inject.js` 的 `MESSAGE_SWIPED` 传 `MGR_SWIPE_DELAY_MS = 1600`。
-   - `storyMgrBarHtml`（`05-ui-core.js`）与 `weDiagCardHtml`（`07-ui-pages.js`）在仅第 0 楼未开局且 `!ml` 时展示等待开局提示。
-   - 扩展 `orgCallModel(sys, user, opts)` 支持 `opts.messages` 多轮消息透传及 `generateRaw` 兜底。
-3. **`script/src/10b-assist.js`（新建）**
-   - 实现 `assistChatSlot`（`sjda_assist_chat`）、`assistSnapSlot`（`sjda_assist_snap`）与运行态管理（`CHAT_CHANGED` 中重置并中止请求）。
-   - 实现动态上下文与系统提示词 `assistSystemPrompt`（全库目录 + 命中条目展开 + 现有关系 + 设定方向 + 分类提示词/停用态 + `mgrSchemaText()`）。
-   - 实现 `assistParseReply` + 硬权限过滤 `assistFilterWorldOp` / `assistParseDirLine` / `assistFilterDirOp`（单次上限 `ASSIST_MAX_OPS = 40`）。
-   - 实现 `assistPreviewProposal`（基于当前最新 `readBase()` 沙盒 `weApply(dry:true)` + `maintDiff` 旧→新字段对比 + 依赖未勾选提醒）、`assistApplyProposal`（复验权限 + 存快照 + `writeBase`/`writeGoals` + 刷新）、`assistUndoLast`（还原 `base` 与 `goals` 并清快照）。
-   - 实现 `assistSend` / `assistStop` / `assistClear` / `assistSetPerm` 及 `openAssistSheet(entry)` / `paintAssistSheet()` 抽屉 UI（权限胶囊、快捷指令「整理成变更单」「转为设定方向」、嵌入式审单卡片与逐项勾选/全选/应用/撤销）。
-4. **`script/src/07-ui-pages.js` + `script/src/09-panel.css` + `script/src/11-sheets-export.js` + `script/src/04-story-inject.js` + `script/src/13-templates-boot.js`**
-   - 标题栏 `.sjda-actions` 新增 `data-sjda-assist="1"`（「助手」）；`dirListHtml` 头部新增 `data-sjda-assist="dir"`（「💬 聊需求共创」）。
-   - `09-panel.css` 新增助手抽屉、权限栏、气泡、审单卡片样式（**禁止反引号与反斜杠**，兼容浅/深主题与移动端）。
-   - `11-sheets-export.js` 绑定全部 `data-sjda-assist*` 事件与 `Ctrl/Cmd+Enter` 发送；`04-story-inject.js` 的 `CHAT_CHANGED` 重置助手运行态；`13-templates-boot.js` 暴露 `__sjdaAssistSend` / `__sjdaAssistApply` / `__sjdaAssistUndo` / `__sjdaAssistSetPerm` / `__sjdaAssistState` / `__sjdaAssistOpen`。
-5. **构建与回归测试（`_test/test-v2.mjs`、`_test/test-ui-v2.mjs`）**
-   - 运行 `node ext/build-ext.mjs` 同步全部产物与 `manifest.json`（`6.9.0`）。
-   - `_test/test-v2.mjs` 新增 `§38`（第 0 楼门禁、首轮自动并入与不重复/回退、swipe 防抖、助手多轮/兜底/三档硬拦截/勾选应用/方向写入/一键撤销/切聊天隔离）。
-   - `_test/test-ui-v2.mjs` 新增助手入口、权限切换、审单卡片交互、配置页 `data-sjda-mgrskip0` 与第 0 楼提示断言。
+## 3. Ordered Steps（执行步骤，建议做 2 次 checkpoint）
+
+### Step 1：版本号与构建注册（`script/src/00-header.js` + `ext/build-ext.mjs`）
+- `script/src/00-header.js`：`  const VERSION = '7.0.0';`（保持 2 空格缩进）。
+- `ext/build-ext.mjs`：`EDITOR_MODULES` 在 `'05-ui-core.js'` 之后插入 `'06-blueprint.js'`。
+
+### Step 2：新建 `script/src/06-blueprint.js`（蓝图数据 / 软注入 / 事实核销 / 分卷归档 / 编辑协议 / UI）
+1. **数据槽与归一**：`BP_KEY = 'sjda_blueprint'`、`bpSlot`、`bpNorm`、`bpIsEmpty`、`readBlueprint`、`writeBlueprint`、`bpStable`、`bpActiveAct`、`bpNewId`。上限：`BP_MAX_ACTS=12`、`BP_MAX_NODES=16`、`BP_MAX_FORESHADOWS=40`、`BP_MAX_VOLUMES=12`、`BP_LOG_MAX=40`。
+2. **主 AI 按需软注入 `bpInjectBlock(base)`**：
+   - 早退：`isLegacyChat() || !bp.enabled` → `''`。
+   - 匹配语料：`scanTexts()` + 当前场景 `place`/`note`/`present` 角色名。
+   - 仅从当前未完结活跃幕选 `pending`/`active` 节点（`pin` 优先，其次 `trigger` 命中，≤2 条）；伏笔选 `planted` 或 `unplanted && pin`（`pin` 优先，其次 `trigger` 命中，≤2 条）；归档卷选 `pin`（≤2）或 `keywords` 命中补足 1 条；无任何命中（含无活跃幕 goal）返回 `''`。
+   - **严禁输出任何 `secret` 字段**；按 `readPlayMode()`（`player`/`observer`/`god`，玩家名替换同步 `playPerspectiveText`）输出差异化软背景与时间线护栏；若 `storyNextText()` 非空附加「本轮以【下一步剧情】为准」协同说明。
+3. **副 API 事实核销与楼层回退**：
+   - `bpAtParse(raw)`：解析 `@ 节点｜标题｜状态:进行中|已达成｜进展:…` 与 `@ 伏笔｜标题｜状态:已埋设|已回收｜说明:…`。
+   - `bpApplyAt(raw, layer)`：仅更新已有节点/伏笔（绝不新建），写前记 `floorLog`（同 `(mkey, kind, targetId)` 只记一次 `prev`），无实质变化返回 `applied: false`。
+   - `bpDropFloorKeys(keys)` 与 `bpPruneDeadFloors()`：倒序回退失效 `mkey` 对应改动并清理 `floorLog`。
+   - `bpMgrVerifyContextText()`：给副 API 管理员提供精简的当前活跃幕待核销节点与未回收伏笔清单（无活跃项返回 `''`）。
+4. **编剧编辑协议纯函数**：
+   - `bpParseEditLine(raw)` / `bpFilterEditOp(op, perm, bp)` / `bpApplyEditOps(bp, ops, perm)`：支持总纲（`~ 总纲｜…`）、幕/节点/伏笔/归档的 `+`/`~`/`-`，代码级硬执行 `read`/`create`/`edit` 权限（`create` 拦 `~`/`-` 及撞同名，总纲仅允许填当前为空的字段），生成 Diff 预览（真相字段标 `[幕后真相·不注入主AI]`）。
+   - `bpParseNextBlock(body)`：解析 `<next_edit>`（`模式:替换|追加` + `+ 节拍｜类型:…｜角色:…｜内容:…` / 编号简写），归一至 `NEXT_BEAT_TYPES` 与 `NEXT_BEAT_MAX`。
+5. **分卷归档与一键落拍**：
+   - `bpBuildArchiveDraft()`、`bpArchiveVolume(opts)`（归档卷摘要 + 可选清空当前大总结 + 可选完结当前幕并切下一幕）。
+   - `bpDropToNext(kind, id)`（零 API 将节点台前/伏笔追加至 `sjda_story.next` 并刷新）。
+   - `bpSplitWithAssist(kind, id)`（打开编剧助手 `story` 模式带入该节点/伏笔含真相与当前场景，发起拆拍请求）。
+6. **蓝图工作台 UI 与编辑浮层**：
+   - `bpStoryBarHtml(base)`（外层 `.sjda-bpbox`，**严禁 `.sjda-pfcard`**）：折叠紧凑顶栏（当前幕/节点数/伏笔数/归档数/总开关/展开/编剧共创/收束本卷）+ 展开 4 子页签（`acts`/`fs`/`vol`/`premise`）+ 幕/节点/伏笔/归档编辑与确认浮层；真相默认折叠点 `👁` 展开。
+
+### Step 3：接入注入、楼层回退与副 API 核销（`04-story-inject.js` + `10-subapi.js` + `12-we-engine.js`）
+- `04-story-inject.js`：
+  - `injectCore` 接入 `bpBlk = bpInjectBlock(readBase())`，纳入 `hasAnyWorldContent` 与拼接顺序（`body + nextBlk + bpBlk + planBlk + ... + playBlk`）。
+  - `storyDropFloorKeys` 末尾调用 `bpDropFloorKeys(keys)`；`storyPruneDeadEvents` 末尾调用 `bpPruneDeadFloors()`。
+  - `CHAT_CHANGED` 重置蓝图 UI 临时态（`UI.bpOpen = false; UI.bpTab = 'acts'; UI.bpActView = ''; UI.bpReveal = {};`）。
+- `10-subapi.js`：
+  - `mgrSystemPrompt` 在 `<story_edit>` 处补充 `@ 节点` / `@ 伏笔` 可选事实核销说明（保留全部既有锚点）。
+  - `mgrUserPrompt('floor', id)` 当 `writeStory` 且 `bpMgrVerifyContextText()` 非空时附加核销参考段与任务③核销提示（空蓝图零改动）。
+  - `mgrRunFloor` 处理 `atLines` 时，若 `storyAtParse(ln)` 为空则交 `bpAtParse(ln)` + `bpApplyAt(ln, { floor: String(id + 1), mkey: key })`，计入 `storyN` / `briefs` / `storySkips`。
+- `12-we-engine.js`：
+  - `weAddV2` / `weUpdV2` / `weUpdV2Player` / `weApply` 支持 `opts.allowAuthorPlan === true`（默认 `false`），仅此标记为真时跳过「长期规划」拦截。
+- **建议此处跑一次 `node ext/build-ext.mjs && node _test/test-drift.mjs && node _test/test-v2.mjs` 并打中间 `checkpoint`**。
+
+### Step 4：升级编剧共创助手与全面板接线（`10b-assist.js` + `05-ui-core.js` + `07-ui-pages.js` + `09-panel.css` + `11-sheets-export.js` + `13-templates-boot.js`）
+- `10b-assist.js`：
+  - `assistChatSlot` 增加 `mode: 'world' | 'story'`（默认 `'world'`）；新增 `assistSetMode(mode)`。
+  - 新增 `assistStorySystemPrompt(perm, base, goals, bp, story, history)`：注入当前视角模式、全量蓝图（**含全部 `secret`**）、当前场景/大总结/事件/下一步剧情/最近 6 条对话、全量人物长期规划、目录与命中条目，以及 `<blueprint_edit>` / `<next_edit>` / `<world_edit>` / `<dir_edit>` 协议。
+  - `assistParseReply` 在 `story` 模式下解析 `<blueprint_edit>`（经 `bpParseEditLine` + `bpFilterEditOp`）与 `<next_edit>`（经 `bpParseNextBlock`，`read` 拦截），在 `proposal` 存 `mode`、`bpOps`、`nextPatch`；`world` 模式保持原有行为 100% 不变。
+  - `assistPreviewProposal` 扩展预演 `bpItems`（调 `bpApplyEditOps` 含 Diff 与 `[幕后真相·不注入主AI]` 标记）与 `nextItems`（节拍列表预览），并在 `proposal.mode === 'story'` 时给 `weApply` 传 `allowAuthorPlan: true`。
+  - `assistStateSig(base, bp, story)` 综合防覆盖签名（`assistApplyProposal` 兼容旧只传 `weStable(base)` 的 `expectedRaw`）；`assistSnapSlot` 扩展存 `blueprint` 与 `storyNext`，`assistUndoLast` 原子还原全部 4 项（`base`/`goals`/`blueprint`/`story.next`）。
+  - 抽屉 UI 顶部加模式切换胶囊（`设定共创` / `编剧共创`）；`story` 模式底部提供 4 个快捷按钮（整理蓝图变更单 / 玩家跑偏顺势改纲 / 拆成下一步节拍 / 配套建设定与规划）；`openAssistSheet(entry, opts)` 支持 `entry === 'story'`、`opts.prefill`、`opts.autoSend`。
+- `05-ui-core.js`：`storyPageHtml()` 在 `storyMgrBarHtml()` 之后、`[data-sjda-nextcard]` 之前拼接 `bpStoryBarHtml(base)`。
+- `07-ui-pages.js`：`injPageHtml()` 在 `planInjBlock` 前新增 `bpInjBlock`（`data-sjda-injbp="1"`）。
+- `09-panel.css`：新增 `.sjda-bpbox` 及蓝图/编剧模式样式（加 `#${PANEL_ID}` 作用域、**严禁反引号与反斜杠**、保持 `@media` 与 `{}` 括号平衡）。
+- `11-sheets-export.js`：委托绑定全部 `data-sjda-bp*` 与 `data-sjda-assistmode`；`data-sjda-assist` 支持 `'story'`；导出弹窗新增可选「附带长篇蓝图」勾选项（默认关），导入支持还原 `blueprint`。
+- `13-templates-boot.js`：暴露 `__sjdaBpRead`、`__sjdaBpWrite`、`__sjdaBpDropNext`、`__sjdaBpArchive`、`__sjdaBpInject`、`__sjdaAssistSetMode`。
+
+### Step 5：产物构建、测试补齐与全量验证
+- 运行 `node ext/build-ext.mjs` 同步 `script/编辑器.src.js`、`ext/editor.js`、`manifest.json`（`7.0.0`）。
+- `_test/test-v2.mjs` 新增 **`§39`**：覆盖蓝图归一、按触发词/场景/钉选按需注入与数量上限、**幕后真相物理隔离（`premise.secret`/`node.secret`/`foreshadow.secret` 绝不进 `injBase`）**、玩家/观察/上帝三模式护栏与下一步剧情协同、`<story_edit>` `@ 节点` / `@ 伏笔` 核销及删楼/swipe/重跑/撤销自动回退、分卷归档创建与关键词唤醒、编剧模式全量含真相上下文 + `<blueprint_edit>` / `<next_edit>` / `allowAuthorPlan` 三档硬拦截 + 勾选应用与原子撤销、主 AI 与日常副 API 仍硬拦 `长期规划`。
+- `_test/test-ui-v2.mjs` 新增 **`5af` / v7.0.0 回归段**：剧情页 `.sjda-bpbox` 渲染且**不破坏 `[data-sjda-story] > .sjda-pfcard` 4 卡顺序**、作者填想法一键唤起编剧助手、幕/节点/伏笔/归档 UI 操作、真相内联显隐、一键「直落节拍」、注入页 `data-sjda-injbp`、编剧模式切换与 `<blueprint_edit>`/`<next_edit>` 审单勾选应用与撤销。
+- `_test/audit-injection.mjs` 新增 `H. 长篇蓝图与伏笔字符账单`。
 
 ## 4. Verification Commands（验证命令与预期输出）
-- `node ext/build-ext.mjs --check` — 预期：全部产物 = 源，`manifest.json` = `6.9.0`，退出码 0。
-- `node books/build.mjs --check` — 预期：世界书产物一致，退出码 0。
-- `node _test/test-drift.mjs` — 预期：0 失败（纯 LF、版本/符号无漂移）。
-- `for f in _test/test-*.mjs; do node "$f" || exit 1; done` — 预期：全量 26 支测试 **0 失败 0 SKIP**。
-- `node _test/audit-injection.mjs` — 预期：加载 v6.9.0 正常。
+- `node ext/build-ext.mjs --check` — 退出码 0，`manifest.json` = `7.0.0`，源/产物零漂移。
+- `node books/build.mjs --check` — 退出码 0。
+- `node _test/test-drift.mjs` — **0 失败**（纯 LF、CSS 括号平衡、不含旧引擎文件与 9 个禁止符号）。
+- `for f in _test/test-*.mjs; do node "$f" || exit 1; done`（若缺 jsdom 用 `/tmp/jsdom-env` + `ST_JSDOM_URL`）— **全部 26 支 0 失败 0 SKIP**（含 `test-v2 §39` 与 `test-ui-v2` 新段）。
+- `node _test/audit-injection.mjs` — 正常输出且含 H 段长篇蓝图账单。
 
 ## 5. Acceptance Criteria（验收标准）
-- [ ] 新聊天第 0 楼及开场白 swipe 不自动调副 API，无报错，状态条提示等待开局；手动「管理本层」可显式整理第 0 楼。
-- [ ] 首轮正式回复自动并入未入库的第 0 楼一并整理（前情参考不重复，开场白实体展开）；已手动整理第 0 楼或后续轮次不再重复并入。
-- [ ] 配置页提供 `skipOpeningFloor` 开关（默认开）；`MESSAGE_SWIPED` 防抖生效。
-- [ ] 标题栏「助手」与设定方向页「💬 聊需求共创」可打开助手抽屉，主/副模式均可用，多轮对话按聊天隔离。
-- [ ] `read` / `create` / `edit` 三档为代码级硬拦截；提案永不自动落盘，支持沙盒 Diff 逐项勾选应用与一键无损撤销（同时还原设定与设定方向）。
-- [ ] 全部构建检查与测试 0 失败；未修改 `main`。
+- [ ] `script/src/06-blueprint.js` 独立模块落地并接入构建；无旧剧情引擎文件或禁用符号回潮。
+- [ ] 长篇蓝图支持总纲/分幕/节点/伏笔/分卷归档；空蓝图 0 注入；按需软注入严格受控（≤2 节点 / ≤2 伏笔 / ≤1 归档卷），**所有 `secret` 物理隔离永不进主 AI**，三模式护栏与下一步剧情协同生效。
+- [ ] 副 API `<story_edit>` 支持 `@ 节点` / `@ 伏笔` 已发生事实核销，且随删楼 / swipe / 编辑 / 重跑 / 撤销完整回退。
+- [ ] 编剧共创助手支持「简单想法 → 出草案 → 批阅修改 → 勾选审单 → 原子撤销」，支持 `<blueprint_edit>`、`<next_edit>` 与审单确认后的 `长期规划` 联动（主 AI / 日常副 API 仍硬拦 `长期规划`），三档权限代码级硬拦截。
+- [ ] 剧情页 `.sjda-bpbox` 支持展开编辑、一键直落节拍、助手拆拍、收束归档本卷，且不破坏 4 张 `.sjda-pfcard` 断言；注入页展示 `data-sjda-injbp`。
+- [ ] 全量 26 支测试 + `build-ext --check` + `books/build --check` + `test-drift` + `audit-injection` 全部通过；未触碰 `main`，已推送 `dev` 检查点。
 
 ## 6. Escalation / Stop Conditions（熔断条件）
-- 同一根因报错连续修复 2 次失败；
-- 需要修改 `books/frag/*.md`、`books/sub/*.md` 或计划外核心架构；
-- 现有测试契约与新需求存在无法向后兼容的冲突。
+- 同一根因报错连续修复 2 次仍失败；
+- 发现需要修改 `books/frag/*.md`、`books/sub/*.md`、`index.js` 或 `桌面编辑器.html`；
+- 既有核心测试契约出现无法向后兼容的冲突。

@@ -4,7 +4,7 @@
   "storage": "remote_git",
   "roles": {
     "planner": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/d807550c-82ba-43d1-b21e-8dc1b609abad",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/945d460d-df13-4e59-8ebc-99d99a0f2c0d",
       "modelHint": "heavy"
     },
     "worker": {
@@ -13,13 +13,13 @@
     }
   },
   "currentTask": {
-    "id": "T-002",
-    "title": "开场白（第0楼）自动整理保护与副API设定共创助手（v6.9.0）",
-    "docPath": "_docs/方案-v6.9.0-开场白保护与副API助手.md",
+    "id": "T-003",
+    "title": "长篇剧情蓝图、伏笔记忆与编剧共创体系（v7.0.0）",
+    "docPath": "_docs/方案-v7.0.0-长篇剧情蓝图与编剧共创.md",
     "mode": "planned",
-    "phase": "DONE",
-    "round": 2,
-    "updatedAt": "2026-12-30T05:51:00Z",
+    "phase": "READY_FOR_DEV",
+    "round": 1,
+    "updatedAt": "2026-12-30T06:30:00Z",
     "updatedBy": "planner"
   }
 }

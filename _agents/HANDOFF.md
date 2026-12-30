@@ -3,21 +3,20 @@
 > 规范见 [_agents/PROTOCOL.md](./PROTOCOL.md)。本文件严格控制在 **40 行以内**，每次 `wip` 提交顺手更新；合回 `main` 前重置为空闲状态并清理 `_agents/handoff/`。
 
 - **活跃分支**：dev（`main` 禁推；严禁触碰 `main`）
-- **当前目标**：T-002（v6.9.0）开场白（第 0 楼）自动整理保护与副 API 设定共创助手已完成并通过 Planner 复验，待用户酒馆体验或解禁合入 `main`
-- **当前状态**：**DONE · 待实测/待合 main**（`VERSION` / `manifest.json` = **6.9.0**；`build-ext --check`、`books/build --check`、`test-drift` 55/0、`test-v2` 555/0、`test-ui-v2` 372/0、`audit-injection` 正常）
+- **当前目标**：T-003（v7.0.0）落地「长篇剧情蓝图 + 伏笔按需唤醒 + 副 API 事实核销 + 分卷归档记忆 + 编剧共创审单流」（方案见 `_docs/方案-v7.0.0-长篇剧情蓝图与编剧共创.md` 与 `_agents/handoff/plan.md`）
+- **当前状态**：**READY_FOR_DEV（待轻模型 Worker 接单开发）**（当前代码基线 `6.9.0`，全量测试绿）
 - **最近更新**：2026-12-30
 
 ## 已完成（近期 commit）
-- `b01f2f9`：Planner 完成 T-002（v6.9.0）方案规划（`_docs/方案-v6.9.0-开场白保护与副API助手.md` + `plan.md`）
-- `0423b5f`：Worker 完成 T-002 Round 1 全量实现（第 0 楼门禁+首轮自动并入+swipe 防抖 + 独立模块 `10b-assist.js` 设定共创助手）
-- `1c8b2e1`：Planner Round 1 验收指出 5 项缺陷（`CHANGES_REQUESTED`）
-- `b422064`：Worker Round 2 全部修复并补齐回归（`test-v2 §38.10~38.12`、`test-ui-v2` 明细与 `data-sig`）
-- 本轮：Planner Round 2 复验通过（`APPROVED / DONE`）
+- `0230a73`：T-002（v6.9.0）Round 2 复验通过（APPROVED / DONE）
+- 本轮：Planner 完成 T-003（v7.0.0）完整方案规划（`_docs/方案-v7.0.0-长篇剧情蓝图与编剧共创.md` + `_agents/handoff/plan.md` + `state.json` 置 `READY_FOR_DEV`）
 
 ## 下一步最小动作（Next Action）
-1. 用户可在酒馆切 `dev` 分支更新体验 v6.9.0；日常小改/微调直接找轻模型 Worker（`FAST_TRACK`），二期全插件助手等大改动找 Planner。
-2. 确认稳定且用户明确解禁 `main` 后：清理 `_agents/handoff/` + 重置本文件为空闲 → 常规 merge `dev` → `main` → 打 `v6.9.0` tag（当前 `main` 停 `v6.1.1` 禁推）。
+1. 切轻模型 Worker 会话发送「接单」，拉齐 `origin/dev` 后按 `_agents/handoff/plan.md` Step 1–5 分两步 checkpoint 落地：
+   - Checkpoint 1：`00-header.js`（`7.0.0`）+ `ext/build-ext.mjs` + 新建 `06-blueprint.js` + 接入 `04-story-inject.js`/`10-subapi.js`/`12-we-engine.js`；
+   - Checkpoint 2：升级 `10b-assist.js` 编剧共创 + 接线 `05`/`07`/`09`/`11`/`13` + 补齐 `test-v2 §39`、`test-ui-v2`、`audit-injection` H 段并跑全量 26 支测试。
+2. 完成后写 `report.md`、置 `READY_FOR_REVIEW` 并推送 `dev`，交 Planner 验收。
 
 ## 已拍板决策与避坑（勿推翻）
-- 第 0 楼跳过自动整理、首轮正式回复自动并入（`openingDoneKey` 须在 `readOps()` 保留）；`MESSAGE_SWIPED` 防抖 `1600ms`。
-- 助手三档权限均为代码级硬拦截（含 `create` 档 `+` 撞同名拦截）；v2 关系读 `relItems(base)`；UI 应用透传 `data-sig` 防并发覆盖；`09-panel.css` 禁反引号与反斜杠；`main` 禁推。
+- 新模块命名为 `script/src/06-blueprint.js`（`bp*` 命名、`sjda_blueprint`），**严禁创建 `06-plot-engine.js` 或使用 `test-drift.mjs` 禁止的 9 个旧剧情引擎符号**。
+- 零倒计时/零自动推进；`secret` 物理隔离永不进主 AI；剧情页蓝图用 `.sjda-bpbox`（**严禁 `.sjda-pfcard`** 以保 4 卡顺序断言）；`长期规划` 仅编剧审单传 `allowAuthorPlan: true` 放行，主 AI / 日常副 API 仍硬拦；`09-panel.css` 禁反引号与反斜杠；`main` 禁推。
