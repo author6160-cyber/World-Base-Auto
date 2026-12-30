@@ -1799,9 +1799,17 @@ console.log('\n=== 5ad. 下一步剧情 · 有序节拍：混合类型按顺序�
   click(P().querySelector('[data-sjda-beatadd]'));
   check('点「＋ 添加一条节拍」→ 新增第 5 行（默认动作，空内容）', rowsNow().length === 5 && rowsNow()[4].type === '动作' && rowsNow()[4].text === '');
   const selNew = P().querySelector('[data-sjda-beat-type="4"]');
+  const taNew = P().querySelector('[data-sjda-beat-text="4"]');
+  selNew.value = '整段';
+  selNew.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+  const phWhole = taNew.placeholder;
+  const sameNode = P().querySelector('[data-sjda-beat-text="4"]') === taNew;
   selNew.value = '环境';
   selNew.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
-  setInput(P().querySelector('[data-sjda-beat-text="4"]'), '窗外下起细雨，檐角滴水');
+  check('切换节拍类型：placeholder 即时切换且不重建输入框（整段 → 环境）',
+    sameNode && /整段自由文本/.test(phWhole) && /这一拍写什么/.test(taNew.placeholder),
+    JSON.stringify({ sameNode, phWhole, phEnv: taNew.placeholder }));
+  setInput(taNew, '窗外下起细雨，檐角滴水');
   click(P().querySelector('[data-sjda-beatadd]'));
   check('再添加第 6 行留空不填 → 保存时丢弃空行（仍为 5 拍）', rowsNow().length === 6 && rowsNow()[5].text === '');
   click(P().querySelector('[data-sjda-nextsave]'));
@@ -2450,6 +2458,26 @@ console.log('\n=== 5ac. v6.6.0 人物长期规划：人物表单 / 玩家资料�
   check('剧情引擎 UI 已移除：无「引擎」页签、无新建事件 / 快速关联器物 / 线索行入口',
     !P().querySelector('[data-sjda-tab="eng"]') && !P().querySelector('[data-sjda-drvnew]') && !P().querySelector('[data-sjda-cluequick]')
     && !P().querySelector('[data-sjda-drvedit]') && !P().querySelector('[data-sjda-clueadd]'));
+  closeP();
+
+  /* v6.7.1 回归：常驻大户不计入 长期规划 / 规划进展；空态文案不残留「剧情简报」 */
+  meta.sjda_base = v2Seed([
+    { name: '角色', items: [
+      roleSpec('短常驻', { '性别': '女', '年龄': '20', '性格': '静', '种族': '人', '外貌': '短发', '长期规划': 'A'.repeat(100), '规划进展': 'B'.repeat(100) }, { id: 'r_short' }),
+    ] },
+  ]);
+  delete meta.sjda_story;
+  openCur();
+  click(P().querySelector('[data-sjda-tab="inj"]'));
+  check('v6.7.1 注入页：常驻大户不计入 长期规划 / 规划进展 字数',
+    !/常驻大户：.*短常驻/.test(P().textContent || ''), (P().textContent || '').slice(0, 400));
+  meta.sjda_base = v2Seed([]);
+  click(P().querySelector('[data-sjda-tab="cur"]'));
+  click(P().querySelector('[data-sjda-tab="inj"]'));
+  const playInjEmpty = P().querySelector('[data-sjda-injplaymode="1"]');
+  check('v6.7.1 注入页：空态文案不再残留「剧情简报」',
+    !!playInjEmpty && !/剧情简报/.test(playInjEmpty.textContent || '') && /人物长期规划/.test(playInjEmpty.textContent || ''),
+    playInjEmpty ? playInjEmpty.textContent : 'no playInjEmpty');
   closeP();
 }
 

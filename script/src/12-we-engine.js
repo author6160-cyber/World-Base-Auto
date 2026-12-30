@@ -288,9 +288,10 @@
     return { cat, sub: '' };
   }
 
-  function weFieldListHint(cat, sub) {
+  function weFieldListHint(cat, sub, opts) {
     const fs = fieldsOf(cat, sub);
-    const plain = fs.filter((f) => f.t !== 'rel');
+    const includeAuthorOnly = !!(opts && opts.includeAuthorOnly);
+    const plain = fs.filter((f) => f.t !== 'rel' && (includeAuthorOnly || f.k !== '长期规划'));
     const req = plain.filter((f) => f.req).map((f) => f.k);
     const opt = plain.filter((f) => !f.req).map((f) => f.k);
     const rels = fs.filter((f) => f.t === 'rel').map((f) => f.k);

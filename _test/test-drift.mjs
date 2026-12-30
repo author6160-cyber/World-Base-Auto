@@ -174,7 +174,7 @@ console.log('\n=== 6. v6.5.0 回潮与 CSS 括号守卫 ===');
   }
   check('★★ 09-panel.css 括号配对平衡且每个 @media 块闭合', openBr > 0 && openBr === closeBr && !badMedia && mediaN > 0,
     'open=' + openBr + ' close=' + closeBr + ' media=' + mediaN + ' bad=' + badMedia);
-  const need = ['.sjda-catcfgrow', '.sjda-catcfghead', '.sjda-trashmain', '.sjda-forcebadge', '.sjda-tplold', '.sjda-focusbadge'];
+  const need = ['.sjda-catcfgrow', '.sjda-catcfghead', '.sjda-trashmain', '.sjda-forcebadge', '.sjda-tplold', '.sjda-nextbeat'];
   check('★ 09-panel.css 补齐缺失样式（分类配置 / 回收站 / 徽标 / 旧模板）',
     need.every((x) => css.includes(x)), need.filter((x) => !css.includes(x)).join(','));
   check('★★ 剧情引擎已移除：06-plot-engine.js 不存在、构建清单不含它', !fs.existsSync(path.join(ROOT, 'script', 'src', '06-plot-engine.js')) && !fs.readFileSync(path.join(ROOT, 'ext', 'build-ext.mjs'), 'utf8').includes('06-plot-engine.js'));

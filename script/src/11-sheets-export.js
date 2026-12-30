@@ -997,7 +997,7 @@
         let badField = false;
         for (const k of Object.keys(fieldsIn)) {
           const fk = normFieldKey(cname, sub, k);
-          if (!fk) { errors.push('[' + where + '] 字段「' + k + '」不在模板里（' + weFieldListHint(cname, sub) + '）'); badField = true; continue; }
+          if (!fk) { errors.push('[' + where + '] 字段「' + k + '」不在模板里（' + weFieldListHint(cname, sub, { includeAuthorOnly: true }) + '）'); badField = true; continue; }
           const fd = fieldsOf(cname, sub).find((f) => f.k === fk);
           if (fd && fd.t === 'rel') { errors.push('[' + where + '] 「' + fk + '」是关系型字段，请写在「关系」数组里'); badField = true; continue; }
           const v = fieldsIn[k];
@@ -1136,7 +1136,7 @@
       const head = '导入校验未通过（' + errors.length + ' 处）：\n';
       return { ok: false, error: head + errors.slice(0, 30).map((x, i) => (i + 1) + '. ' + x).join('\n') + (errors.length > 30 ? '\n…还有 ' + (errors.length - 30) + ' 处' : '') };
     }
-    /* v6.5.0：可选附带项（分类配置 / 叙事视角 / 剧情事件）—— 只解析不落盘，由 doImportCommit 应用 */
+    /* v6.5.0：可选附带项（分类配置 / 叙事视角）—— 只解析不落盘，由 doImportCommit 应用 */
     const extra = {};
     if (port.分类配置 && typeof port.分类配置 === 'object' && !Array.isArray(port.分类配置)) {
       const cm = normCatsMapE(port.分类配置);
@@ -1860,7 +1860,13 @@
       const t = e.target;
       if (!t || !t.getAttribute) return;
       /* v6.7.0 剧情页：下一步剧情节拍类型（只记进草稿，不重绘免失焦；行顺序仍由 ↑ ↓ 决定） */
-      if (t.getAttribute('data-sjda-beat-type') != null) { syncNextDraftFromDom(); return; }
+      if (t.getAttribute('data-sjda-beat-type') != null) {
+        syncNextDraftFromDom();
+        const row = t.closest ? t.closest('[data-sjda-beat-row]') : null;
+        const ta = row && row.querySelector ? row.querySelector('[data-sjda-beat-text]') : null;
+        if (ta) ta.placeholder = nextBeatPlaceholder(t.value);
+        return;
+      }
       /* v5.1.0 自动整理：间隔 / 整理模型（全局设置，改完存盘即可，不重绘浮层免丢焦点） */
       if (t.getAttribute('data-sjda-orgevery') != null) {
         const n = Math.floor(Number(t.value));

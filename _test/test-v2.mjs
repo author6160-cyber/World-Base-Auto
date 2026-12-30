@@ -3002,8 +3002,8 @@ console.log('\n=== 29. v6.3.0 叙事视角三模式（玩家 / 观察 / 上帝�
   {
     const h = mkEnv();
     const v = injBase(h);
-    check('默认玩家模式：注入末尾带【叙事视角 · 玩家模式】（可补极短本能反应 / 不得替其决定 / 不写心理独白）',
-      /【叙事视角 · 玩家模式】/.test(v) && /极短、无后果的本能反应与应答/.test(v) && /不得替 .* 做决定/.test(v) && /不写 .* 的心理独白/.test(v), v.slice(-400));
+    check('默认玩家模式：注入末尾带【叙事视角 · 玩家模式】（充分展开 / 积极参与 / 不得替做实质后果决定 / 不写心理独白）',
+      /【叙事视角 · 玩家模式】/.test(v) && /充分展开/.test(v) && /积极参与/.test(v) && /不得替 .* 做有实质后果的决定/.test(v) && /不写 .* 的心理独白/.test(v), v.slice(-400));
     check('玩家模式：【玩家】块照旧置顶 + 玩家 性格 字段注入（性格：沉静）',
       v.indexOf('<world_auto>\n【玩家】') === 0 && /【玩家】\n林知夏（女·17·人类）｜玩家/.test(v) && /性格：沉静/.test(v.slice(0, v.indexOf('【角色 · 人物】'))), v.slice(0, 300));
     aiWrite(h, ['~ 角色｜林知夏｜性格:外冷内热']);
@@ -3015,8 +3015,8 @@ console.log('\n=== 29. v6.3.0 叙事视角三模式（玩家 / 观察 / 上帝�
   {
     const h = mkEnv('observer');
     const v = injBase(h);
-    check('观察模式：注入【叙事视角 · 观察模式】+ 可写动作与小决定 + 不得当剧情推进器 + 禁止重大 / 不可逆决定',
-      /【叙事视角 · 观察模式】/.test(v) && /可写 .* 的动作与小决定/.test(v) && /不得把 .* 当作剧情推进器/.test(v) && /重大或不可逆决定/.test(v), v.slice(-400));
+    check('观察模式：注入【叙事视角 · 观察模式】+ 独立意志 / 自主发起对话 + 避免彻底不可逆重大人生抉择',
+      /【叙事视角 · 观察模式】/.test(v) && /有独立意志的角色/.test(v) && /自主发起对话/.test(v) && /彻底不可逆的重大人生抉择/.test(v), v.slice(-400));
     aiWrite(h, ['~ 角色｜林知夏｜内心想法:x']);
     check('观察模式：玩家 内心想法 仍被挡（只有上帝模式放开）', !('内心想法' in plOf2(h).fields), JSON.stringify(plOf2(h).fields));
   }
@@ -3622,6 +3622,64 @@ console.log('\n=== 35. v6.6.0 人物长期规划：字段 / 只注入在场 / �
     const back = itemOf(h, '角色', '沈砚').fields['规划进展'];
     check('v6.6.0 删楼回退：副 API 写入的 规划进展 随本层补丁回退（已凑齐全部赎金 → 先前进度）',
       r3 && r3.ok && mid === '已凑齐全部赎金' && back === '已凑齐第一笔赎金', JSON.stringify({ mid, back }));
+  }
+
+  /* D. v6.7.1 回归：注入玩家状态开关 / 本轮新入场人物副 API 同步 / 上帝模式措辞 / weFieldListHint 隐藏长期规划 */
+  {
+    const h = mkPlanEnv({ present: ['r1'] });
+    h.ctx.accountStorage.setItem('sjda_pinject', '0');
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    const vOff = injBase(h);
+    check('v6.7.1 开关尊重：玩家模式关闭「注入玩家状态」→ 玩家长期规划不注入，在场 NPC 沈砚照常注入',
+      vOff.includes('攒钱赎回被典当的祖宅') && !vOff.includes('查清母亲失踪的真相'), vOff.slice(-300));
+    h.meta.sjda_playmode = JSON.stringify('god');
+    h.meta.sjda_story = JSON.stringify({ scene: { time: '傍晚', place: '茶馆', present: ['player', 'r1'], note: '', at: 1 }, next: { text: '', at: 0 }, events: [], summaries: [], autoSum: false, autoSumAt: 0 });
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    const vGodOff = injBase(h);
+    check('v6.7.1 开关尊重：上帝模式关闭「注入玩家状态」→ 即使 player 在 present 也不注入其规划',
+      vGodOff.includes('攒钱赎回被典当的祖宅') && !vGodOff.includes('查清母亲失踪的真相'), vGodOff.slice(-300));
+  }
+  {
+    const h = mkPlanEnv({ present: ['r1'], sub: true });
+    h.ctx.chat.push({ is_user: false, mes: '顾青推门走进茶馆，说自己已经通过书院初试。' });
+    let cap = null;
+    h.ctx.ChatCompletionService = { async processRequest(p) {
+      cap = JSON.parse(JSON.stringify(p.messages || []));
+      return { content: '<world_edit>\n~ 角色｜顾青｜规划进展:已通过书院初试\n</world_edit>' };
+    } };
+    const r = await h.win.__sjdaMgrNow();
+    const usr = String((cap && cap[1] && cap[1].content) || '');
+    const mainInj = injBase(h);
+    check('v6.7.1 新入场当轮同步：顾青不在 scene.present 但在本轮 AI 正文被提及 → 副 API 上下文纳入顾青并可当轮更新规划进展，而主 AI 注入仍不泄漏不在场顾青',
+      r && r.ok && usr.includes('顾青｜长期规划：考取书院甲等')
+      && itemOf(h, '角色', '顾青').fields['规划进展'] === '已通过书院初试'
+      && !mainInj.includes('考取书院甲等'),
+      JSON.stringify({ ok: r && r.ok, prog: itemOf(h, '角色', '顾青') && itemOf(h, '角色', '顾青').fields['规划进展'] }));
+  }
+  {
+    const h = mkPlanEnv({ mode: 'god', present: ['r1'], sub: true });
+    const vGod = injBase(h);
+    const blkGod = (vGod.match(/【人物长期规划 · 背景】[\s\S]*?(?=\n\n【|$)/) || [''])[0];
+    let cap = null;
+    h.ctx.ChatCompletionService = { async processRequest(p) {
+      cap = JSON.parse(JSON.stringify(p.messages || []));
+      return { content: '<world_edit></world_edit>' };
+    } };
+    await h.win.__sjdaMgrNow();
+    const sysGod = String((cap && cap[0] && cap[0].content) || '');
+    const usrGod = String((cap && cap[1] && cap[1].content) || '');
+    check('v6.7.1 上帝模式措辞：主 AI 与副 API 长期规划提示不再出现「不得替玩家决定 / 玩家没有做过的事」',
+      blkGod.includes('时间只随剧情与场景自然流动') && !blkGod.includes('不得替玩家决定')
+      && !sysGod.includes('玩家没有做过的事') && !usrGod.includes('玩家没有做过的事'),
+      JSON.stringify({ blkGod: blkGod.slice(0, 120) }));
+  }
+  {
+    const h = mkPlanEnv({ present: ['r1'] });
+    aiWrite(h, ['~ 角色｜沈砚｜不存在字段:测试']);
+    const fb = fbItems(h).find((x) => x.state === 'open' && /字段「不存在字段」不在/.test(String(x.problem || '')));
+    check('v6.7.1 weFieldListHint：AI 字段报错提示不再把「长期规划」列为可选字段（保留 规划进展）',
+      !!fb && !/长期规划/.test(String(fb.problem || '')) && /规划进展/.test(String(fb.problem || '')),
+      fb ? String(fb.problem) : 'no fb');
   }
 }
 

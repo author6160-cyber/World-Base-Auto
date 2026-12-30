@@ -1539,7 +1539,7 @@
         : '3. 整理与记录合并成一批（原「整理」功能已并入）：先记录本轮正文的新事实；再顺手整理整库——① 触发词：补齐该有的叫法、把冗余收敛为彼此不重叠的最短叫法；② 关系：补齐设定里已经明确写出但还缺的关系边、修正写反或写错的称谓、去掉重复边。整理只依据【设定库现状】/【条目目录】里能明确找到的依据，拿不准就不动；不要借整理改写已有条目的内容字段（内容只按本轮正文的新事实改）。',
       '4. 改已有条目只用 ~，只写本轮有新信息的字段（或要整理的 触发 / 粘性 / 停用 / 标题 / 上级 等控制项）；+ 只用于新建；删除用 -；关系用 = 行；解除关系用 - = …；玩家金钱/物品/负债用 $ 行；设定方向达成用 ! 行；拿不准用 ? 行。',
       '5. 标了「锁定」或「禁整」的条目不能改、不能删、关系也不能动；标了「停用」的当它不在场（不要改）。玩家条目的触发词不动；玩家条目不能删；玩家的名称、性别不能改。',
-      '  长期规划：`长期规划` 由作者填写，不能改、不能删；`规划进展` 只在最后一条 AI 正文明确写到该角色在长期规划上有实际推进时，才用 ~ 分类｜标题｜规划进展:已发生的事实 更新（一句完整的事实，只写正文已经发生的事）；没有发生就不写，不写打算 / 下一步 / 计划要做；不得改 长期规划；不得让角色凭空出场或新增正文没有写的行动、地点、事件、结果；玩家没有做过的事不能写成进展。',
+      '  长期规划：`长期规划` 由作者填写，不能改、不能删；`规划进展` 只在最后一条 AI 正文明确写到该角色在长期规划上有实际推进时，才用 ~ 分类｜标题｜规划进展:已发生的事实 更新（一句完整的事实，只写正文已经发生的事）；没有发生就不写，不写打算 / 下一步 / 计划要做；不得改 长期规划；不得让角色凭空出场或新增正文没有写的行动、地点、事件、结果；' + (god ? '正文没有写出的事不能写成进展。' : '玩家没有做过的事不能写成进展。'),
       dirOnly
         ? '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：优先把方向要求真的落地，拿不准的不要写。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有可执行的方向改动就输出 <world_edit></world_edit>。'
         : '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：先保证本轮正文，再顺手整理。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有值得记录的变化且无需整理就输出 <world_edit></world_edit>。',
@@ -1666,12 +1666,43 @@
   }
   /* v6.6.0：管理员上下文里只列「当前在场」且写了长期规划的人物 / 玩家（与主 AI 注入同一在场口径；
    * 只在正文明确发生推进时更新「规划进展」，不改「长期规划」）。 */
-  function mgrPlanContextText(base) {
+  function mgrPlanContextText(base, lastAiText) {
     const lines = [];
     const st = readStory();
+    const god = isGodMode();
+    const pInj = playerInjectOn();
     const ids = ((st.scene && st.scene.present) || []).slice();
     const pl = playerOf(base);
-    if (readPlayMode() !== 'god' && pl && pl.id && ids.indexOf(pl.id) < 0) ids.push(pl.id);
+    if (!god && pInj && pl && pl.id && ids.indexOf(pl.id) < 0) ids.push(pl.id);
+    if (lastAiText) {
+      const roleCat = ((base && base.cats) || []).find((c) => c && c.name === '角色');
+      for (const it of ((roleCat && roleCat.items) || [])) {
+        if (!it || it.rel || String(it.sub || '') !== '人物' || !isItemOn(it)) continue;
+        if (it.player && !pInj) continue;
+        if (ids.indexOf(it.id) >= 0) continue;
+        const f = it.fields || {};
+        const plan = String(f['长期规划'] == null ? '' : f['长期规划']).replace(/\s+/g, ' ').trim();
+        const prog = String(f['规划进展'] == null ? '' : f['规划进展']).replace(/\s+/g, ' ').trim();
+        if (!plan && !prog) continue;
+        const toks = [];
+        const t = String(it.title || '').trim();
+        if (it.player && (isUserMacroName(t) || t === PLAYER_LEGACY_NAME)) {
+          let pn = '';
+          try { const w = curPersona(); pn = String((w && w.name) || '').trim(); } catch (e) {}
+          if (!pn) { try { pn = String(ctx().name1 || '').trim(); } catch (e) {} }
+          if (pn) toks.push(pn);
+          if (god && Array.isArray(it.trigger)) {
+            for (const tr of it.trigger) { const ts = String(tr || '').trim(); if (ts) toks.push(ts); }
+          }
+        } else {
+          if (t) toks.push(t);
+          if (Array.isArray(it.trigger)) {
+            for (const tr of it.trigger) { const ts = String(tr || '').trim(); if (ts) toks.push(ts); }
+          }
+        }
+        if (toks.some((tok) => tok && lastAiText.indexOf(tok) >= 0)) ids.push(it.id);
+      }
+    }
     const seen = {};
     for (const id of ids) {
       if (!id || seen[id]) continue;
@@ -1679,6 +1710,7 @@
       const loc = findItemById(base, id);
       const it = loc && loc.item;
       if (!it || it.rel || loc.cat !== '角色' || String(it.sub || '') !== '人物' || !isItemOn(it)) continue;
+      if (it.player && !pInj) continue;
       const f = it.fields || {};
       const plan = String(f['长期规划'] == null ? '' : f['长期规划']).replace(/\s+/g, ' ').trim();
       const prog = String(f['规划进展'] == null ? '' : f['规划进展']).replace(/\s+/g, ' ').trim();
@@ -1690,15 +1722,16 @@
         if (!pn) { try { pn = String(ctx().name1 || '').trim(); } catch (e) {} }
         if (pn) nm = pn;
       }
-      const tag = it.player ? (isGodMode() ? '主角' : '玩家') : '';
+      const tag = it.player ? (god ? '主角' : '玩家') : '';
       lines.push('- ' + nm + (tag ? ('（' + tag + '）') : '') + '｜长期规划：' + (plan || '（未填）') + '｜当前规划进展：' + (prog || '（空）'));
     }
     if (!lines.length) return '';
     return '【人物长期规划（作者锁定；只记录已发生的进展）】\n'
-      + '（只列当前在场人物。只有最后一条 AI 正文明确写到某个在场角色在长期规划上有实际推进 / 变化时，才写 ~ 分类｜标题｜规划进展:已发生的事实；没有发生就不写；不写「打算 / 下一步 / 准备去做」；不得改 长期规划；不得让角色凭空出场或新增正文没有写的行动、地点、事件、结果；玩家没有做过的事不能写成进展。）\n'
+      + '（只列当前在场及本轮正文出场人物。只有最后一条 AI 正文明确写到某个角色在长期规划上有实际推进 / 变化时，才写 ~ 分类｜标题｜规划进展:已发生的事实；没有发生就不写；不写「打算 / 下一步 / 准备去做」；不得改 长期规划；不得让角色凭空出场或新增正文没有写的行动、地点、事件、结果；'
+      + (god ? '正文没有写出的事不能写成进展。' : '玩家没有做过的事不能写成进展。') + '）\n'
       + lines.join('\n');
   }
-  function mgrUserPrompt(task) {
+  function mgrUserPrompt(task, floorIdx) {
     const dirOnly = task === 'dir';
     const cfg = mgrCfg();
     const base = normBase(readBase());
@@ -1725,7 +1758,13 @@
       secs.push('【最近事件（已记录，不要重复记；@ 事件 行用）】\n' + evTxt);
     }
     if (!dirOnly) {
-      const planCtx = mgrPlanContextText(base);
+      let lastAiText = '';
+      try {
+        const arrM = ctx().chat || [];
+        const aiIdx = (floorIdx != null && arrM[floorIdx]) ? floorIdx : mgrLastAiIdx();
+        if (aiIdx >= 0 && arrM[aiIdx] && !arrM[aiIdx].is_user) lastAiText = mgrStripEdit(arrM[aiIdx].mes || '');
+      } catch (e) {}
+      const planCtx = mgrPlanContextText(base, lastAiText);
       if (planCtx) secs.push(planCtx);
     }
     /* v5.2.0 优化 3：把玩家币种与账户单独列清楚（新建 / 删除账户要照这里的币种名、账户名写） */
@@ -1884,7 +1923,7 @@
       }
       if (o0.patches[key] && !opts.force) return { ok: true, skipped: true, why: 'already' };
       if (o0.basis && !forcedBase) weAdoptExternal(o0, id);
-      const rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt());
+      const rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt('floor', id));
       if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) { log('[副API管理] 模式已切换，丢弃本次结果'); return { ok: false, why: 'mode_changed' }; }
       if (chatKey0 && orgChatKey() !== chatKey0) { log('[副API管理] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
       arr = []; try { arr = ctx().chat || []; } catch (e) { arr = []; }

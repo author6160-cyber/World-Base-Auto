@@ -206,8 +206,6 @@ export function buildProtocolText(text, catsRaw) {
     if (/^  势力关系：/.test(line)) return ['势力组织'];
     if (/^  位置：/.test(line)) return ['势力组织', '地理环境'];
     if (/^  主人：/.test(line)) return ['角色'];
-    if (/^  关联：/.test(line)) return ['历史', '角色'];
-    if (/^  解除：/.test(line)) return ['角色', '地理环境'];
     return null;
   };
   const out = [];
@@ -228,6 +226,22 @@ export function buildProtocolText(text, catsRaw) {
     }
     const ce = extraOf[line];
     if (ce && cats[ce] && (cats[ce].off || cats[ce].prompt)) continue;
+    if (/^  关联：/.test(line)) {
+      const targets = [!offSet['角色'] ? '林知夏' : '', !offSet['势力组织'] ? '青龙会' : '', !offSet['地理环境'] ? '北京' : ''].filter(Boolean);
+      if (offSet['历史'] || !targets.length) continue;
+      if (!offSet['角色'] && !offSet['地理环境']) out.push(line);
+      else out.push('  关联：= 三年前的大火｜' + targets.join(',') + '｜关联');
+      continue;
+    }
+    if (/^  解除：/.test(line)) {
+      const hasAnyRel = !offSet['角色'] || !offSet['势力组织'] || (!offSet['历史'] && !offSet['地理环境']);
+      if (!hasAnyRel) continue;
+      if (!offSet['角色'] && !offSet['地理环境']) out.push(line);
+      else if (!offSet['角色']) out.push('  解除：- = 沈砚｜林知夏｜角色关系');
+      else if (!offSet['势力组织']) out.push('  解除：- = 青龙会｜赤焰教｜势力关系');
+      else out.push('  解除：- = 三年前的大火｜北京｜关联');
+      continue;
+    }
     const need = lineNeeds(line);
     if (need && need.some((c) => offSet[c])) continue;
     out.push(line);
@@ -1712,9 +1726,8 @@ export function teardownExtension() {
   warnedApiUnavailable = false;
   formatterHookedObj = null;
   hideDiag.hookReg = false; hideDiag.hookHits = 0; hideDiag.last = null;
-  chatObserver = null; obsScheduled = false;
-  globalThis.__sjdaExtBuiltinHide = false;
   stopChatObserver();
+  globalThis.__sjdaExtBuiltinHide = false;
   unhookExtAll();
   clearLegacyRuleSlots();
   if (editorHandle) {

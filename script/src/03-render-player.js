@@ -312,8 +312,8 @@
   const PLAYER_INJECT_KEY = 'sjda_pinject';                                  // 全局开关（默认开；'0' 关）
 
   /* ---------- v6.3.0 叙事视角（玩法模式：玩家 / 观察 / 上帝）· 按聊天存 ----------
-   * player   = 玩家做决定；AI 只补极短、无后果的本能反应与应答（默认）
-   * observer = AI 可写玩家角色的行动与小决定，但不得用其决定强推剧情、不得写重大 / 不可逆决定
+   * player   = 玩家做决定；AI 充分演活用户输入并在互动中自然写出日常动作/神态/简短应答（默认）
+   * observer = AI 按性格与处境让玩家角色自主行动、发起对话与日常取舍，仅避免不可逆重大抉择
    * god      = 用户不扮演该角色：玩家条目按普通「角色·人物」渲染与写入，AI 自然演绎 */
   const PLAY_MODE_KEY = 'sjda_playmode';
   const PLAY_MODES = ['player', 'observer', 'god'];

@@ -35,13 +35,13 @@
  * 安装：酒馆助手 → 脚本库 → 新建脚本 → 粘贴本文件 → 启用；
  *       并导入同目录《世界基底-自动-世界书.json》。
  * ============================================================ */
-export const EDITOR_VERSION = '6.7.0';
+export const EDITOR_VERSION = '6.7.1';
 export function bootEditor() {
   'use strict';
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION = '6.7.0';
+  const VERSION = '6.7.1';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -1609,8 +1609,8 @@ export function bootEditor() {
   const PLAYER_INJECT_KEY = 'sjda_pinject';                                  // 全局开关（默认开；'0' 关）
 
   /* ---------- v6.3.0 叙事视角（玩法模式：玩家 / 观察 / 上帝）· 按聊天存 ----------
-   * player   = 玩家做决定；AI 只补极短、无后果的本能反应与应答（默认）
-   * observer = AI 可写玩家角色的行动与小决定，但不得用其决定强推剧情、不得写重大 / 不可逆决定
+   * player   = 玩家做决定；AI 充分演活用户输入并在互动中自然写出日常动作/神态/简短应答（默认）
+   * observer = AI 按性格与处境让玩家角色自主行动、发起对话与日常取舍，仅避免不可逆重大抉择
    * god      = 用户不扮演该角色：玩家条目按普通「角色·人物」渲染与写入，AI 自然演绎 */
   const PLAY_MODE_KEY = 'sjda_playmode';
   const PLAY_MODES = ['player', 'observer', 'god'];
@@ -3132,12 +3132,12 @@ export function bootEditor() {
         return '\n【下一步剧情 · 本轮引导】\n'
           + '把下面这一拍自然写进正文（作者给本轮的方向引导，不是正文；不要照抄序号 / 类型标签）：\n'
           + list
-          + '\n（只写这一拍；若与玩家本轮输入冲突，以玩家输入为准；不要照抄标签；不要改写设定条目。）';
+          + '\n（只写这一拍；' + (isGodMode() ? '若与本轮用户输入冲突，以用户输入为准' : '若与玩家本轮输入冲突，以玩家输入为准') + '；不要照抄标签；不要改写设定条目。）';
       }
       return '\n【下一步剧情 · 本轮引导】\n'
         + '按 1 → ' + beats.length + ' 的顺序把以下节拍自然写进正文（作者给本轮的方向引导，不是正文；不要照抄序号 / 类型标签）：\n'
         + list
-        + '\n（按顺序写：上一拍发生后再写下一拍；可自然衔接，不要调换顺序或跳过关键节拍；若与玩家本轮输入冲突，以玩家输入为准；不要照抄标签；不要改写设定条目。）';
+        + '\n（按顺序写：上一拍发生后再写下一拍；可自然衔接，不要调换顺序或跳过关键节拍；' + (isGodMode() ? '若与本轮用户输入冲突，以用户输入为准' : '若与玩家本轮输入冲突，以玩家输入为准') + '；不要照抄标签；不要改写设定条目。）';
     }
     const t = storyNextText();
     if (!t) return '';
@@ -3150,8 +3150,10 @@ export function bootEditor() {
     try {
       if (isLegacyChat()) return '';
       const st = readStory();
+      const god = isGodMode();
+      const pInj = playerInjectOn();
       const ids = ((st.scene && st.scene.present) || []).slice();
-      if (readPlayMode() !== 'god') {
+      if (!god && pInj) {
         const plP = playerOf(base);
         if (plP && plP.id && ids.indexOf(plP.id) < 0) ids.push(plP.id);
       }
@@ -3164,6 +3166,7 @@ export function bootEditor() {
         const loc = findItemById(base, id);
         const it = loc && loc.item;
         if (!it || it.rel || loc.cat !== '角色' || String(it.sub || '') !== '人物' || !isItemOn(it)) continue;
+        if (it.player && !pInj) continue;
         const f = it.fields || {};
         const plan = String(f['长期规划'] == null ? '' : f['长期规划']).replace(/\s+/g, ' ').trim();
         const prog = String(f['规划进展'] == null ? '' : f['规划进展']).replace(/\s+/g, ' ').trim();
@@ -3175,7 +3178,10 @@ export function bootEditor() {
         lines.push(line);
       }
       if (!lines.length) return '';
-      return '\n【人物长期规划 · 背景】\n（只是角色自己的长期意愿与已发生的进展，不是本轮任务，可完全忽略；场景没有自然机会就不提。不得让角色凭空出现、瞬移、切场或快进 / 跳过时间；不得替玩家决定；时间只随玩家行动与场景自然流动。）\n' + lines.join('\n');
+      const tailGuard = god
+        ? '时间只随剧情与场景自然流动。'
+        : '不得替玩家决定；时间只随玩家行动与场景自然流动。';
+      return '\n【人物长期规划 · 背景】\n（只是角色自己的长期意愿与已发生的进展，不是本轮任务，可完全忽略；场景没有自然机会就不提。不得让角色凭空出现、瞬移、切场或快进 / 跳过时间；' + tailGuard + '）\n' + lines.join('\n');
     } catch (e) { return ''; }
   }
   function planContextBlock(base) { return planContextText(base) || ''; }
@@ -3185,15 +3191,15 @@ export function bootEditor() {
   const PLAY_MODE_PROMPT = {
     player: [
       '【叙事视角 · 玩家模式】',
-      '- <user> 由用户扮演：<user> 的决定、选择、承诺、表态只能来自用户输入（<latest_input>）。',
-      '- 可以在恰当处为 <user> 补极短、无后果的本能反应与应答（点头、接过、让路、应一声、跟着走等，1–2 句以内），不要让 <user> 在场景里像不存在。',
-      '- 不得替 <user> 做决定 / 选择 / 表态、使用物品技能或花钱、发动攻击；不写 <user> 的心理独白；场景照常推进，不要停下来等用户回应。',
+      '- <user> 由用户扮演：围绕用户输入（<latest_input>）充分展开 <user> 的动作、神态、走位、语气与肢体细节，把用户的意图自然演活，不要一笔带过。',
+      '- 在场景互动中保持 <user> 持续在场并积极参与：照其性格、身份与习惯，自然写出 <user> 的日常动作、神态变化、移动、接物、观察、寒暄与简短应答（可穿插多处，不限于一两句），让 <user> 像活在场里的人而非旁观镜头。',
+      '- 守住主导权边界：不得替 <user> 做有实质后果的决定 / 选择 / 立场表态 / 重大承诺，不擅自使用关键物品技能、花钱或发动攻击，不写 <user> 的心理独白；场景照常推进，不要停下来等用户回应。',
     ].join('\n'),
     observer: [
       '【叙事视角 · 观察模式】',
-      '- <user> 由你按处境自然演绎：可写 <user> 的动作与小决定（应答、跟随、帮忙、选方向、是否开口），保持人物鲜活。',
-      '- 不得把 <user> 当作剧情推进器：不安排他人等 <user> 表态、不让 <user> 承担关键节点 / 关键选择、不写「因为 <user> 的决定触发了某事」；世界与他人照常自行推进。',
-      '- 不得替 <user> 做重大或不可逆决定（背叛、告白、牺牲、杀人、重大承诺）；不要停下来等用户回应。',
+      '- <user> 由你按其性格、习惯、处境与长期规划自主演绎：<user> 是有独立意志的角色，主动推进自己的日常与事务——可自主发起对话、提问、拒绝、探索、调查、交涉、选择去向与常规取舍，不必等他人带动或只做被动跟随。',
+      '- 若用户输入（<latest_input>）给出了具体言行或意图，自然顺应；用户未介入时，由 <user> 自行决定并展开行动；世界与他人也按各自逻辑自行推进，不必停下来等用户回应，也不要刻意让全场围着 <user> 转。',
+      '- 仅保留不可逆红线：避免替 <user> 做彻底不可逆的重大人生抉择（背叛、告白、牺牲、杀人、终身承诺）；其余日常判断、行动与态度表态均可由 <user> 自主完成。',
     ].join('\n'),
     god: [
       '【叙事视角 · 上帝模式】',
@@ -3667,10 +3673,11 @@ export function bootEditor() {
     }
     return out;
   }
-  function fieldsText(it, cat, sub) {
+  function fieldsText(it, cat, sub, skipKeys) {
     const out = [];
     for (const f of fieldsOf(cat, sub || (it && it.sub))) {
       if (f.t === 'rel') continue;
+      if (skipKeys && skipKeys.indexOf(f.k) >= 0) continue;
       const v = String(((it && it.fields) || {})[f.k] == null ? '' : it.fields[f.k]);
       if (v.trim() !== '') out.push(v.trim());
     }
@@ -4684,8 +4691,8 @@ export function bootEditor() {
   function playModeBarHtml() {
     const cur = readPlayMode();
     const desc = {
-      player: '玩家做决定；AI 只补极短、无后果的本能反应与应答，不替你做决定。适合自己主导剧情（预设里旧的玩家主导权条目请停用）。',
-      observer: 'AI 可写玩家角色的动作与小决定，但不会用其决定强推剧情；重大 / 不可逆决定仍留给玩家。',
+      player: '玩家做决定；AI 会充分演活你的输入并在场景互动中自然写出你的动作、神态与简短应答，不替你做有后果的决定。适合自己主导剧情（预设里旧的玩家主导权条目请停用）。',
+      observer: 'AI 按性格与处境让玩家角色自主行动、发起对话与日常取舍（不再只是被动跟随）；仅避免替你做不可逆重大抉择，随时可插手。',
       god: '用户不扮演该角色：它按普通角色由 AI 自然演绎（无触发词则常驻）；玩家页仍可编辑资料、金钱与物品。',
     };
     const btn = (m) => '<button class="sjda-playmode-btn' + (cur === m ? ' sjda-playmode-on' : '') + '" data-sjda-playmode="' + m + '"' + (cur === m ? ' aria-pressed="true"' : '') + '>' + PLAY_MODE_LABEL[m] + '</button>';
@@ -4910,11 +4917,14 @@ export function bootEditor() {
     });
     return UI.nextDraft;
   }
-  function nextBeatRowHtml(b, i, n) {
-    const typeOpts = NEXT_BEAT_TYPES.map((t) => '<option value="' + esc(t) + '"' + (b.type === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
-    const ph = (b.type === '整段')
+  function nextBeatPlaceholder(type) {
+    return (type === '整段')
       ? '整段自由文本（不编号，按原来的单块方式引导）'
       : '这一拍写什么（如：沈砚推门走进茶馆，目光扫过堂内……）';
+  }
+  function nextBeatRowHtml(b, i, n) {
+    const typeOpts = NEXT_BEAT_TYPES.map((t) => '<option value="' + esc(t) + '"' + (b.type === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
+    const ph = nextBeatPlaceholder(b.type);
     return '<div class="sjda-nextbeat" data-sjda-beat-row="' + i + '">'
       + '<div class="sjda-nbhead"><span class="sjda-nbnum" title="正文顺序">' + (i + 1) + '</span>'
       + '<select class="sjda-input sjda-nbtype" data-sjda-beat-type="' + i + '" title="这一拍的类型（只作标记；顺序按行位置）">' + typeOpts + '</select>'
@@ -6340,7 +6350,7 @@ export function bootEditor() {
         if (!it || it.rel || !isItemOn(it)) continue;
         if (isPlayerItem(it) && !isGodMode()) continue;
         if (Array.isArray(it.trigger) && it.trigger.length) continue;
-        const n = fieldsText(it, c.name, it.sub).length;
+        const n = fieldsText(it, c.name, it.sub, PLAN_FIELD_KEYS).length;
         if (n >= 30) bigConst.push({ id: String(it.id || ''), t: String(it.title || '（无标题）'), n: n });
       }
     }
@@ -6385,14 +6395,14 @@ export function bootEditor() {
       : '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">无</span></div>'
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';
     /* v6.3.0：叙事视角块（玩家 / 观察 / 上帝三模式之一，附在注入最末、最靠近用户消息）
-     * v6.5.0：与 injectCore 同源 —— 没有任何可注入内容（空设定 / 无下一步剧情 / 无剧情简报）时不注入视角块 */
+     * v6.5.0：与 injectCore 同源 —— 没有任何可注入内容（空设定 / 无下一步剧情 / 无人物长期规划）时不注入视角块 */
     const hasAnyWorld = !!(abBody || nextStoryBlock() || planInj);
     const playInj = hasAnyWorld ? playPerspectiveText() : '';
     const playInjBlock = '<div class="sjda-injblock" data-sjda-injplaymode="1"><div class="sjda-injhead">叙事视角<span class="sjda-injmeta">' + esc(PLAY_MODE_LABEL[readPlayMode()]) + ' · ' + playInj.length + ' 字</span></div>'
       + '<div class="sjda-injbody"><div class="sjda-injtip">由玩家页最顶上的「叙事视角」三选一决定（每局独立，默认玩家模式）；附在注入最末，靠近用户输入。与预设里旧的玩家主导权条目二选一，别同时开。</div>'
       + (playInj
         ? '<pre class="sjda-injtext sjda-injstorytext">' + esc(playInj) + '</pre>'
-        : '<div class="sjda-formhint">当前没有任何可注入内容（空设定且无下一步剧情 / 剧情简报），视角块本轮不注入。</div>')
+        : '<div class="sjda-formhint">当前没有任何可注入内容（空设定且无下一步剧情 / 人物长期规划），视角块本轮不注入。</div>')
       + '</div></div>';
 
     return weDiagCardHtml()
@@ -7665,7 +7675,6 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-trashmain{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto;}
 #${PANEL_ID} .sjda-forcebadge{color:var(--sjda-warn);background:var(--sjda-warn-bg);border-color:var(--sjda-warn-bd);font-weight:600;}
 #${PANEL_ID} .sjda-tplold{opacity:.78;background:var(--sjda-subtle);}
-#${PANEL_ID} .sjda-focusbadge{display:inline-block;font-size:10.5px;font-weight:600;line-height:19px;padding:0 7px;border-radius:999px;color:var(--sjda-warn);background:var(--sjda-warn-bg);border:1px solid var(--sjda-warn-bd);flex:0 0 auto;}
 /* ---------- v6.7.0 下一步剧情 · 有序节拍 ---------- */
 #${PANEL_ID} .sjda-nblist{display:flex;flex-direction:column;gap:8px;margin-top:8px;}
 #${PANEL_ID} .sjda-nextbeat{border:1px solid var(--sjda-border);border-radius:10px;padding:8px 9px;background:var(--sjda-bg);}
@@ -9218,7 +9227,7 @@ export function bootEditor() {
         : '3. 整理与记录合并成一批（原「整理」功能已并入）：先记录本轮正文的新事实；再顺手整理整库——① 触发词：补齐该有的叫法、把冗余收敛为彼此不重叠的最短叫法；② 关系：补齐设定里已经明确写出但还缺的关系边、修正写反或写错的称谓、去掉重复边。整理只依据【设定库现状】/【条目目录】里能明确找到的依据，拿不准就不动；不要借整理改写已有条目的内容字段（内容只按本轮正文的新事实改）。',
       '4. 改已有条目只用 ~，只写本轮有新信息的字段（或要整理的 触发 / 粘性 / 停用 / 标题 / 上级 等控制项）；+ 只用于新建；删除用 -；关系用 = 行；解除关系用 - = …；玩家金钱/物品/负债用 $ 行；设定方向达成用 ! 行；拿不准用 ? 行。',
       '5. 标了「锁定」或「禁整」的条目不能改、不能删、关系也不能动；标了「停用」的当它不在场（不要改）。玩家条目的触发词不动；玩家条目不能删；玩家的名称、性别不能改。',
-      '  长期规划：`长期规划` 由作者填写，不能改、不能删；`规划进展` 只在最后一条 AI 正文明确写到该角色在长期规划上有实际推进时，才用 ~ 分类｜标题｜规划进展:已发生的事实 更新（一句完整的事实，只写正文已经发生的事）；没有发生就不写，不写打算 / 下一步 / 计划要做；不得改 长期规划；不得让角色凭空出场或新增正文没有写的行动、地点、事件、结果；玩家没有做过的事不能写成进展。',
+      '  长期规划：`长期规划` 由作者填写，不能改、不能删；`规划进展` 只在最后一条 AI 正文明确写到该角色在长期规划上有实际推进时，才用 ~ 分类｜标题｜规划进展:已发生的事实 更新（一句完整的事实，只写正文已经发生的事）；没有发生就不写，不写打算 / 下一步 / 计划要做；不得改 长期规划；不得让角色凭空出场或新增正文没有写的行动、地点、事件、结果；' + (god ? '正文没有写出的事不能写成进展。' : '玩家没有做过的事不能写成进展。'),
       dirOnly
         ? '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：优先把方向要求真的落地，拿不准的不要写。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有可执行的方向改动就输出 <world_edit></world_edit>。'
         : '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：先保证本轮正文，再顺手整理。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有值得记录的变化且无需整理就输出 <world_edit></world_edit>。',
@@ -9345,12 +9354,43 @@ export function bootEditor() {
   }
   /* v6.6.0：管理员上下文里只列「当前在场」且写了长期规划的人物 / 玩家（与主 AI 注入同一在场口径；
    * 只在正文明确发生推进时更新「规划进展」，不改「长期规划」）。 */
-  function mgrPlanContextText(base) {
+  function mgrPlanContextText(base, lastAiText) {
     const lines = [];
     const st = readStory();
+    const god = isGodMode();
+    const pInj = playerInjectOn();
     const ids = ((st.scene && st.scene.present) || []).slice();
     const pl = playerOf(base);
-    if (readPlayMode() !== 'god' && pl && pl.id && ids.indexOf(pl.id) < 0) ids.push(pl.id);
+    if (!god && pInj && pl && pl.id && ids.indexOf(pl.id) < 0) ids.push(pl.id);
+    if (lastAiText) {
+      const roleCat = ((base && base.cats) || []).find((c) => c && c.name === '角色');
+      for (const it of ((roleCat && roleCat.items) || [])) {
+        if (!it || it.rel || String(it.sub || '') !== '人物' || !isItemOn(it)) continue;
+        if (it.player && !pInj) continue;
+        if (ids.indexOf(it.id) >= 0) continue;
+        const f = it.fields || {};
+        const plan = String(f['长期规划'] == null ? '' : f['长期规划']).replace(/\s+/g, ' ').trim();
+        const prog = String(f['规划进展'] == null ? '' : f['规划进展']).replace(/\s+/g, ' ').trim();
+        if (!plan && !prog) continue;
+        const toks = [];
+        const t = String(it.title || '').trim();
+        if (it.player && (isUserMacroName(t) || t === PLAYER_LEGACY_NAME)) {
+          let pn = '';
+          try { const w = curPersona(); pn = String((w && w.name) || '').trim(); } catch (e) {}
+          if (!pn) { try { pn = String(ctx().name1 || '').trim(); } catch (e) {} }
+          if (pn) toks.push(pn);
+          if (god && Array.isArray(it.trigger)) {
+            for (const tr of it.trigger) { const ts = String(tr || '').trim(); if (ts) toks.push(ts); }
+          }
+        } else {
+          if (t) toks.push(t);
+          if (Array.isArray(it.trigger)) {
+            for (const tr of it.trigger) { const ts = String(tr || '').trim(); if (ts) toks.push(ts); }
+          }
+        }
+        if (toks.some((tok) => tok && lastAiText.indexOf(tok) >= 0)) ids.push(it.id);
+      }
+    }
     const seen = {};
     for (const id of ids) {
       if (!id || seen[id]) continue;
@@ -9358,6 +9398,7 @@ export function bootEditor() {
       const loc = findItemById(base, id);
       const it = loc && loc.item;
       if (!it || it.rel || loc.cat !== '角色' || String(it.sub || '') !== '人物' || !isItemOn(it)) continue;
+      if (it.player && !pInj) continue;
       const f = it.fields || {};
       const plan = String(f['长期规划'] == null ? '' : f['长期规划']).replace(/\s+/g, ' ').trim();
       const prog = String(f['规划进展'] == null ? '' : f['规划进展']).replace(/\s+/g, ' ').trim();
@@ -9369,15 +9410,16 @@ export function bootEditor() {
         if (!pn) { try { pn = String(ctx().name1 || '').trim(); } catch (e) {} }
         if (pn) nm = pn;
       }
-      const tag = it.player ? (isGodMode() ? '主角' : '玩家') : '';
+      const tag = it.player ? (god ? '主角' : '玩家') : '';
       lines.push('- ' + nm + (tag ? ('（' + tag + '）') : '') + '｜长期规划：' + (plan || '（未填）') + '｜当前规划进展：' + (prog || '（空）'));
     }
     if (!lines.length) return '';
     return '【人物长期规划（作者锁定；只记录已发生的进展）】\n'
-      + '（只列当前在场人物。只有最后一条 AI 正文明确写到某个在场角色在长期规划上有实际推进 / 变化时，才写 ~ 分类｜标题｜规划进展:已发生的事实；没有发生就不写；不写「打算 / 下一步 / 准备去做」；不得改 长期规划；不得让角色凭空出场或新增正文没有写的行动、地点、事件、结果；玩家没有做过的事不能写成进展。）\n'
+      + '（只列当前在场及本轮正文出场人物。只有最后一条 AI 正文明确写到某个角色在长期规划上有实际推进 / 变化时，才写 ~ 分类｜标题｜规划进展:已发生的事实；没有发生就不写；不写「打算 / 下一步 / 准备去做」；不得改 长期规划；不得让角色凭空出场或新增正文没有写的行动、地点、事件、结果；'
+      + (god ? '正文没有写出的事不能写成进展。' : '玩家没有做过的事不能写成进展。') + '）\n'
       + lines.join('\n');
   }
-  function mgrUserPrompt(task) {
+  function mgrUserPrompt(task, floorIdx) {
     const dirOnly = task === 'dir';
     const cfg = mgrCfg();
     const base = normBase(readBase());
@@ -9404,7 +9446,13 @@ export function bootEditor() {
       secs.push('【最近事件（已记录，不要重复记；@ 事件 行用）】\n' + evTxt);
     }
     if (!dirOnly) {
-      const planCtx = mgrPlanContextText(base);
+      let lastAiText = '';
+      try {
+        const arrM = ctx().chat || [];
+        const aiIdx = (floorIdx != null && arrM[floorIdx]) ? floorIdx : mgrLastAiIdx();
+        if (aiIdx >= 0 && arrM[aiIdx] && !arrM[aiIdx].is_user) lastAiText = mgrStripEdit(arrM[aiIdx].mes || '');
+      } catch (e) {}
+      const planCtx = mgrPlanContextText(base, lastAiText);
       if (planCtx) secs.push(planCtx);
     }
     /* v5.2.0 优化 3：把玩家币种与账户单独列清楚（新建 / 删除账户要照这里的币种名、账户名写） */
@@ -9563,7 +9611,7 @@ export function bootEditor() {
       }
       if (o0.patches[key] && !opts.force) return { ok: true, skipped: true, why: 'already' };
       if (o0.basis && !forcedBase) weAdoptExternal(o0, id);
-      const rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt());
+      const rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt('floor', id));
       if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) { log('[副API管理] 模式已切换，丢弃本次结果'); return { ok: false, why: 'mode_changed' }; }
       if (chatKey0 && orgChatKey() !== chatKey0) { log('[副API管理] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
       arr = []; try { arr = ctx().chat || []; } catch (e) { arr = []; }
@@ -10894,7 +10942,7 @@ export function bootEditor() {
         let badField = false;
         for (const k of Object.keys(fieldsIn)) {
           const fk = normFieldKey(cname, sub, k);
-          if (!fk) { errors.push('[' + where + '] 字段「' + k + '」不在模板里（' + weFieldListHint(cname, sub) + '）'); badField = true; continue; }
+          if (!fk) { errors.push('[' + where + '] 字段「' + k + '」不在模板里（' + weFieldListHint(cname, sub, { includeAuthorOnly: true }) + '）'); badField = true; continue; }
           const fd = fieldsOf(cname, sub).find((f) => f.k === fk);
           if (fd && fd.t === 'rel') { errors.push('[' + where + '] 「' + fk + '」是关系型字段，请写在「关系」数组里'); badField = true; continue; }
           const v = fieldsIn[k];
@@ -11033,7 +11081,7 @@ export function bootEditor() {
       const head = '导入校验未通过（' + errors.length + ' 处）：\n';
       return { ok: false, error: head + errors.slice(0, 30).map((x, i) => (i + 1) + '. ' + x).join('\n') + (errors.length > 30 ? '\n…还有 ' + (errors.length - 30) + ' 处' : '') };
     }
-    /* v6.5.0：可选附带项（分类配置 / 叙事视角 / 剧情事件）—— 只解析不落盘，由 doImportCommit 应用 */
+    /* v6.5.0：可选附带项（分类配置 / 叙事视角）—— 只解析不落盘，由 doImportCommit 应用 */
     const extra = {};
     if (port.分类配置 && typeof port.分类配置 === 'object' && !Array.isArray(port.分类配置)) {
       const cm = normCatsMapE(port.分类配置);
@@ -11757,7 +11805,13 @@ export function bootEditor() {
       const t = e.target;
       if (!t || !t.getAttribute) return;
       /* v6.7.0 剧情页：下一步剧情节拍类型（只记进草稿，不重绘免失焦；行顺序仍由 ↑ ↓ 决定） */
-      if (t.getAttribute('data-sjda-beat-type') != null) { syncNextDraftFromDom(); return; }
+      if (t.getAttribute('data-sjda-beat-type') != null) {
+        syncNextDraftFromDom();
+        const row = t.closest ? t.closest('[data-sjda-beat-row]') : null;
+        const ta = row && row.querySelector ? row.querySelector('[data-sjda-beat-text]') : null;
+        if (ta) ta.placeholder = nextBeatPlaceholder(t.value);
+        return;
+      }
       /* v5.1.0 自动整理：间隔 / 整理模型（全局设置，改完存盘即可，不重绘浮层免丢焦点） */
       if (t.getAttribute('data-sjda-orgevery') != null) {
         const n = Math.floor(Number(t.value));
@@ -12599,9 +12653,10 @@ export function bootEditor() {
     return { cat, sub: '' };
   }
 
-  function weFieldListHint(cat, sub) {
+  function weFieldListHint(cat, sub, opts) {
     const fs = fieldsOf(cat, sub);
-    const plain = fs.filter((f) => f.t !== 'rel');
+    const includeAuthorOnly = !!(opts && opts.includeAuthorOnly);
+    const plain = fs.filter((f) => f.t !== 'rel' && (includeAuthorOnly || f.k !== '长期规划'));
     const req = plain.filter((f) => f.req).map((f) => f.k);
     const opt = plain.filter((f) => !f.req).map((f) => f.k);
     const rels = fs.filter((f) => f.t === 'rel').map((f) => f.k);

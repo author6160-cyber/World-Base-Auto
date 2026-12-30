@@ -252,10 +252,11 @@
     }
     return out;
   }
-  function fieldsText(it, cat, sub) {
+  function fieldsText(it, cat, sub, skipKeys) {
     const out = [];
     for (const f of fieldsOf(cat, sub || (it && it.sub))) {
       if (f.t === 'rel') continue;
+      if (skipKeys && skipKeys.indexOf(f.k) >= 0) continue;
       const v = String(((it && it.fields) || {})[f.k] == null ? '' : it.fields[f.k]);
       if (v.trim() !== '') out.push(v.trim());
     }
@@ -1269,8 +1270,8 @@
   function playModeBarHtml() {
     const cur = readPlayMode();
     const desc = {
-      player: '玩家做决定；AI 只补极短、无后果的本能反应与应答，不替你做决定。适合自己主导剧情（预设里旧的玩家主导权条目请停用）。',
-      observer: 'AI 可写玩家角色的动作与小决定，但不会用其决定强推剧情；重大 / 不可逆决定仍留给玩家。',
+      player: '玩家做决定；AI 会充分演活你的输入并在场景互动中自然写出你的动作、神态与简短应答，不替你做有后果的决定。适合自己主导剧情（预设里旧的玩家主导权条目请停用）。',
+      observer: 'AI 按性格与处境让玩家角色自主行动、发起对话与日常取舍（不再只是被动跟随）；仅避免替你做不可逆重大抉择，随时可插手。',
       god: '用户不扮演该角色：它按普通角色由 AI 自然演绎（无触发词则常驻）；玩家页仍可编辑资料、金钱与物品。',
     };
     const btn = (m) => '<button class="sjda-playmode-btn' + (cur === m ? ' sjda-playmode-on' : '') + '" data-sjda-playmode="' + m + '"' + (cur === m ? ' aria-pressed="true"' : '') + '>' + PLAY_MODE_LABEL[m] + '</button>';
@@ -1495,11 +1496,14 @@
     });
     return UI.nextDraft;
   }
-  function nextBeatRowHtml(b, i, n) {
-    const typeOpts = NEXT_BEAT_TYPES.map((t) => '<option value="' + esc(t) + '"' + (b.type === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
-    const ph = (b.type === '整段')
+  function nextBeatPlaceholder(type) {
+    return (type === '整段')
       ? '整段自由文本（不编号，按原来的单块方式引导）'
       : '这一拍写什么（如：沈砚推门走进茶馆，目光扫过堂内……）';
+  }
+  function nextBeatRowHtml(b, i, n) {
+    const typeOpts = NEXT_BEAT_TYPES.map((t) => '<option value="' + esc(t) + '"' + (b.type === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
+    const ph = nextBeatPlaceholder(b.type);
     return '<div class="sjda-nextbeat" data-sjda-beat-row="' + i + '">'
       + '<div class="sjda-nbhead"><span class="sjda-nbnum" title="正文顺序">' + (i + 1) + '</span>'
       + '<select class="sjda-input sjda-nbtype" data-sjda-beat-type="' + i + '" title="这一拍的类型（只作标记；顺序按行位置）">' + typeOpts + '</select>'

@@ -96,6 +96,12 @@ const origGlobals = {
 
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
+let moDisconnectCount = 0;
+const origMoDisconnect = dom.window.MutationObserver.prototype.disconnect;
+dom.window.MutationObserver.prototype.disconnect = function (...args) {
+  moDisconnectCount++;
+  return origMoDisconnect.apply(this, args);
+};
 globalThis.MutationObserver = dom.window.MutationObserver;
 globalThis.__SJDA_EXT_NO_AUTOBOOT = true;
 dom.window.toastr = { success() {}, warning() {}, error() {}, info() {} };
@@ -562,7 +568,9 @@ console.log('\n=== 6. 扩展设置抽屉打开单面板 + 旧世界书冲突提�
 
 console.log('\n=== 7. onDisable() 彻底卸载清理 ===');
 {
+  const moBefore = moDisconnectCount;
   await extMod.onDisable();
+  check('卸载时已调用 MutationObserver.disconnect() 断开聊天观察器', moDisconnectCount > moBefore, moBefore + ' -> ' + moDisconnectCount);
   const pAfterOff = { globalLore: [], characterLore: [], chatLore: [], personaLore: [] };
   fire('worldinfo_entries_loaded', pAfterOff);
   check('卸载后已解除 WORLDINFO_ENTRIES_LOADED 监听，不再注入条目', pAfterOff.globalLore.length === 0);

@@ -87,10 +87,15 @@ console.log('\n=== 1. 写入协议 03 分段拼装（纯函数） ===');
   check('停用 角色：键行 + 衣装 / 当前状态写法行全部去掉；其它分类与通用规则（关系八种等）保留',
     !offRole.includes('  角色（可写 类别:人物') && !offRole.includes('- 衣装：') && !offRole.includes('- 当前状态：')
     && offRole.includes('  世界规则（必填：适用范围、规则内容）') && offRole.includes('  器物（必填：介绍。可选：特殊功能）')
-    && offRole.includes('- 关系不写进字段') && offRole.length < base.length);
+    && offRole.includes('- 关系不写进字段') && offRole.includes('  解除：- = 青龙会｜赤焰教｜势力关系')
+    && offRole.includes('  关联：= 三年前的大火｜青龙会,北京｜关联') && offRole.length < base.length, offRole);
   const offGeo = buildProtocolText(base, { cats: { '地理环境': { off: true } } });
-  check('停用 地理环境：键行 + 地理写法行去掉；历史写法仍保留',
-    !offGeo.includes('  地理环境（必填：介绍') && !offGeo.includes('- 地理：需要上级时才建上级') && offGeo.includes('- 「历史」只记正文没演出来'));
+  check('停用 地理环境：键行 + 地理写法行去掉；历史写法仍保留；解除 / 关联语法仍保留',
+    !offGeo.includes('  地理环境（必填：介绍') && !offGeo.includes('- 地理：需要上级时才建上级') && offGeo.includes('- 「历史」只记正文没演出来')
+    && offGeo.includes('  解除：- = 沈砚｜林知夏｜角色关系') && offGeo.includes('  关联：= 三年前的大火｜林知夏,青龙会｜关联'), offGeo);
+  const offAllRel = buildProtocolText(base, { cats: { '角色': { off: true }, '势力组织': { off: true }, '历史': { off: true } } });
+  check('停用 角色 + 势力组织 + 历史：解除 / 关联行同时去掉',
+    !offAllRel.includes('  解除：') && !offAllRel.includes('  关联：'), offAllRel);
   const offHist = buildProtocolText(base, { cats: { '历史': { off: true } } });
   check('停用 历史：键行 + 「历史」只记… 写法行去掉；地理写法仍保留',
     !offHist.includes('  历史（必填：历史内容）') && !offHist.includes('- 「历史」只记正文没演出来') && offHist.includes('- 地理：需要上级时才建上级'));
