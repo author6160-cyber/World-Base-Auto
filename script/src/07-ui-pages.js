@@ -36,7 +36,7 @@
       + '</div>'
       + '<div class="sjda-formhint" data-sjda-sumunsum="1">未总结事件：' + unsum + ' 条。' + (mgrIsSub() ? '' : '主模式不自动记事件（可手动记）；') + '</div>'
       + '<label class="sjda-mgrpick" style="margin-top:6px"><input type="checkbox" data-sjda-sumauto="1"' + (st.autoSum ? ' checked' : '') + '>'
-      + '<span>每 ' + STORY_AUTO_SUM_ROUNDS + ' 轮自动生成大总结（默认关；副 API 管理员完成后触发）</span></label>'
+      + '<span>每 ' + STORY_AUTO_SUM_ROUNDS + ' 轮或未总结满 ' + STORY_AUTO_SUM_EVENTS + ' 条自动生成大总结（默认关；副 API 管理员完成后触发）</span></label>'
       + '</div>';
   }
   function summaryEditSheet() {
@@ -171,16 +171,19 @@
     else toast('success', '大总结已生成（基于 ' + evs.length + ' 条事件）。');
     return { ok: true, sum };
   }
-  /* 自动大总结：默认关；开启后每 20 轮（AI 回复数）在管理员完成后触发一次（同一轮不重复触发）。 */
+  /* 自动大总结：默认关；开启后未总结事件满 12 条或每 20 轮（AI 回复数）在管理员完成后触发一次（同一轮不重复触发）。 */
   async function storyMaybeAutoSummary() {
     const st = readStory();
     if (!st.autoSum) return { ok: false, why: 'off' };
+    const unsum = storyUnsummarizedEvents(st, storyLatestSummary(st)).length;
+    if (!unsum) return { ok: false, why: 'no_events' };
     let arr = [];
     try { arr = ctx().chat || []; } catch (e) { arr = []; }
     const aiN = arr.filter((m) => m && !m.is_user).length;
-    if (aiN <= 0 || aiN % STORY_AUTO_SUM_ROUNDS !== 0) return { ok: false, why: 'not_now' };
+    const byEvents = unsum >= STORY_AUTO_SUM_EVENTS;
+    const byRounds = aiN > 0 && aiN % STORY_AUTO_SUM_ROUNDS === 0;
+    if (!byEvents && !byRounds) return { ok: false, why: 'not_now' };
     if (Number(st.autoSumAt) === aiN) return { ok: false, why: 'done' };
-    if (!storyUnsummarizedEvents(st, storyLatestSummary(st)).length) return { ok: false, why: 'no_events' };
     st.autoSumAt = aiN;
     writeStory(st);
     return await storyGenSummary({ auto: true });

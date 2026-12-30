@@ -1471,10 +1471,44 @@
    *          → ③ 大总结卡（手动生成 + 可选每 20 轮自动）→ ④ 事件流水（绑楼层，最新在上）。 */
   /* v6.7.0：下一步剧情 = 有序节拍（类型 + 内容；渲染/编辑都按行顺序）。
    * 草稿 UI.nextDraft = 行数组（不落盘）；旧聊天只有 text 时显示为一条「整段」。 */
+  function nextBeatActors(base) {
+    const out = [];
+    const seen = {};
+    const st = readStory();
+    const presentIds = new Set(((st.scene && st.scene.present) || []).map((x) => String(x || '')));
+    const roleCat = ((base && base.cats) || []).find((c) => c && c.name === '角色');
+    const people = ((roleCat && roleCat.items) || []).filter((it) => it && !it.rel && String(it.sub || '') === '人物' && isItemOn(it));
+    const nameOf = (it) => {
+      let nm = String(it.title || '').trim() || (it.player ? PLAYER_DEFAULT_NAME : '');
+      if (it.player && (isUserMacroName(nm) || nm === PLAYER_LEGACY_NAME)) {
+        let pn = '';
+        try { const w = curPersona(); pn = String((w && w.name) || '').trim(); } catch (e) {}
+        if (!pn) { try { pn = String(ctx().name1 || '').trim(); } catch (e) {} }
+        if (pn) nm = pn;
+      }
+      return nm;
+    };
+    const pushItem = (it, tag) => {
+      const nm = nameOf(it);
+      if (!nm || seen[nm]) return;
+      seen[nm] = 1;
+      out.push({ value: nm, label: nm + (tag ? (' · ' + tag) : '') });
+    };
+    for (const it of people) if (presentIds.has(String(it.id))) pushItem(it, '在场');
+    for (const it of people) if (it.player) pushItem(it, isGodMode() ? '主角' : '玩家');
+    for (const it of people) pushItem(it, '');
+    return out;
+  }
   function nextBeatRowsFromStory() {
     const st = readStory();
     const b = (st.next && Array.isArray(st.next.beats)) ? st.next.beats : [];
-    if (b.length) return b.map((x) => ({ type: x.type, text: x.text }));
+    if (b.length) {
+      return b.map((x) => {
+        const o = { type: x.type, text: x.text };
+        if (x.actor) o.actor = x.actor;
+        return o;
+      });
+    }
     const t = String((st.next && st.next.text) || '').trim();
     if (t) return [{ type: '整段', text: t }];
     return [{ type: '动作', text: '' }];
@@ -1483,30 +1517,56 @@
     if (Array.isArray(UI.nextDraft)) return UI.nextDraft;
     return nextBeatRowsFromStory();
   }
-  /* 把当前 DOM 里的行同步回草稿（输入 / 改类型 / 增删移 / 保存前都走这里，避免漏事件丢字） */
+  /* 把当前 DOM 里的行同步回草稿（输入 / 改类型 / 改角色 / 增删移 / 保存前都走这里，避免漏事件丢字） */
   function syncNextDraftFromDom() {
     const root = panelRoot();
     if (!root) return Array.isArray(UI.nextDraft) ? UI.nextDraft : [];
+    const keepEl = root.querySelector('[data-sjda-nextkeep]');
+    if (keepEl && typeof keepEl.checked === 'boolean') UI.nextKeepDraft = !!keepEl.checked;
     const rows = Array.from(root.querySelectorAll('[data-sjda-beat-row]'));
     if (!rows.length) return Array.isArray(UI.nextDraft) ? UI.nextDraft : [];
     UI.nextDraft = rows.map((row) => {
       const sel = row.querySelector('[data-sjda-beat-type]');
+      const act = row.querySelector('[data-sjda-beat-actor]');
       const ta = row.querySelector('[data-sjda-beat-text]');
-      return { type: String((sel && sel.value) || '动作'), text: String((ta && ta.value) || '') };
+      const o = { type: String((sel && sel.value) || '动作'), text: String((ta && ta.value) || '') };
+      const av = String((act && act.value) || '').trim();
+      if (av) o.actor = av;
+      return o;
     });
     return UI.nextDraft;
+  }
+  function nextKeepRender() {
+    if (typeof UI.nextKeepDraft === 'boolean') return UI.nextKeepDraft;
+    return !!(readStory().next && readStory().next.keep === true);
+  }
+  function nextDraftDirty(rows, keepVal) {
+    const stNx = readStory().next || {};
+    const savedNorm = storyNextBeatsNorm(Array.isArray(stNx.beats) && stNx.beats.length
+      ? stNx.beats
+      : (String(stNx.text || '').trim() ? [{ type: '整段', text: String(stNx.text).trim() }] : []));
+    const curNorm = storyNextBeatsNorm(rows);
+    return JSON.stringify(savedNorm) !== JSON.stringify(curNorm) || (stNx.keep === true) !== !!keepVal;
   }
   function nextBeatPlaceholder(type) {
     return (type === '整段')
       ? '整段自由文本（不编号，按原来的单块方式引导）'
       : '这一拍写什么（如：沈砚推门走进茶馆，目光扫过堂内……）';
   }
-  function nextBeatRowHtml(b, i, n) {
+  function nextBeatRowHtml(b, i, n, actors) {
     const typeOpts = NEXT_BEAT_TYPES.map((t) => '<option value="' + esc(t) + '"' + (b.type === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
+    const curAct = String(b.actor || '').trim();
+    const actorOpts = ['<option value="">（不限角色）</option>']
+      .concat((actors || []).map((a) => '<option value="' + esc(a.value) + '"' + (curAct === a.value ? ' selected' : '') + '>' + esc(a.label) + '</option>'));
+    if (curAct && !(actors || []).some((a) => a.value === curAct)) {
+      actorOpts.push('<option value="' + esc(curAct) + '" selected>' + esc(curAct) + '</option>');
+    }
     const ph = nextBeatPlaceholder(b.type);
     return '<div class="sjda-nextbeat" data-sjda-beat-row="' + i + '">'
       + '<div class="sjda-nbhead"><span class="sjda-nbnum" title="正文顺序">' + (i + 1) + '</span>'
       + '<select class="sjda-input sjda-nbtype" data-sjda-beat-type="' + i + '" title="这一拍的类型（只作标记；顺序按行位置）">' + typeOpts + '</select>'
+      + '<select class="sjda-input sjda-nbactor" data-sjda-beat-actor="' + i + '" title="可选：绑定这一拍的主体角色">' + actorOpts.join('') + '</select>'
+      + '<button class="sjda-mini" data-sjda-beatinsert="' + i + '" title="在下方插入一拍"' + (n >= NEXT_BEAT_MAX ? ' disabled' : '') + '>＋</button>'
       + '<button class="sjda-mini" data-sjda-beatup="' + i + '" title="上移"' + (i === 0 ? ' disabled' : '') + '>↑</button>'
       + '<button class="sjda-mini" data-sjda-beatdown="' + i + '" title="下移"' + (i >= n - 1 ? ' disabled' : '') + '>↓</button>'
       + '<button class="sjda-mini" data-sjda-beatdel="' + i + '" title="删除这一拍">删</button>'
@@ -1514,27 +1574,82 @@
       + '<textarea class="sjda-textarea sjda-nbtext" data-sjda-beat-text="' + i + '" rows="2" maxlength="' + NEXT_BEAT_TEXT_MAX + '" placeholder="' + esc(ph) + '">' + esc(b.text || '') + '</textarea>'
       + '</div>';
   }
+  function storyMgrBarHtml() {
+    if (!mgrIsSub()) return '';
+    const ml = (readOps().mgrLast) || null;
+    let text = '';
+    if (mgrRunning && mgrRunning.floor) {
+      text = '副 API：正在处理第 ' + mgrRunning.floor + ' 楼…';
+    } else if (ml && ml.err) {
+      text = '副 API · 第 ' + (ml.floor || '?') + ' 楼失败：' + String(ml.err).slice(0, 60);
+    } else if (ml) {
+      const wn = ml.worldN != null ? ml.worldN : (ml.n || 0);
+      const sn = ml.storyN != null ? ml.storyN : 0;
+      const sk = ml.skipN || 0;
+      text = '副 API · 第 ' + (ml.floor || '?') + ' 楼：设定 ' + wn + ' · 场景/事件 ' + sn + (sk ? ('（跳过 ' + sk + '）') : '') + (ml.undo ? ' · 已撤销' : '');
+    } else {
+      text = '副 API：尚未处理过楼层';
+    }
+    const briefs = (ml && Array.isArray(ml.briefs)) ? ml.briefs : [];
+    const skips = (ml && Array.isArray(ml.skips)) ? ml.skips : [];
+    const detailHtml = (UI.mgrDetail && ml)
+      ? '<div class="sjda-mgrdetail" data-sjda-mgrdetailbox="1">'
+        + (briefs.length ? ('<div><b>生效：</b>' + briefs.map(esc).join('；') + '</div>') : '<div>无生效变更</div>')
+        + (skips.length ? ('<div style="margin-top:3px"><b>跳过：</b>' + skips.map(esc).join('；') + '</div>') : '')
+        + '</div>'
+      : '';
+    return '<div class="sjda-mgrbar" data-sjda-mgrbar="1">'
+      + '<div class="sjda-mgrbar-h"><span class="sjda-mgrbar-t">' + esc(text) + '</span>'
+      + '<span class="sjda-grow"></span>'
+      + (ml ? '<button class="sjda-mini" data-sjda-mgrdetail="1">' + (UI.mgrDetail ? '收起' : '明细') + '</button>' : '')
+      + '<button class="sjda-mini" data-sjda-mgrnow="1">重跑</button>'
+      + '<button class="sjda-mini" data-sjda-mgrundo="1">撤销</button>'
+      + '</div>'
+      + detailHtml
+      + '</div>';
+  }
   function storyPageHtml() {
     const base = readBase();
+    const st = readStory();
     const rows = nextBeatRowsRender();
+    const actors = nextBeatActors(base);
+    const keepVal = nextKeepRender();
+    const dirty = nextDraftDirty(rows, keepVal);
+    const savedNorm = storyNextBeatsNorm(rows);
     const n = rows.length;
+    const lastNx = st.nextLast || {};
+    const lastBeatsN = (Array.isArray(lastNx.beats) && lastNx.beats.length) ? lastNx.beats.length : (String(lastNx.text || '').trim() ? 1 : 0);
     const listHtml = n
-      ? '<div class="sjda-nblist" data-sjda-beatlist="1">' + rows.map((b, i) => nextBeatRowHtml(b, i, n)).join('') + '</div>'
+      ? '<div class="sjda-nblist" data-sjda-beatlist="1">' + rows.map((b, i) => nextBeatRowHtml(b, i, n, actors)).join('') + '</div>'
       : '<div class="sjda-nbempty">还没有节拍：点下面「＋ 添加一条节拍」添加第一拍。</div>';
     const addHtml = (n < NEXT_BEAT_MAX)
-      ? '<div class="sjda-itemrelacts"><button class="sjda-btn" data-sjda-beatadd="1">＋ 添加一条节拍</button></div>'
+      ? '<div class="sjda-itemrelacts"><button class="sjda-btn" data-sjda-beatadd="1">＋ 添加一条节拍</button><button class="sjda-btn" data-sjda-nextsplit="1">批量拆拍</button></div>'
       : '<div class="sjda-formhint">已达上限 ' + NEXT_BEAT_MAX + ' 拍（可删除后再添加）。</div>';
     const tip = n
       ? '共 ' + n + ' 拍（最多 ' + NEXT_BEAT_MAX + ' 拍 · 每拍 ' + NEXT_BEAT_TEXT_MAX + ' 字以内）；从上到下就是正文顺序；类型（动作 / 神态 / 台词 / 内心想法 / 环境 / 整段）只作标记，可交错、不必连续同类。'
       : '一条一拍；类型只作标记，顺序按行位置。也可以只写一条并选「整段」当自由文本用（不编号）。';
+    const statusText = dirty ? '有未保存修改' : (savedNorm.length ? ('待生效 · ' + savedNorm.length + ' 拍') : '');
+    const previewHtml = UI.nextPrev
+      ? '<pre class="sjda-nbprev" data-sjda-nextprevbox="1">' + esc(nextStoryBlock(rows) || '（当前草稿为空，不会注入）') + '</pre>'
+      : '';
     return '<div class="sjda-form sjda-formpage sjda-storypage" data-sjda-story="1">'
+      + storyMgrBarHtml()
       + '<div class="sjda-pfcard sjda-storynextcard" data-sjda-nextcard="1">'
-      + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">下一步剧情</span><span class="sjda-pftag">仅你填写 · 一次性</span></div>'
-      + '<div class="sjda-formhint">按顺序给下一轮正文列节拍（动作 / 神态 / 台词 / 内心想法 / 环境 …）：一条一拍，<b>从上到下就是正文顺序</b>，需要交错就把某条移到对应位置。填了之后下一轮 AI 生成一定带上它；<b>AI 回复落地后自动清空</b>（删掉该回复也不会复活）。</div>'
+      + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">下一步剧情</span><span class="sjda-pftag">' + (keepVal ? '仅你填写 · 持续保留' : '仅你填写 · 一次性') + '</span>'
+      + (statusText ? '<span class="sjda-nbstatus' + (dirty ? ' is-dirty' : '') + '" data-sjda-nbstatus="1">' + esc(statusText) + '</span>' : '')
+      + '</div>'
+      + '<div class="sjda-formhint">按顺序给下一轮正文列节拍（动作 / 神态 / 台词 / 内心想法 / 环境 …）：一条一拍，<b>从上到下就是正文顺序</b>，需要交错就把某条移到对应位置。填了之后下一轮 AI 生成一定带上它；<b>' + (keepVal ? '已开启持续保留，直到你手动清空' : 'AI 回复落地后自动清空') + '</b>（删掉该回复也不会复活）。</div>'
       + listHtml
       + addHtml
+      + '<label class="sjda-mgrpick" style="margin-top:6px"><input type="checkbox" data-sjda-nextkeep="1"' + (keepVal ? ' checked' : '') + '><span>保留直到手动清空（不勾 = 本轮 AI 回复落地后自动清空）</span></label>'
       + '<div class="sjda-formhint">' + tip + '</div>'
-      + '<div class="sjda-itemrelacts"><button class="sjda-btn sjda-btn-primary" data-sjda-nextsave="1">保存</button><button class="sjda-btn" data-sjda-nextclear="1">清空</button></div>'
+      + '<div class="sjda-itemrelacts">'
+      + '<button class="sjda-btn sjda-btn-primary" data-sjda-nextsave="1">保存</button>'
+      + '<button class="sjda-btn" data-sjda-nextclear="1">清空</button>'
+      + (lastBeatsN ? '<button class="sjda-btn" data-sjda-nextrestore="1">恢复上次（' + lastBeatsN + ' 拍）</button>' : '')
+      + '<button class="sjda-btn" data-sjda-nextprev="1">' + (UI.nextPrev ? '收起预览' : '预览注入') + '</button>'
+      + '</div>'
+      + previewHtml
       + '</div>'
       + storySceneCardHtml(base)
       + storySummaryCardHtml()
@@ -1543,22 +1658,41 @@
   }
   function storySaveNext() {
     const rows = syncNextDraftFromDom();
-    const beats = setStoryNextBeats(rows);
+    const keepVal = nextKeepRender();
+    const beats = setStoryNextBeats(rows, { keep: keepVal });
     UI.nextDraft = null;
+    UI.nextKeepDraft = null;
     inject(); rerender({ top: true });
-    if (beats.length) toast('success', '下一步剧情已保存（共 ' + beats.length + ' 拍，按顺序写进下一轮正文；AI 回复落地后自动清空）。');
+    if (beats.length) toast('success', '下一步剧情已保存（共 ' + beats.length + ' 拍，' + (keepVal ? '持续保留直到手动清空' : 'AI 回复落地后自动清空') + '）。');
     else toast('info', '下一步剧情已清空。');
   }
   function storyClearNext() {
-    setStoryNextBeats([]);
+    setStoryNextBeats([], { keep: false });
     UI.nextDraft = null;
+    UI.nextKeepDraft = null;
     inject(); rerender({ top: true });
     toast('info', '下一步剧情已清空。');
+  }
+  function storyRestoreNext() {
+    const beats = restoreLastNextStory();
+    UI.nextDraft = null;
+    UI.nextKeepDraft = null;
+    inject(); rerender({ top: true });
+    if (beats.length) toast('success', '已恢复上次的 ' + beats.length + ' 拍节拍。');
+    else toast('info', '没有可恢复的上次节拍。');
   }
   function nextBeatAdd() {
     const rows = syncNextDraftFromDom().slice();
     if (rows.length >= NEXT_BEAT_MAX) { toast('info', '最多 ' + NEXT_BEAT_MAX + ' 条节拍。'); return; }
     rows.push({ type: '动作', text: '' });
+    UI.nextDraft = rows;
+    rerender();
+  }
+  function nextBeatInsert(i) {
+    const rows = syncNextDraftFromDom().slice();
+    if (rows.length >= NEXT_BEAT_MAX) { toast('info', '最多 ' + NEXT_BEAT_MAX + ' 条节拍。'); return; }
+    const at = (i >= 0 && i < rows.length) ? i + 1 : rows.length;
+    rows.splice(at, 0, { type: '动作', text: '' });
     UI.nextDraft = rows;
     rerender();
   }
@@ -1577,6 +1711,32 @@
     UI.nextDraft = rows;
     rerender();
   }
+  function openNextSplitSheet() {
+    syncNextDraftFromDom();
+    openSheet({
+      title: '批量拆拍',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">粘贴多行文本，每一非空行自动拆成一拍（最多 ' + NEXT_BEAT_MAX + ' 拍，每拍 ' + NEXT_BEAT_TEXT_MAX + ' 字内）。</div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">多行内容</label>'
+        + '<textarea class="sjda-textarea" data-sjda-split-ta="1" rows="7" placeholder="第一行：推门走进茶馆&#10;第二行：低声询问掌柜&#10;第三行：注意到角落里的陌生人"></textarea></div>'
+        + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-split-rep="1"><span>替换当前草稿（不勾 = 追加到末尾）</span></label>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-nextsplitok="1">拆拍填入</button>',
+    });
+  }
+  function nextSplitOk() {
+    const sh = sheetEl();
+    const ta = sh && sh.querySelector('[data-sjda-split-ta]');
+    const rep = sh && sh.querySelector('[data-sjda-split-rep]');
+    const lines = String((ta && ta.value) || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    if (!lines.length) { toast('info', '请输入至少一行内容。'); return; }
+    const add = lines.map((tx) => ({ type: '动作', text: tx.slice(0, NEXT_BEAT_TEXT_MAX) }));
+    const cur = (rep && rep.checked) ? [] : syncNextDraftFromDom().filter((r) => String((r && r.text) || '').trim());
+    UI.nextDraft = cur.concat(add).slice(0, NEXT_BEAT_MAX);
+    closeSheet();
+    rerender();
+    toast('success', '已拆入 ' + Math.min(add.length, NEXT_BEAT_MAX) + ' 拍（请点「保存」生效）。');
+  }
+  function storyMgrDetailToggle() { UI.mgrDetail = !UI.mgrDetail; rerender(); }
+  function storyNextPrevToggle() { syncNextDraftFromDom(); UI.nextPrev = !UI.nextPrev; rerender(); }
 
   /* ---- 场景卡 ---- */
   function storySceneCardHtml(base) {

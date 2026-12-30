@@ -1631,8 +1631,8 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
         /最高原则 · 最小改动/.test(sys) && /角色（类别:人物）必填：性别、年龄、性格、种族、外貌/.test(sys)
         && /角色关系：= 甲｜乙｜甲称:称谓｜乙称:称谓/.test(sys) && /\$ 金钱｜账户｜±金额/.test(sys) && /\$ 物品｜\+ 名称/.test(sys),
         sys.slice(0, 120));
-      check('上下文含整库设定正文 + 条目目录 + 现有关系 + 最近对话 + 任务（最后一条正文待处理）',
-        /【设定库现状 · 全部设定正文/.test(usr) && /【条目目录】/.test(usr) && /【现有关系】/.test(usr) && /【最近对话/.test(usr)
+      check('上下文含设定现状 + 其余目录 + 本轮待处理楼层 + 任务（硬隔离前情与本轮）',
+        /【设定库现状 · 在场与本轮相关条目/.test(usr) && /【其余设定目录/.test(usr) && /【本轮待处理楼层/.test(usr)
         && /开始吧，姚曦在客厅。/.test(usr) && /姚曦今年三十五岁/.test(usr) && /【任务】/.test(usr)
         && /姚曦/.test(usr) && /现金 100\.00元/.test(usr), usr.slice(0, 160));
     }
@@ -1682,6 +1682,7 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
   /* D. 失败：返回没有 <world_edit> → 记错误、不改设定、不写 patch；手动管理本层重试成功；撤销本层回滚 */
   {
     const h = mkMgr();
+    h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4, retryOnBadFormat: false }));
     const cc = mkCC(['抱歉，这个我不能记录。', '<world_edit>\n~ 角色｜姚曦｜年龄:35\n</world_edit>']);
     h.ctx.ChatCompletionService = cc.svc;
     fire(h, 'message_received');
@@ -1746,7 +1747,7 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     const r = await h.win.__sjdaMgrNow();
     check('副 API 管理员尊重「禁止整理」：orgLock 条目被拦下（姚曦 年龄仍 34，跳过原因写禁整）',
       r && r.ok === true && r.skipped === 1 && itemOf(h, '角色', '姚曦').fields['年龄'] === '34'
-      && /禁止整理/.test(JSON.stringify(JSON.parse(h.meta.sjda_ops || '{}').mgrLast || {}) + '') === false
+      && /禁止整理/.test(JSON.stringify((JSON.parse(h.meta.sjda_ops || '{}').mgrLast || {}).skips || []))
       && JSON.parse(h.meta.sjda_ops || '{}').mgrLast && JSON.parse(h.meta.sjda_ops || '{}').mgrLast.skipN === 1,
       JSON.stringify(r));
   }
@@ -1759,13 +1760,25 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
     const r = await h.win.__sjdaMgrNow();
     const sys = String(((cc.calls[0] || {}).msgs[0] || {}).content || '');
     const usr = String(((cc.calls[0] || {}).msgs[1] || {}).content || '');
-    check('管理员规则 = 主 API 记录 + 旧版整理合并：含「整理与记录合并成一批」「触发词整理」「关系整理」「单批最多 30 行」与控制项（触发 / 粘性 / 停用 / 标题）',
-      /整理与记录合并成一批/.test(sys) && /【触发词整理（原整理功能合并进来）】/.test(sys) && /【关系整理】/.test(sys)
+    check('管理员规则（默认增量）：不默认强推「顺手整理整库」，保留「触发词整理」「关系整理」「单批最多 30 行」与控制项',
+      /本轮只做增量记录，不顺手整理整库/.test(sys) && /【触发词整理（原整理功能合并进来）】/.test(sys) && /【关系整理】/.test(sys)
       && /单批最多 30 行、最多 30 条新增/.test(sys) && /只留彼此不重叠的最短叫法/.test(sys) && /麦格教授/.test(sys)
       && /控制项/.test(sys) && /触发:词1,词2/.test(sys) && /粘性:轮数/.test(sys) && /停用:是\/否/.test(sys) && /标题:新名/.test(sys),
       sys.slice(0, 200));
-    check('管理员任务 = 记录本轮 + 顺手整理整库（同一批，最多 30 行）',
-      /记录本轮新出现/.test(usr) && /顺手整理整库/.test(usr) && /单批最多 30 行/.test(usr), usr.slice(-260));
+    check('管理员任务（默认增量）：只记录本轮 + 不顺手扫描整理无关旧条目（最多 30 行）',
+      /记录本轮新出现/.test(usr) && /不顺手扫描整理无关旧条目/.test(usr) && /单批最多 30 行/.test(usr), usr.slice(-260));
+    /* 开启 tidyWithFloor: true 时包含「整理与记录合并成一批」+「顺手整理整库」 */
+    {
+      const hT = mkMgr();
+      hT.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4, tidyWithFloor: true }));
+      const ccT = mkCC(['<world_edit></world_edit>']);
+      hT.ctx.ChatCompletionService = ccT.svc;
+      await hT.win.__sjdaMgrNow();
+      const sysT = String(((ccT.calls[0] || {}).msgs[0] || {}).content || '');
+      const usrT = String(((ccT.calls[0] || {}).msgs[1] || {}).content || '');
+      check('开启 tidyWithFloor: true 后管理员规则与任务包含「整理与记录合并成一批」与「顺手整理整库」',
+        /整理与记录合并成一批/.test(sysT) && /顺手整理整库/.test(usrT), usrT.slice(-260));
+    }
     check('同批完成：改字段（年龄 35）+ 触发词收敛（姚曦,姚曦老师 → 姚曦）+ 补齐关系（姚曦→北京 常住地址）',
       r && r.ok === true && itemOf(h, '角色', '姚曦').fields['年龄'] === '35'
       && JSON.stringify(itemOf(h, '角色', '姚曦').trigger) === JSON.stringify(['姚曦'])
@@ -1888,8 +1901,8 @@ console.log('\n=== 21. 设定维护模式（副 API 接管 v5.2.0）：每轮自
       && /「习惯」= 长期稳定的日常小习惯 \/ 癖好/.test(sys) && /「性癖」= 亲密关系里的长期偏好（只写人物与玩家；动物没有该字段，写性癖会被挡下）/.test(sys)
       && /用 ~ 角色｜标题｜习惯:… 或 ~ 角色｜标题｜性癖:… 覆盖/.test(sys) && /没有写到不编造、不复述/.test(sys),
       sys.slice(0, 200));
-    check('管理员上下文目录：玩家条目带「可改…衣装…下一步计划仅作者…$ 行」标注；【玩家】块含账户余额 + 独立的【玩家 · 金钱账户与币种】节，任务行点名换装 / 当前动作 / 内心想法与账户操作',
-      /\[i\d+\] 角色·人物｜<user>/.test(usr) && /可改 年龄\/性格\/种族\/外貌\/衣装\/爱好\/习惯\/性癖\/补充\/当前动作；没有内心想法/.test(usr)
+    check('管理员上下文（默认分层）：【玩家】块含账户余额 + 独立的【玩家 · 金钱账户与币种】节，任务行点名换装 / 当前动作 / 内心想法与账户操作',
+      /【设定库现状 · 在场与本轮相关条目（含玩家块）】/.test(usr) && /【玩家】/.test(usr)
       && /金钱：现金 100\.00元/.test(usr) && /【玩家 · 金钱账户与币种（\$ 金钱 行用）】/.test(usr)
       && /币种：人民币（元\/角\/分）/.test(usr) && /账户：现金（人民币 100\.00元）/.test(usr)
       && /【任务】/.test(usr) && /有人换装写 ~ 分类｜标题｜衣装:当前穿戴/.test(usr) && /角色或玩家的「当前动作」\/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）/.test(usr) && /开户写 \$ 金钱｜\+ 账户名｜币种｜余额:金额/.test(usr),
@@ -2515,8 +2528,8 @@ console.log('\n=== 24. 剧情页（v6.0.0 P4）：@ 场景 / @ 事件 / 注入 /
     h.ctx.chat.pop();
     fire(h, 'message_deleted');
     const st3 = storyOf(h);
-    check('删掉第 3 楼 → 该层事件清理（剩第 2 楼 2 条）；场景保留不随删楼回退（仍是最新态 城外官道）',
-      (st3.events || []).length === 2 && (st3.events || []).every((e) => e.floor === '2') && st3.scene && st3.scene.place === '城外官道',
+    check('删掉第 3 楼 → 该层事件清理（剩第 2 楼 2 条）；@ 场景 随 sceneLog 自动回退到第 2 楼的 城南钟楼顶层',
+      (st3.events || []).length === 2 && (st3.events || []).every((e) => e.floor === '2') && st3.scene && st3.scene.place === '城南钟楼顶层',
       JSON.stringify({ evs: st3.events, sc: st3.scene }));
     /* D. 同层重跑：第 2 楼重跑先清该层事件再按新输出写入，不叠加 */
     const cc2 = mkCC([
@@ -3794,6 +3807,238 @@ console.log('\n=== 36. v6.7.0 下一步剧情 · 有序节拍（按行顺序编�
     check('v6.7.0 副 API 模式：节拍块同样注入主 AI（1 动作 → 2 内心想法，编号 + 指令）',
       /按 1 → 2 的顺序把以下节拍自然写进正文/.test(v) && /1\. 【动作】副模式节拍一/.test(v) && /2\. 【内心想法】副模式节拍二/.test(v),
       v.slice(-400));
+  }
+}
+
+/* ==================== §37. v6.8.0 下一步剧情与副 API 写入升级 ==================== */
+console.log('\n=== §37. v6.8.0 下一步剧情与副 API 写入升级 ===');
+{
+  const mkH68 = (metaObj, chatArr, subCfg) => {
+    const h = makeHarness();
+    h.ctx.chat = chatArr || [{ is_user: true, mes: '开始' }];
+    if (metaObj) Object.assign(h.meta, metaObj);
+    if (subCfg) {
+      h.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify(Object.assign({ mode: 'sub', rounds: 4 }, subCfg === true ? {} : subCfg)));
+      h.ctx.accountStorage.setItem('sjda_orgcfg', JSON.stringify({ on: false, every: 10, profile: '', model: '', preset: '', picks: [] }));
+      h.ctx.mainApi = 'openai';
+      h.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+      h.ctx.getChatCompletionModel = () => 'mgr-model';
+    }
+    run(h);
+    return h;
+  };
+  const mkMgr68 = (extraMeta, opts) => {
+    opts = opts || {};
+    return mkH68(
+      Object.assign({
+        sjda_base: v2Seed([
+          { name: '角色', items: [
+            roleSpec('林知夏', { '性别': '女', '年龄': '18', '性格': '沉静', '种族': '人类', '外貌': '短发' }, { id: 'r1', trigger: ['林知夏'] }),
+            roleSpec('沈砚', { '性别': '男', '年龄': '20', '性格': '冷静', '种族': '人类', '外貌': '黑衣' }, { id: 'r2', trigger: ['沈砚'] }),
+            roleSpec('远程甲', { '性别': '男', '年龄': '30', '性格': '寡言', '种族': '人类', '外貌': '高大' }, { id: 'r3', trigger: ['远程甲'] }),
+          ] },
+          { name: '地理环境', items: [
+            geoSpec('茶馆', { '类型': '建筑', '介绍': '街角茶馆' }, { id: 'g1', trigger: ['茶馆'] }),
+          ] },
+        ]),
+      }, extraMeta || {}),
+      opts.chat || [
+        { is_user: true, mes: '前情用户' },
+        { is_user: false, mes: '前情AI回复，提到了旧事甲。' },
+        { is_user: true, mes: '现在用户开口说话。' },
+        { is_user: false, mes: '林知夏推门走进茶馆，与沈砚低声交谈。' },
+      ],
+      opts.cfg || true,
+    );
+  };
+  const mkCC68 = (outs) => {
+    let i = 0;
+    const calls = [];
+    return {
+      calls,
+      svc: {
+        async processRequest(payload) {
+          calls.push({ msgs: JSON.parse(JSON.stringify(payload.messages || [])) });
+          const out = outs[Math.min(i++, outs.length - 1)];
+          return { content: out };
+        },
+      },
+    };
+  };
+  const storyOf68 = (h) => JSON.parse(h.meta.sjda_story || '{}');
+
+  /* A. actor 格式化、篇幅锚定与视角冲突消解 */
+  {
+    const h = mkH68({
+      sjda_base: v2Seed([]),
+      sjda_story: JSON.stringify({
+        scene: { time: '', place: '', present: [], note: '', at: 0 },
+        next: { text: '', beats: [{ type: '内心想法', actor: '沈砚', text: '他怀疑有人跟踪' }, { type: '动作', text: '不动声色摸向袖中' }], at: 1 },
+        events: [], summaries: [],
+      }),
+    });
+    const v = injBase(h);
+    check('v6.8.0 actor 格式化 + 多拍篇幅锚定 + 视角优先级说明',
+      /1\. 【沈砚 · 内心想法】他怀疑有人跟踪/.test(v)
+      && /2\. 【动作】不动声色摸向袖中/.test(v)
+      && /确保全部 2 拍都在本轮正文落地/.test(v)
+      && /优先于常规叙事视角限制/.test(v), v.slice(-500));
+  }
+
+  /* B. nextLast 快照恢复 + 删楼不复活 + keep: true 不清空 */
+  {
+    const h = mkH68({
+      sjda_base: v2Seed([]),
+      sjda_story: JSON.stringify({
+        scene: { time: '', place: '', present: [], note: '', at: 0 },
+        next: { text: '', beats: [{ type: '动作', actor: '林知夏', text: '推门进店' }], keep: false, at: 1 },
+        events: [], summaries: [],
+      }),
+    });
+    h.ctx.chat.push({ is_user: false, mes: 'AI 回复。' });
+    fire(h, 'message_received');
+    const st1 = storyOf68(h);
+    check('v6.8.0 消耗后保存 nextLast 快照且 next 清空',
+      !(st1.next && st1.next.beats && st1.next.beats.length)
+      && st1.nextLast && Array.isArray(st1.nextLast.beats) && st1.nextLast.beats.length === 1
+      && st1.nextLast.beats[0].actor === '林知夏', JSON.stringify(st1));
+    h.ctx.chat.pop();
+    fire(h, 'message_deleted');
+    const st2 = storyOf68(h);
+    check('v6.8.0 删楼不会自动复活 nextLast',
+      !(st2.next && st2.next.beats && st2.next.beats.length)
+      && !/推门进店/.test(injBase(h)), JSON.stringify(st2.next));
+  }
+  {
+    const h = mkH68({
+      sjda_base: v2Seed([]),
+      sjda_story: JSON.stringify({
+        scene: { time: '', place: '', present: [], note: '', at: 0 },
+        next: { text: '', beats: [{ type: '环境', text: '全程暴雨' }], keep: true, at: 1 },
+        events: [], summaries: [],
+      }),
+    });
+    h.ctx.chat.push({ is_user: false, mes: 'AI 回复。' });
+    fire(h, 'message_received');
+    const st = storyOf68(h);
+    check('v6.8.0 keep: true 时 AI 回复落地不自动清空',
+      st.next && st.next.keep === true && st.next.beats.length === 1 && st.next.beats[0].text === '全程暴雨',
+      JSON.stringify(st.next));
+  }
+
+  /* C. 双分区协议解析、硬隔离、分层设定、在场+/在场-、名称容错、mgrUndoFloor 回退场景、70字截断与相似度去重 */
+  {
+    const h = mkMgr68({
+      sjda_story: JSON.stringify({
+        scene: { time: '黄昏', place: '街口', present: ['r2'], note: '', at: 10 },
+        next: { text: '', beats: [], at: 0 },
+        events: [], summaries: [],
+      }),
+    });
+    const longEv = '林知夏在茶馆二楼与沈砚秘密会面，商定明早携带密信前往城北码头汇合并避开巡逻队，确认了接头暗号与撤离路线后分头离开茶馆。';
+    const cc = mkCC68([
+      '<world_edit>\n~ 角色｜林知夏｜当前动作:走进茶馆\n</world_edit>\n<story_edit>\n@ 场景｜地点:茶馆｜在场+:角色·林知夏（主角）｜在场-:沈砚\n@ 事件｜夜晚｜茶馆｜' + longEv + '\n@ 事件｜夜晚｜茶馆｜' + longEv + '\n</story_edit>',
+    ]);
+    h.ctx.ChatCompletionService = cc.svc;
+    const r = await h.win.__sjdaMgrNow();
+    const usr = String(((cc.calls[0] || {}).msgs[1] || {}).content || '');
+    const st = storyOf68(h);
+    const inj = injBase(h);
+    check('v6.8.0 双分区解析 + 硬隔离前情/本轮 + 分层索引（远程甲进其余目录）',
+      r && r.ok === true && r.worldN === 1 && r.storyN === 2 && r.sceneCh === true && r.evN === 1
+      && /【前情参考/.test(usr) && /前情AI回复/.test(usr)
+      && /【本轮待处理楼层/.test(usr) && /林知夏推门走进茶馆/.test(usr)
+      && /【其余设定目录/.test(usr) && /远程甲/.test(usr), JSON.stringify({ r, usrHead: usr.slice(0, 200) }));
+    check('v6.8.0 @ 场景 在场+ / 在场- + 名称前后缀容错',
+      st.scene && st.scene.place === '茶馆' && st.scene.present.join(',') === 'r1',
+      JSON.stringify(st.scene));
+    check('v6.8.0 @ 事件 70 字截断 + 高度相似去重（只存 1 条且注入超 40 字不被提前截断）',
+      (st.events || []).length === 1 && inj.indexOf(longEv.slice(0, 60)) >= 0,
+      JSON.stringify({ evN: (st.events || []).length, inj: inj.slice(0, 300) }));
+    /* mgrUndoFloor 回退本层场景到 街口 / r2 */
+    const u = h.win.__sjdaMgrUndo();
+    const stU = storyOf68(h);
+    check('v6.8.0 mgrUndoFloor 同步回退 @ 场景（地点回 街口、在场回 r2）',
+      u && u.ok === true && stU.scene.place === '街口' && stU.scene.present.join(',') === 'r2',
+      JSON.stringify({ u, sc: stU.scene }));
+  }
+
+  /* D. 格式失守自动纠偏重试 1 次 */
+  {
+    const h = mkMgr68();
+    const cc = mkCC68([
+      '抱歉我没按标签写',
+      '<world_edit>\n~ 角色｜林知夏｜当前动作:喝茶\n</world_edit>\n<story_edit></story_edit>',
+    ]);
+    h.ctx.ChatCompletionService = cc.svc;
+    const r = await h.win.__sjdaMgrNow();
+    check('v6.8.0 格式失守自动纠偏重试 1 次并成功落地',
+      cc.calls.length === 2 && r && r.ok === true && r.worldN === 1
+      && itemOf(h, '角色', '林知夏').fields['当前动作'] === '喝茶',
+      JSON.stringify({ calls: cc.calls.length, r }));
+  }
+
+  /* E. 等待期间手改场景 → 跳过 @ 场景 覆盖，保留 @ 事件 */
+  {
+    const h = mkMgr68({
+      sjda_story: JSON.stringify({
+        scene: { time: '黄昏', place: '街口', present: ['r1'], note: '', at: 10 },
+        next: { text: '', beats: [], at: 0 }, events: [], summaries: [],
+      }),
+    });
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        const s = storyOf68(h);
+        s.scene.place = '作者手改地点';
+        s.scene.at = 9999;
+        h.meta.sjda_story = JSON.stringify(s);
+        return { content: '<world_edit></world_edit>\n<story_edit>\n@ 场景｜地点:模型旧地点\n@ 事件｜夜晚｜街口｜仍写入事件\n</story_edit>' };
+      },
+    };
+    const r = await h.win.__sjdaMgrNow();
+    const st = storyOf68(h);
+    check('v6.8.0 等待期间手改场景：跳过 @ 场景 自动覆盖，@ 事件 照常写入',
+      r && r.ok === true && st.scene.place === '作者手改地点' && (st.events || []).length === 1 && r.skipped >= 1,
+      JSON.stringify({ r, st }));
+  }
+
+  /* F. weApply 跳过行不挤占合法关系配额（30 行满跳过 + 1 条合法 = 关系） */
+  {
+    const h = mkMgr68();
+    const bads = Array.from({ length: 30 }, (_, i) => '~ 不存在｜鬼魂' + i + '｜年龄:99');
+    bads.push('= 林知夏｜沈砚｜甲称:朋友｜乙称:伙伴');
+    const cc = mkCC68(['<world_edit>\n' + bads.join('\n') + '\n</world_edit>']);
+    h.ctx.ChatCompletionService = cc.svc;
+    const r = await h.win.__sjdaMgrNow();
+    const rels = (catOf(h, '人物关系').items || []).filter((x) => x && x.rel);
+    check('v6.8.0 weApply 跳过行不挤占合法 = 关系配额（30 条跳过后关系仍生效）',
+      r && r.ok === true && r.worldN === 1 && rels.some((x) => x.rel.a === 'r1' && x.rel.b === 'r2'),
+      JSON.stringify({ r, rels }));
+  }
+
+  /* G. 未总结事件满 12 条自动触发大总结（即使非 20 轮） */
+  {
+    const evs = Array.from({ length: 12 }, (_, i) => ({
+      id: 'ev_t' + i, floor: String(i + 1), mkey: '', time: '第1天', place: '茶馆', text: '大事编号' + i, at: i + 1,
+    }));
+    const h = mkMgr68({
+      sjda_story: JSON.stringify({
+        scene: { time: '第1天', place: '茶馆', present: ['r1'], note: '', at: 1 },
+        next: { text: '', beats: [], at: 0 },
+        events: evs, summaries: [], autoSum: true, autoSumAt: 0,
+      }),
+    });
+    const cc = mkCC68([
+      '<world_edit></world_edit>\n<story_edit></story_edit>',
+      '这是自动触发的 12 条事件大总结。',
+    ]);
+    h.ctx.ChatCompletionService = cc.svc;
+    await h.win.__sjdaMgrNow();
+    await new Promise((res) => setTimeout(res, 60));
+    const st = storyOf68(h);
+    check('v6.8.0 未总结事件满 12 条自动触发大总结（非 20 轮也触发）',
+      cc.calls.length === 2 && (st.summaries || []).length === 1 && /12 条事件大总结/.test(st.summaries[0].text),
+      JSON.stringify({ calls: cc.calls.length, sums: st.summaries }));
   }
 }
 

@@ -1867,6 +1867,13 @@
         if (ta) ta.placeholder = nextBeatPlaceholder(t.value);
         return;
       }
+      if (t.getAttribute('data-sjda-beat-actor') != null) { syncNextDraftFromDom(); return; }
+      if (t.getAttribute('data-sjda-nextkeep') != null) {
+        syncNextDraftFromDom();
+        UI.nextKeepDraft = !!t.checked;
+        rerender();
+        return;
+      }
       /* v5.1.0 自动整理：间隔 / 整理模型（全局设置，改完存盘即可，不重绘浮层免丢焦点） */
       if (t.getAttribute('data-sjda-orgevery') != null) {
         const n = Math.floor(Number(t.value));
@@ -1912,13 +1919,17 @@
         mgrCfgSave({ rounds: Number(t.value) });
         return;
       }
-      /* v6.0.0 P4：自动大总结开关（按聊天存 sjda_story.autoSum；默认关；开启后每 20 轮在管理员完成后触发） */
+      if (t.getAttribute('data-sjda-mgrtidy') != null) { mgrCfgSave({ tidyWithFloor: !!t.checked }); return; }
+      if (t.getAttribute('data-sjda-mgrworld') != null) { mgrCfgSave({ autoWriteWorld: !!t.checked }); return; }
+      if (t.getAttribute('data-sjda-mgrstory') != null) { mgrCfgSave({ autoWriteStory: !!t.checked }); return; }
+      if (t.getAttribute('data-sjda-mgrretry') != null) { mgrCfgSave({ retryOnBadFormat: !!t.checked }); return; }
+      /* v6.0.0 P4 / v6.8.0：自动大总结开关（按聊天存 sjda_story.autoSum；默认关；开启后每 20 轮或未总结满 12 条触发） */
       if (t.getAttribute('data-sjda-sumauto') != null) {
         const stS = readStory();
         stS.autoSum = !!t.checked;
         writeStory(stS);
         toast('info', stS.autoSum
-          ? ('已开启：每 ' + STORY_AUTO_SUM_ROUNDS + ' 轮自动生成大总结（副 API 管理员完成后触发）。')
+          ? ('已开启：每 ' + STORY_AUTO_SUM_ROUNDS + ' 轮或未总结满 ' + STORY_AUTO_SUM_EVENTS + ' 条自动生成大总结（副 API 管理员完成后触发）。')
           : '已关闭自动大总结。');
         return;
       }
@@ -2278,8 +2289,14 @@
         'data-sjda-itemstate':  (v) => openStateSheet('role', v),
         'data-sjda-nextsave':   () => storySaveNext(),
         'data-sjda-nextclear':  () => storyClearNext(),
-        /* v6.7.0 下一步剧情：有序节拍（添加 / 删除 / 上移 / 下移） */
+        'data-sjda-nextrestore':() => storyRestoreNext(),
+        'data-sjda-nextsplit':  () => openNextSplitSheet(),
+        'data-sjda-nextsplitok':() => nextSplitOk(),
+        'data-sjda-nextprev':   () => storyNextPrevToggle(),
+        'data-sjda-mgrdetail':  () => storyMgrDetailToggle(),
+        /* v6.7.0 / v6.8.0 下一步剧情：有序节拍（添加 / 插入 / 删除 / 上移 / 下移） */
         'data-sjda-beatadd':    () => nextBeatAdd(),
+        'data-sjda-beatinsert': (v) => nextBeatInsert(parseInt(v, 10)),
         'data-sjda-beatdel':    (v) => nextBeatDel(parseInt(v, 10)),
         'data-sjda-beatup':     (v) => nextBeatMove(parseInt(v, 10), -1),
         'data-sjda-beatdown':   (v) => nextBeatMove(parseInt(v, 10), 1),

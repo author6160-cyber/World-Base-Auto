@@ -2479,6 +2479,68 @@ console.log('\n=== 5ac. v6.6.0 人物长期规划：人物表单 / 玩家资料�
     !!playInjEmpty && !/剧情简报/.test(playInjEmpty.textContent || '') && /人物长期规划/.test(playInjEmpty.textContent || ''),
     playInjEmpty ? playInjEmpty.textContent : 'no playInjEmpty');
   closeP();
+
+  /* 5ae. v6.8.0：副 API 摘要条（不破坏 4 张 .sjda-pfcard）/ 角色主体 / 行内插拍 / 恢复上次 / 持续保留 / 批量拆拍 / 预览注入 / 配置开关 */
+  ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4, tidyWithFloor: false, autoWriteWorld: true, autoWriteStory: true, retryOnBadFormat: true }));
+  meta.sjda_base = v2Seed([
+    { name: '角色', items: [
+      roleSpec('林知夏', { '性别': '女', '年龄': '18', '性格': '静', '种族': '人', '外貌': '短发' }, { id: 'r1' }),
+      roleSpec('沈砚', { '性别': '男', '年龄': '20', '性格': '冷', '种族': '人', '外貌': '黑衣' }, { id: 'r2' }),
+    ] },
+  ]);
+  meta.sjda_ops = JSON.stringify({
+    basis: null, patches: {}, dirPatches: {},
+    mgrLast: { floor: 4, at: Date.now(), n: 3, worldN: 1, storyN: 2, skipN: 1, briefs: ['~ 角色「林知夏」', '@ 场景已更新'], skips: ['禁止整理'], err: '' },
+  });
+  meta.sjda_story = JSON.stringify({
+    scene: { time: '夜', place: '茶馆', present: ['r1'], note: '', at: 1 },
+    next: { text: '', beats: [], keep: false, at: 0 },
+    nextLast: { text: '旧节拍', beats: [{ type: '动作', actor: '林知夏', text: '旧节拍' }], at: 1 },
+    events: [], summaries: [],
+  });
+  openCur();
+  click(P().querySelector('[data-sjda-tab="story"]'));
+  const pfCards68 = P().querySelectorAll('[data-sjda-story] > .sjda-pfcard');
+  const mgrBar68 = P().querySelector('[data-sjda-mgrbar="1"]');
+  check('5ae 副 API 摘要条渲染且不破坏 4 张 .sjda-pfcard 顺序',
+    !!mgrBar68 && /设定 1 · 场景\/事件 2（跳过 1）/.test(mgrBar68.textContent || '') && pfCards68.length === 4,
+    JSON.stringify({ cards: pfCards68.length, bar: mgrBar68 && mgrBar68.textContent }));
+  click(P().querySelector('[data-sjda-mgrdetail="1"]'));
+  check('5ae 摘要条点「明细」展开生效与跳过详情',
+    !!P().querySelector('[data-sjda-mgrdetailbox="1"]') && /禁止整理/.test(P().querySelector('[data-sjda-mgrdetailbox="1"]').textContent || ''));
+  const actorSel68 = P().querySelector('[data-sjda-beat-actor="0"]');
+  check('5ae 角色主体下拉优先列当前在场（林知夏 · 在场）',
+    !!actorSel68 && /林知夏 · 在场/.test(actorSel68.textContent || ''));
+  click(P().querySelector('[data-sjda-nextrestore="1"]'));
+  check('5ae 「恢复上次」一键回填旧节拍（含 actor 林知夏）',
+    P().querySelector('[data-sjda-beat-text="0"]').value === '旧节拍'
+    && P().querySelector('[data-sjda-beat-actor="0"]').value === '林知夏');
+  click(P().querySelector('[data-sjda-beatinsert="0"]'));
+  check('5ae 行内「＋」插入新节拍（1 → 2 行）',
+    P().querySelectorAll('[data-sjda-beat-row]').length === 2);
+  click(P().querySelector('[data-sjda-nextprev="1"]'));
+  check('5ae 「预览注入」折叠展示 nextStoryBlock 原文',
+    !!P().querySelector('[data-sjda-nextprevbox="1"]') && /【林知夏 · 动作】旧节拍/.test(P().querySelector('[data-sjda-nextprevbox="1"]').textContent || ''));
+  const keepCb68 = P().querySelector('[data-sjda-nextkeep="1"]');
+  keepCb68.checked = true; keepCb68.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+  check('5ae 勾选「保留直到手动清空」后卡片标签切为「持续保留」',
+    /持续保留/.test(P().querySelector('[data-sjda-nextcard="1"]').textContent || ''));
+  click(P().querySelector('[data-sjda-nextsplit="1"]'));
+  const spTa = P().querySelector('[data-sjda-split-ta]');
+  const spRep = P().querySelector('[data-sjda-split-rep]');
+  spTa.value = '甲拍\n乙拍\n丙拍'; spRep.checked = true;
+  click(P().querySelector('[data-sjda-nextsplitok="1"]'));
+  check('5ae 批量拆拍替换草稿为 3 拍',
+    P().querySelectorAll('[data-sjda-beat-row]').length === 3
+    && P().querySelector('[data-sjda-beat-text="2"]').value === '丙拍');
+  click(P().querySelector('[data-sjda-tab="cfg"]'));
+  const tidyCb = P().querySelector('[data-sjda-mgrtidy="1"]');
+  check('5ae 配置页新开关存在（默认 tidyWithFloor=false）',
+    !!tidyCb && tidyCb.checked === false && !!P().querySelector('[data-sjda-mgrworld="1"]') && !!P().querySelector('[data-sjda-mgrstory="1"]') && !!P().querySelector('[data-sjda-mgrretry="1"]'));
+  tidyCb.checked = true; tidyCb.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+  check('5ae 配置页开关勾选后持久化到 sjda_mgrcfg',
+    JSON.parse(ctx.accountStorage.getItem('sjda_mgrcfg') || '{}').tidyWithFloor === true);
+  closeP();
 }
 
 console.log('\n----------------------------------------');

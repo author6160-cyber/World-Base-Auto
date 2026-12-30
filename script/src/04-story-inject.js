@@ -168,7 +168,10 @@
       const ty = NEXT_BEAT_TYPES.indexOf(String(raw.type || '')) >= 0 ? String(raw.type) : '动作';
       const txt = String(raw.text == null ? '' : raw.text).replace(/\r\n?/g, '\n').trim().slice(0, NEXT_BEAT_TEXT_MAX);
       if (!txt) continue;
-      out.push({ type: ty, text: txt });
+      const actor = String(raw.actor == null ? '' : raw.actor).trim().slice(0, 30);
+      const beat = { type: ty, text: txt };
+      if (actor) beat.actor = actor;
+      out.push(beat);
       if (out.length >= NEXT_BEAT_MAX) break;
     }
     return out;
@@ -181,17 +184,42 @@
     const beats = storyNextBeatsNorm(o.beats);
     let text = String(o.text == null ? '' : o.text).replace(/\r\n?/g, '\n').trim();
     if (beats.length) text = storyNextTextOf(beats);     // 节拍是规范源：旧 text 过期时以节拍为准
+    return { text: text, beats: beats, keep: o.keep === true, at: Number(o.at) || 0 };
+  }
+  function storyNextLastNorm(nx) {
+    const o = (nx && typeof nx === 'object' && !Array.isArray(nx)) ? nx : {};
+    const beats = storyNextBeatsNorm(o.beats);
+    let text = String(o.text == null ? '' : o.text).replace(/\r\n?/g, '\n').trim();
+    if (beats.length) text = storyNextTextOf(beats);
     return { text: text, beats: beats, at: Number(o.at) || 0 };
+  }
+  const STORY_SCENE_LOG_MAX = 30;
+  function storySceneLogNorm(arr) {
+    if (!Array.isArray(arr)) return [];
+    const out = [];
+    for (const x of arr) {
+      if (!x || typeof x !== 'object') continue;
+      const mkey = String(x.mkey || '').trim();
+      if (!mkey) continue;
+      out.push({
+        mkey,
+        floor: (x.floor == null || x.floor === '') ? '' : String(x.floor),
+        prev: storySceneNorm(x.prev),
+        appliedAt: Number(x.appliedAt) || 0,
+      });
+    }
+    return out.slice(-STORY_SCENE_LOG_MAX);
   }
   /* v6.0.0 P4：场景 / 事件流水 / 大总结（都在同一个聊天槽 sjda_story，不进 base、不进补丁）。
    * 事件：{ id, floor, mkey, time, place, text, at }；mkey = weKey(msg) 绑楼层（删楼/编辑/swipe 自动清）。
    * 大总结：{ id, text, fromFloor, toFloor, eventIds[], at, model }（保留最近 2 版）。 */
-  const STORY_SCENE_FIELDS = ['时间', '地点', '在场', '备注'];
+  const STORY_SCENE_FIELDS = ['时间', '地点', '在场', '在场+', '在场-', '备注'];
   const STORY_EVENT_MAX_INJECT = 8;
-  const STORY_EVENT_TEXT_CLIP = 40;     // 注入里每条事件最多 40 字（超出截断加 …）
+  const STORY_EVENT_TEXT_CLIP = 70;     // 注入里每条事件最多 70 字（超出截断加 …）
   const STORY_EVENT_TEXT_MAX = 100;     // 存的事件正文上限（给总结用，留足原文）
   const STORY_SUMMARY_MAX = 400;        // 大总结 ≤400 字
-  const STORY_AUTO_SUM_ROUNDS = 20;     // 自动大总结：每 20 轮（固定）
+  const STORY_AUTO_SUM_ROUNDS = 20;     // 自动大总结：每 20 轮
+  const STORY_AUTO_SUM_EVENTS = 12;     // 自动大总结：或未总结事件满 12 条
   function storyNewId(prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
   function storyEventNorm(e) {
     const o = (e && typeof e === 'object') ? e : {};
@@ -219,12 +247,14 @@
     };
   }
   const storySlot = kvSlot(STORY_KEY,
-    () => ({ scene: storySceneNorm(null), next: storyNextNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0 }),
+    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0 }),
     (o) => {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
       return {
         scene: storySceneNorm(o.scene),
+        sceneLog: storySceneLogNorm(o.sceneLog),
         next: storyNextNorm(o.next),
+        nextLast: storyNextLastNorm(o.nextLast),
         events: Array.isArray(o.events) ? o.events.filter((x) => x && typeof x === 'object').map(storyEventNorm).filter((x) => x.id) : [],
         summaries: Array.isArray(o.summaries) ? o.summaries.filter((x) => x && typeof x === 'object').map(storySumNorm).filter((x) => x.text).slice(-2) : [],
         autoSum: o.autoSum === true,
@@ -235,29 +265,45 @@
       if (!v) return true;
       if (v.autoSum === true) return false;      // 自动大总结开关是配置，开着的聊天不能把槽删掉
       if (String((v.next && v.next.text) || '').trim() || ((v.next && v.next.beats) || []).length) return false;
-      if ((v.events || []).length || (v.summaries || []).length) return false;
+      if (String((v.nextLast && v.nextLast.text) || '').trim() || ((v.nextLast && v.nextLast.beats) || []).length) return false;
+      if ((v.events || []).length || (v.summaries || []).length || (v.sceneLog || []).length) return false;
       const sc = v.scene || {};
       return !String(sc.time || '').trim() && !String(sc.place || '').trim() && !String(sc.note || '').trim() && !(sc.present || []).length;
     });
   function readStory() { return storySlot.read(); }
   function writeStory(st) { storySlot.write(st); }
   function storyNextText() { return String(readStory().next.text || '').trim(); }
-  /* v6.7.0：保存有序节拍（空文本行丢弃；全部为空 = 清空；text 同步为按顺序拼接的纯文本） */
-  function setStoryNextBeats(beats) {
+  /* v6.7.0 / v6.8.0：保存有序节拍（空文本行丢弃；全部为空 = 清空；可选 opts.keep 保留直到手动清空） */
+  function setStoryNextBeats(beats, opts) {
     const arr = storyNextBeatsNorm(beats);
     const txt = storyNextTextOf(arr);
     const st = readStory();
-    st.next = { text: txt, beats: arr, at: (arr.length || txt) ? Date.now() : 0 };
+    const keep = (opts && typeof opts.keep === 'boolean') ? opts.keep : (st.next && st.next.keep === true);
+    st.next = { text: txt, beats: arr, keep: !!keep, at: (arr.length || txt) ? Date.now() : 0 };
     writeStory(st);
     return arr;
   }
   function clearConsumedNextStory() {
     const st = readStory();
+    if (st.next && st.next.keep === true) return 0;
     const has = String(st.next.text || '').trim() || ((st.next.beats || []).length > 0);
     if (!has) return 0;
-    st.next = { text: '', beats: [], at: 0 };
+    st.nextLast = storyNextLastNorm({ text: st.next.text, beats: st.next.beats, at: Date.now() });
+    st.next = { text: '', beats: [], keep: false, at: 0 };
     writeStory(st);
     return 1;
+  }
+  function restoreLastNextStory() {
+    const st = readStory();
+    const last = st.nextLast || {};
+    const beats = (Array.isArray(last.beats) && last.beats.length)
+      ? storyNextBeatsNorm(last.beats)
+      : (String(last.text || '').trim() ? [{ type: '整段', text: String(last.text).trim().slice(0, NEXT_BEAT_TEXT_MAX) }] : []);
+    if (!beats.length) return [];
+    const keep = !!(st.next && st.next.keep === true);
+    st.next = { text: storyNextTextOf(beats), beats, keep, at: Date.now() };
+    writeStory(st);
+    return beats;
   }
   /* ---- 场景 / 事件 / 大总结 派生与注入 ---- */
   function storyLatestSummary(st) {
@@ -315,7 +361,50 @@
     const st = readStory();
     return [storySceneInject(st, full), storyChronicleInject(st)].filter(Boolean).join('\n\n');
   }
-  /* 楼层清理：删楼 / 编辑 / swipe → 该层事件一并清（与反馈同口径，mkey 为空的老/手记事件不动）。 */
+  /* 楼层清理：删楼 / 编辑 / swipe → 该层事件一并清，场景按 sceneLog 自动回退（尊重用户后续手改）。 */
+  function storyEventNormSim(s) {
+    return String(s == null ? '' : s)
+      .replace(/[\s，。、；：！？“”‘’"'（）()【】\[\]《》<>·—\-…,.!?;:]+/g, '')
+      .toLowerCase();
+  }
+  function storyEventSimilar(a, b) {
+    const na = storyEventNormSim(a), nb = storyEventNormSim(b);
+    if (!na || !nb) return false;
+    if (na === nb) return true;
+    const minL = Math.min(na.length, nb.length);
+    if (minL >= 8 && (na.indexOf(nb) >= 0 || nb.indexOf(na) >= 0)) return true;
+    if (na.length < 2 || nb.length < 2) return false;
+    const bg = (s) => {
+      const set = new Set();
+      for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2));
+      return set;
+    };
+    const sa = bg(na), sb = bg(nb);
+    let inter = 0;
+    for (const k of sa) if (sb.has(k)) inter++;
+    const union = sa.size + sb.size - inter;
+    return union > 0 && (inter / union) >= 0.75;
+  }
+  function storyPruneDeadSceneLog(st, alive) {
+    const logArr = Array.isArray(st.sceneLog) ? st.sceneLog : [];
+    if (!logArr.length) return false;
+    const dead = logArr.filter((x) => x && x.mkey && !alive[String(x.mkey)]);
+    if (!dead.length) return false;
+    const lastLog = logArr[logArr.length - 1];
+    const userEdited = lastLog && Number(st.scene && st.scene.at) > Number(lastLog.appliedAt || 0);
+    if (!userEdited) st.scene = storySceneNorm(dead[0].prev);
+    st.sceneLog = logArr.filter((x) => !(x && x.mkey && !alive[String(x.mkey)]));
+    return true;
+  }
+  function storyRollbackSceneForKeys(st, kill) {
+    const logArr = Array.isArray(st.sceneLog) ? st.sceneLog : [];
+    if (!logArr.length) return false;
+    const hits = logArr.filter((x) => x && x.mkey && kill[String(x.mkey)]);
+    if (!hits.length) return false;
+    st.scene = storySceneNorm(hits[0].prev);
+    st.sceneLog = logArr.filter((x) => !(x && x.mkey && kill[String(x.mkey)]));
+    return true;
+  }
   function storyPruneDeadEvents() {
     let arr = [];
     try { arr = ctx().chat || []; } catch (e) { arr = []; }
@@ -324,7 +413,8 @@
     const st = readStory();
     const before = st.events.length;
     st.events = st.events.filter((e) => !(e && e.mkey && !alive[String(e.mkey)]));
-    if (st.events.length !== before) writeStory(st);
+    const scCh = storyPruneDeadSceneLog(st, alive);
+    if (st.events.length !== before || scCh) writeStory(st);
     return before - st.events.length;
   }
   function storyDropFloorKeys(keys) {
@@ -335,7 +425,8 @@
     const before = st.events.length;
     st.events = st.events.filter((e) => !(e && e.mkey && kill[String(e.mkey)]));
     const n = before - st.events.length;
-    if (n) writeStory(st);
+    const scCh = storyRollbackSceneForKeys(st, kill);
+    if (n || scCh) writeStory(st);
     return n;
   }
   /* ---- `@ 场景` / `@ 事件` 语义行（副 API 管理员同一次调用输出；主 AI 协议 / weApply 不碰它们） ---- */
@@ -348,7 +439,12 @@
     parts = parts.filter((x, i) => i === 0 || x !== '');
     const kind = parts.shift() || '';
     if (kind === '场景') {
-      const alias = { '当前时间': '时间', '当前地点': '地点', '在场角色': '在场', '角色': '在场', '人物': '在场', '时间点': '时间', '地点位置': '地点' };
+      const alias = {
+        '当前时间': '时间', '当前地点': '地点', '在场角色': '在场', '角色': '在场', '人物': '在场',
+        '时间点': '时间', '地点位置': '地点',
+        '加入': '在场+', '入场': '在场+', '新增在场': '在场+',
+        '离开': '在场-', '离场': '在场-', '移除在场': '在场-',
+      };
       const out = {};
       for (const p of parts) {
         const q = weKV(p);
@@ -370,14 +466,19 @@
     if (!names.length) return { ids, unknown };
     const c = (base.cats || []).find((x) => x.name === '角色');
     const people = ((c && c.items) || []).filter((it) => it && !it.rel && String(it.sub || '') === '人物' && (isGodMode() || !isPlayerItem(it)));
-    for (const nm of names) {
+    for (const rawNm of names) {
+      const nm = rawNm
+        .replace(/^(?:角色|人物)[·•．.]\s*/, '')
+        .replace(/[（(]\s*(?:主角|玩家)\s*[)）]$/, '')
+        .trim();
+      if (!nm) continue;
       const hit = people.find((it) => String(it.title || '').trim() === nm)
         || people.find((it) => Array.isArray(it.trigger) && it.trigger.indexOf(nm) >= 0)
         || (isGodMode() && (nm === PLAYER_DEFAULT_NAME || nm === PLAYER_LEGACY_NAME || (String(ctx().name1 || '').trim() && nm === String(ctx().name1 || '').trim()))
           ? people.find((it) => isPlayerItem(it))
           : null);
       if (hit) { if (ids.indexOf(hit.id) < 0) ids.push(hit.id); }
-      else unknown.push(nm);
+      else unknown.push(rawNm);
     }
     return { ids, unknown };
   }
@@ -389,8 +490,10 @@
     if (p.kind === 'scene') {
       const fs = p.fields || {};
       const keys = Object.keys(fs);
-      if (!keys.length) return { applied: false, why: '@ 场景 行没带任何字段（时间 / 地点 / 在场 / 备注）' };
+      if (!keys.length) return { applied: false, why: '@ 场景 行没带任何字段（时间 / 地点 / 在场 / 在场+ / 在场- / 备注）' };
+      const prevSnap = storySceneNorm(st.scene);
       const sc = Object.assign({}, st.scene);
+      sc.present = Array.isArray(sc.present) ? sc.present.slice() : [];
       const warns = [];
       for (const k of keys) {
         if (k === '在场') {
@@ -400,11 +503,30 @@
           /* 全部名字都不认识（如模型误把玩家名写进在场）→ 不覆盖原名单，只提示 */
           if (r.ids.length) sc.present = r.ids;
           for (const nm of r.unknown) warns.push('在场角色「' + nm + '」不在「角色 · 人物」里（已忽略；' + (isGodMode() ? '上帝模式主角也要照条目标题写' : '玩家天然在场，不写进在场') + '）');
+        } else if (k === '在场+') {
+          const r = storyResolvePresent(base, fs[k]);
+          for (const id of r.ids) if (sc.present.indexOf(id) < 0) sc.present.push(id);
+          for (const nm of r.unknown) warns.push('在场+ 角色「' + nm + '」不在「角色 · 人物」里（已忽略；' + (isGodMode() ? '上帝模式主角也要照条目标题写' : '玩家天然在场，不写进在场') + '）');
+        } else if (k === '在场-') {
+          const r = storyResolvePresent(base, fs[k]);
+          if (r.ids.length) sc.present = sc.present.filter((id) => r.ids.indexOf(id) < 0);
+          for (const nm of r.unknown) warns.push('在场- 角色「' + nm + '」不在「角色 · 人物」里（已忽略）');
         } else if (k === '时间') sc.time = String(fs[k] || '').slice(0, 40);
         else if (k === '地点') sc.place = String(fs[k] || '').slice(0, 40);
         else if (k === '备注') sc.note = String(fs[k] || '').slice(0, 60);
       }
       sc.at = Date.now();
+      const lay = layer || {};
+      if (lay.mkey) {
+        const mk = String(lay.mkey);
+        st.sceneLog = Array.isArray(st.sceneLog) ? st.sceneLog : [];
+        const existing = st.sceneLog.find((x) => x && x.mkey === mk);
+        if (existing) existing.appliedAt = sc.at;
+        else {
+          st.sceneLog.push({ mkey: mk, floor: String(lay.floor || ''), prev: prevSnap, appliedAt: sc.at });
+          if (st.sceneLog.length > STORY_SCENE_LOG_MAX) st.sceneLog = st.sceneLog.slice(-STORY_SCENE_LOG_MAX);
+        }
+      }
       st.scene = storySceneNorm(sc);
       writeStory(st);
       return { applied: true, kind: 'scene', warns };
@@ -413,10 +535,10 @@
       const text = String(p.text || '').replace(/\r\n?/g, '\n').trim().slice(0, STORY_EVENT_TEXT_MAX);
       if (!text) return { applied: false, why: '@ 事件 行缺少事件内容（写法：@ 事件｜时间｜地点｜事件内容）' };
       const lay = layer || {};
-      /* 同层已有同样事件 → 忽略（防止模型复述） */
-      if (lay.mkey && (st.events || []).some((e) => e && e.mkey === lay.mkey && e.text === text)) return { applied: false, why: '本轮已记过同样的事件（忽略重复）' };
+      /* 同层已有同样 / 高度相似事件 → 忽略（防止模型复述） */
+      if (lay.mkey && (st.events || []).some((e) => e && e.mkey === lay.mkey && storyEventSimilar(e.text, text))) return { applied: false, why: '本轮已记过同样的事件（忽略重复）' };
       const last3 = (st.events || []).slice(-3);
-      if (last3.some((e) => e && e.text === text)) return { applied: false, why: '最近已记过同样的事件（忽略重复）' };
+      if (last3.some((e) => e && storyEventSimilar(e.text, text))) return { applied: false, why: '最近已记过同样的事件（忽略重复）' };
       st.events = (st.events || []).concat([storyEventNorm({
         id: storyNewId('ev'), floor: lay.floor || '', mkey: lay.mkey || '', time: p.time, place: p.place, text, at: Date.now(),
       })]);
@@ -1085,29 +1207,35 @@
   /* 真正走 IN_CHAT 的那一段（设定 + 写入规则）。
    * **只此一处拼** —— 注入与预览都调它，免得两处各拼一次、慢慢漂走（预览=产出同源）。 */
   /* v6.0.0：下一步剧情（仅作者填写的一次性引导）→ 发给主 AI 正文（主 / 副模式都发；不进 <world_auto> 既定事实区） */
-  function nextStoryBlock() {
+  function nextStoryBlock(beatsOverride) {
     const nx = readStory().next || {};
-    const beats = Array.isArray(nx.beats) ? nx.beats : [];
-    /* 单条「整段」= 旧的自由文本用法：保持原来的单块措辞，不编号 */
-    if (beats.length === 1 && beats[0].type === '整段') {
+    const beats = Array.isArray(beatsOverride) ? storyNextBeatsNorm(beatsOverride) : (Array.isArray(nx.beats) ? nx.beats : []);
+    const conflictNote = isGodMode() ? '若与本轮用户输入冲突，以用户输入为准' : '若与玩家本轮输入冲突，以玩家输入为准';
+    const prioNote = '作者在以上节拍中明确指定的动作 / 心理 / 情节优先于常规叙事视角限制，其余未指定部分仍遵循叙事视角';
+    /* 单条「整段」且无 actor = 旧的自由文本用法：保持原来的单块措辞，不编号 */
+    if (beats.length === 1 && beats[0].type === '整段' && !String(beats[0].actor || '').trim()) {
       const t1 = String(beats[0].text || '').trim();
       if (!t1) return '';
       return '\n【下一步剧情 · 本轮引导】\n' + t1
         + '\n（以上是作者为下一轮正文填写的剧情走向引导：请朝这个方向展开正文，不要把这条指引本身写进正文，也不要因此改动设定。）';
     }
     if (beats.length) {
-      const list = beats.map((b, i) => (i + 1) + '. 【' + b.type + '】' + String(b.text || '').trim()).join('\n');
+      const list = beats.map((b, i) => {
+        const act = String(b.actor || '').trim();
+        return (i + 1) + '. 【' + (act ? (act + ' · ') : '') + b.type + '】' + String(b.text || '').trim();
+      }).join('\n');
       if (beats.length === 1) {
         return '\n【下一步剧情 · 本轮引导】\n'
           + '把下面这一拍自然写进正文（作者给本轮的方向引导，不是正文；不要照抄序号 / 类型标签）：\n'
           + list
-          + '\n（只写这一拍；' + (isGodMode() ? '若与本轮用户输入冲突，以用户输入为准' : '若与玩家本轮输入冲突，以玩家输入为准') + '；不要照抄标签；不要改写设定条目。）';
+          + '\n（只写这一拍；' + prioNote + '；' + conflictNote + '；不要照抄标签；不要改写设定条目。）';
       }
       return '\n【下一步剧情 · 本轮引导】\n'
         + '按 1 → ' + beats.length + ' 的顺序把以下节拍自然写进正文（作者给本轮的方向引导，不是正文；不要照抄序号 / 类型标签）：\n'
         + list
-        + '\n（按顺序写：上一拍发生后再写下一拍；可自然衔接，不要调换顺序或跳过关键节拍；' + (isGodMode() ? '若与本轮用户输入冲突，以用户输入为准' : '若与玩家本轮输入冲突，以玩家输入为准') + '；不要照抄标签；不要改写设定条目。）';
+        + '\n（按顺序写：上一拍发生后再写下一拍；不要调换顺序或跳过关键节拍；每拍自然展开、合理分配篇幅，确保全部 ' + beats.length + ' 拍都在本轮正文落地，不要前重后轻或草草略过末尾节拍；' + prioNote + '；' + conflictNote + '；不要照抄标签；不要改写设定条目。）';
     }
+    if (Array.isArray(beatsOverride)) return '';
     const t = storyNextText();
     if (!t) return '';
     return '\n【下一步剧情 · 本轮引导】\n' + t

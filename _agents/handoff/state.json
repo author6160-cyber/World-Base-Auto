@@ -8,7 +8,7 @@
       "modelHint": "heavy"
     },
     "worker": {
-      "conversationId": "",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/59539ceb-d61f-4e69-900f-9f642352e3fb",
       "modelHint": "light"
     }
   },
@@ -17,9 +17,9 @@
     "title": "优化剧情页下一步剧情模块与副API设定/剧情写入（v6.8.0）",
     "docPath": "_docs/方案-v6.8.0-下一步剧情与副API优化.md",
     "mode": "planned",
-    "phase": "READY_FOR_DEV",
+    "phase": "READY_FOR_REVIEW",
     "round": 1,
-    "updatedAt": "2026-12-30T01:05:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2026-12-30T01:40:00Z",
+    "updatedBy": "worker"
   }
 }

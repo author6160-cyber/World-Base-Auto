@@ -4,22 +4,20 @@
 
 - **活跃分支**：dev（`main` 禁推；严禁触碰 `main`）
 - **当前目标**：T-001（v6.8.0）优化剧情页「下一步剧情」模块与副 API 设定/剧情写入（方案见 `_docs/方案-v6.8.0-下一步剧情与副API优化.md` 与 `_agents/handoff/plan.md`）
-- **当前状态**：**READY_FOR_DEV（T-001 Round 1，待轻模型 Worker 接单开发）**；当前代码基线为 `v6.7.1`
+- **当前状态**：**READY_FOR_REVIEW（T-001 Round 1 已完成开发与自测，待重模型 Planner 验收）**；版本 `6.8.0`
 - **最近更新**：2026-12-30
 
-## 已完成（近期 commit）
-- `bcf9d51`：v6.7.1 审计修复 9 项 + 玩家/观察模式提示词增强（全量 26 支 1534 项 0 失败）
-- `9659ff0`：安装 `dual-model-handoff` 并升级 `git-agent-relay` 与 `_skills-export/`
-- 本轮（待推）：T-001 完整实施规划落盘至 `_docs/方案-v6.8.0-下一步剧情与副API优化.md` 与 `_agents/handoff/`；升级 `dual-model-handoff` / `git-agent-relay` 支持云端独立沙盒 `_agents/handoff/` Git 接力并同步 `_skills-export/` 与个人技能库
+## 本轮已完成（T-001 / v6.8.0）
+- **下一步剧情**：`actor` 角色主体绑定、篇幅锚定与视角冲突消解；`nextLast` 消耗快照与一键恢复（删楼不复活）；`keep` 持续保留；行内 `＋` 插拍、批量拆拍浮层、折叠预览注入与未保存徽标；保留单条「整段」与旧数据兼容。
+- **剧情写入加固**：`@ 场景` 支持 `在场+` / `在场-` 与角色名容错；`sceneLog` 随删楼/重跑/撤销回退（尊重用户手改）；`@ 事件` 截断放宽至 70 字与相似度去重；未总结满 12 条或每 20 轮自动触发大总结。
+- **副 API 管线**：模式 A 双分区协议（`<world_edit>` + `<story_edit>`，向下兼容旧格式）；前情/本轮硬隔离；默认关闭每轮顺手整理整库并启用分层设定上下文（含停用分类标注）；格式失守 1 次纠偏重试；等待期间手改保护；`weApply` 跳过行不挤占关系配额；剧情页顶部 `.sjda-mgrbar` 摘要条 + 配置页 4 项开关。
+- **验证**：`ext/build-ext.mjs --check`、`books/build.mjs --check`、`audit-injection.mjs` 通过；全量 **26 支 1557 项 0 失败 0 SKIP**（`test-v2` 527 / `test-ui-v2` 357 / `test-desktop` 199 / `test-drift` 54 / `test-extension` 69 / `test-worldbook` 44 / `test-cats` 24 等）。
 
 ## 下一步最小动作（Next Action）
-1. 轻模型 Worker 窗口先同步 `dev`（`node _agents/scripts/relay.mjs start dev`），读取 `_agents/handoff/state.json` 与 `_agents/handoff/plan.md`（同 `_docs/方案-v6.8.0-下一步剧情与副API优化.md`）。
-2. 严格按 `plan.md` Step 1–5 在 `dev` 分步实现 v6.8.0（可按小步多打 `checkpoint`），更新 `_agents/handoff/report.md`（≤60 行）与 `state.json`（`READY_FOR_REVIEW`）并推送 `dev`。
-3. 切回 Planner 窗口执行「验收」；验收通过且用户酒馆实测确认、明确解禁 `main` 后再合 `main` 打 tag。
+1. 切回 Planner 窗口执行「验收」（读取 `_agents/handoff/report.md`、`git diff` 与 `state.json`）。
+2. 若需返工按 `review.md` 修复；验收通过且用户酒馆实测确认、明确解禁 `main` 后再合 `main` 打 tag。
 
 ## 已拍板决策与避坑（勿推翻）
-- 副 API 坚持**模式 A（单次调用 · `<world_edit>` + `<story_edit>` 双分区，向下兼容旧格式）**，不做双调用；每轮顺手整理整库默认关闭（配置页留开关）。
+- 副 API 坚持**模式 A（单次调用 · `<world_edit>` + `<story_edit>` 双分区）**，每轮顺手整理整库默认关闭（配置页留开关）。
 - `长期规划` 严格**作者锁定**（AI 禁写，只更新 `规划进展`）；下一步剧情保留单条「整段」与旧数据兼容、`nextLast` 绝不自动注入。
-- 剧情页副 API 摘要条用 `.sjda-mgrbar`（**勿用 `.sjda-pfcard`**），保留既有测试文案锚点；仅更新 `test-v2.mjs` 中计划明确指出的 2 处旧断言（约 L1767、L2518）。
-- `VERSION` / `CAT_DEFS` / `CAT_DEFAULT_PROMPTS` 保持 2 空格缩进；全仓纯 LF；`main` 禁推。
-- 校验：`node ext/build-ext.mjs --check`、`node books/build.mjs --check`、`node _test/test-drift.mjs`、全量 `_test/test-*.mjs`、`node _test/audit-injection.mjs`。
+- 剧情页摘要条用 `.sjda-mgrbar`（勿用 `.sjda-pfcard`）；`VERSION` 保持 2 空格缩进；全仓纯 LF；`main` 禁推。

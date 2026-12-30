@@ -1428,9 +1428,10 @@
   let mgrPending = false;
   let mgrTimer = null;
   let mgrModeEpoch = 0;
+  let mgrRunning = null;
 
   function mgrCfg() {
-    const def = { mode: 'main', rounds: MGR_DEFAULT_ROUNDS };
+    const def = { mode: 'main', rounds: MGR_DEFAULT_ROUNDS, tidyWithFloor: false, autoWriteWorld: true, autoWriteStory: true, retryOnBadFormat: true };
     try {
       const gs = globalStore();
       if (!gs) return def;
@@ -1441,16 +1442,25 @@
       return {
         mode: (o && o.mode === 'sub') ? 'sub' : 'main',
         rounds: (r >= 1 && r <= MGR_MAX_ROUNDS) ? r : MGR_DEFAULT_ROUNDS,
+        tidyWithFloor: !!(o && o.tidyWithFloor === true),
+        autoWriteWorld: (o && typeof o.autoWriteWorld === 'boolean') ? o.autoWriteWorld : true,
+        autoWriteStory: (o && typeof o.autoWriteStory === 'boolean') ? o.autoWriteStory : true,
+        retryOnBadFormat: (o && typeof o.retryOnBadFormat === 'boolean') ? o.retryOnBadFormat : true,
       };
     } catch (e) { return def; }
   }
   function mgrCfgSave(patch) {
     const cur = mgrCfg();
+    const has = (k) => patch && Object.prototype.hasOwnProperty.call(patch, k);
     const next = {
-      mode: (patch && Object.prototype.hasOwnProperty.call(patch, 'mode')) ? (patch.mode === 'sub' ? 'sub' : 'main') : cur.mode,
-      rounds: (patch && Object.prototype.hasOwnProperty.call(patch, 'rounds'))
+      mode: has('mode') ? (patch.mode === 'sub' ? 'sub' : 'main') : cur.mode,
+      rounds: has('rounds')
         ? (Math.min(MGR_MAX_ROUNDS, Math.max(1, Math.floor(Number(patch.rounds)) || MGR_DEFAULT_ROUNDS)))
         : cur.rounds,
+      tidyWithFloor: has('tidyWithFloor') ? !!patch.tidyWithFloor : cur.tidyWithFloor,
+      autoWriteWorld: has('autoWriteWorld') ? !!patch.autoWriteWorld : cur.autoWriteWorld,
+      autoWriteStory: has('autoWriteStory') ? !!patch.autoWriteStory : cur.autoWriteStory,
+      retryOnBadFormat: has('retryOnBadFormat') ? !!patch.retryOnBadFormat : cur.retryOnBadFormat,
     };
     try { const gs = globalStore(); if (gs) gs.set(MGR_CFG_KEY, JSON.stringify(next)); } catch (e) {}
     return next;
@@ -1523,26 +1533,39 @@
   }
   function mgrSystemPrompt(task) {
     const dirOnly = task === 'dir';
+    const cfg = mgrCfg();
+    const tidy = !dirOnly && cfg.tidyWithFloor === true;
+    const writeWorld = dirOnly || cfg.autoWriteWorld !== false;
+    const writeStory = !dirOnly && cfg.autoWriteStory !== false;
     const god = readPlayMode() === 'god';
+    const outSpec = dirOnly
+      ? '只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有可执行的方向改动就输出 <world_edit></world_edit>。'
+      : (writeWorld && writeStory
+        ? '按双分区格式依次输出 <world_edit>…</world_edit>（仅设定变更：+ / ~ / - / = / $ / ! / ?）与 <story_edit>…</story_edit>（仅剧情变更：@ 场景 / @ 事件）；空则留空块，不要解释、不要输出区块外文字。'
+        : (writeWorld
+          ? '只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有值得记录的变化就输出 <world_edit></world_edit>。'
+          : '只输出一个 <story_edit>…</story_edit> 区块（仅 @ 场景 / @ 事件；不要解释、不要输出区块外的其它文字）。没有剧情变化就输出 <story_edit></story_edit>。'));
     return [
       dirOnly
         ? '你是「世界基底」设定库的后台管理员；本次只负责**立即执行【设定方向 · 跟踪中】列出的方向**：按作者预先写好的方向把设定真的建出来 / 改到位。你只维护设定，不写剧情。'
-        : '你是「世界基底」设定库的后台管理员，全权负责设定维护：主 AI 只写正文；每轮正文落定后，你把正文里新出现 / 新变化 / 新揭示的设定记进设定库，并在同一批里顺手整理整个设定库（触发词、关系）。你只维护设定，不写剧情。',
+        : (tidy
+          ? '你是「世界基底」设定库的后台管理员，全权负责设定维护：主 AI 只写正文；每轮正文落定后，你把正文里新出现 / 新变化 / 新揭示的设定记进设定库，并在同一批里顺手整理整个设定库（触发词、关系）。你只维护设定，不写剧情。'
+          : '你是「世界基底」设定库的后台管理员，负责增量维护设定与剧情记录：主 AI 只写正文；每轮正文落定后，你只把【本轮待处理楼层】新出现 / 新变化 / 新揭示的设定与剧情记下来，不扫描整理无关旧条目。你只维护记录，不写剧情。'),
       '',
       '【最高原则 · 最小改动】',
       dirOnly
         ? '1. 只处理【设定方向 · 跟踪中】列出的方向：按每条方向的要求把设定真的建出来 / 改到位（缺的用 + 新建、不符的用 ~ 改写）；不要处理最近对话里的其它新信息、不要顺手整理整库、不要预测或编造方向之外的内容。'
-        : '1. 记录只认「本轮正文（最后一条 AI 回复）明确写到的事实 / 变化 / 新名字 / 新揭示」；已存在且正文没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写的一律不写。',
+        : '1. 记录只认「【本轮待处理楼层】明确写到的事实 / 变化 / 新名字 / 新揭示」；【前情参考】仅供理解上下文，严禁从中重复提取设定 / 事件 / 金钱变动；已存在且本轮没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写的一律不写。',
       '2. 正文写明的照原文写；不许用「不详 / 未知 / 不明 / 未知晓」覆盖已有明确值；仅新建时正文完全没提的必填才写「不详」。',
       dirOnly
         ? '3. 只做方向要求的事：建设类按条数与分类用 + 新建（已有能补全的可用 ~ 补全，原有条目不算进度）；修改类用 ~ 改写目标条目（只写要改的字段，其余保留）；自动判断类自己看现有条目决定 + 新建或 ~ 改写；需要的关系用 = / - = 补上；达成后写 ! 设定方向｜方向原文｜达成。不要记录最近对话里的其它新信息、不要顺手整理整库。'
-        : '3. 整理与记录合并成一批（原「整理」功能已并入）：先记录本轮正文的新事实；再顺手整理整库——① 触发词：补齐该有的叫法、把冗余收敛为彼此不重叠的最短叫法；② 关系：补齐设定里已经明确写出但还缺的关系边、修正写反或写错的称谓、去掉重复边。整理只依据【设定库现状】/【条目目录】里能明确找到的依据，拿不准就不动；不要借整理改写已有条目的内容字段（内容只按本轮正文的新事实改）。',
+        : (tidy
+          ? '3. 整理与记录合并成一批（原「整理」功能已并入）：先记录本轮正文的新事实；再顺手整理整库——① 触发词：补齐该有的叫法、把冗余收敛为彼此不重叠的最短叫法；② 关系：补齐设定里已经明确写出但还缺的关系边、修正写反或写错的称谓、去掉重复边。整理只依据【设定库现状】/【条目目录】里能明确找到的依据，拿不准就不动；不要借整理改写已有条目的内容字段（内容只按本轮正文的新事实改）。'
+          : '3. 本轮只做增量记录，不顺手整理整库：仅对本轮新建或修改的条目补全最短不重叠触发词与明确关系；不要扫描或改写本轮未涉及的旧条目（整库整理交给「整库维护」）。'),
       '4. 改已有条目只用 ~，只写本轮有新信息的字段（或要整理的 触发 / 粘性 / 停用 / 标题 / 上级 等控制项）；+ 只用于新建；删除用 -；关系用 = 行；解除关系用 - = …；玩家金钱/物品/负债用 $ 行；设定方向达成用 ! 行；拿不准用 ? 行。',
       '5. 标了「锁定」或「禁整」的条目不能改、不能删、关系也不能动；标了「停用」的当它不在场（不要改）。玩家条目的触发词不动；玩家条目不能删；玩家的名称、性别不能改。',
       '  长期规划：`长期规划` 由作者填写，不能改、不能删；`规划进展` 只在最后一条 AI 正文明确写到该角色在长期规划上有实际推进时，才用 ~ 分类｜标题｜规划进展:已发生的事实 更新（一句完整的事实，只写正文已经发生的事）；没有发生就不写，不写打算 / 下一步 / 计划要做；不得改 长期规划；不得让角色凭空出场或新增正文没有写的行动、地点、事件、结果；' + (god ? '正文没有写出的事不能写成进展。' : '玩家没有做过的事不能写成进展。'),
-      dirOnly
-        ? '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：优先把方向要求真的落地，拿不准的不要写。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有可执行的方向改动就输出 <world_edit></world_edit>。'
-        : '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：先保证本轮正文，再顺手整理。只输出一个 <world_edit>…</world_edit> 区块（不要解释、不要输出区块外的其它文字）。没有值得记录的变化且无需整理就输出 <world_edit></world_edit>。',
+      '6. 单批最多 ' + MGR_MAX_OPS + ' 行、最多 ' + MGR_MAX_OPS + ' 条新增；宁缺勿滥：' + outSpec,
       '',
       '【写入格式】一行一条，全角｜分隔，字段写成 字段名:值（符号照抄，不认识的会被挡下）：',
       '+ 分类｜标题｜字段:值…              （新建条目；可加 类别/类型:…、触发:词1,词2、粘性:N、跟随:是）',
@@ -1559,7 +1582,7 @@
       '$ 物品｜+ 名称｜随身｜数量:1｜说明:…  （+ 加 / - 减 / ~ 改；位置写 位置:地点 或 随身；可选 器物:器物名；改位置另有 原位置:…）',
       '! 设定方向｜方向原文｜达成            （只有正文/设定确实达成该方向时才写）',
       '? 对象｜问题                         （拿不准要不要记时提问，不改设定）',
-      '@ 场景｜时间:…｜地点:…｜在场:…｜备注:…（更新当前场景：只写有变化的字段，未写的字段保留；在场写 角色·人物 标题，、分隔）',
+      '@ 场景｜时间:…｜地点:…｜在场:…｜备注:…（更新当前场景：只写有变化的字段，未写的字段保留；也可用 在场+:新入场人 / 在场-:离场人 增量调整）',
       '@ 事件｜时间｜地点｜事件内容          （记本轮正文已演、会影响后续的 1–2 条大事；没有就不写）',
       '（除以上符号外不要写别的行，也不要写 # 行。）',
       '',
@@ -1624,7 +1647,7 @@
       '',
       '【当前场景（@ 场景 行）】',
       '  - 当前场景 = 此刻的时间 / 地点 / 在场角色（角色·人物' + (god ? '；上帝模式主角按普通角色可写进在场' : '，不含玩家：玩家天然在场') + '）/ 备注（氛围、天气、特殊状况）。',
-      '  - 正文明确写到时间推进、换地点、有人加入 / 离场等变化时，用 @ 场景｜… 更新（只写变化的字段，未写的字段保留原值；要清空某字段写 字段:）。没有变化不要每轮复述。',
+      '  - 正文明确写到时间推进、换地点、有人加入 / 离场等变化时，用 @ 场景｜… 更新（只写变化的字段，未写的字段保留原值；有人新入场优先用 在场+:角色名，离场优先用 在场-:角色名，换场全量替换才用 在场:…；要清空某字段写 字段:）。没有变化不要每轮复述。',
       '  - 「在场」只写「角色 · 人物」条目的标题（多个用 、 隔开）；' + (god ? '上帝模式主角也可写进在场；' : '不要写玩家名字、') + '不要写动物；名字不在条目里的会被忽略并记进反馈；不要为它新建条目。',
       '',
       '【事件流水（@ 事件 行）】',
@@ -1641,6 +1664,10 @@
       '= 林知夏｜北京｜常住地址',
       '$ 金钱｜现金｜-30元',
       '</world_edit>',
+      '<story_edit>',
+      '@ 场景｜地点:茶馆二楼｜在场+:林知夏',
+      '@ 事件｜夜晚｜茶馆二楼｜林知夏与沈砚约定明早汇合',
+      '</story_edit>',
     ].join('\n');
   }
 
@@ -1731,15 +1758,113 @@
       + (god ? '正文没有写出的事不能写成进展。' : '玩家没有做过的事不能写成进展。') + '）\n'
       + lines.join('\n');
   }
+  function mgrFloorDialogueParts(rounds, floorIdx) {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const targetIdx = (floorIdx != null && arr[floorIdx]) ? Number(floorIdx) : mgrLastAiIdx();
+    if (!(targetIdx >= 0 && targetIdx < arr.length) || !arr[targetIdx]) {
+      return { historyText: mgrRecentDialogue(rounds), targetText: '', floorNum: 0, lastAiText: '', prevUserText: '' };
+    }
+    const startTarget = (targetIdx > 0 && arr[targetIdx - 1] && arr[targetIdx - 1].is_user) ? targetIdx - 1 : targetIdx;
+    const histTake = Math.max(0, (Math.max(1, Number(rounds) || MGR_DEFAULT_ROUNDS) - 1) * 2);
+    const histSlice = histTake > 0 ? arr.slice(Math.max(0, startTarget - histTake), startTarget) : [];
+    const fmt = (m) => {
+      if (!m) return '';
+      const txt = mgrStripEdit(m.mes).trim();
+      if (!txt) return '';
+      return (m.is_user ? '【用户】\n' : '【AI 正文】\n') + txt;
+    };
+    const historyText = histSlice.map(fmt).filter(Boolean).join('\n\n');
+    const targetText = arr.slice(startTarget, targetIdx + 1).map(fmt).filter(Boolean).join('\n\n');
+    const lastAiText = (!arr[targetIdx].is_user) ? mgrStripEdit(arr[targetIdx].mes || '').trim() : '';
+    const prevUserText = (startTarget < targetIdx && arr[startTarget]) ? mgrStripEdit(arr[startTarget].mes || '').trim() : '';
+    return { historyText, targetText, floorNum: targetIdx + 1, lastAiText, prevUserText };
+  }
+  function mgrTieredBaseContext(base, lastAiText, prevUserText) {
+    const hay = String(lastAiText || '') + '\n' + String(prevUserText || '');
+    const activeIds = new Set();
+    const pl = playerOf(base);
+    if (pl && pl.id) activeIds.add(pl.id);
+    try {
+      const sc = readStory().scene || {};
+      for (const id of (sc.present || [])) if (id) activeIds.add(String(id));
+    } catch (e) {}
+    const byId = {};
+    const allItems = [];
+    for (const c of (base.cats || [])) {
+      for (const it of (c.items || [])) {
+        if (!it || !it.id) continue;
+        byId[it.id] = { cat: c.name, item: it };
+        if (it.rel) continue;
+        allItems.push({ cat: c.name, item: it });
+        if (!isItemOn(it)) continue;
+        const t = String(it.title || '').trim();
+        const hitTitle = t && t !== PLAYER_DEFAULT_NAME && t !== PLAYER_LEGACY_NAME && hay.indexOf(t) >= 0;
+        const hitTr = Array.isArray(it.trigger) && it.trigger.some((tr) => { const s = String(tr || '').trim(); return s && hay.indexOf(s) >= 0; });
+        if (hitTitle || hitTr) activeIds.add(it.id);
+      }
+    }
+    const seedIds = new Set(activeIds);
+    for (const c of (base.cats || [])) {
+      for (const it of (c.items || [])) {
+        if (!it || !it.rel) continue;
+        const a = String(it.a || ''), b = String(it.b || '');
+        if (!a || !b) continue;
+        const oa = byId[a], ob = byId[b];
+        if (seedIds.has(a) && ob && ob.item && !ob.item.rel && !ob.item.lock && isItemOn(ob.item)) activeIds.add(b);
+        if (seedIds.has(b) && oa && oa.item && !oa.item.rel && !oa.item.lock && isItemOn(oa.item)) activeIds.add(a);
+      }
+    }
+    const subBase = {
+      cats: (base.cats || []).map((c) => ({
+        name: c.name,
+        items: (c.items || []).filter((it) => {
+          if (!it) return false;
+          if (!it.rel) return activeIds.has(it.id);
+          return activeIds.has(String(it.a || '')) && activeIds.has(String(it.b || ''));
+        }),
+      })),
+      rels: Array.isArray(base.rels)
+        ? base.rels.filter((r) => r && activeIds.has(String(r.a || '')) && activeIds.has(String(r.b || '')))
+        : [],
+    };
+    const activeText = coreText(subBase, base, undefined, false, true);
+    const idxLines = [];
+    for (const x of allItems) {
+      if (activeIds.has(x.item.id)) continue;
+      if (isPlayerItem(x.item)) continue;
+      const sub = String(x.item.sub || '').trim();
+      const title = String(x.item.title || '').trim();
+      if (!title) continue;
+      const tr = Array.isArray(x.item.trigger) && x.item.trigger.length ? x.item.trigger.join(',') : '常驻';
+      const offTag = isCatOff(x.cat) ? '（分类已停用（提示词关闭，AI 不要写这类））' : (x.item.off ? '（停用）' : '');
+      idxLines.push('- ' + x.cat + (sub ? ('·' + sub) : '') + '｜' + title + '｜' + tr + offTag);
+    }
+    return {
+      activeText: activeText || '（本轮无在场/命中条目）',
+      indexText: idxLines.length ? idxLines.join('\n') : '（无其他条目）',
+    };
+  }
   function mgrUserPrompt(task, floorIdx) {
     const dirOnly = task === 'dir';
     const cfg = mgrCfg();
+    const tidy = !dirOnly && cfg.tidyWithFloor === true;
+    const writeWorld = dirOnly || cfg.autoWriteWorld !== false;
+    const writeStory = !dirOnly && cfg.autoWriteStory !== false;
     const base = normBase(readBase());
-    const cat = orgCatalog(base);
-    const fullText = coreText(base, base, undefined, false, true);   // keepPlayerInGod：管理员上下文在上帝模式下也要看到【玩家】块（金钱 / 物品）
     const goals = (readGoals().list || []).filter(goalAlive);
+    const dParts = dirOnly ? null : mgrFloorDialogueParts(cfg.rounds, floorIdx);
     const secs = [];
-    secs.push('【设定库现状 · 全部设定正文（含玩家块）】\n' + (fullText || '（设定库为空）'));
+    if (!dirOnly && !tidy) {
+      const tier = mgrTieredBaseContext(base, dParts.lastAiText, dParts.prevUserText);
+      secs.push('【设定库现状 · 在场与本轮相关条目（含玩家块）】\n' + tier.activeText);
+      secs.push('【其余设定目录（精简索引；如本轮提及仍可用 ~ 修改）】\n' + tier.indexText);
+    } else {
+      const cat = orgCatalog(base);
+      const fullText = coreText(base, base, undefined, false, true);   // keepPlayerInGod：管理员上下文在上帝模式下也要看到【玩家】块（金钱 / 物品）
+      secs.push('【设定库现状 · 全部设定正文（含玩家块）】\n' + (fullText || '（设定库为空）'));
+      secs.push(cat.text);
+    }
     /* v6.0.0 P4：当前场景 + 最近事件（管理员写 @ 场景 / @ 事件 时要对照，避免漏改 / 重复记） */
     {
       const stM = readStory();
@@ -1758,13 +1883,7 @@
       secs.push('【最近事件（已记录，不要重复记；@ 事件 行用）】\n' + evTxt);
     }
     if (!dirOnly) {
-      let lastAiText = '';
-      try {
-        const arrM = ctx().chat || [];
-        const aiIdx = (floorIdx != null && arrM[floorIdx]) ? floorIdx : mgrLastAiIdx();
-        if (aiIdx >= 0 && arrM[aiIdx] && !arrM[aiIdx].is_user) lastAiText = mgrStripEdit(arrM[aiIdx].mes || '');
-      } catch (e) {}
-      const planCtx = mgrPlanContextText(base, lastAiText);
+      const planCtx = mgrPlanContextText(base, dParts.lastAiText);
       if (planCtx) secs.push(planCtx);
     }
     /* v5.2.0 优化 3：把玩家币种与账户单独列清楚（新建 / 删除账户要照这里的币种名、账户名写） */
@@ -1782,7 +1901,6 @@
         secs.push('【' + (readPlayMode() === 'god' ? '主角' : '玩家') + ' · 金钱账户与币种（$ 金钱 行用）】\n币种：' + curTxt + '\n账户：' + acctTxt);
       }
     }
-    secs.push(cat.text);
     if (goals.length) {
       const goalLine = (g) => {
         const label = g.cat ? ('分类「' + g.cat + (g.sub ? '·' + g.sub : '') + '」') : '';
@@ -1801,23 +1919,81 @@
       };
       secs.push('【设定方向 · 跟踪中】\n' + goals.map(goalLine).join('\n'));
     }
-    secs.push('【最近对话（最近 ' + cfg.rounds + ' 轮' + (dirOnly ? '' : '；最后一条是待处理的本轮正文') + '）】\n' + (mgrRecentDialogue(cfg.rounds) || '（没有对话）'));
     if (dirOnly) {
+      secs.push('【最近对话（最近 ' + cfg.rounds + ' 轮）】\n' + (mgrRecentDialogue(cfg.rounds) || '（没有对话）'));
       secs.push('【任务 · 立即执行设定方向】\n只处理【设定方向 · 跟踪中】列出的方向（不要处理最近对话里的其它新信息、不要顺手整理整库）：① 建设类用 + 新建 / ~ 补全，达到目标条数（原有条目不算进度）；② 修改类用 ~ 改写目标条目（只写要改的字段）；③ 自动判断类自己决定 + 新建或 ~ 改写；④ 达成后写 ! 设定方向｜方向原文｜达成。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；没有可做的就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
     } else {
-      secs.push('【任务】\n只处理最后一条 AI 正文，并把整库整理合并到同一批：① 按「最高原则 · 最小改动」记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）；角色的长期规划有实际推进写 ~ 分类｜标题｜规划进展:已发生的事实（只写正文已发生的事；没发生不写；不得改 长期规划）；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）；② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写；③ 场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，未写保留）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写；④ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；没有新信息且无需整理就输出空的 <world_edit></world_edit>。只输出一个 <world_edit>…</world_edit> 区块。');
+      if (dParts.historyText) {
+        secs.push('【前情参考（只读 · 仅供理解上下文，严禁从此区重复提取设定/事件/金钱变动）】\n' + dParts.historyText);
+      }
+      secs.push('【本轮待处理楼层（第 ' + (dParts.floorNum || '?') + ' 楼 · 唯一写入依据）】\n' + (dParts.targetText || '（没有对话）'));
+      const tasks = [];
+      if (writeWorld) {
+        tasks.push('① 按「最高原则 · 最小改动」在 <world_edit>…</world_edit> 里记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）；角色的长期规划有实际推进写 ~ 分类｜标题｜规划进展:已发生的事实（只写正文已发生的事；没发生不写；不得改 长期规划）；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 旧账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）');
+        if (tidy) tasks.push('② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写');
+        else tasks.push('② 本轮只记录本轮新出现 / 新变化 / 新揭示的设定与剧情，不顺手扫描整理无关旧条目（仅对本轮新建或修改的条目补全最短不重叠触发词与明确关系）');
+      }
+      if (writeStory) {
+        tasks.push('③ 在 <story_edit>…</story_edit> 里写剧情变更：场景有变化（时间推进 / 换地点 / 有人加入离场）写 @ 场景｜…（只写变化字段，加入用 在场+:角色名，离场用 在场-:角色名）；本轮正文有影响后续的大事写 @ 事件｜时间｜地点｜事件内容（0–2 条）；没有就不写');
+      }
+      const fmtHint = (writeWorld && writeStory)
+        ? '依次输出 <world_edit>…</world_edit> 和 <story_edit>…</story_edit> 两个区块（空则留空块，不要解释）。'
+        : (writeWorld ? '只输出一个 <world_edit>…</world_edit> 区块（空则留空块）。' : '只输出一个 <story_edit>…</story_edit> 区块（空则留空块）。');
+      tasks.push('④ 单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增，宁缺勿滥；' + fmtHint);
+      secs.push('【任务】\n只处理【本轮待处理楼层】：' + tasks.join('；'));
     }
     return secs.join('\n\n');
   }
-  function mgrExtractBody(raw) {
-    const txt = String(raw == null ? '' : raw).replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+  function mgrStripFences(raw) {
+    let txt = String(raw == null ? '' : raw)
+      .replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '')
+      .trim();
+    const fenceM = txt.match(/^```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)\n```$/);
+    if (fenceM) txt = String(fenceM[1] || '').trim();
+    return txt;
+  }
+  function mgrExtractSections(raw) {
+    const txt = mgrStripFences(raw);
     if (!txt) return null;
-    const body = weExtract(txt);
-    if (body != null) return body;
-    /* 兜底：模型没写标签，但整段就是若干行协议 */
-    const lines = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    if (lines.length && lines.every((l) => /^[+\-~＝=＃#？?！!＋－～$＄@＠]/.test(l))) return txt;
-    return null;
+    const wm = txt.match(/<world_edit\b[^>]*>([\s\S]*?)<\/world_edit>/i);
+    const sm = txt.match(/<(?:story_edit|剧情编辑)\b[^>]*>([\s\S]*?)<\/(?:story_edit|剧情编辑)>/i);
+    let worldBody = wm ? String(wm[1] || '') : null;
+    let storyBody = sm ? String(sm[1] || '') : null;
+    if (worldBody == null && storyBody == null) {
+      const we = weExtract(txt);
+      if (we != null) worldBody = we;
+    }
+    if (worldBody != null) {
+      /* 向下兼容：若模型把 @ 行写进了 <world_edit> 内，照常分流进 storyBody */
+      const wKeep = [];
+      const sExtra = [];
+      for (const ln of worldBody.split(/\r?\n/)) {
+        if (isAtLine(ln)) sExtra.push(ln);
+        else wKeep.push(ln);
+      }
+      if (sExtra.length) {
+        worldBody = wKeep.join('\n');
+        storyBody = [storyBody || '', sExtra.join('\n')].filter(Boolean).join('\n');
+      }
+    }
+    if (worldBody == null && storyBody == null) {
+      /* 兜底：模型没写标签，但整段就是若干行协议 */
+      const lines = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (lines.length && lines.every((l) => /^[+\-~＝=＃#？?！!＋－～$＄@＠]/.test(l))) {
+        const wLines = [], sLines = [];
+        for (const l of lines) { if (isAtLine(l)) sLines.push(l); else wLines.push(l); }
+        worldBody = wLines.join('\n');
+        storyBody = sLines.join('\n');
+      } else {
+        return null;
+      }
+    }
+    return { worldBody: worldBody == null ? '' : worldBody, storyBody: storyBody == null ? '' : storyBody };
+  }
+  function mgrExtractBody(raw) {
+    const sec = mgrExtractSections(raw);
+    if (!sec) return null;
+    return [sec.worldBody, sec.storyBody].map((x) => String(x || '').trim()).filter(Boolean).join('\n');
   }
   function mgrLastAiIdx() {
     let arr = [];
@@ -1894,15 +2070,20 @@
     const msg = arr[id];
     const key = weKey(msg);
     mgrBusy = true;
+    mgrRunning = { floor: id + 1, at: Date.now() };
+    try { if (panelRoot()) rerender(); } catch (e) {}
     const chatKey0 = orgChatKey();
     const modeEpoch0 = mgrModeEpoch;
     try {
+      const cfgRun = mgrCfg();
+      const writeWorld = cfgRun.autoWriteWorld !== false;
+      const writeStory = cfgRun.autoWriteStory !== false;
+      if (!writeWorld && !writeStory) {
+        if (manual) toast('info', '自动写设定与自动写剧情均已关闭。');
+        return { ok: true, skipped: true, why: 'both_off' };
+      }
       const o0 = readOps();
       if (!o0.basis) { o0.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() }; o0.patches = {}; o0.dirPatches = {}; writeOps(o0); }
-      /* 强制重跑本层（手动「管理本层」）：先摘掉本层旧补丁并回到本层之前的设定，再重新管理；
-       * 否则旧结果还留在 base 里，会在其上再叠一遍。
-       * v5.2.0 优化 4：若本楼挂有「设定方向立即执行」批次 dirPatches[key]，重跑时先把这些批次套回本层之前的状态
-       * （方向是用户在旧补丁之后执行的，重跑本层应保留方向结果）；新补丁记 dirsFirst:true，重放时先应用方向批次再应用本层补丁。 */
       let forcedBase = null;
       if (o0.patches[key] && opts.force) {
         delete o0.patches[key];
@@ -1923,38 +2104,62 @@
       }
       if (o0.patches[key] && !opts.force) return { ok: true, skipped: true, why: 'already' };
       if (o0.basis && !forcedBase) weAdoptExternal(o0, id);
-      const rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt('floor', id));
+      const baseSig0 = weStable(normBase(readBase()));
+      const sceneAt0 = Number((readStory().scene || {}).at) || 0;
+      let rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt('floor', id));
       if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) { log('[副API管理] 模式已切换，丢弃本次结果'); return { ok: false, why: 'mode_changed' }; }
       if (chatKey0 && orgChatKey() !== chatKey0) { log('[副API管理] 聊天已切换，丢弃本次结果'); return { ok: false, why: 'chat_changed' }; }
       arr = []; try { arr = ctx().chat || []; } catch (e) { arr = []; }
       if (!arr[id] || weKey(arr[id]) !== key) { log('[副API管理] 楼层内容已变，丢弃本次结果'); return { ok: false, why: 'floor_changed' }; }
-      const body = mgrExtractBody(rawTxt);
+      let sections = mgrExtractSections(rawTxt);
+      if (!sections && cfgRun.retryOnBadFormat !== false && String(rawTxt || '').trim()) {
+        try {
+          const retrySys = '你是格式修正助手。只把输入内容整理为 <world_edit>…</world_edit> 和 <story_edit>…</story_edit> 两个区块（不要解释、不要输出区块外文字；没有则留空块）。';
+          const retryUsr = '请严格按 <world_edit>…</world_edit>（设定变更）与 <story_edit>…</story_edit>（@ 场景 / @ 事件）格式重新输出以下内容：\n' + String(rawTxt).slice(0, 400);
+          rawTxt = await orgCallModel(retrySys, retryUsr);
+          if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) return { ok: false, why: 'mode_changed' };
+          if (chatKey0 && orgChatKey() !== chatKey0) return { ok: false, why: 'chat_changed' };
+          sections = mgrExtractSections(rawTxt);
+        } catch (e) {}
+      }
       const o = readOps();
       if (!o.basis) { o.basis = { base: normBase(readBase()), at: Date.now(), n: chatLen() }; o.patches = {}; o.dirPatches = {}; }
-      if (body == null) {
-        const err = '返回里没有 <world_edit> 区块（' + String(rawTxt || '').slice(0, 80).replace(/\s+/g, ' ') + '）';
-        o.mgrLast = { floor: id + 1, at: Date.now(), n: 0, skipN: 0, raw: 0, model: orgModelLabel(), err };
+      if (!sections) {
+        const err = '返回里没有 <world_edit> / <story_edit> 区块（' + String(rawTxt || '').slice(0, 80).replace(/\s+/g, ' ') + '）';
+        o.mgrLast = { floor: id + 1, at: Date.now(), n: 0, worldN: 0, storyN: 0, sceneCh: false, evN: 0, skipN: 0, raw: 0, model: orgModelLabel(), err, briefs: [], skips: [] };
         writeOps(o);
         log('[副API管理] 失败：' + err);
         if (manual) toast('warning', '副 API 管理失败：' + err);
         return { ok: false, why: err };
       }
-      const st = forcedBase ? { base: forcedBase } : (weRebuild(id, o) || { base: normBase(JSON.parse(JSON.stringify(readBase()))) });
-      /* v5.3.4：同一层重跑（手动管理本层 / 再次自动管理）→ 先清掉这层上次留下的反馈（跳过项 / 提问），
-       * 否则旧的失败记录会和新结果叠在一起，删掉楼层也说不清是哪一层的。 */
+      const curBaseNow = normBase(readBase());
+      const baseEditedWhileWaiting = !opts.force && weStable(curBaseNow) !== baseSig0;
+      const sceneEditedWhileWaiting = (Number((readStory().scene || {}).at) || 0) !== sceneAt0;
+      const st = forcedBase ? { base: forcedBase } : (weRebuild(id, o) || { base: normBase(JSON.parse(JSON.stringify(curBaseNow))) });
+      /* v5.3.4：同一层重跑 → 先清掉这层上次留下的反馈 */
       fbDropFloorKeys([key]);
-      /* v6.0.0 P4：同层重跑先把这层上次记的事件清掉，防叠加（场景是单例，按字段覆盖） */
-      if (!opts.force) {
+      /* v6.0.0 P4：同层重跑先把这层上次记的事件与场景日志清掉 */
+      if (!opts.force && !sceneEditedWhileWaiting) {
         try { storyDropFloorKeys([key]); } catch (e) {}
       }
       const ops = [];
       const atLines = [];
-      for (const ln of String(body || '').split(/\r?\n/)) {
-        const one = weParseLine(ln);
-        if (one) ops.push(one);
-        else if (isAtLine(ln)) atLines.push(ln);
+      if (writeWorld) {
+        for (const ln of String(sections.worldBody || '').split(/\r?\n/)) {
+          const one = weParseLine(ln);
+          if (one) ops.push(one);
+          else if (writeStory && isAtLine(ln)) atLines.push(ln);
+        }
       }
-      const work = normBase(JSON.parse(JSON.stringify(forcedBase || st.base)));
+      if (writeStory) {
+        for (const ln of String(sections.storyBody || '').split(/\r?\n/)) {
+          if (isAtLine(ln)) atLines.push(ln);
+        }
+      }
+      const work = baseEditedWhileWaiting
+        ? normBase(JSON.parse(JSON.stringify(curBaseNow)))
+        : normBase(JSON.parse(JSON.stringify(forcedBase || st.base)));
+      if (baseEditedWhileWaiting) log('[副API管理] 等待期间检测到手动编辑，基于最新设定增量合并');
       const preSkip = [];
       const allowedOps = [];
       for (const op of ops) {
@@ -1965,15 +2170,20 @@
       const r = allowedOps.length
         ? weApply(allowedOps, { allowAdd: true, manual: true, base: work, dry: true, layerKey: key, floor: id + 1, fbMkey: key, maxOps: MGR_MAX_OPS, maxNew: MGR_MAX_OPS })
         : { done: [], skip: [], changed: false };
-      /* v6.0.0 P4：@ 场景 / @ 事件（存在 sjda_story，不进 base / 不进 patches） */
+      /* v6.0.0 P4 / v6.8.0：@ 场景 / @ 事件（存在 sjda_story，不进 base / 不进 patches） */
       const storySkips = [];
       let storyN = 0;
+      let evN = 0;
+      let sceneCh = false;
       {
-        let evN = 0;
         for (const ln of atLines) {
           const pp = storyAtParse(ln);
           if (!pp) {
             storySkips.push({ raw: ln, why: '不认识的 @ 行（只认 @ 场景 / @ 事件）' });
+            continue;
+          }
+          if (pp.kind === 'scene' && sceneEditedWhileWaiting) {
+            storySkips.push({ raw: ln, why: '等待期间已手动修改当前场景，跳过自动覆盖' });
             continue;
           }
           if (pp.kind === 'event' && evN >= 2) { storySkips.push({ raw: ln, why: '每轮最多记 2 条 @ 事件（超出已忽略）' }); continue; }
@@ -1981,9 +2191,9 @@
           try { res = storyApplyAt(work, ln, { floor: String(id + 1), mkey: key }); } catch (e) { res = { applied: false, why: String((e && e.message) || e) }; }
           if (!res.applied) { storySkips.push({ raw: ln, why: res.why || '未应用' }); continue; }
           storyN++;
+          if (pp.kind === 'scene') sceneCh = true;
           if (pp.kind === 'event') {
             evN++;
-            /* 时间 / 地点留空 → 用当前场景补齐（展示用，之后仍可在页面改） */
             try {
               const stTmp = readStory();
               const evLast = stTmp.events[stTmp.events.length - 1];
@@ -1998,44 +2208,50 @@
       }
       for (const s of preSkip) r.skip.push(s);
       for (const s of storySkips) r.skip.push(s);
-      const nDone = r.done.length + storyN, nSkip = r.skip.length;
+      const worldN = r.done.length;
+      const nDone = worldN + storyN, nSkip = r.skip.length;
       const lines = r.done.map((x) => x.raw).filter(Boolean);
       const idxs = r.done.map((x) => x.idx);
       if (r.changed) weCommit({ base: work });
-      /* @ 场景 / 事件改动也写轻量占位补丁（lines 为空），让 mgrUndoFloor 能定位并回退 */
       if ((ops.length && lines.length) || storyN) {
         o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}) };
       }
+      const briefs = [];
+      for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(String(b).slice(0, 80)); }
+      if (sceneCh) briefs.push('@ 场景已更新');
+      if (evN) briefs.push('@ 事件 ' + evN + ' 条');
+      const skipBriefs = r.skip.slice(0, 6).map((x) => String(x.why || x.raw || '').slice(0, 120));
       o.last = { mesId: id, key: key, fp: weFp(msg, id), snap: '', at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length, lines, src: 'sub' };
-      o.mgrLast = { floor: id + 1, at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, model: orgModelLabel(), err: '' };
+      o.mgrLast = {
+        floor: id + 1, at: Date.now(), n: nDone, worldN, storyN, sceneCh, evN, skipN: nSkip,
+        raw: ops.length, model: orgModelLabel(), err: '',
+        briefs: briefs.slice(0, 8), skips: skipBriefs,
+      };
       writeOps(o);
       mgrRecordSkips(r, msg, id);
       try {
         if (ops.length || r.changed || storyN || nSkip) {
-          const briefs = [];
-          for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(b); }
-          if (storyN) briefs.push('@ 场景 / 事件 ' + storyN + ' 条');
           diagPush({ k: 'r', f: id + 1, n: ops.length, ok: nDone, sk: nSkip, ch: (r.changed || storyN) ? 1 : 0, rb: (st && st.used) ? 1 : 0,
-            d: briefs.slice(0, 6).map((x) => String(x).slice(0, 80)),
+            d: briefs.slice(0, 6),
             s: r.skip.slice(0, 6).map((x) => ({ r: String(x.raw || '').slice(0, 90), w: String(x.why || '').slice(0, 140) })) });
         }
       } catch (e2) {}
       if (r.changed || storyN) {
         try { inject(); } catch (e) {}
         try { rerender(); } catch (e) {}
-        log('[副API管理] 第 ' + (id + 1) + ' 楼：生效 ' + nDone + ' 条 · 跳过 ' + nSkip + ' 条');
+        log('[副API管理] 第 ' + (id + 1) + ' 楼：生效 ' + nDone + ' 条（设定 ' + worldN + ' · 剧情 ' + storyN + '）· 跳过 ' + nSkip + ' 条');
         if (manual) toast('success', '副 API 管理完成：生效 ' + nDone + ' 条' + (nSkip ? ('，跳过 ' + nSkip + ' 条（反馈页可查）') : ''));
       } else {
         log('[副API管理] 第 ' + (id + 1) + ' 楼：没有改动' + (nSkip ? ('（跳过 ' + nSkip + ' 条）') : ''));
         if (manual) toast('info', '副 API 管理完成：没有需要改动的地方' + (nSkip ? ('（跳过 ' + nSkip + ' 条）') : '') + '。');
       }
       try { storyMaybeAutoSummary(); } catch (e) {}
-      return { ok: true, applied: !!(r.changed || storyN), done: nDone, skipped: nSkip, story: storyN, lines };
+      return { ok: true, applied: !!(r.changed || storyN), done: nDone, worldN, storyN, sceneCh, evN, skipped: nSkip, story: storyN, lines };
     } catch (e) {
       const msgErr = String((e && e.message) || e).slice(0, 180);
       try {
         const oe = readOps();
-        oe.mgrLast = { floor: id + 1, at: Date.now(), n: 0, skipN: 0, raw: 0, model: orgModelLabel(), err: msgErr };
+        oe.mgrLast = { floor: id + 1, at: Date.now(), n: 0, worldN: 0, storyN: 0, sceneCh: false, evN: 0, skipN: 0, raw: 0, model: orgModelLabel(), err: msgErr, briefs: [], skips: [] };
         writeOps(oe);
       } catch (e2) {}
       warn('[副API管理] 失败：' + msgErr);
@@ -2043,6 +2259,8 @@
       return { ok: false, why: msgErr };
     } finally {
       mgrBusy = false;
+      mgrRunning = null;
+      try { if (panelRoot()) rerender(); } catch (e) {}
       if (mgrPending) {
         mgrPending = false;
         setTimeout(() => { try { mgrAfterMessage(); } catch (e) {} }, 200);
@@ -2200,7 +2418,13 @@
     if (!(id >= 0 && id < arr.length) || !arr[id]) return { ok: false, why: 'no_ai' };
     const o = readOps();
     const key = weKey(arr[id]);
-    const hasStory = (() => { try { return (readStory().events || []).some((e) => e && String(e.mkey || '') === key); } catch (e) { return false; } })();
+    const hasStory = (() => {
+      try {
+        const stU = readStory();
+        return (stU.events || []).some((e) => e && String(e.mkey || '') === key)
+          || (stU.sceneLog || []).some((x) => x && String(x.mkey || '') === key);
+      } catch (e) { return false; }
+    })();
     if (!o.patches[key] && !hasStory) return { ok: false, why: 'no_patch' };
     const w = hostWin();
     if (w && typeof w.confirm === 'function' && !w.confirm('撤销第 ' + (id + 1) + ' 楼的副 API 管理结果？（回到本层之前的设定）')) return { ok: false, why: 'cancelled' };
@@ -2210,7 +2434,7 @@
     if (st) { WE_AI_WRITING = true; try { writeBase(st.base); } finally { WE_AI_WRITING = false; } }
     try { fbDropFloorKeys([key]); } catch (e) {}
     try { storyDropFloorKeys([key]); } catch (e) {}
-    if (o.mgrLast && Number(o.mgrLast.floor) === id + 1) o.mgrLast = Object.assign({}, o.mgrLast, { n: 0, skipN: 0, undo: true, at: Date.now() });
+    if (o.mgrLast && Number(o.mgrLast.floor) === id + 1) o.mgrLast = Object.assign({}, o.mgrLast, { n: 0, worldN: 0, storyN: 0, sceneCh: false, evN: 0, skipN: 0, undo: true, at: Date.now() });
     writeOps(o);
     try { inject(); } catch (e) {}
     try { rerender(); } catch (e) {}
@@ -2235,18 +2459,24 @@
     return '<div class="sjda-cfgpage" data-sjda-cfgpage="1">'
       + '<div class="sjda-sheetnote" style="margin-top:0">设定维护方式（全局设置，不随设定导出）。'
       + '<b>主 API 写入</b> = 沿用现状：主 AI 在正文末尾输出 &lt;world_edit&gt;。'
-      + '<b>副 API 接管</b> = 主 AI 只写正文，每轮回复落定后由副 API 管理员读取整库 + 最近 N 轮对话，自动输出设定变更（新建 / 修改 / 删除 / 关系 / 触发词 / 玩家 / 设定方向，全部走同一套校验与回收站），并在同一批顺手整理整库（触发词最短不重叠 + 补齐明确关系；单批最多 ' + MGR_MAX_OPS + ' 行）—— 原「主 API 记录」与「整理」合并为一次完成；人物的「长期规划」由你填写，管理员只在正文明确发生推进时更新「规划进展」（只记已发生，不改长期规划）。</div>'
+      + '<b>副 API 接管</b> = 主 AI 只写正文，每轮回复落定后由副 API 管理员按双分区协议（&lt;world_edit&gt; + &lt;story_edit&gt;）自动记录设定变更与剧情场景 / 事件（单批最多 ' + MGR_MAX_OPS + ' 行，默认只做增量记录，整库整理交给「整库维护」，也可在下方开启每轮顺手整理）；人物的「长期规划」由你填写，管理员只在正文明确发生推进时更新「规划进展」（只记已发生，不改长期规划）。</div>'
       + '<div class="sjda-field" data-sjda-mgrbox="1" style="margin-top:8px"><label class="sjda-flabel">设定维护模式</label>'
       + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="main"' + (!sub ? ' checked' : '') + '><span><b>主 API 写入（现状）</b>：主 AI 在正文末尾写 &lt;world_edit&gt;；规则 01/02/03 为写入协议版。</span></label>'
-      + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="sub"' + (sub ? ' checked' : '') + '><span><b>副 API 接管（每轮自动）</b>：主 AI 只写正文（不注入 &lt;world_edit_rule&gt; / 设定方向 / 玩家维护提示）；每轮 AI 回复落定后管理员自动记录并整理设定；删楼 / 编辑 / swipe 自动回退本层改动。</span></label>'
+      + '<label class="sjda-mgrpick"><input type="radio" name="sjda-mgrmode" data-sjda-mgrmode="1" value="sub"' + (sub ? ' checked' : '') + '><span><b>副 API 接管（每轮自动）</b>：主 AI 只写正文（不注入 &lt;world_edit_rule&gt; / 设定方向 / 玩家维护提示）；每轮 AI 回复落定后管理员自动增量记录设定与剧情；删楼 / 编辑 / swipe 自动回退本层改动与场景。</span></label>'
       + (sub
         ? (() => {
             return '<div class="sjda-frow" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">'
               + '<span class="sjda-formhint">最近对话轮数</span><input class="sjda-input" type="number" min="1" max="' + MGR_MAX_ROUNDS + '" data-sjda-mgrrounds="1" value="' + cfg.rounds + '" style="width:84px;flex:0 0 auto">'
-              + '<span class="sjda-formhint">（发给管理员：整库设定正文 + 条目目录 + 最近 N 轮对话）</span></div>'
+              + '<span class="sjda-formhint">（前情参考与本轮待处理楼层硬隔离）</span></div>'
+              + '<div class="sjda-mgrchecks" style="margin-top:8px;display:flex;flex-direction:column;gap:4px">'
+              + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrworld="1"' + (cfg.autoWriteWorld !== false ? ' checked' : '') + '><span>自动写设定（&lt;world_edit&gt;）</span></label>'
+              + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrstory="1"' + (cfg.autoWriteStory !== false ? ' checked' : '') + '><span>自动写剧情场景 / 事件（&lt;story_edit&gt;）</span></label>'
+              + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrtidy="1"' + (cfg.tidyWithFloor ? ' checked' : '') + '><span>每轮顺手整理整库（默认关；关时仅增量记录，整库整理交给「整库维护」）</span></label>'
+              + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrretry="1"' + (cfg.retryOnBadFormat !== false ? ' checked' : '') + '><span>格式失守时自动纠偏重试 1 次</span></label>'
+              + '</div>'
               + statusHtml
               + '<div class="sjda-itemrelacts" style="margin-top:6px"><button class="sjda-btn" data-sjda-mgrnow="1">立即管理本层</button><button class="sjda-btn" data-sjda-mgrundo="1">撤销本层管理</button></div>'
-              + '<div class="sjda-formhint" style="margin-top:4px">切换模式会把当前设定定为新基线（之前的楼层补丁 / 整理批次不再回退）。删楼回退仍按楼层生效；删除条目进「最近删除」回收站。管理员请求 = 管理员规则 + 破限片段（如有）+ 上下文；输出 &lt;world_edit&gt; 行协议；单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增；管理员在同一批里完成「记录本轮」+「整理整库（触发词 / 关系）」。</div>';
+              + '<div class="sjda-formhint" style="margin-top:4px">切换模式会把当前设定定为新基线（之前的楼层补丁 / 整理批次不再回退）。删楼回退按楼层生效（含场景日志）；删除条目进「最近删除」回收站。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增。</div>';
           })()
         : '')
       + '</div>'

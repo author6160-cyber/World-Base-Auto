@@ -1327,7 +1327,7 @@
         relOps.push({ op: op, opIdx: ri });
         continue;
       }
-      if (done.length + skip.length >= maxOps) { skip.push({ raw: op.raw, why: '超过' + capTag + ' ' + maxOps + ' 行上限' }); continue; }
+      if (done.length >= maxOps || done.length + skip.length >= maxOps * 3) { skip.push({ raw: op.raw, why: '超过' + capTag + ' ' + maxOps + ' 行上限' }); continue; }
       let r;
       const usedIdx = (op.idx != null) ? op.idx : opIdx++;
       if (op.idx != null && op.idx >= opIdx) opIdx = op.idx + 1;
@@ -1378,7 +1378,7 @@
     /* `=` 关系行后置：同一块里 `+` 新建的条目可能先被 `=` 引用（顺序写反也能成）。 */
     for (const it0 of relOps) {
       const op = it0.op;
-      if (done.length + skip.length >= maxOps) { skip.push({ raw: op.raw, why: '超过' + capTag + ' ' + maxOps + ' 行上限' }); continue; }
+      if (done.length >= maxOps || done.length + skip.length >= maxOps * 3) { skip.push({ raw: op.raw, why: '超过' + capTag + ' ' + maxOps + ' 行上限' }); continue; }
       let r = null;
       try {
         r = op.del ? weRelDelV2(base, op.parts, { dry: noFx, replay: replay, layerKey: layerKey, opIdx: it0.opIdx })
