@@ -4,7 +4,7 @@
   "storage": "remote_git",
   "roles": {
     "planner": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/fd964928-5600-4846-b63b-26030f35f55d",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/e0c8e814-02be-4d9f-949d-7a21b58ebb84",
       "modelHint": "heavy"
     },
     "worker": {
@@ -13,13 +13,13 @@
     }
   },
   "currentTask": {
-    "id": "T-004",
-    "title": "输入框【剧情】混写与自然因果开关、快捷按钮及P0缺陷全量修复（v6.10.0）",
-    "docPath": "_docs/方案-v6.10.0-剧情标记自然因果与P0缺陷修复.md",
+    "id": "T-005",
+    "title": "前端 UI 整体优化（现代精致极简）与悬浮球入口（v6.11.0）",
+    "docPath": "_docs/方案-v6.11.0-前端UI整体优化与悬浮球入口.md",
     "mode": "planned",
-    "phase": "DONE",
-    "round": 2,
-    "updatedAt": "2026-12-30T12:27:00Z",
+    "phase": "READY_FOR_DEV",
+    "round": 1,
+    "updatedAt": "2026-12-30T12:49:00Z",
     "updatedBy": "planner"
   }
 }
