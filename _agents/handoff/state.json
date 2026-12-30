@@ -13,13 +13,13 @@
     }
   },
   "currentTask": {
-    "id": "T-002",
-    "title": "开场白（第0楼）自动整理保护与副API设定共创助手（v6.9.0，已回退 T-003 长篇蓝图）",
-    "docPath": "_docs/方案-v6.9.0-开场白保护与副API助手.md",
+    "id": "T-004",
+    "title": "输入框【剧情】混写与自然因果开关、快捷按钮及P0缺陷全量修复（v6.10.0）",
+    "docPath": "_docs/方案-v6.10.0-剧情标记自然因果与P0缺陷修复.md",
     "mode": "planned",
-    "phase": "DONE",
-    "round": 2,
-    "updatedAt": "2026-12-30T07:46:00Z",
+    "phase": "READY_FOR_DEV",
+    "round": 1,
+    "updatedAt": "2026-12-30T10:28:00Z",
     "updatedBy": "planner"
   }
 }
