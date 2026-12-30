@@ -826,6 +826,7 @@
         const st = bpRes.statuses[bPtr++];
         if (st) {
           if (st.label) bi.label = st.label;
+          if (Array.isArray(st.details) && st.details.length) bi.details = st.details;
           if (!st.ok) { bi.ok = false; bi.skipWhy = st.why || '无改动'; }
         }
       }
@@ -838,15 +839,16 @@
       np.beats.forEach((beat, idx) => {
         const checked = (!chk.n || chk.n[idx] !== false);
         const ok = checked && perm !== 'read';
+        const actor = String(beat.actor != null ? beat.actor : (beat.who || '')).trim().slice(0, 30);
         nextItems.push({
           idx,
           beat,
           checked,
           ok,
           skipWhy: !checked ? '未勾选' : (perm === 'read' ? '仅讨论模式拦截' : ''),
-          label: '[' + (beat.who ? (beat.who + ' · ') : '') + beat.type + '] ' + beat.text,
+          label: '[' + (actor ? (actor + ' · ') : '') + beat.type + '] ' + beat.text,
         });
-        if (ok) selBeats.push({ id: beat.id || newId(), type: beat.type, who: beat.who || '', text: beat.text });
+        if (ok) selBeats.push({ id: beat.id || newId(), type: beat.type, actor, text: beat.text });
       });
     }
     const nextChanged = selBeats.length > 0;
@@ -934,7 +936,8 @@
     if (prev.nextChanged && prev.nextBeatPatch && typeof writeStory === 'function' && storyNow) {
       const st = readStory();
       const baseBeats = (prev.nextBeatPatch.mode === 'append' && Array.isArray(st.next.beats)) ? st.next.beats.slice() : [];
-      const merged = baseBeats.concat(prev.nextBeatPatch.beats).slice(0, NEXT_BEAT_MAX);
+      const mergedRaw = baseBeats.concat(prev.nextBeatPatch.beats).slice(0, NEXT_BEAT_MAX);
+      const merged = (typeof storyNextBeatsNorm === 'function') ? storyNextBeatsNorm(mergedRaw) : mergedRaw;
       st.next = { text: storyNextTextOf(merged), beats: merged, keep: !!st.next.keep, at: Date.now() };
       writeStory(st);
       UI.nextDraft = null;
@@ -1131,9 +1134,17 @@
     const dChanged = Array.isArray(df.changed) ? df.changed : [];
     const dRelAdd = Array.isArray(df.relsAdded) ? df.relsAdded : [];
     const dRelRem = Array.isArray(df.relsRemoved) ? df.relsRemoved : [];
-    const dTotal = dAdded.length + dChanged.length + dRelAdd.length + dRelRem.length;
+    const bpDetItems = (prev.bpItems || []).filter((bi) => bi.checked && bi.ok && Array.isArray(bi.details) && bi.details.length);
+    const dTotal = dAdded.length + dChanged.length + dRelAdd.length + dRelRem.length + bpDetItems.length;
     if (!proposal.applied && dTotal > 0) {
       h += '<details class="sjda-assistdet"><summary>变更明细预览（' + dTotal + ' 项）</summary>';
+      for (const bi of bpDetItems) {
+        h += '<div class="sjda-assistdiff"><b>' + esc(bi.label || bi.op.raw) + '</b>';
+        for (const dl of bi.details) {
+          h += '<div>' + esc(String(dl).slice(0, 180)) + '</div>';
+        }
+        h += '</div>';
+      }
       for (const ad of dAdded) {
         h += '<div class="sjda-assistdiff"><b>＋ ' + esc(ad.cat + (ad.sub ? ('·' + ad.sub) : '') + ' · ' + ad.title) + '</b>'
           + (ad.fields ? ('<div>' + esc(String(ad.fields).slice(0, 140)) + '</div>') : '') + '</div>';
@@ -1255,6 +1266,10 @@
     if (!sh) return;
     const body = sh.querySelector('[data-sjda-assistwrap="1"]');
     if (!body) return;
+    const titleEl = sh.querySelector('.sjda-sheettitle');
+    if (titleEl) {
+      titleEl.textContent = assistReadChat().mode === 'story' ? '副 API 编剧共创助手' : '副 API 设定助手';
+    }
     const msgsBefore = sh.querySelector('[data-sjda-assistmsgs="1"]');
     const inpBefore = sh.querySelector('[data-sjda-assistin="1"]');
     if (inpBefore) assistDraftInput = inpBefore.value;

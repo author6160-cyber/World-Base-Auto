@@ -4654,11 +4654,14 @@ console.log('\n=== 39. v7.0.0 长篇剧情蓝图与编剧共创 ===');
     };
     const r = await h.win.__sjdaMgrNow();
     const bpAfter = h.win.__sjdaBpRead();
+    const opsAfter = JSON.parse(h.meta.sjda_ops || '{}');
+    const briefsStr = ((opsAfter.mgrLast && opsAfter.mgrLast.briefs) || []).join(' | ');
     const n1 = bpAfter.acts[0].nodes[0];
     const f1 = bpAfter.foreshadows[0];
-    check('39.3 副 API 核销已有节点/伏笔，且不新建不存在节点',
-      r && n1.status === 'done' && n1.progress === '确认是旧衙门私印' && f1.status === 'planted' && bpAfter.acts[0].nodes.length === 1,
-      JSON.stringify({ n1, f1 }));
+    check('39.3 副 API 核销已有节点/伏笔、不新建不存在节点，且并入 mgrLast.briefs',
+      r && n1.status === 'done' && n1.progress === '确认是旧衙门私印' && f1.status === 'planted' && bpAfter.acts[0].nodes.length === 1
+      && /玉佩暗纹/.test(briefsStr) && /朱砂印记/.test(briefsStr),
+      JSON.stringify({ n1, f1, briefs: opsAfter.mgrLast && opsAfter.mgrLast.briefs }));
     /* 模拟删楼触发回退 */
     h.ctx.chat.splice(1, 1);
     fire(h, 'message_deleted');
@@ -4738,11 +4741,14 @@ console.log('\n=== 39. v7.0.0 长篇剧情蓝图与编剧共创 ===');
     const stAp = JSON.parse(h.meta.sjda_story || '{}');
     const baseAp = JSON.parse(h.meta.sjda_base || '{}');
     const syItem = baseAp.cats.find((c) => c.name === '角色').items.find((i) => i.title === '沈砚');
-    check('39.5c 审单确认后同时落盘蓝图、下一步节拍与人物长期规划',
+    fire(h, 'GENERATION_AFTER_COMMANDS');
+    const injAp = injBase(h) || '';
+    check('39.5c 审单确认后同时落盘蓝图、下一步节拍（含 actor）与人物长期规划',
       ap && ap.ok && bpAp.premise.tone === '冷峻写实' && bpAp.acts[0].nodes.length === 1 && bpAp.foreshadows.length === 1
-      && stAp.next && stAp.next.beats.length === 1
+      && stAp.next && stAp.next.beats.length === 1 && stAp.next.beats[0].actor === '沈砚'
+      && /【沈砚 · 动作】/.test(injAp)
       && syItem.fields['长期规划'] === '暗中保护证人',
-      JSON.stringify({ ap, syPlan: syItem && syItem.fields['长期规划'], next: stAp.next }));
+      JSON.stringify({ ap, syPlan: syItem && syItem.fields['长期规划'], next: stAp.next, injHas: /【沈砚 · 动作】/.test(injAp) }));
     h.win.__sjdaAssistUndo(sent.proposal.id);
     const bpUn = h.win.__sjdaBpRead();
     const stUn = JSON.parse(h.meta.sjda_story || '{}');
@@ -4775,6 +4781,72 @@ console.log('\n=== 39. v7.0.0 长篇剧情蓝图与编剧共创 ===');
     check('39.6 create 档放行新增幕并硬拦截覆盖已有总纲/修改/删除节点',
       sent && sent.proposal && sent.proposal.bpOps.length === 1 && sent.proposal.blocked.length === 3,
       JSON.stringify({ ok: sent && sent.proposal && sent.proposal.bpOps.length, blocked: sent && sent.proposal && sent.proposal.blocked }));
+  }
+
+  /* 39.7 三模式（player / observer / god）差异化护栏 */
+  {
+    const h = mkH70();
+    h.win.__sjdaBpWrite({
+      enabled: true,
+      activeActId: 'a1',
+      acts: [{ id: 'a1', title: '第一幕', goal: '探查', status: 'active', nodes: [{ id: 'n1', title: '暗线', status: 'pending', pin: true }] }],
+    });
+    h.meta.sjda_playmode = JSON.stringify('player');
+    const pTxt = h.win.__sjdaBpInject();
+    h.meta.sjda_playmode = JSON.stringify('observer');
+    const oTxt = h.win.__sjdaBpInject();
+    h.meta.sjda_playmode = JSON.stringify('god');
+    const gTxt = h.win.__sjdaBpInject();
+    check('39.7 蓝图软注入按 player / observer / god 输出差异化护栏',
+      pTxt.includes('主动探索') && oTxt.includes('性格与处境自然流露') && gTxt.includes('群像叙事的潜在线索'),
+      JSON.stringify({ p: pTxt.slice(0, 120), o: oTxt.slice(0, 120), g: gTxt.slice(0, 120) }));
+  }
+
+  /* 39.8 world 模式助手与日常副 API 仍硬拦 长期规划 */
+  {
+    const h = mkH70({ mode: 'sub' });
+    h.win.__sjdaAssistSetMode('world');
+    h.win.__sjdaAssistSetPerm('edit');
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        return { content: '<world_edit>\n~ 角色｜沈砚｜长期规划:偷改规划\n</world_edit>' };
+      },
+    };
+    const sent = await h.win.__sjdaAssistSend('试试在 world 模式改长期规划');
+    if (sent && sent.proposal) h.win.__sjdaAssistApply(sent.proposal.id);
+    const syAfterW = JSON.parse(h.meta.sjda_base || '{}').cats.find((c) => c.name === '角色').items.find((i) => i.title === '沈砚');
+    await h.win.__sjdaMgrNow();
+    const syAfterM = JSON.parse(h.meta.sjda_base || '{}').cats.find((c) => c.name === '角色').items.find((i) => i.title === '沈砚');
+    check('39.8 world 模式助手与日常副 API 仍硬拦 长期规划',
+      syAfterW.fields['长期规划'] === '追查旧案' && syAfterM.fields['长期规划'] === '追查旧案',
+      JSON.stringify({ w: syAfterW.fields['长期规划'], m: syAfterM.fields['长期规划'] }));
+  }
+
+  /* 39.9 ~ 节点｜旧节点｜幕:第二幕 跨幕移动 */
+  {
+    const h = mkH70();
+    h.win.__sjdaBpWrite({
+      enabled: true,
+      activeActId: 'a1',
+      acts: [
+        { id: 'a1', title: '第一幕', status: 'active', nodes: [{ id: 'n1', title: '迁移节点', status: 'pending', onstage: '原幕内容' }] },
+        { id: 'a2', title: '第二幕', status: 'planned', nodes: [] },
+      ],
+    });
+    h.win.__sjdaAssistSetMode('story');
+    h.win.__sjdaAssistSetPerm('edit');
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        return { content: '<blueprint_edit>\n~ 节点｜迁移节点｜幕:第二幕｜台前:新幕内容\n</blueprint_edit>' };
+      },
+    };
+    const sent = await h.win.__sjdaAssistSend('把迁移节点挪到第二幕');
+    const ap = h.win.__sjdaAssistApply(sent.proposal.id);
+    const bpM = h.win.__sjdaBpRead();
+    check('39.9 ~ 节点｜旧节点｜幕:第二幕 支持跨幕迁移并更新字段',
+      ap && ap.ok && bpM.acts[0].nodes.length === 0 && bpM.acts[1].nodes.length === 1
+      && bpM.acts[1].nodes[0].title === '迁移节点' && bpM.acts[1].nodes[0].onstage === '新幕内容',
+      JSON.stringify(bpM.acts));
   }
 }
 

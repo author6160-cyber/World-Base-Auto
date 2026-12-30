@@ -2237,6 +2237,7 @@
         : { done: [], skip: [], changed: false };
       /* v6.0.0 P4 / v6.8.0：@ 场景 / @ 事件（存在 sjda_story，不进 base / 不进 patches） */
       const storySkips = [];
+      const bpBriefs = [];
       let storyN = 0;
       let evN = 0;
       let sceneCh = false;
@@ -2253,6 +2254,7 @@
             try { bpRes = bpApplyAt(ln, { floor: String(id + 1), mkey: key }); } catch (e) { bpRes = { applied: false, why: String((e && e.message) || e) }; }
             if (!bpRes.applied) { storySkips.push({ raw: ln, why: bpRes.why || '未应用' }); continue; }
             storyN++;
+            if (bpRes.brief) bpBriefs.push(String(bpRes.brief).slice(0, 80));
             continue;
           }
           if (pp.kind === 'scene' && sceneEditedWhileWaiting) {
@@ -2293,6 +2295,7 @@
       for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(String(b).slice(0, 80)); }
       if (sceneCh) briefs.push('@ 场景已更新');
       if (evN) briefs.push('@ 事件 ' + evN + ' 条');
+      for (const bb of bpBriefs) if (briefs.indexOf(bb) < 0) briefs.push(bb);
       const skipBriefs = r.skip.slice(0, 6).map((x) => String(x.why || x.raw || '').slice(0, 120));
       o.last = { mesId: id, key: key, fp: weFp(msg, id), snap: '', at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length, lines, src: 'sub' };
       if (id === 0) o.openingDoneKey = key;

@@ -2685,9 +2685,58 @@ console.log('\n=== v7.0.0 长篇蓝图工作台与编剧共创 UI 回归 ===');
   check('v7.0.0 注入页渲染 data-sjda-injbp 且绝对不包含幕后真相',
     !!injBp && /玉佩暗纹/.test(injBp.textContent || '') && !/UI_NODE_SECRET/.test(injBp.textContent || '') && !/UI_SECRET_MASKED/.test(injBp.textContent || ''));
   click(P().querySelector('[data-sjda-tab="story"]'));
-  click(P().querySelector('[data-sjda-assist="story"]'));
-  check('v7.0.0 从助手入口切入编剧共创模式并显示模式切换胶囊',
-    !!P().querySelector('[data-sjda-assistmode="story"].is-on') && /编剧共创/.test(P().textContent || ''));
+  click(P().querySelector('[data-sjda-bptab="premise"]'));
+  const ideaTa = P().querySelector('[data-sjda-bppremise="idea"]');
+  if (ideaTa) ideaTa.value = '少年误入雨夜茶馆发现旧案玉佩';
+  click(P().querySelector('[data-sjda-bppremisedraft="1"]'));
+  const inpPre = P().querySelector('[data-sjda-assistin="1"]');
+  check('v7.0.0 总纲页填想法点「让编剧起草大纲」唤起编剧助手并预填想法',
+    !!P().querySelector('[data-sjda-assistmode="story"].is-on') && !!inpPre && /雨夜茶馆发现旧案玉佩/.test(inpPre.value || ''));
+
+  /* 切换模式胶囊后抽屉标题同步变化 */
+  click(P().querySelector('[data-sjda-assistmode="world"]'));
+  check('v7.0.0 切换模式胶囊为设定共创后抽屉标题同步更新',
+    ((P().querySelector('.sjda-sheettitle') || {}).textContent || '') === '副 API 设定助手');
+  click(P().querySelector('[data-sjda-assistmode="story"]'));
+  check('v7.0.0 切换模式胶囊回编剧共创后抽屉标题同步更新',
+    ((P().querySelector('.sjda-sheettitle') || {}).textContent || '') === '副 API 编剧共创助手');
+
+  /* 编剧模式审单卡片展示蓝图变更明细预览 + 勾选应用 + 一键撤销 */
+  parentWin.__sjdaAssistSetPerm('edit');
+  ctx.ChatCompletionService = {
+    async processRequest() {
+      return {
+        content: [
+          '草案如下：',
+          '<blueprint_edit>',
+          '+ 节点｜第一幕 · 茶馆｜密道暗格｜触发:暗格｜台前:柜台后有松动木板｜真相:通向旧衙门',
+          '</blueprint_edit>',
+        ].join('\n'),
+      };
+    },
+  };
+  await parentWin.__sjdaAssistSend('加一个密道节点');
+  const bpCards = P().querySelectorAll('[data-sjda-assistcard]');
+  const bpCard = bpCards[bpCards.length - 1];
+  check('v7.0.0 编剧审单卡片展示蓝图字段明细预览（含触发/台前/幕后真相标记）',
+    !!bpCard && /变更明细预览/.test(bpCard.textContent || '') && /柜台后有松动木板/.test(bpCard.textContent || '') && /幕后真相/.test(bpCard.textContent || ''));
+  click(bpCard && bpCard.querySelector('[data-sjda-assistapply]'));
+  const bpCards2 = P().querySelectorAll('[data-sjda-assistcard]');
+  const bpCard2 = bpCards2[bpCards2.length - 1];
+  check('v7.0.0 点击确认应用后密道暗格节点写入蓝图并出现撤销按钮',
+    parentWin.__sjdaBpRead().acts[0].nodes.some((n) => n.title === '密道暗格') && !!(bpCard2 && bpCard2.querySelector('[data-sjda-assistundo]')));
+  click(bpCard2 && bpCard2.querySelector('[data-sjda-assistundo]'));
+  check('v7.0.0 点击撤销本次应用后移除密道暗格节点',
+    !parentWin.__sjdaBpRead().acts[0].nodes.some((n) => n.title === '密道暗格'));
+  click(P().querySelector('[data-sjda-sheetclose="1"]'));
+
+  /* 点击「收束本卷」弹窗归档 */
+  click(P().querySelector('[data-sjda-bparchive="1"]'));
+  const sumTa = P().querySelector('#sjda-bpv-sum');
+  if (sumTa) sumTa.value = '第一卷完成茶馆探查。';
+  click(P().querySelector('#sjda-bpv-save'));
+  check('v7.0.0 点击「收束本卷」填写摘要确认后归档成功',
+    parentWin.__sjdaBpRead().volumes.some((v) => v.summary === '第一卷完成茶馆探查。'));
   closeP();
 }
 

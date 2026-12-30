@@ -715,20 +715,23 @@
       if (op.target === 'premise') {
         const pm = bpPremiseFieldMap(f);
         const appliedLabels = [];
+        const details = [];
         for (const [k, v] of Object.entries(pm)) {
           if (!v) continue;
           if (perm === 'create' && String(work.premise[k] || '').trim()) continue;
           if (work.premise[k] === v) continue;
+          const oldV = String(work.premise[k] || '').trim();
           work.premise[k] = v;
           const lbl = k === 'secret' ? '真相 [幕后真相·不注入主AI]' : (k === 'idea' ? '想法' : (k === 'outline' ? '大纲' : '基调'));
           appliedLabels.push(lbl);
+          details.push(lbl + '：' + (oldV ? oldV.slice(0, 60) : '空') + ' → ' + v.slice(0, 80));
         }
         if (!appliedLabels.length) {
           statuses.push({ op, ok: false, why: '总纲无实质改动' });
         } else {
           const msg = '更新总纲（' + appliedLabels.join(' / ') + '）';
-          statuses.push({ op, ok: true, label: msg });
-          diffSummary.push(msg);
+          statuses.push({ op, ok: true, label: msg, details });
+          diffSummary.push(msg + '；' + details.join('；'));
         }
         continue;
       }
@@ -746,25 +749,35 @@
           });
           work.acts.push(a);
           if (bpNormBool(f['当前'], false) || !work.activeActId) work.activeActId = a.id;
+          const details = ['状态：' + (BP_ACT_LABEL[a.status] || a.status)];
+          if (a.goal) details.push('目标：' + a.goal.slice(0, 80));
           const msg = '＋ 幕「' + a.title + '」' + (a.goal ? ('｜' + a.goal.slice(0, 32)) : '');
-          statuses.push({ op, ok: true, label: msg });
+          statuses.push({ op, ok: true, label: msg, details });
           diffSummary.push(msg);
         } else if (op.sym === '~') {
           const a = work.acts.find((x) => x.title === op.title);
           if (!a) { statuses.push({ op, ok: false, why: '未找到幕「' + op.title + '」' }); continue; }
+          const details = [];
+          const prevTitle = a.title, prevGoal = a.goal, prevStatus = a.status, prevCur = work.activeActId === a.id;
           if (f['改名']) a.title = String(f['改名']).trim().slice(0, 60) || a.title;
           if (f['目标'] != null || f['goal'] != null) a.goal = String(f['目标'] != null ? f['目标'] : f['goal']).trim().slice(0, 200);
           if (f['状态'] != null || f['status'] != null) a.status = bpNormActStatus(f['状态'] != null ? f['状态'] : f['status']);
           if (bpNormBool(f['当前'], false)) work.activeActId = a.id;
+          if (a.title !== prevTitle) details.push('标题：' + prevTitle + ' → ' + a.title);
+          if (a.goal !== prevGoal) details.push('目标：' + (prevGoal || '空') + ' → ' + (a.goal || '空'));
+          if (a.status !== prevStatus) details.push('状态：' + (BP_ACT_LABEL[prevStatus] || prevStatus) + ' → ' + (BP_ACT_LABEL[a.status] || a.status));
+          if (!prevCur && work.activeActId === a.id) details.push('设为当前活跃幕');
           const msg = '～ 幕「' + a.title + '」';
-          statuses.push({ op, ok: true, label: msg });
-          diffSummary.push(msg);
+          statuses.push({ op, ok: true, label: msg, details });
+          diffSummary.push(msg + (details.length ? ('：' + details.join('；')) : ''));
         } else if (op.sym === '-') {
           const idx = work.acts.findIndex((x) => x.title === op.title);
           if (idx < 0) { statuses.push({ op, ok: false, why: '未找到幕「' + op.title + '」' }); continue; }
+          const old = work.acts[idx];
           work.acts.splice(idx, 1);
           const msg = '－ 幕「' + op.title + '」';
-          statuses.push({ op, ok: true, label: msg });
+          const details = ['移除幕（含 ' + ((old.nodes && old.nodes.length) || 0) + ' 个节点）'];
+          statuses.push({ op, ok: true, label: msg, details });
           diffSummary.push(msg);
         }
         continue;
@@ -797,18 +810,57 @@
             pin: bpNormBool(f['钉选'], false),
           });
           act.nodes.push(nd);
+          const details = [];
+          if (nd.trigger.length) details.push('触发：' + nd.trigger.join(', '));
+          if (nd.onstage) details.push('台前：' + nd.onstage.slice(0, 80));
+          if (nd.secret) details.push('真相 [幕后真相·不注入主AI]：' + nd.secret.slice(0, 80));
+          if (nd.progress) details.push('进展：' + nd.progress.slice(0, 80));
+          if (nd.pin) details.push('钉选：是');
           const msg = '＋ 节点「' + nd.title + '」（' + act.title + '）' + (nd.secret ? ' [含幕后真相·不注入主AI]' : '');
-          statuses.push({ op, ok: true, label: msg, hasSecret: !!nd.secret });
+          statuses.push({ op, ok: true, label: msg, details, hasSecret: !!nd.secret });
           diffSummary.push(msg);
         } else if (op.sym === '~') {
           let hit = null;
-          for (const a of work.acts) {
-            if (op.actTitle && a.title !== op.actTitle) continue;
-            const nd = a.nodes.find((n) => n.title === op.title);
-            if (nd) { hit = { act: a, node: nd }; break; }
+          if (op.actTitle) {
+            const prefAct = work.acts.find((a) => a.title === op.actTitle);
+            if (prefAct) {
+              const nd0 = prefAct.nodes.find((n) => n.title === op.title);
+              if (nd0) hit = { act: prefAct, node: nd0 };
+            }
+          }
+          if (!hit) {
+            for (const a of work.acts) {
+              const nd0 = a.nodes.find((n) => n.title === op.title);
+              if (nd0) { hit = { act: a, node: nd0 }; break; }
+            }
           }
           if (!hit) { statuses.push({ op, ok: false, why: '未找到节点「' + op.title + '」' }); continue; }
           const nd = hit.node;
+          const oldSnap = {
+            actTitle: hit.act.title,
+            title: nd.title,
+            status: nd.status,
+            trigger: nd.trigger.join(', '),
+            onstage: nd.onstage,
+            secret: nd.secret,
+            progress: nd.progress,
+            pin: nd.pin,
+          };
+          const details = [];
+          const moveTargetTitle = String(f['幕'] || '').trim();
+          if (moveTargetTitle && moveTargetTitle !== hit.act.title) {
+            const dstAct = work.acts.find((a) => a.title === moveTargetTitle);
+            if (!dstAct) { statuses.push({ op, ok: false, why: '目标幕「' + moveTargetTitle + '」不存在' }); continue; }
+            if (dstAct.nodes.length >= BP_MAX_NODES) { statuses.push({ op, ok: false, why: '目标幕已达节点上限 ' + BP_MAX_NODES }); continue; }
+            if (dstAct.nodes.some((n) => n.title === (f['改名'] ? String(f['改名']).trim().slice(0, 50) : nd.title))) {
+              statuses.push({ op, ok: false, why: '目标幕「' + dstAct.title + '」已存在同名节点' });
+              continue;
+            }
+            const srcIdx = hit.act.nodes.findIndex((n) => n.id === nd.id);
+            if (srcIdx >= 0) hit.act.nodes.splice(srcIdx, 1);
+            dstAct.nodes.push(nd);
+            details.push('所属幕：' + hit.act.title + ' → ' + dstAct.title);
+          }
           if (f['改名']) nd.title = String(f['改名']).trim().slice(0, 50) || nd.title;
           if (f['状态'] != null || f['status'] != null) nd.status = bpNormNodeStatus(f['状态'] != null ? f['状态'] : f['status']);
           if (f['触发'] != null || f['触发词'] != null || f['trigger'] != null) nd.trigger = bpSplitList(f['触发'] != null ? f['触发'] : (f['触发词'] != null ? f['触发词'] : f['trigger']), 8);
@@ -816,10 +868,18 @@
           if (f['真相'] != null || f['secret'] != null) nd.secret = String(f['真相'] != null ? f['真相'] : f['secret']).trim().slice(0, 240);
           if (f['进展'] != null || f['progress'] != null) nd.progress = String(f['进展'] != null ? f['进展'] : f['progress']).trim().slice(0, 160);
           if (f['钉选'] != null) nd.pin = bpNormBool(f['钉选'], nd.pin);
-          const hasSec = f['真相'] != null || f['secret'] != null;
+          if (nd.title !== oldSnap.title) details.push('标题：' + oldSnap.title + ' → ' + nd.title);
+          if (nd.status !== oldSnap.status) details.push('状态：' + (BP_NODE_LABEL[oldSnap.status] || oldSnap.status) + ' → ' + (BP_NODE_LABEL[nd.status] || nd.status));
+          const newTrig = nd.trigger.join(', ');
+          if (newTrig !== oldSnap.trigger) details.push('触发：' + (oldSnap.trigger || '空') + ' → ' + (newTrig || '空'));
+          if (nd.onstage !== oldSnap.onstage) details.push('台前：' + (oldSnap.onstage || '空') + ' → ' + (nd.onstage || '空'));
+          if (nd.secret !== oldSnap.secret) details.push('真相 [幕后真相·不注入主AI]：' + (oldSnap.secret || '空') + ' → ' + (nd.secret || '空'));
+          if (nd.progress !== oldSnap.progress) details.push('进展：' + (oldSnap.progress || '空') + ' → ' + (nd.progress || '空'));
+          if (nd.pin !== oldSnap.pin) details.push('钉选：' + (oldSnap.pin ? '是' : '否') + ' → ' + (nd.pin ? '是' : '否'));
+          const hasSec = nd.secret !== oldSnap.secret || f['真相'] != null || f['secret'] != null;
           const msg = '～ 节点「' + nd.title + '」' + (hasSec ? ' [含幕后真相·不注入主AI]' : '');
-          statuses.push({ op, ok: true, label: msg, hasSecret: hasSec });
-          diffSummary.push(msg);
+          statuses.push({ op, ok: true, label: msg, details, hasSecret: hasSec });
+          diffSummary.push(msg + (details.length ? ('：' + details.join('；')) : ''));
         } else if (op.sym === '-') {
           let removed = false;
           for (const a of work.acts) {
@@ -829,7 +889,7 @@
           }
           if (!removed) { statuses.push({ op, ok: false, why: '未找到节点「' + op.title + '」' }); continue; }
           const msg = '－ 节点「' + op.title + '」';
-          statuses.push({ op, ok: true, label: msg });
+          statuses.push({ op, ok: true, label: msg, details: ['移除节点「' + op.title + '」'] });
           diffSummary.push(msg);
         }
         continue;
@@ -849,28 +909,41 @@
             pin: bpNormBool(f['钉选'], false),
           });
           work.foreshadows.push(fs);
+          const details = [];
+          if (fs.trigger.length) details.push('触发：' + fs.trigger.join(', '));
+          if (fs.detail) details.push('内容：' + fs.detail.slice(0, 80));
+          if (fs.secret) details.push('真相 [幕后真相·不注入主AI]：' + fs.secret.slice(0, 80));
           const msg = '＋ 伏笔「' + fs.title + '」' + (fs.secret ? ' [含幕后真相·不注入主AI]' : '');
-          statuses.push({ op, ok: true, label: msg, hasSecret: !!fs.secret });
+          statuses.push({ op, ok: true, label: msg, details, hasSecret: !!fs.secret });
           diffSummary.push(msg);
         } else if (op.sym === '~') {
           const fs = work.foreshadows.find((x) => x.title === op.title);
           if (!fs) { statuses.push({ op, ok: false, why: '未找到伏笔「' + op.title + '」' }); continue; }
+          const oldSnap = { title: fs.title, detail: fs.detail, secret: fs.secret, trigger: fs.trigger.join(', '), status: fs.status, pin: fs.pin };
           if (f['改名']) fs.title = String(f['改名']).trim().slice(0, 50) || fs.title;
           if (f['内容'] != null || f['说明'] != null || f['detail'] != null) fs.detail = String(f['内容'] != null ? f['内容'] : (f['说明'] != null ? f['说明'] : f['detail'])).trim().slice(0, 200);
           if (f['真相'] != null || f['secret'] != null) fs.secret = String(f['真相'] != null ? f['真相'] : f['secret']).trim().slice(0, 200);
           if (f['触发'] != null || f['触发词'] != null || f['trigger'] != null) fs.trigger = bpSplitList(f['触发'] != null ? f['触发'] : (f['触发词'] != null ? f['触发词'] : f['trigger']), 8);
           if (f['状态'] != null || f['status'] != null) fs.status = bpNormFsStatus(f['状态'] != null ? f['状态'] : f['status']);
           if (f['钉选'] != null) fs.pin = bpNormBool(f['钉选'], fs.pin);
-          const hasSec = f['真相'] != null || f['secret'] != null;
+          const details = [];
+          if (fs.title !== oldSnap.title) details.push('标题：' + oldSnap.title + ' → ' + fs.title);
+          if (fs.status !== oldSnap.status) details.push('状态：' + (BP_FS_LABEL[oldSnap.status] || oldSnap.status) + ' → ' + (BP_FS_LABEL[fs.status] || fs.status));
+          const newTrig = fs.trigger.join(', ');
+          if (newTrig !== oldSnap.trigger) details.push('触发：' + (oldSnap.trigger || '空') + ' → ' + (newTrig || '空'));
+          if (fs.detail !== oldSnap.detail) details.push('内容：' + (oldSnap.detail || '空') + ' → ' + (fs.detail || '空'));
+          if (fs.secret !== oldSnap.secret) details.push('真相 [幕后真相·不注入主AI]：' + (oldSnap.secret || '空') + ' → ' + (fs.secret || '空'));
+          if (fs.pin !== oldSnap.pin) details.push('钉选：' + (oldSnap.pin ? '是' : '否') + ' → ' + (fs.pin ? '是' : '否'));
+          const hasSec = fs.secret !== oldSnap.secret || f['真相'] != null || f['secret'] != null;
           const msg = '～ 伏笔「' + fs.title + '」' + (hasSec ? ' [含幕后真相·不注入主AI]' : '');
-          statuses.push({ op, ok: true, label: msg, hasSecret: hasSec });
-          diffSummary.push(msg);
+          statuses.push({ op, ok: true, label: msg, details, hasSecret: hasSec });
+          diffSummary.push(msg + (details.length ? ('：' + details.join('；')) : ''));
         } else if (op.sym === '-') {
           const idx = work.foreshadows.findIndex((x) => x.title === op.title);
           if (idx < 0) { statuses.push({ op, ok: false, why: '未找到伏笔「' + op.title + '」' }); continue; }
           work.foreshadows.splice(idx, 1);
           const msg = '－ 伏笔「' + op.title + '」';
-          statuses.push({ op, ok: true, label: msg });
+          statuses.push({ op, ok: true, label: msg, details: ['移除伏笔「' + op.title + '」'] });
           diffSummary.push(msg);
         }
         continue;
@@ -893,12 +966,16 @@
           });
           if (!vol || !vol.summary) { statuses.push({ op, ok: false, why: '归档卷缺少摘要内容' }); continue; }
           work.volumes.push(vol);
+          const details = [];
+          if (vol.keywords.length) details.push('关键词：' + vol.keywords.join(', '));
+          details.push('摘要：' + vol.summary.slice(0, 80));
           const msg = '＋ 归档卷「' + vol.title + '」';
-          statuses.push({ op, ok: true, label: msg });
+          statuses.push({ op, ok: true, label: msg, details });
           diffSummary.push(msg);
         } else if (op.sym === '~') {
           const vol = work.volumes.find((x) => x.title === op.title);
           if (!vol) { statuses.push({ op, ok: false, why: '未找到归档卷「' + op.title + '」' }); continue; }
+          const oldSnap = { title: vol.title, kw: vol.keywords.join(', '), summary: vol.summary, pin: vol.pin };
           if (f['改名']) vol.title = String(f['改名']).trim().slice(0, 60) || vol.title;
           if (f['范围'] != null) {
             const rng = String(f['范围']).split(/[-–~～]/);
@@ -908,15 +985,20 @@
           if (f['关键词'] != null || f['触发'] != null) vol.keywords = bpSplitList(f['关键词'] != null ? f['关键词'] : f['触发'], 10);
           if (f['摘要'] != null || f['内容'] != null) vol.summary = String(f['摘要'] != null ? f['摘要'] : f['内容']).trim().slice(0, 500);
           if (f['钉选'] != null) vol.pin = bpNormBool(f['钉选'], vol.pin);
+          const details = [];
+          if (vol.title !== oldSnap.title) details.push('标题：' + oldSnap.title + ' → ' + vol.title);
+          const newKw = vol.keywords.join(', ');
+          if (newKw !== oldSnap.kw) details.push('关键词：' + (oldSnap.kw || '空') + ' → ' + (newKw || '空'));
+          if (vol.summary !== oldSnap.summary) details.push('摘要：' + (oldSnap.summary || '空').slice(0, 40) + ' → ' + (vol.summary || '空').slice(0, 60));
           const msg = '～ 归档卷「' + vol.title + '」';
-          statuses.push({ op, ok: true, label: msg });
-          diffSummary.push(msg);
+          statuses.push({ op, ok: true, label: msg, details });
+          diffSummary.push(msg + (details.length ? ('：' + details.join('；')) : ''));
         } else if (op.sym === '-') {
           const idx = work.volumes.findIndex((x) => x.title === op.title);
           if (idx < 0) { statuses.push({ op, ok: false, why: '未找到归档卷「' + op.title + '」' }); continue; }
           work.volumes.splice(idx, 1);
           const msg = '－ 归档卷「' + op.title + '」';
-          statuses.push({ op, ok: true, label: msg });
+          statuses.push({ op, ok: true, label: msg, details: ['移除归档卷「' + op.title + '」'] });
           diffSummary.push(msg);
         }
       }
@@ -942,14 +1024,14 @@
       const beatM = ln.match(/^[+＋]\s*节拍\s*[｜|丨∣¦│‖]\s*(.+)$/);
       if (beatM) {
         const parts = beatM[1].split(/\s*[｜|丨∣¦│‖]\s*/).map((x) => x.trim()).filter(Boolean);
-        let ty = '动作', who = '', text = '';
+        let ty = '动作', actor = '', text = '';
         const free = [];
         for (const p of parts) {
           const kv = weKV(p);
           if (kv) {
             const k = kv.k.replace(/\s+/g, '');
             if (/^(类型|type)$/.test(k)) ty = kv.v;
-            else if (/^(角色|人物|who|actor)$/.test(k)) who = kv.v.slice(0, 24);
+            else if (/^(角色|人物|who|actor)$/.test(k)) actor = kv.v.slice(0, 30);
             else if (/^(内容|text|节拍)$/.test(k)) text = kv.v;
             else free.push(p);
           } else free.push(p);
@@ -957,23 +1039,23 @@
         if (!text && free.length) text = free.join(' ');
         if (!text) continue;
         const type = NEXT_BEAT_TYPES.indexOf(ty) >= 0 ? ty : '动作';
-        beats.push({ id: newId(), type, who, text: text.slice(0, NEXT_BEAT_TEXT_MAX) });
+        beats.push({ id: newId(), type, actor, text: text.slice(0, NEXT_BEAT_TEXT_MAX) });
       } else {
         const numM = ln.match(/^\d+[.、)）]\s*【([^】]+)】\s*(.+)$/);
         if (numM) {
           const tagParts = numM[1].split(/\s*[·・\/]\s*/).map((x) => x.trim()).filter(Boolean);
-          let who = '', ty = '动作';
-          if (tagParts.length >= 2) { who = tagParts[0].slice(0, 24); ty = tagParts[1]; }
+          let actor = '', ty = '动作';
+          if (tagParts.length >= 2) { actor = tagParts[0].slice(0, 30); ty = tagParts[1]; }
           else if (tagParts.length === 1) {
             if (NEXT_BEAT_TYPES.indexOf(tagParts[0]) >= 0) ty = tagParts[0];
-            else who = tagParts[0].slice(0, 24);
+            else actor = tagParts[0].slice(0, 30);
           }
           const type = NEXT_BEAT_TYPES.indexOf(ty) >= 0 ? ty : '动作';
           const text = String(numM[2] || '').trim().slice(0, NEXT_BEAT_TEXT_MAX);
-          if (text) beats.push({ id: newId(), type, who, text });
+          if (text) beats.push({ id: newId(), type, actor, text });
         } else {
           const stripped = ln.replace(/^[+＋\-•·*]\s*/, '').replace(/^\d+[.、)）]\s*/, '').trim();
-          if (stripped) beats.push({ id: newId(), type: '整段', who: '', text: stripped.slice(0, NEXT_BEAT_TEXT_MAX) });
+          if (stripped) beats.push({ id: newId(), type: '整段', actor: '', text: stripped.slice(0, NEXT_BEAT_TEXT_MAX) });
         }
       }
       if (beats.length >= NEXT_BEAT_MAX) break;
@@ -1066,8 +1148,9 @@
     const st = readStory();
     const beats = Array.isArray(st.next.beats) ? st.next.beats.slice() : [];
     if (beats.length >= NEXT_BEAT_MAX) return { ok: false, why: '下一步剧情已达 ' + NEXT_BEAT_MAX + ' 拍上限' };
-    beats.push({ id: newId(), type: '整段', who: '', text });
-    st.next = { text: storyNextTextOf(beats), beats, keep: !!st.next.keep, at: Date.now() };
+    beats.push({ id: newId(), type: '整段', actor: '', text });
+    const normBeats = (typeof storyNextBeatsNorm === 'function') ? storyNextBeatsNorm(beats) : beats;
+    st.next = { text: storyNextTextOf(normBeats), beats: normBeats, keep: !!st.next.keep, at: Date.now() };
     writeStory(st);
     UI.nextDraft = null;
     try { inject(); } catch (e) {}
