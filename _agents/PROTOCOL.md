@@ -3,7 +3,9 @@
 > **唯一规范源（Single Source of Truth）**：本文件是 `World-Base-Auto` 仓库中所有云端 Agent（Antigravity、WorkBuddy 及未来接入的其他 Agent）的统一协作规范。
 > 根目录不放置任何 Agent 规则文件，以保持酒馆扩展目录整洁。
 >
-> **共存说明**：仅在涉及 `agent/` 子目录下的世界观设定生成作业时，同时遵守 [agent/AGENTS.md](../agent/AGENTS.md)；两份规范职责互不重叠。
+> **共存说明**：
+> - 仅在涉及 `agent/` 子目录下的世界观设定生成作业时，同时遵守 [agent/AGENTS.md](../agent/AGENTS.md)；两份规范职责互不重叠。
+> - 使用 `dual-model-handoff`（单 Agent 双聊天：Planner 重模型 + Worker 轻模型）时，`.ai-handoff/` 仅作任务级本地交接（须加入 `.git/info/exclude`，严禁提交进仓库）；`_agents/HANDOFF.md` 负责仓库级里程碑与跨会话/跨设备接续。同一时间仅由改代码一侧提交并推送 `checkpoint`；仅修改 `.ai-handoff/` 的纯规划/验收回合不执行提交推送。
 
 ## 核心原则
 
@@ -78,8 +80,8 @@ GitHub 远端是**唯一事实源（Single Source of Truth）**。不同云端 A
 
 ### 1. Antigravity
 
-- **仓库内自动发现**：`_agents/skills/git-agent-relay/SKILL.md` 位于 Antigravity 原生支持的项目级目录 `_agents/skills/` 下，拉取仓库后即可发现。
-- **用户级一次安装**：可通过 `save_skill` 将 `_agents/skills/git-agent-relay` 注册到个人技能库，开新对话或换云端会话也能稳定识别。
+- **仓库内自动发现**：`_agents/skills/git-agent-relay/SKILL.md` 与 `_agents/skills/dual-model-handoff/SKILL.md` 位于 Antigravity 原生支持的项目级目录 `_agents/skills/` 下，拉取仓库后即可发现。
+- **用户级一次安装与跨项目导出**：可通过 `save_skill` 注册到个人技能库；通用版导出包与新项目配套模板统一存放在仓库根目录 `_skills-export/`（详见 `_skills-export/README.md`）。
 
 ### 2. WorkBuddy
 

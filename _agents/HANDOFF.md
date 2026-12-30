@@ -11,6 +11,7 @@
 - **叙事视角增强**：玩家模式充分展开用户输入并保持积极参与（不限于 1–2 句，守住实质后果决定与无心理独白边界）；观察模式有独立意志、主动推进日常与对话取舍（仅保留不可逆重大抉择红线）；同步更新面板描述与注释。
 - **核心与边界修复**：`teardownExtension` 先 `stopChatObserver()` 再清状态；`buildProtocolText` 动态保留 `关联：` / `解除：` 行（停用单分类不再误删通用语法）；`planContextText` / `mgrPlanContextText` 尊重 `playerInjectOn()` 且按上帝模式微调措辞；`mgrPlanContextText` 扫描本轮 AI 正文补入新出场有规划人物（避免当轮漏记 `规划进展`）；`weFieldListHint` 对 AI 隐藏作者锁定的 `长期规划`（导入校验 `includeAuthorOnly` 保留）；`fieldsText` 增 `skipKeys` 让「常驻大户」排除规划字段；节拍类型下拉切换即时更新 `placeholder`；清理 `剧情简报` / `.sjda-focusbadge` / `剧情事件` 旧残留。
 - **测试 / 文档**：`test-extension` 校验 `disconnect()`、`test-cats` 校验停用关系行、`test-v2 §29/§35` 与 `test-ui-v2 5ac/5ad` 新增回归、`test-drift` 改守 `.sjda-nextbeat`；`README.md` 增 v6.7.1 节。
+- **技能与导出包（本轮）**：安装 `_agents/skills/dual-model-handoff/`；重构通用单 Agent（兼容双聊天）版 `_agents/skills/git-agent-relay/`（含内置 `relay.mjs` 的 `init` / 配置 / `.ai-handoff/` 护栏）并同步升级 `_agents/scripts/relay.mjs` 与 `_agents/PROTOCOL.md` 共存说明；新增根目录 `_skills-export/`（两技能 + `project-template/_agents/` + `README.md`），并同步至云端个人技能库。
 
 ## 下一步最小动作（Next Action）
 1. 用户在酒馆（TauriTavern 2.5.1 / ST 1.19.1）实测 v6.7.1：玩家模式参与度、观察模式自主性、长期规划在开关关闭/新角色入场时的表现、停用分类后的协议、有序节拍切「整段」提示。
