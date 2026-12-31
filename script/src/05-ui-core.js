@@ -1392,7 +1392,7 @@
       + '<div class="sjda-playmode-row">' + btn('player') + btn('observer') + btn('god') + '</div>'
       + causalHtml
       + '<div class="sjda-formhint" data-sjda-playmodehint="1">' + esc(desc[cur] || desc.player) + '</div>'
-      + '<div class="sjda-formhint sjda-plothint" data-sjda-plottag-hint="1">输入框混写提示：用 <code>【剧情：…】</code>（兼容 <code>[剧情：…]</code>）标出必落地、不可打断的走向裁定，允许扩写他人/环境与写自己行动。</div>'
+      + '<div class="sjda-formhint sjda-plothint" data-sjda-plottag-hint="1">输入框混写提示（均支持多行/多块与嵌套括号）：<code>【剧情：…】</code>（兼容 <code>[剧情：…]</code>）标出必落地走向裁定；<code>【设定：…】</code>（兼容 <code>[设定：…]</code>）标出最高权威既定事实并直通副 API 忠实落库。</div>'
       + '</div>';
   }
   function setPlayMode(m) {

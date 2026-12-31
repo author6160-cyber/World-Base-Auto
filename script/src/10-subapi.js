@@ -1594,7 +1594,7 @@
       '【最高原则 · 最小改动】',
       dirOnly
         ? '1. 只处理【设定方向 · 跟踪中】列出的方向：按每条方向的要求把设定真的建出来 / 改到位（缺的用 + 新建、不符的用 ~ 改写）；不要处理最近对话里的其它新信息、不要顺手整理整库、不要预测或编造方向之外的内容。'
-        : '1. 记录只认「【本轮待处理楼层】明确写到的事实 / 变化 / 新名字 / 新揭示」；设定 / 金钱 / 物品 / 事件一律以 **【AI 正文】最终实际落地结果** 为准（若用户输入中的计划或【剧情：…】与正文落地不同或未写出，以正文实际发生为准）。【前情参考】仅供理解上下文，严禁从中重复提取设定 / 事件 / 金钱变动；已存在且本轮没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写的一律不写。',
+        : '1. 记录只认「【本轮待处理楼层】明确写到的事实 / 变化 / 新名字 / 新揭示」；普通意图或【剧情：…】下的设定 / 金钱 / 物品 / 事件一律以 **【AI 正文】最终实际落地结果** 为准（若用户输入中的计划或【剧情：…】与正文落地不同或未写出，以正文实际发生为准）。**唯一例外**：若出现置顶的 **【本轮作者钦定设定】**（来自用户本楼 `【设定：…】`），无论 AI 正文是否写透或提及，均须作为最高权威事实忠实结构化写入 `<world_edit>`（方案 A：不擅自脑补未提细节，缺必填写「不详」，除非作者明示“其余自补”；仍须遵守锁定 / 禁整 / 停用分类红线）。【前情参考】仅供理解上下文，严禁从中重复提取设定 / 事件 / 金钱变动；已存在且本轮没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写（且不在【本轮作者钦定设定】内）的一律不写。',
       '2. 正文写明的照原文写；不许用「不详 / 未知 / 不明 / 未知晓」覆盖已有明确值；仅新建时正文完全没提的必填才写「不详」。',
       dirOnly
         ? '3. 只做方向要求的事：建设类按条数与分类用 + 新建（已有能补全的可用 ~ 补全，原有条目不算进度）；修改类用 ~ 改写目标条目（只写要改的字段，其余保留）；自动判断类自己看现有条目决定 + 新建或 ~ 改写；需要的关系用 = / - = 补上；达成后写 ! 设定方向｜方向原文｜达成。不要记录最近对话里的其它新信息、不要顺手整理整库。'
@@ -1806,7 +1806,7 @@
     try { arr = ctx().chat || []; } catch (e) { arr = []; }
     const targetIdx = (floorIdx != null && arr[floorIdx]) ? Number(floorIdx) : mgrLastAiIdx();
     if (!(targetIdx >= 0 && targetIdx < arr.length) || !arr[targetIdx]) {
-      return { historyText: mgrRecentDialogue(rounds), targetText: '', floorNum: 0, lastAiText: '', prevUserText: '', openingIncluded: false, openingText: '' };
+      return { historyText: mgrRecentDialogue(rounds), targetText: '', floorNum: 0, lastAiText: '', prevUserText: '', authorSettings: [], openingIncluded: false, openingText: '' };
     }
     const startTarget = (targetIdx > 0 && arr[targetIdx - 1] && arr[targetIdx - 1].is_user) ? targetIdx - 1 : targetIdx;
     const histTake = Math.max(0, (Math.max(1, Number(rounds) || MGR_DEFAULT_ROUNDS) - 1) * 2);
@@ -1836,7 +1836,7 @@
       if (!m) return '';
       const txt = mgrStripEdit(m.mes).trim();
       if (!txt) return '';
-      const userHdr = isTarget ? '【用户输入（行动意图 / 可选【剧情】引导，最终结果以 AI 正文为准）】\n' : '【用户】\n';
+      const userHdr = isTarget ? '【用户输入（普通意图 /【剧情】以 AI 正文为准；【设定】已单独置顶为最高权威）】\n' : '【用户】\n';
       return (m.is_user ? userHdr : '【AI 正文】\n') + txt;
     };
     const historyText = histSlice.map((m) => fmt(m, false)).filter(Boolean).join('\n\n');
@@ -1846,7 +1846,8 @@
       : coreTargetText;
     const lastAiText = (!arr[targetIdx].is_user) ? mgrStripEdit(arr[targetIdx].mes || '').trim() : '';
     const prevUserText = (startTarget < targetIdx && arr[startTarget]) ? mgrStripEdit(arr[startTarget].mes || '').trim() : '';
-    return { historyText, targetText, floorNum: targetIdx + 1, lastAiText, prevUserText, openingIncluded, openingText };
+    const authorSettings = prevUserText ? extractInputTags(prevUserText, 'setting') : [];
+    return { historyText, targetText, floorNum: targetIdx + 1, lastAiText, prevUserText, authorSettings, openingIncluded, openingText };
   }
   function mgrTieredBaseContext(base, lastAiText, prevUserText) {
     const hay = String(lastAiText || '') + '\n' + String(prevUserText || '');
@@ -1929,6 +1930,14 @@
     const goals = (readGoals().list || []).filter(goalAlive);
     const dParts = dirOnly ? null : mgrFloorDialogueParts(cfg.rounds, floorIdx);
     const secs = [];
+    if (!dirOnly && writeWorld && dParts && dParts.authorSettings && dParts.authorSettings.length) {
+      const settingLines = dParts.authorSettings.map((txt, idx) => (idx + 1) + '. ' + txt);
+      secs.push(
+        '【本轮作者钦定设定（来自用户输入【设定：…】· 最高权威 · 必须入库）】\n'
+        + '以下设定无论【AI 正文】是否写透或提及，均须忠实结构化写入 `<world_edit>`（方案 A：不擅自脑补未提细节，缺必填写「不详」，除非作者明示“其余自补”；已有条目用 ~ 只改写明字段，仍须遵守锁定 / 禁整 / 停用分类红线）：\n'
+        + settingLines.join('\n')
+      );
+    }
     if (!dirOnly && !tidy) {
       const matchAi = dParts.lastAiText + (dParts.openingText ? ('\n' + dParts.openingText) : '');
       const tier = mgrTieredBaseContext(base, matchAi, dParts.prevUserText);
@@ -2322,9 +2331,9 @@
       const idxs = r.done.map((x) => x.idx);
       if (r.changed || forcedBase) weCommit({ base: work });
       if ((ops.length && lines.length) || storyN) {
-        o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}) };
+        o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}), ...(!writeWorld ? { worldOff: true } : {}) };
       } else {
-        o.patches[key] = { fp: weFp(msg, id), lines: [], idxs: [], at: Date.now(), src: 'sub', noop: true, cap: MGR_MAX_OPS, model: orgModelLabel() };
+        o.patches[key] = { fp: weFp(msg, id), lines: [], idxs: [], at: Date.now(), src: 'sub', noop: true, cap: MGR_MAX_OPS, model: orgModelLabel(), ...(!writeWorld ? { worldOff: true } : {}) };
       }
       const briefs = [];
       for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(String(b).slice(0, 80)); }

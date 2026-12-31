@@ -4593,7 +4593,7 @@ console.log('\n=== 39. v6.10.0：剧情标记 / 自然因果 / P0 缺陷全量�
       ],
     });
     h.ctx.chat = [{ is_user: false, mes: '开场白。' }, { is_user: true, mes: '我推门' }, { is_user: false, mes: '门开了。' }];
-    const patchedSrc = SRC.replace(/\}\)\(\);\s*$/, '\n;globalThis.__t610 = { inject, readBase, writeBase, readPlayCausal, writePlayCausal, playPerspectiveText, portableOfBase, parseImportEx, storyAtParse, relUpsert, goalProgress, weApply, weParseLine, assistFilterWorldOp, assistParseDirLine, assistFilterDirOp, assistBaseSig, assistStateSig, assistPreviewProposal, assistParseReply, assistApplyProposal, assistUndoLast, assistSend, assistReadChat, assistReadSnap, mergeBase, tplBackupObj, tplBackupParse, tplBackupApply, readTrash, mgrUserPrompt, mgrFloorDialogueParts, mgrRunFloor, readOps, writeOps, readStory, writeStory, writeGoals, readGoals };\n})();');
+    const patchedSrc = SRC.replace(/\}\)\(\);\s*$/, '\n;globalThis.__t610 = { inject, injectCore, readBase, writeBase, readPlayCausal, writePlayCausal, playPerspectiveText, portableOfBase, parseImportEx, storyAtParse, relUpsert, goalProgress, weApply, weParseLine, assistFilterWorldOp, assistParseDirLine, assistFilterDirOp, assistBaseSig, assistStateSig, assistPreviewProposal, assistParseReply, assistApplyProposal, assistUndoLast, assistSend, assistReadChat, assistReadSnap, mergeBase, tplBackupObj, tplBackupParse, tplBackupApply, readTrash, mgrSystemPrompt, mgrUserPrompt, mgrFloorDialogueParts, mgrRunFloor, readOps, writeOps, readStory, writeStory, writeGoals, readGoals };\n})();');
     const sandbox = { SillyTavern: { getContext: () => h.ctx }, console: { log() {}, warn() {}, error() {} } };
     sandbox.window = sandbox; sandbox.globalThis = sandbox; sandbox.addEventListener = () => {};
     const fn = new Function('globalThis', 'window', 'document', 'navigator', 'SillyTavern', 'console', patchedSrc);
@@ -4606,8 +4606,8 @@ console.log('\n=== 39. v6.10.0：剧情标记 / 自然因果 / P0 缺陷全量�
   const h = mkH610('player');
   // 39.1 【剧情：…】注入 & 自然因果开关
   const pDefault = h.api.playPerspectiveText();
-  check('39.1 默认玩家模式含【剧情：…】规则且不含自然因果',
-    /【输入标记 · 【剧情：…】】/.test(pDefault) && /必/.test(pDefault) && !/【行动结果 · 自然因果】/.test(pDefault));
+  check('39.1 默认玩家模式含【剧情：…】与【设定：…】规则且不含自然因果',
+    /【输入标记 · 【剧情：…】与【设定：…】/.test(pDefault) && /必/.test(pDefault) && /最高优先级既定事实/.test(pDefault) && !/【行动结果 · 自然因果】/.test(pDefault));
   h.api.writePlayCausal(true);
   const pCausal = h.api.playPerspectiveText();
   check('39.2 开启自然因果后注入双向护栏并替换讨好句',
@@ -4615,8 +4615,8 @@ console.log('\n=== 39. v6.10.0：剧情标记 / 自然因果 / P0 缺陷全量�
   const hGod = mkH610('god');
   hGod.api.writePlayCausal(true);
   const pGod = hGod.api.playPerspectiveText();
-  check('39.3 上帝模式不注入自然因果但保留【剧情：…】规则',
-    !/【行动结果 · 自然因果】/.test(pGod) && /【输入标记 · 【剧情：…】】/.test(pGod));
+  check('39.3 上帝模式不注入自然因果但保留【剧情：…】与【设定：…】规则',
+    !/【行动结果 · 自然因果】/.test(pGod) && /【输入标记 · 【剧情：…】与【设定：…】/.test(pGod));
 
   // 39.4 导出保留停用条目与停用关系
   const port = h.api.portableOfBase(h.api.readBase());
@@ -4703,7 +4703,7 @@ console.log('\n=== 39. v6.10.0：剧情标记 / 自然因果 / P0 缺陷全量�
   bOv.cats.find((c) => c.name === '角色').items.push({ id: 'r_ov', title: '快照专属', sub: '人物', fields: { '性别': '男', '年龄': '40', '性格': '稳重', '种族': '人', '外貌': '长须' } });
   const uPrompt = h.api.mgrUserPrompt('floor', 2, bOv);
   check('39.16 mgrUserPrompt 使用 baseOverride 且标注用户输入以 AI 正文为准',
-    uPrompt.includes('快照专属') && uPrompt.includes('【用户输入（行动意图 / 可选【剧情】引导，最终结果以 AI 正文为准）】'),
+    uPrompt.includes('快照专属') && uPrompt.includes('【用户输入（普通意图 /【剧情】以 AI 正文为准；【设定】已单独置顶为最高权威）】'),
     uPrompt.slice(0, 200));
 
   // 39.17 Round 2: weDelV2 删除带 >=5 条关系条目时本体与关系同组防挤出回收站
@@ -4776,6 +4776,88 @@ console.log('\n=== 39. v6.10.0：剧情标记 / 自然因果 / P0 缺陷全量�
     mgRes && mgRes.report && mgRes.report.addedItems >= 1
     && mgRes.base.cats.find((c) => c.name === '角色').items.find((x) => x.player).fields['爱好'] === '下棋',
     JSON.stringify(mgRes && mgRes.report));
+}
+
+console.log('\n=== 40. v6.16.0：【设定：…】主/副API权威直通与空设定冷启动 ===');
+{
+  const mkH616 = () => {
+    const h = makeHarness();
+    h.meta.sjda_base = JSON.stringify({ v: 2, cats: [{ id: 'c_role', name: '角色', items: [] }] });
+    h.ctx.chat = [{ is_user: false, mes: '开场。' }, { is_user: true, mes: '普通发言' }, { is_user: false, mes: 'AI回复。' }];
+    const patchedSrc = SRC.replace(/\}\)\(\);\s*$/, '\n;globalThis.__t616 = { injectCore, readBase, writeBase, playPerspectiveText, mgrSystemPrompt, mgrFloorDialogueParts, mgrUserPrompt, mgrRunFloor, mgrCfgSave, readOps };\n})();');
+    const sandbox = { SillyTavern: { getContext: () => h.ctx }, console: { log() {}, warn() {}, error() {} } };
+    sandbox.window = sandbox; sandbox.globalThis = sandbox; sandbox.addEventListener = () => {};
+    new Function('globalThis', 'window', 'document', 'navigator', 'SillyTavern', 'console', patchedSrc)(
+      sandbox, sandbox, undefined, {}, sandbox.SillyTavern, sandbox.console,
+    );
+    h.api = sandbox.__t616;
+    return h;
+  };
+
+  const h = mkH616();
+  const emptyNormal = h.api.injectCore({ base: h.api.readBase() }, '');
+  check('40.1 空设定且无输入标签时 injectCore 返回空串', emptyNormal === '', emptyNormal);
+
+  h.ctx.chat.push({ is_user: true, mes: '【设定：主角是青锋门少主\n隐瞒身份】' });
+  const emptyWithSetting = h.api.injectCore({ base: h.api.readBase() }, '');
+  check('40.2 空设定含【设定：…】时冷启动注入标签规则与 recordBlock',
+    emptyWithSetting.includes('【设定：…】')
+    && emptyWithSetting.includes('不要为了展示而强行在正文里抖出或提前剧透')
+    && emptyWithSetting.includes('<world_edit_rule>'),
+    emptyWithSetting.slice(0, 240));
+
+  const sysP = h.api.mgrSystemPrompt('floor');
+  check('40.3 副API mgrSystemPrompt 明确【本轮作者钦定设定】唯一例外与方案A忠实落库',
+    sysP.includes('【本轮作者钦定设定】') && sysP.includes('方案 A：不擅自脑补未提细节'),
+    sysP.slice(0, 300));
+
+  const hSub = mkH616();
+  hSub.ctx.chat = [
+    { is_user: true, mes: '我推开客栈大门。\n【设定：掌柜叫老周【独眼】\n背地里卖情报】\n[设定:二楼有密道]' },
+    { is_user: false, mes: '木门吱呀一声开了。' },
+  ];
+  const dParts = hSub.api.mgrFloorDialogueParts(3, 1);
+  check('40.4 mgrFloorDialogueParts 提取多行/多块/嵌套括号 authorSettings',
+    dParts.authorSettings.length === 2
+    && dParts.authorSettings[0] === '掌柜叫老周【独眼】\n背地里卖情报'
+    && dParts.authorSettings[1] === '二楼有密道',
+    JSON.stringify(dParts.authorSettings));
+
+  const uWithSetting = hSub.api.mgrUserPrompt('floor', 1);
+  check('40.5 mgrUserPrompt 置顶输出【本轮作者钦定设定】权威区',
+    uWithSetting.startsWith('【本轮作者钦定设定（来自用户输入【设定：…】· 最高权威 · 必须入库）】')
+    && uWithSetting.includes('掌柜叫老周【独眼】')
+    && uWithSetting.includes('二楼有密道'),
+    uWithSetting.slice(0, 260));
+
+  hSub.ctx.chat = [
+    { is_user: true, mes: '我喝了口茶' },
+    { is_user: false, mes: '茶很烫。' },
+  ];
+  const uNoSetting = hSub.api.mgrUserPrompt('floor', 1);
+  check('40.6 不含【设定：…】时 mgrUserPrompt 不出现作者钦定设定区',
+    !uNoSetting.includes('【本轮作者钦定设定'), uNoSetting.slice(0, 120));
+
+  // autoWriteWorld: false 时不输出权威区且补丁标 worldOff: true
+  hSub.api.mgrCfgSave({ mode: 'sub', autoWriteWorld: false, autoWriteStory: true });
+  hSub.ctx.chat = [
+    { is_user: true, mes: '【设定：禁区石碑是上古封印】' },
+    { is_user: false, mes: '风吹过荒原。' },
+  ];
+  const uWorldOff = hSub.api.mgrUserPrompt('floor', 1);
+  check('40.7 autoWriteWorld=false 时 mgrUserPrompt 不注入【本轮作者钦定设定】',
+    !uWorldOff.includes('【本轮作者钦定设定'), uWorldOff.slice(0, 120));
+
+  hSub.ctx.getChatCompletionModel = () => 'test-sub';
+  hSub.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+  hSub.ctx.mainApi = 'openai';
+  hSub.ctx.ChatCompletionService = { async processRequest() { return { content: '<story_edit></story_edit>' }; } };
+  await hSub.api.mgrRunFloor(1, { manual: true });
+  const patches = (hSub.api.readOps() && hSub.api.readOps().patches) || {};
+  const patchVals = Object.values(patches);
+  check('40.8 autoWriteWorld=false 时 mgrRunFloor 写回补丁标 worldOff: true',
+    patchVals.length === 1 && patchVals[0].worldOff === true,
+    JSON.stringify(patchVals));
 }
 
 console.log('\n----------------------------------------');

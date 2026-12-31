@@ -1705,11 +1705,105 @@
       '- <user> 的条目已作为普通角色列在设定中，照其性格、关系、处境演绎即可。',
     ].join('\n'),
   };
+  const INPUT_TAG_OPEN_RE = /^(?:【|\[)\s*(剧情|设定)\s*[:：]/;
+  function scanInputTags(text) {
+    const raw = String(text == null ? '' : text);
+    if (!raw || (raw.indexOf('剧情') < 0 && raw.indexOf('设定') < 0)) return [];
+    const tags = [];
+    const len = raw.length;
+    let i = 0;
+    let atLineStart = true;
+    while (i < len) {
+      const ch = raw[i];
+      if (atLineStart && ch === '`') {
+        let tickEnd = i;
+        while (tickEnd < len && raw[tickEnd] === '`') tickEnd++;
+        const tickCount = tickEnd - i;
+        if (tickCount >= 3) {
+          let j = tickEnd;
+          let closePos = -1;
+          let lineStart = false;
+          while (j < len) {
+            if (raw[j] === '\n' || raw[j] === '\r') { lineStart = true; j++; continue; }
+            if (lineStart && raw[j] === '`') {
+              let k = j;
+              while (k < len && raw[k] === '`') k++;
+              if (k - j >= tickCount) { closePos = k; break; }
+              j = k; lineStart = false; continue;
+            }
+            if (lineStart && raw[j] !== ' ' && raw[j] !== '\t') lineStart = false;
+            j++;
+          }
+          i = closePos >= 0 ? closePos : len;
+          atLineStart = false;
+          continue;
+        }
+      }
+      if (ch === '`') {
+        let j = i + 1;
+        while (j < len && raw[j] !== '`' && raw[j] !== '\n' && raw[j] !== '\r') j++;
+        if (j < len && raw[j] === '`') { i = j + 1; atLineStart = false; continue; }
+      }
+      if (ch === '【' || ch === '[') {
+        const m = INPUT_TAG_OPEN_RE.exec(raw.slice(i));
+        if (m) {
+          const openChar = ch;
+          const closeChar = ch === '【' ? '】' : ']';
+          const kind = m[1] === '设定' ? 'setting' : 'plot';
+          const contentStart = i + m[0].length;
+          let depth = 1;
+          let j = contentStart;
+          while (j < len && depth > 0) {
+            if (raw[j] === openChar) depth++;
+            else if (raw[j] === closeChar) depth--;
+            j++;
+          }
+          if (depth === 0) {
+            const contentEnd = j - 1;
+            tags.push({
+              kind,
+              start: i,
+              end: j,
+              contentStart,
+              contentEnd,
+              content: raw.slice(contentStart, contentEnd).trim(),
+            });
+            i = j;
+            atLineStart = false;
+            continue;
+          }
+        }
+      }
+      atLineStart = (ch === '\n' || ch === '\r');
+      i++;
+    }
+    return tags;
+  }
+  function extractInputTags(text, kind) {
+    const tags = scanInputTags(text);
+    const out = [];
+    for (const t of tags) {
+      if (kind && t.kind !== kind) continue;
+      if (t.content) out.push(t.content);
+    }
+    return out;
+  }
+  function latestUserMessageText() {
+    try {
+      const arr = ctx().chat || [];
+      for (let i = arr.length - 1; i >= 0; i--) {
+        if (arr[i] && arr[i].is_user) return String(arr[i].mes || '');
+      }
+    } catch (e) {}
+    return '';
+  }
   const PLAY_PLOT_TAG_RULE = [
-    '【输入标记 · 【剧情：…】】',
-    '- 若用户本条输入（<latest_input>）包含 `【剧情：…】`（兼容 `[剧情：…]` / `[剧情:...]` / `【剧情:...】`），标记内的内容为作者导演裁定：**必须落地、不可被打断**，优先级高于常规叙事视角限制与「自然因果」阻力。',
+    '【输入标记 · 【剧情：…】与【设定：…】（均支持多行 / 多块 / 嵌套括号）】',
+    '- 【剧情：…】（兼容 `[剧情：…]` / `[剧情:...]` / `【剧情:...】`）：若用户本条输入（<latest_input>）包含 `【剧情：…】`，标记内的内容为作者导演裁定：**必须落地、不可被打断**，优先级高于常规叙事视角限制与「自然因果」阻力。',
     '- 标记内简略提及他人、环境或过程时，允许自然扩写与顺势续写；若写了 `<user>` 的行动，同样按必落地执行，第一人称「我」与 `<user>` 均指代 `<user>`（保持当前叙事人称）。',
-    '- 标记仅用于指导剧情推进，不要把标记括号或字面指令当作角色台词念出。',
+    '- 【设定：…】（兼容 `[设定：…]` / `[设定:...]` / `【设定:...】`）：标记内的内容是作者钦定且与 `<world_auto>` 同级的最高优先级既定事实（「一直如此」）。本轮立刻照此演绎；若与旧记忆或前文冲突，按新设定自然重释，不要演出「刚获得 / 刚刚变了」的来历。',
+    '- 【设定：…】中的暗设、秘密或后台背景信息只约束逻辑一致性，不要为了展示而强行在正文里抖出或提前剧透。',
+    '- 标记仅用于指导剧情推进与设定生效，不要把标记括号或字面指令当作角色台词念出。',
   ].join('\n');
   const PLAY_CAUSAL_RULE = [
     '【行动结果 · 自然因果】',
@@ -1748,13 +1842,14 @@
     const nextBlk = nextStoryBlock();
     const planBlk = planContextBlock(readBase());   // v6.6.0：在场判定用完整 base（不依赖触发词命中）
     const hasAnyWorldContent = !!(body || nextBlk || planBlk);
-    const playBlk = hasAnyWorldContent ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入
+    const latestUsr = latestUserMessageText();
+    const hasUserPlotTag = extractInputTags(latestUsr, 'plot').length > 0;
+    const hasUserSettingTag = extractInputTags(latestUsr, 'setting').length > 0;
+    const playBlk = (hasAnyWorldContent || hasUserPlotTag || hasUserSettingTag) ? playPerspectiveBlock() : '';   // v6.3.0 / v6.16.0：空设定且无输入标签不注入
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
     if (mgrIsSub()) return body + nextBlk + planBlk + playBlk;
-    /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
-     * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
-     * 设定方向就永远建不出来。 */
-    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
+    /* v3.1.1 / v6.16.0：有设定方向在跟踪或用户输入含【设定：…】时，即使当前没有可注入的设定正文也要注入 <world_edit_rule>。 */
+    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive() || hasUserSettingTag) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */

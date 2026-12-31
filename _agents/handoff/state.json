@@ -8,7 +8,7 @@
       "modelHint": "heavy"
     },
     "worker": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/a37b5363-b37d-4d81-a334-4b32023b0336",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/e54a0f69-7c4f-424e-99e6-39b7866d8c02",
       "modelHint": "light"
     }
   },
@@ -17,9 +17,9 @@
     "title": "用户输入【设定】标签主/副API双端闭环与原生快速回复栏融合（v6.16.0）",
     "docPath": "_docs/方案-v6.16.0-用户输入设定标签与原生快速回复栏融合.md",
     "mode": "planned",
-    "phase": "READY_FOR_DEV",
+    "phase": "READY_FOR_REVIEW",
     "round": 1,
-    "updatedAt": "2026-12-31T07:10:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2026-12-31T07:25:00Z",
+    "updatedBy": "worker"
   }
 }

@@ -39,7 +39,7 @@
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION = '6.15.0';
+  const VERSION = '6.16.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -4175,11 +4175,105 @@
       '- <user> 的条目已作为普通角色列在设定中，照其性格、关系、处境演绎即可。',
     ].join('\n'),
   };
+  const INPUT_TAG_OPEN_RE = /^(?:【|\[)\s*(剧情|设定)\s*[:：]/;
+  function scanInputTags(text) {
+    const raw = String(text == null ? '' : text);
+    if (!raw || (raw.indexOf('剧情') < 0 && raw.indexOf('设定') < 0)) return [];
+    const tags = [];
+    const len = raw.length;
+    let i = 0;
+    let atLineStart = true;
+    while (i < len) {
+      const ch = raw[i];
+      if (atLineStart && ch === '`') {
+        let tickEnd = i;
+        while (tickEnd < len && raw[tickEnd] === '`') tickEnd++;
+        const tickCount = tickEnd - i;
+        if (tickCount >= 3) {
+          let j = tickEnd;
+          let closePos = -1;
+          let lineStart = false;
+          while (j < len) {
+            if (raw[j] === '\n' || raw[j] === '\r') { lineStart = true; j++; continue; }
+            if (lineStart && raw[j] === '`') {
+              let k = j;
+              while (k < len && raw[k] === '`') k++;
+              if (k - j >= tickCount) { closePos = k; break; }
+              j = k; lineStart = false; continue;
+            }
+            if (lineStart && raw[j] !== ' ' && raw[j] !== '\t') lineStart = false;
+            j++;
+          }
+          i = closePos >= 0 ? closePos : len;
+          atLineStart = false;
+          continue;
+        }
+      }
+      if (ch === '`') {
+        let j = i + 1;
+        while (j < len && raw[j] !== '`' && raw[j] !== '\n' && raw[j] !== '\r') j++;
+        if (j < len && raw[j] === '`') { i = j + 1; atLineStart = false; continue; }
+      }
+      if (ch === '【' || ch === '[') {
+        const m = INPUT_TAG_OPEN_RE.exec(raw.slice(i));
+        if (m) {
+          const openChar = ch;
+          const closeChar = ch === '【' ? '】' : ']';
+          const kind = m[1] === '设定' ? 'setting' : 'plot';
+          const contentStart = i + m[0].length;
+          let depth = 1;
+          let j = contentStart;
+          while (j < len && depth > 0) {
+            if (raw[j] === openChar) depth++;
+            else if (raw[j] === closeChar) depth--;
+            j++;
+          }
+          if (depth === 0) {
+            const contentEnd = j - 1;
+            tags.push({
+              kind,
+              start: i,
+              end: j,
+              contentStart,
+              contentEnd,
+              content: raw.slice(contentStart, contentEnd).trim(),
+            });
+            i = j;
+            atLineStart = false;
+            continue;
+          }
+        }
+      }
+      atLineStart = (ch === '\n' || ch === '\r');
+      i++;
+    }
+    return tags;
+  }
+  function extractInputTags(text, kind) {
+    const tags = scanInputTags(text);
+    const out = [];
+    for (const t of tags) {
+      if (kind && t.kind !== kind) continue;
+      if (t.content) out.push(t.content);
+    }
+    return out;
+  }
+  function latestUserMessageText() {
+    try {
+      const arr = ctx().chat || [];
+      for (let i = arr.length - 1; i >= 0; i--) {
+        if (arr[i] && arr[i].is_user) return String(arr[i].mes || '');
+      }
+    } catch (e) {}
+    return '';
+  }
   const PLAY_PLOT_TAG_RULE = [
-    '【输入标记 · 【剧情：…】】',
-    '- 若用户本条输入（<latest_input>）包含 `【剧情：…】`（兼容 `[剧情：…]` / `[剧情:...]` / `【剧情:...】`），标记内的内容为作者导演裁定：**必须落地、不可被打断**，优先级高于常规叙事视角限制与「自然因果」阻力。',
+    '【输入标记 · 【剧情：…】与【设定：…】（均支持多行 / 多块 / 嵌套括号）】',
+    '- 【剧情：…】（兼容 `[剧情：…]` / `[剧情:...]` / `【剧情:...】`）：若用户本条输入（<latest_input>）包含 `【剧情：…】`，标记内的内容为作者导演裁定：**必须落地、不可被打断**，优先级高于常规叙事视角限制与「自然因果」阻力。',
     '- 标记内简略提及他人、环境或过程时，允许自然扩写与顺势续写；若写了 `<user>` 的行动，同样按必落地执行，第一人称「我」与 `<user>` 均指代 `<user>`（保持当前叙事人称）。',
-    '- 标记仅用于指导剧情推进，不要把标记括号或字面指令当作角色台词念出。',
+    '- 【设定：…】（兼容 `[设定：…]` / `[设定:...]` / `【设定:...】`）：标记内的内容是作者钦定且与 `<world_auto>` 同级的最高优先级既定事实（「一直如此」）。本轮立刻照此演绎；若与旧记忆或前文冲突，按新设定自然重释，不要演出「刚获得 / 刚刚变了」的来历。',
+    '- 【设定：…】中的暗设、秘密或后台背景信息只约束逻辑一致性，不要为了展示而强行在正文里抖出或提前剧透。',
+    '- 标记仅用于指导剧情推进与设定生效，不要把标记括号或字面指令当作角色台词念出。',
   ].join('\n');
   const PLAY_CAUSAL_RULE = [
     '【行动结果 · 自然因果】',
@@ -4218,13 +4312,14 @@
     const nextBlk = nextStoryBlock();
     const planBlk = planContextBlock(readBase());   // v6.6.0：在场判定用完整 base（不依赖触发词命中）
     const hasAnyWorldContent = !!(body || nextBlk || planBlk);
-    const playBlk = hasAnyWorldContent ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入
+    const latestUsr = latestUserMessageText();
+    const hasUserPlotTag = extractInputTags(latestUsr, 'plot').length > 0;
+    const hasUserSettingTag = extractInputTags(latestUsr, 'setting').length > 0;
+    const playBlk = (hasAnyWorldContent || hasUserPlotTag || hasUserSettingTag) ? playPerspectiveBlock() : '';   // v6.3.0 / v6.16.0：空设定且无输入标签不注入
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
     if (mgrIsSub()) return body + nextBlk + planBlk + playBlk;
-    /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
-     * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
-     * 设定方向就永远建不出来。 */
-    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
+    /* v3.1.1 / v6.16.0：有设定方向在跟踪或用户输入含【设定：…】时，即使当前没有可注入的设定正文也要注入 <world_edit_rule>。 */
+    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive() || hasUserSettingTag) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
@@ -5834,7 +5929,7 @@
       + '<div class="sjda-playmode-row">' + btn('player') + btn('observer') + btn('god') + '</div>'
       + causalHtml
       + '<div class="sjda-formhint" data-sjda-playmodehint="1">' + esc(desc[cur] || desc.player) + '</div>'
-      + '<div class="sjda-formhint sjda-plothint" data-sjda-plottag-hint="1">输入框混写提示：用 <code>【剧情：…】</code>（兼容 <code>[剧情：…]</code>）标出必落地、不可打断的走向裁定，允许扩写他人/环境与写自己行动。</div>'
+      + '<div class="sjda-formhint sjda-plothint" data-sjda-plottag-hint="1">输入框混写提示（均支持多行/多块与嵌套括号）：<code>【剧情：…】</code>（兼容 <code>[剧情：…]</code>）标出必落地走向裁定；<code>【设定：…】</code>（兼容 <code>[设定：…]</code>）标出最高权威既定事实并直通副 API 忠实落库。</div>'
       + '</div>';
   }
   function setPlayMode(m) {
@@ -7737,10 +7832,12 @@
         + '缺的用 + 新建（本轮最多 ' + cap + ' 条），要改的用 ~ 改写；'
         + '**即使正文没有出现新名字 / 没有变化，也必须在正文最末写 <world_edit>**。'
         + '若正文另有新名字 / 已有条目的新信息（把「不详」补成正文写明的值、处境变化），照常一并记录（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史。'
+        + '若用户输入含 `【设定：…】`，即使正文未写透也须在 `<world_edit>` 中忠实落库（不擅自脑补未提细节，缺必填标「不详」）。'
         + '符号照抄常驻协议、别自造。'
       : '【这轮写完后，最后一步】这一轮出现新名字、已有条目有了新信息（把「不详」补成正文写明的值，或处境变了）、或上一轮记的和正文对不上时，'
         + '按常驻的「设定写入协议」在正文最末写 <world_edit> 区块（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；'
         + '正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史；'
+        + '若用户输入含 `【设定：…】`，即使正文未写透也须在 `<world_edit>` 中忠实落库（不擅自脑补未提细节，缺必填标「不详」）；'
         + '**都没有就不写**，符号照抄常驻协议、别自造。';
     /* v6.5.0：遵守 isCatOff() —— 停用分类不出现在示例 / 关系提示里 */
     const relExs = [];
@@ -12369,7 +12466,7 @@
       '【最高原则 · 最小改动】',
       dirOnly
         ? '1. 只处理【设定方向 · 跟踪中】列出的方向：按每条方向的要求把设定真的建出来 / 改到位（缺的用 + 新建、不符的用 ~ 改写）；不要处理最近对话里的其它新信息、不要顺手整理整库、不要预测或编造方向之外的内容。'
-        : '1. 记录只认「【本轮待处理楼层】明确写到的事实 / 变化 / 新名字 / 新揭示」；设定 / 金钱 / 物品 / 事件一律以 **【AI 正文】最终实际落地结果** 为准（若用户输入中的计划或【剧情：…】与正文落地不同或未写出，以正文实际发生为准）。【前情参考】仅供理解上下文，严禁从中重复提取设定 / 事件 / 金钱变动；已存在且本轮没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写的一律不写。',
+        : '1. 记录只认「【本轮待处理楼层】明确写到的事实 / 变化 / 新名字 / 新揭示」；普通意图或【剧情：…】下的设定 / 金钱 / 物品 / 事件一律以 **【AI 正文】最终实际落地结果** 为准（若用户输入中的计划或【剧情：…】与正文落地不同或未写出，以正文实际发生为准）。**唯一例外**：若出现置顶的 **【本轮作者钦定设定】**（来自用户本楼 `【设定：…】`），无论 AI 正文是否写透或提及，均须作为最高权威事实忠实结构化写入 `<world_edit>`（方案 A：不擅自脑补未提细节，缺必填写「不详」，除非作者明示“其余自补”；仍须遵守锁定 / 禁整 / 停用分类红线）。【前情参考】仅供理解上下文，严禁从中重复提取设定 / 事件 / 金钱变动；已存在且本轮没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写（且不在【本轮作者钦定设定】内）的一律不写。',
       '2. 正文写明的照原文写；不许用「不详 / 未知 / 不明 / 未知晓」覆盖已有明确值；仅新建时正文完全没提的必填才写「不详」。',
       dirOnly
         ? '3. 只做方向要求的事：建设类按条数与分类用 + 新建（已有能补全的可用 ~ 补全，原有条目不算进度）；修改类用 ~ 改写目标条目（只写要改的字段，其余保留）；自动判断类自己看现有条目决定 + 新建或 ~ 改写；需要的关系用 = / - = 补上；达成后写 ! 设定方向｜方向原文｜达成。不要记录最近对话里的其它新信息、不要顺手整理整库。'
@@ -12581,7 +12678,7 @@
     try { arr = ctx().chat || []; } catch (e) { arr = []; }
     const targetIdx = (floorIdx != null && arr[floorIdx]) ? Number(floorIdx) : mgrLastAiIdx();
     if (!(targetIdx >= 0 && targetIdx < arr.length) || !arr[targetIdx]) {
-      return { historyText: mgrRecentDialogue(rounds), targetText: '', floorNum: 0, lastAiText: '', prevUserText: '', openingIncluded: false, openingText: '' };
+      return { historyText: mgrRecentDialogue(rounds), targetText: '', floorNum: 0, lastAiText: '', prevUserText: '', authorSettings: [], openingIncluded: false, openingText: '' };
     }
     const startTarget = (targetIdx > 0 && arr[targetIdx - 1] && arr[targetIdx - 1].is_user) ? targetIdx - 1 : targetIdx;
     const histTake = Math.max(0, (Math.max(1, Number(rounds) || MGR_DEFAULT_ROUNDS) - 1) * 2);
@@ -12611,7 +12708,7 @@
       if (!m) return '';
       const txt = mgrStripEdit(m.mes).trim();
       if (!txt) return '';
-      const userHdr = isTarget ? '【用户输入（行动意图 / 可选【剧情】引导，最终结果以 AI 正文为准）】\n' : '【用户】\n';
+      const userHdr = isTarget ? '【用户输入（普通意图 /【剧情】以 AI 正文为准；【设定】已单独置顶为最高权威）】\n' : '【用户】\n';
       return (m.is_user ? userHdr : '【AI 正文】\n') + txt;
     };
     const historyText = histSlice.map((m) => fmt(m, false)).filter(Boolean).join('\n\n');
@@ -12621,7 +12718,8 @@
       : coreTargetText;
     const lastAiText = (!arr[targetIdx].is_user) ? mgrStripEdit(arr[targetIdx].mes || '').trim() : '';
     const prevUserText = (startTarget < targetIdx && arr[startTarget]) ? mgrStripEdit(arr[startTarget].mes || '').trim() : '';
-    return { historyText, targetText, floorNum: targetIdx + 1, lastAiText, prevUserText, openingIncluded, openingText };
+    const authorSettings = prevUserText ? extractInputTags(prevUserText, 'setting') : [];
+    return { historyText, targetText, floorNum: targetIdx + 1, lastAiText, prevUserText, authorSettings, openingIncluded, openingText };
   }
   function mgrTieredBaseContext(base, lastAiText, prevUserText) {
     const hay = String(lastAiText || '') + '\n' + String(prevUserText || '');
@@ -12704,6 +12802,14 @@
     const goals = (readGoals().list || []).filter(goalAlive);
     const dParts = dirOnly ? null : mgrFloorDialogueParts(cfg.rounds, floorIdx);
     const secs = [];
+    if (!dirOnly && writeWorld && dParts && dParts.authorSettings && dParts.authorSettings.length) {
+      const settingLines = dParts.authorSettings.map((txt, idx) => (idx + 1) + '. ' + txt);
+      secs.push(
+        '【本轮作者钦定设定（来自用户输入【设定：…】· 最高权威 · 必须入库）】\n'
+        + '以下设定无论【AI 正文】是否写透或提及，均须忠实结构化写入 `<world_edit>`（方案 A：不擅自脑补未提细节，缺必填写「不详」，除非作者明示“其余自补”；已有条目用 ~ 只改写明字段，仍须遵守锁定 / 禁整 / 停用分类红线）：\n'
+        + settingLines.join('\n')
+      );
+    }
     if (!dirOnly && !tidy) {
       const matchAi = dParts.lastAiText + (dParts.openingText ? ('\n' + dParts.openingText) : '');
       const tier = mgrTieredBaseContext(base, matchAi, dParts.prevUserText);
@@ -13097,9 +13203,9 @@
       const idxs = r.done.map((x) => x.idx);
       if (r.changed || forcedBase) weCommit({ base: work });
       if ((ops.length && lines.length) || storyN) {
-        o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}) };
+        o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}), ...(!writeWorld ? { worldOff: true } : {}) };
       } else {
-        o.patches[key] = { fp: weFp(msg, id), lines: [], idxs: [], at: Date.now(), src: 'sub', noop: true, cap: MGR_MAX_OPS, model: orgModelLabel() };
+        o.patches[key] = { fp: weFp(msg, id), lines: [], idxs: [], at: Date.now(), src: 'sub', noop: true, cap: MGR_MAX_OPS, model: orgModelLabel(), ...(!writeWorld ? { worldOff: true } : {}) };
       }
       const briefs = [];
       for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(String(b).slice(0, 80)); }

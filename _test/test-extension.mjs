@@ -680,43 +680,143 @@ console.log('\n=== 10. v6.10.0：stripPlotDirectives / insertPlotTagAtSelection 
     check('isUnmodifiedManagedWorldbook 不受当前聊天 sjda_cats 干扰',
       extMod.isUnmodifiedManagedWorldbook(cleanBook) === true);
 
-    // DOM: #sjda-plot-qr-bar 挂载 / 点击插入 / 选区包裹 / 开关隐显 / 卸载清理
+    // DOM: v6.16.0 #sjda-input-qr-group 融入可见 #qr--bar 同排 / 双按钮插入 / 自愈 / 隐藏降级 / 开关隐显 / 卸载清理
     const prevDoc = globalThis.document;
     const prevWin = globalThis.window;
     try {
-      const qrDom = new JSDOM('<!doctype html><html><body><div id="form_sheld"><div id="qr--bar"></div><div id="nonQRFormItems"><form id="send_form"><textarea id="send_textarea"></textarea></form></div></div><div id="extensions_settings2"></div></body></html>');
+      const qrDom = new JSDOM('<!doctype html><html><body><div id="form_sheld"><div id="qr--bar"><div class="qr--buttons"><button type="button" class="qr--button" id="native-qr-1">原生</button></div></div><div id="nonQRFormItems"><form id="send_form"><textarea id="send_textarea"></textarea></form></div></div><div id="extensions_settings2"></div></body></html>');
       globalThis.window = qrDom.window;
       globalThis.document = qrDom.window.document;
       extMod.teardownExtension();
       cMock.extensionSettings.world_base_auto.plotQuickBtn = true;
       extMod.activate();
-      const bar = qrDom.window.document.getElementById('sjda-plot-qr-bar');
-      const qrInner = qrDom.window.document.getElementById('qr--bar');
-      const btn = bar && bar.querySelector('[data-sjda-insert-plot="1"]');
-      check('#sjda-plot-qr-bar 独立挂载且不寄生于 #qr--bar 内', !!bar && !!btn && !qrInner.contains(bar));
+      const qrBar = qrDom.window.document.getElementById('qr--bar');
+      const qrBtns = qrBar.querySelector('.qr--buttons');
+      const inlineGroup = qrDom.window.document.getElementById('sjda-input-qr-group');
+      const fallbackBar = qrDom.window.document.getElementById('sjda-plot-qr-bar');
+      const plotBtn = inlineGroup && inlineGroup.querySelector('[data-sjda-insert-tag="plot"][data-sjda-insert-plot="1"]');
+      const settingBtn = inlineGroup && inlineGroup.querySelector('[data-sjda-insert-tag="setting"]');
+      check('可见 #qr--bar 时 #sjda-input-qr-group 融入 .qr--buttons 同排且无降级条',
+        !!inlineGroup && qrBtns.contains(inlineGroup) && !fallbackBar && !!plotBtn && !!settingBtn);
       const ta = qrDom.window.document.getElementById('send_textarea');
       ta.value = '推开木门';
       ta.selectionStart = 2;
       ta.selectionEnd = 4;
       let inputFired = false;
       ta.addEventListener('input', () => { inputFired = true; });
-      btn.click();
+      plotBtn.click();
       check('点击【剧情】按钮包裹选区并派发 input 事件',
         ta.value === '推开【剧情：木门】' && inputFired, ta.value);
+      ta.value = '林知夏\n城主妹妹';
+      ta.selectionStart = 0;
+      ta.selectionEnd = ta.value.length;
+      settingBtn.click();
+      check('点击【设定】按钮支持多行选区包裹',
+        ta.value === '【设定：林知夏\n城主妹妹】', ta.value);
+
+      // 模拟原生 QR 重绘清空 #qr--bar → MutationObserver 自愈恢复
+      qrBtns.innerHTML = '<button type="button" class="qr--button" id="native-qr-2">重绘</button>';
+      await new Promise((r) => setTimeout(r, 25));
+      const healedGroup = qrDom.window.document.getElementById('sjda-input-qr-group');
+      check('原生 QR 重绘清空后 MutationObserver 自动自愈恢复双按钮组',
+        !!healedGroup && qrBtns.contains(healedGroup) && !!qrDom.window.document.getElementById('native-qr-2'));
+
+      // #qr--bar 隐藏 → 自动降级为 #sjda-plot-qr-bar
+      qrBar.style.display = 'none';
+      await new Promise((r) => setTimeout(r, 25));
+      check('#qr--bar 隐藏后自动降级为独立 #sjda-plot-qr-bar',
+        !qrDom.window.document.getElementById('sjda-input-qr-group') && !!qrDom.window.document.getElementById('sjda-plot-qr-bar'));
+
+      // 恢复 #qr--bar 可见 → 重新融入
+      qrBar.style.display = '';
+      await new Promise((r) => setTimeout(r, 25));
+      check('#qr--bar 恢复可见后重新融入同排并移除降级条',
+        !!qrDom.window.document.getElementById('sjda-input-qr-group') && !qrDom.window.document.getElementById('sjda-plot-qr-bar'));
+
       const toggle = qrDom.window.document.querySelector('[data-sjda-exts-opt="plotQuickBtn"]');
       if (toggle) {
         toggle.checked = false;
         toggle.dispatchEvent(new qrDom.window.Event('change', { bubbles: true }));
-        check('关闭 plotQuickBtn 开关后隐藏 #sjda-plot-qr-bar', !qrDom.window.document.getElementById('sjda-plot-qr-bar'));
+        check('关闭 plotQuickBtn 开关后清理双按钮组',
+          !qrDom.window.document.getElementById('sjda-input-qr-group') && !qrDom.window.document.getElementById('sjda-plot-qr-bar'));
         toggle.checked = true;
         toggle.dispatchEvent(new qrDom.window.Event('change', { bubbles: true }));
-        check('重新开启 plotQuickBtn 开关后恢复 #sjda-plot-qr-bar', !!qrDom.window.document.getElementById('sjda-plot-qr-bar'));
+        check('重新开启 plotQuickBtn 开关后恢复双按钮组',
+          !!qrDom.window.document.getElementById('sjda-input-qr-group'));
       }
       extMod.teardownExtension();
-      check('卸载扩展后清理 #sjda-plot-qr-bar', !qrDom.window.document.getElementById('sjda-plot-qr-bar'));
+      check('卸载扩展后彻底清理且不删原生 QR 按钮',
+        !qrDom.window.document.getElementById('sjda-input-qr-group')
+        && !qrDom.window.document.getElementById('sjda-plot-qr-bar')
+        && !!qrDom.window.document.getElementById('native-qr-2'));
     } finally {
       globalThis.document = prevDoc;
       globalThis.window = prevWin;
+    }
+
+    // v6.16.0: 多行 / 多块 / 嵌套括号 / 代码围栏保护 / 历史【设定】防丢保险
+    {
+      const sample = [
+        '前文',
+        '【设定：林知夏【外号青锋】',
+        '是城主妹妹】',
+        '```md',
+        '【设定：围栏内忽略】',
+        '【剧情：围栏内忽略】',
+        '```',
+        '行内`【设定：行内忽略】`和[设定:第二块]',
+        '未闭合【设定：不要吞噬尾巴',
+      ].join('\n');
+      const extracted = extMod.extractInputTags(sample, 'setting');
+      check('extractInputTags 支持多行、多块、嵌套括号、代码围栏/行内保护且忽略未闭合',
+        extracted.length === 2
+        && extracted[0] === '林知夏【外号青锋】\n是城主妹妹'
+        && extracted[1] === '第二块',
+        JSON.stringify(extracted));
+      const strippedOnlyPlot = extMod.stripInputTags('A【剧情：p1】B【设定：s1】C', { plot: true, setting: false });
+      check('stripInputTags 支持按类型独立剥离',
+        strippedOnlyPlot === 'AB【设定：s1】C', strippedOnlyPlot);
+      const insSetting = extMod.insertInputTagAtSelection('第一行\n第二行', 0, 7, '设定');
+      check('insertInputTagAtSelection 支持【设定：…】多行包裹',
+        insSetting.value === '【设定：第一行\n第二行】' && insSetting.start === insSetting.value.length,
+        JSON.stringify(insSetting));
+
+      const weKeyTest = (m) => {
+        const s = String((m && m.mes) || '');
+        let h = 0;
+        for (let i = 0; i < s.length; i++) h = ((h * 31) + s.charCodeAt(i)) | 0;
+        const sd = (m && m.send_date != null && String(m.send_date) !== '') ? String(m.send_date) : '';
+        return String(h) + '|' + String((m && m.swipe_id != null) ? m.swipe_id : 0) + '|' + s.length + (sd ? ('|' + sd) : '');
+      };
+      const aiSynced = { is_user: false, mes: 'AI已入库<world_edit>\n+ 角色｜林知夏\n</world_edit>', swipe_id: 0 };
+      const aiWorldOff = { is_user: false, mes: 'AI关闭设定写入', swipe_id: 0 };
+      const aiUnsynced = { is_user: false, mes: 'AI尚未入库', swipe_id: 0 };
+      cMock.chatMetadata.sjda_ops = {
+        patches: {
+          [weKeyTest(aiSynced)]: { lines: ['+ 角色｜林知夏'] },
+          [weKeyTest(aiWorldOff)]: { lines: [], worldOff: true },
+        },
+      };
+      extMod.activate();
+      const reqGuard = [
+        { is_user: true, mes: '头1【设定：已入库】【剧情：旧剧情】尾1' },
+        aiSynced,
+        { is_user: true, mes: '头2【设定：worldOff保留】【剧情：旧剧情2】尾2' },
+        aiWorldOff,
+        { is_user: true, mes: '头3【设定：未入库保留】【剧情：旧剧情3】尾3' },
+        aiUnsynced,
+        { is_user: true, mes: '最新【设定：当前保留】【剧情：当前剧情】' },
+      ];
+      await extMod.worldBaseAutoInterceptor(reqGuard, 0, () => {}, 'normal');
+      check('防丢保险：已入库且非 worldOff 的历史【设定：…】与【剧情：…】均剥离',
+        reqGuard[0].mes === '头1尾1', JSON.stringify(reqGuard[0].mes));
+      check('防丢保险：worldOff 补丁的历史【设定：…】暂缓剥离，【剧情：…】照常剥离',
+        reqGuard[2].mes === '头2【设定：worldOff保留】尾2', JSON.stringify(reqGuard[2].mes));
+      check('防丢保险：无补丁的历史【设定：…】暂缓剥离，【剧情：…】照常剥离',
+        reqGuard[4].mes === '头3【设定：未入库保留】尾3', JSON.stringify(reqGuard[4].mes));
+      check('防丢保险：最新用户楼层保留【设定】与【剧情】',
+        reqGuard[6].mes === '最新【设定：当前保留】【剧情：当前剧情】', JSON.stringify(reqGuard[6].mes));
+      extMod.teardownExtension();
     }
 
     // v6.11.0: 悬浮球纯函数钳制与吸附 + 挂载 / 点击 / 开关隐显 / enableWorldBase 联动 / 卸载清理

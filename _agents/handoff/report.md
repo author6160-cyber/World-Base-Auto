@@ -1,28 +1,33 @@
-# Task T-009 执行汇报（Round 2 · v6.15.0）
+# Task T-010 执行汇报（Worker · Round 1）
 
 - **状态**：`READY_FOR_REVIEW`
-- **版本**：`6.15.0`（`manifest.json` / `ext/editor.js` / `script/编辑器.src.js` 已同步构建）
-- **基线**：`dev @ 3034bfe`
+- **版本**：`6.15.0` → `6.16.0`（分支 `dev`）
+- **归档方案**：`_docs/方案-v6.16.0-用户输入设定标签与原生快速回复栏融合.md`
 
-## Round 2 修复清单（对应 Round 1 `review.md` 全部 5 项）
-1. **[P0] 「保存为 .md」与「保存为 .json」调用不存在的 `saveTextAsFile`**（`script/src/11-sheets-export.js`）：
-   - `data-sjda-chrnsave` 与 `data-sjda-loresave` 已改为调用仓库既有 `saveTextFile(filename, text)` 并按返回布尔值提示下载结果 toast。
-2. **[P0] 模板增量同步对比原始秘密 ID 与无向关系方向**（`script/src/13-templates-boot.js`）：
-   - 新增 `tplFieldsOnlySig` / `tplSecretsSemSig` / `tplItemSemChanged`，将 `secrets[].knowIds` 转为 `tplEndSemKey(base, kid)` 排序后再对比，同步用于 `diffBaseToTemplate` 与 `tplItemDiffSummary`。
-   - `tplRelSemSig` 对无向关系 `role` / `orgrel` 取正反字典序较小者，避免端点互换误判新增。
-3. **[P1] 模板回写污染 `sticky: 0`、漏排除自身 ID 与未清空旧秘密**（`script/src/13-templates-boot.js`）：
-   - 新增 `tplNormSticky` 区分 `undefined` 与 `0`，`tplCtrlSig` / `tplItemDiffSummary` / `applyTemplateIncrementalSync` 均保持未设粘性为 `undefined`（`delete loc.item.sticky`）。
-   - `remapSecretsToTarget` 过滤 `mapped && mapped !== targetItemId` 并经 `normSecrets(..., targetItemId)` 归一；更新/新增分支结果为空时均 `delete` 对应 `secrets`。
-4. **[P1] 合并导入前传卷号碰撞 + 图谱摘要字段对齐 v2**（`script/src/08b-graph-export.js`）：
-   - `importChronicleAsPrequel` 合并模式维护 `usedSeq1` / `usedSeq2`，`rawSeq` 已被占用时自动顺延至下一可用卷号。
-   - `graphItemSummary` 优先字段更新为 `['介绍', '性格', '外貌', '规则内容', '内容', '历史内容', '体系内容', '技能', '补充']`。
-5. **[P1] 补齐 `_test/test-assets-viz.mjs` 回归断言**（纯 Node，0 `jsdom`，0 SKIP）：
-   - 新增断言覆盖：同秘密同知晓人跨 ID 不误报变更、无向 `role` 端点互换不误判新增、未设 `sticky` 回写保持 `undefined`、前传合并导入卷号 `1` 冲突顺延为 `2`、`saveTextAsFile` 源码守卫。
+## 改动文件清单
+- `script/src/00-header.js`：`VERSION` 升至 `'6.16.0'`。
+- `index.js`：
+  - 新增多行/多块/嵌套括号/代码围栏与行内反引号保护的 `scanInputTags` / `extractInputTags` / `stripInputTags` / `insertInputTagAtSelection`，保留兼容导出 `stripPlotDirectives` 与 `insertPlotTagAtSelection`。
+  - `worldBaseAutoInterceptor` 先保存 `origChat = chat.slice()`，新增与 `12-we-engine.js` 同构的 `floorWeKey(m)`；历史 `【设定：…】` 仅在紧随 AI 楼层存在 `sjda_ops.patches[key]` 且 `!p.worldOff` 时剥离，未入库或 `worldOff` 时暂缓剥离。
+  - 重构 `mountPlotQuickBar` / `removePlotQuickBar` / `syncPlotQuickBar`：可见 `#qr--bar` 时将 `#sjda-input-qr-group`（紧邻 `【剧情】` + `【设定】`）嵌入其最后一个可见 `.qr--buttons`（无则直接进 `#qr--bar`）；隐藏/缺失时降级为 `#sjda-plot-qr-bar`；挂载轻量 `MutationObserver` 自愈守护，卸载时断开并清理。
+  - 修复 `bindTagGroupClick` 派发 `input` 事件时优先使用 `doc.defaultView.Event`（解决 JSDOM 跨 realm 构造器问题）。
+  - 更新设置抽屉 `plotQuickBtn` 与 `stripOldPlotTags` 文案（保留键名不变）。
+- `style.css`：新增 `#sjda-input-qr-group` 行内弹性布局，并共享 `.sjda-plot-qr-btn` 样式至两容器。
+- `script/src/04-story-inject.js`：新增同源 `scanInputTags` / `extractInputTags`；升级 `PLAY_PLOT_TAG_RULE` 为双标签规则；`injectCore` 支持空设定下含 `【剧情：`/`【设定：` 时冷启动注入（主模式含 `【设定：` 时同步注入 `recordBlock`）。
+- `script/src/05-ui-core.js`：`playModeBarHtml()` 底部提示文案同步为双标签与多行说明。
+- `script/src/07-ui-pages.js`：`recordBlock()` 两个分支均补充用户输入含 `【设定：…】` 时忠实落库说明。
+- `script/src/10-subapi.js`：`mgrSystemPrompt()` 最高原则 1 开出 `【本轮作者钦定设定】` 唯一例外（方案 A）；`mgrFloorDialogueParts()` 提取 `authorSettings` 并更新 `userHdr`；`mgrUserPrompt()` 在 `!dirOnly && writeWorld && authorSettings.length` 时置顶输出权威区；`mgrRunFloor()` 在 `!writeWorld` 时标记 `worldOff: true`。
+- `manifest.json` / `ext/editor.js` / `script/编辑器.src.js`：由 `node ext/build-ext.mjs` 同步构建（`6.16.0`）。
+- `_test/test-extension.mjs` / `_test/test-v2.mjs`：更新既有断言并补齐多行/嵌套/代码保护、防丢保险、`#qr--bar` 融合与自愈/降级、空设定冷启动及副 API 权威区/worldOff 全量回归。
 
 ## 验证摘要
-- `node ext/build-ext.mjs && node ext/build-ext.mjs --check`：通过（`6.15.0` 产物一致）。
-- `node books/build.mjs --check`：通过（3 条 · 3043 字）。
-- `node _test/test-drift.mjs`：58 通过 / 0 失败。
-- `node _test/test-assets-viz.mjs`：**42 通过 / 0 失败**（0 SKIP）。
-- 全量 `_test/test-*.mjs`：0 失败（`ALL_DONE`）。
-- 禁改清单：`books/*`、`桌面编辑器.html`、`index.js`、`style.css`、`01/02/03/04/05/10/10b/12` 均零改动。
+- `node ext/build-ext.mjs --check`：通过（`manifest.json` = `6.16.0`，产物 = 源）。
+- `node books/build.mjs --check`：通过（产物 = 源，3 条 / 3043 字）。
+- `node _test/test-drift.mjs`：**58 通过 / 0 失败**。
+- `ST_JSDOM_URL=file:///tmp/st-jsdom/node_modules/jsdom/lib/api.js node _test/test-extension.mjs`：**110 通过 / 0 失败**（0 SKIP）。
+- `node _test/test-v2.mjs`：**587 通过 / 0 失败**。
+- 其余 27 个测试文件（含 `test-world-edit.mjs` / `test-worldbook-sync.mjs` / `test-worldbook.mjs` / `test-desktop.mjs` 等）全部 **0 失败**。
+
+## 偏差与既有问题说明
+- `_test/test-ui-v2.mjs:2652` 在带 `jsdom` 运行时抛既有 `ReferenceError: openP is not defined`（v6.10.0 自然因果测试段既有夹具问题，不在 T-010 改动范围内，未擅自修改）。
+- 禁止清单文件 `git diff` 为零；`main` 分支未触碰。
