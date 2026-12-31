@@ -17,9 +17,9 @@
     "title": "开局冷启动拆解、零LLM本地体检与双条目无损合并、副API漏层补录（v6.14.0）",
     "docPath": "_docs/方案-v6.14.0-冷启动拆解本地体检合并与漏层补录.md",
     "mode": "planned",
-    "phase": "READY_FOR_REVIEW",
-    "round": 1,
-    "updatedAt": "2026-12-31T03:56:00Z",
-    "updatedBy": "worker"
+    "phase": "CHANGES_REQUESTED",
+    "round": 2,
+    "updatedAt": "2026-12-31T05:39:00Z",
+    "updatedBy": "planner"
   }
 }
