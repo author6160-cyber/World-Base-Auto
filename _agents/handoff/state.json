@@ -17,9 +17,9 @@
     "title": "剧情分卷大总结（L1/L2 森林）与事件流水优化（v6.12.0）",
     "docPath": "_docs/方案-v6.12.0-剧情分卷大总结与事件流水优化.md",
     "mode": "planned",
-    "phase": "CHANGES_REQUESTED",
+    "phase": "READY_FOR_REVIEW",
     "round": 2,
-    "updatedAt": "2026-12-31T00:31:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2026-12-31T00:35:40Z",
+    "updatedBy": "worker"
   }
 }

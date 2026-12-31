@@ -455,6 +455,7 @@
     }
     const flN = Number(node.fromFloor);
     return {
+      tier: node.legacy ? 0 : 1,
       ev: minEv,
       fl: (node.fromFloor !== '' && Number.isFinite(flN) && flN > 0) ? flN : 1e9,
       at: Number(node.at) || 0,
@@ -465,8 +466,9 @@
     return list.slice().sort((a, b) => {
       const ka = storySumSortKey(a, idx);
       const kb = storySumSortKey(b, idx);
-      if (ka.ev !== 1e9 && kb.ev !== 1e9 && ka.ev !== kb.ev) return ka.ev - kb.ev;
-      if (ka.fl !== 1e9 && kb.fl !== 1e9 && ka.fl !== kb.fl) return ka.fl - kb.fl;
+      if (ka.tier !== kb.tier) return ka.tier - kb.tier;
+      if (ka.ev !== kb.ev) return ka.ev - kb.ev;
+      if (ka.fl !== kb.fl) return ka.fl - kb.fl;
       if (ka.at !== kb.at) return ka.at - kb.at;
       if (ka.seq !== kb.seq) return ka.seq - kb.seq;
       return (idx.sumIdx.get(a.id) || 0) - (idx.sumIdx.get(b.id) || 0);
@@ -512,10 +514,26 @@
     }
     if (node.level === 2) {
       const cids = Array.isArray(node.childIds) ? node.childIds : [];
-      return cids.length > 0 && cids.every((cid) => {
+      if (!cids.length) return false;
+      const nodeAt = Number(node.at) || 0;
+      const childEvSet = new Set();
+      for (const cid of cids) {
         const child = idx.sumById.get(cid);
-        return !!child && storyIsSumIntact(st, child, idx, new Set(vis));
-      });
+        if (!child || !storyIsSumIntact(st, child, idx, new Set(vis))) return false;
+        const childAt = Number(child.at) || 0;
+        if (childAt > 0 && nodeAt > 0 && childAt > nodeAt) return false;
+        const cevs = (Array.isArray(child.childIds) && child.childIds.length) ? child.childIds : (child.eventIds || []);
+        for (const eid of cevs) if (eid) childEvSet.add(eid);
+      }
+      const ownEvs = Array.isArray(node.eventIds) ? node.eventIds.filter(Boolean) : [];
+      if (ownEvs.length) {
+        for (const eid of ownEvs) {
+          if (!idx.evById.has(eid) || !childEvSet.has(eid)) return false;
+        }
+        const ownEvSet = new Set(ownEvs);
+        if (ownEvSet.size !== childEvSet.size) return false;
+      }
+      return true;
     }
     return false;
   }

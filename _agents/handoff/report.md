@@ -1,32 +1,26 @@
-# Task T-006 执行汇报（Worker）
+# Task T-006 执行汇报（Worker · Round 2）
 
-- **任务**：剧情分卷大总结（L1/L2 森林）与事件流水优化（`v6.12.0`）
-- **状态**：`READY_FOR_REVIEW`
+- **任务**：剧情分卷大总结（L1/L2 森林）与事件流水优化（`v6.12.0`）——按 Round 1 `review.md` 修复全部 5 项缺陷
+- **状态**：`READY_FOR_REVIEW`（Round 2）
 - **分支 / 基线**：`dev`（严禁触碰 `main`）
 
-## 改动文件清单
-- `script/src/00-header.js`：`VERSION` 升至 `6.12.0`。
-- `script/src/04-story-inject.js`：落地不可变 L1/L2 分卷数据模型与 `STORY_SUM_CFG_DEF`、句末智能截断 `storySmartClip`、森林派生与最小拆解降级算法（`storyBuildIndex` / `storySelectChronicle` / `storyBrokenSummaryIds` / `storyUnsummarizedEvents`）；放宽事件上限至 140/100 字与 24 条/1600 字安全预算；`storyPruneDeadEvents()` 增加 `autoSumAt` 钳制；切聊天重置 `UI.sumSel`。
-- `script/src/07-ui-pages.js`：拆分 L1/L2 两套保真压缩 Prompt；实现不可变封卷 `storyGenSummary`（含单卷重生成 L1/L2）、`storyMergeL2` 与 `storyMaybeAutoMergeL2`；升级 `storyMaybeAutoSummary`（30 轮增量 / 20+3 条兜底 / 留尾 3 条 / 幂等防重）；新增 `summaryDelete` 并升级 `summaryEditSheet`/`summaryEditOk`/`summaryClear`；重绘「剧情卷宗」卡片（折叠历史卷与 L2 原分卷、勾选合卷、参数配置格）；`injPageHtml()` 增加总览/分卷/事件层级计数。
-- `script/src/05-ui-core.js`：新增 `UI.sumSel`；`storyEventsCardHtml()` 区分未归卷/已归卷并标注 `留尾` 与所属卷号 `第N卷`；`openEventSheet()` 字数提示更新为 ≤80（上限 140）。
-- `script/src/10-subapi.js`：增强 `@ 事件` 时间锚点与命题保真约束；管理员上下文新增 1 行 `【上一卷衔接】` 并扩充最近事件参考窗口至 12 条。
-- `script/src/11-sheets-export.js`：面板打开重置 `UI.sumSel`；注册 `data-sjda-sumsel` / `data-sjda-sumcfg` / `data-sjda-sumdel` / `data-sjda-summerge` 并向 `sumregen`/`sumedit`/`sumeditok` 透传卷 id。
-- `script/src/13-templates-boot.js`：暴露并清理测试钩子 `hostWin().__sjdaStoryMergeL2`。
-- `script/src/09-panel.css`：新增 `.sjda-vol*` 卷宗卡片、L2 徽标、受损警示、子卷折叠与参数格样式（无反引号、无反斜杠）。
-- `script/编辑器.src.js`、`ext/editor.js`、`manifest.json`：由 `node ext/build-ext.mjs` 自动同步（`6.12.0`）。
-- `_test/test-v2.mjs`、`_test/test-ui-v2.mjs`：适配不可变分卷与默认阈值（保留全部既有交互与 P0 弹窗回归覆盖）。
-- `_test/test-story-volumes.mjs`：新增分卷大总结专项回归（10 项断言）。
+## Round 2 修复清单（逐条对应 `review.md`）
+1. **`script/src/04-story-inject.js`（P1 · 过时 L2 静默复活）**：`storyIsSumIntact` 的 `level === 2` 分支补充双重守卫——① `node.eventIds` 非空时须全部存活且与子 L1 事件集合一致；② 任一子 L1 若 `child.at > node.at` 则判该 L2 过时（`false`），注入保持降级为已更新的完好子 L1，直到用户重生成或删除该 L2。
+2. **`script/src/07-ui-pages.js`（P1 · 受损 L2 无子卷修复入口 & 直接重生成死锁）**：`storyVolCardHtml` 在 `.sjda-volsub-item` 中检测子 L1 完好性，受损子 L1 显示 `已受损` 徽标与 `编辑`/`重生成` 按钮；`storyGenSummary({ regen: true })` 的 L2 分支拦截存在缺失或受损子卷的请求，提示先展开「查看原分卷」修复子卷，并返回 `{ ok: false, why: 'broken_children' }`。
+3. **`script/src/07-ui-pages.js`（P1 · 自动封卷失败前提前推进 `autoSumAt`）**：移除 `storyMaybeAutoSummary()` 调用前提前写死 `st.autoSumAt = aiN`，改用内存态 `autoSumInFlightKey`（`chatKey + '|' + aiN`）防同轮并发/连触；仅在 `storyGenSummary` 成功时落盘 `autoSumAt`，单次失败下一轮可自然重试。
+4. **`script/src/04-story-inject.js`（P2 · `storySortSums` 非传递性风险）**：`storySumSortKey` 新增 `tier: node.legacy ? 0 : 1`，`storySortSums` 改为严格全序字典序 `(tier, ev, fl, at, seq, sumIdx)` 比较。
+5. **`script/src/07-ui-pages.js`（P2 · 卡片头部与最新卷重复「编辑」按钮）**：移除卡片头部 `编辑` 按钮（仅保留 `清空`）；最新根卷使用 `data-sjda-sumedit="1"`，其余分卷继续传 `s.id`。
+6. **测试同步（`_test/test-story-volumes.mjs`）**：更新受损 L2 重生成链路断言（先拦 `broken_children` → 修子卷后 L2 仍降级不复活旧散文 → 再重生成 L2 恢复完好），新增第 30 轮失败不推进 `autoSumAt`、第 31 轮自动补触发封卷用例。
+7. **构建同步**：`node ext/build-ext.mjs` 同步更新 `script/编辑器.src.js` 与 `ext/editor.js`。
 
 ## 验证摘要
-- `node ext/build-ext.mjs --check` → PASS（`manifest.json` = `6.12.0`，产物与源码一致）。
+- `node ext/build-ext.mjs --check` → PASS（`manifest.json` = `6.12.0`）。
 - `node books/build.mjs --check` → PASS。
-- `node _test/test-drift.mjs` → **57 通过 / 0 失败**（纯 LF、CSS 括号与 `@media` 闭合、无反引号/反斜杠）。
-- `node _test/test-story-volumes.mjs` → **10 通过 / 0 失败**（黑洞消除、L1 智能截断、4 卷全保留、自动/手动 L2 合卷、删楼局部降级与单卷恢复、旧档兼容、`events=0` 纯轮数模式）。
+- `node _test/test-drift.mjs` → **57 通过 / 0 失败**（纯 LF、CSS 括号闭合、无反引号/反斜杠）。
+- `node _test/test-story-volumes.mjs` → **13 通过 / 0 失败**。
 - `node _test/test-v2.mjs` → **579 通过 / 0 失败**。
-- 其余非 jsdom 测试（`autosave` / `base` / `bugfix-268` / `cats` / `persist` / `persona-template` / `rel-multi` / `trigger` / `worldbook` / `worldbook-sync` / `world-edit`）→ 全部退出码 0、0 失败。
-- 使用临时目录安装 `jsdom`（未污染仓库）运行 `node _test/test-ui-v2.mjs`：`5u` 与 `5aa`（P0 sumedit）全部 **0 失败**。
+- 临时 `jsdom` 运行 `node _test/test-ui-v2.mjs`：`5u` 与 `5aa`（P0 sumedit）全部 **0 失败**。
 
-## 偏差与备注
-- 禁改清单文件（`books/*`、`桌面编辑器.html`、`index.js`、`style.css`、`01/02/08/10b/12`）`git diff` 为零；未向仓库引入任何第三方依赖。
-- 临时安装 `jsdom` 跑 `test-ui-v2.mjs` 时发现仓库既有问题：`_test/test-ui-v2.mjs:2652`（v6.10.0 用例）调用未定义的 `openP()`，属任务外既有缺陷，未越权修改。
-- 云端沙盒默认未预装 `jsdom`，因此批量命令中依赖 `jsdom` 的旧 UI 脚本输出 `SKIP`（未失败）。
+## 备注
+- 禁改文件清单 `git diff` 仍为零；未向仓库引入任何第三方依赖。
+- 临时 `jsdom` 校验后已清理符号链接；`_test/test-ui-v2.mjs:2652`（既有 `openP()` 未定义）属任务外问题，未越权修改。

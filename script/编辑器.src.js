@@ -2493,6 +2493,7 @@
     }
     const flN = Number(node.fromFloor);
     return {
+      tier: node.legacy ? 0 : 1,
       ev: minEv,
       fl: (node.fromFloor !== '' && Number.isFinite(flN) && flN > 0) ? flN : 1e9,
       at: Number(node.at) || 0,
@@ -2503,8 +2504,9 @@
     return list.slice().sort((a, b) => {
       const ka = storySumSortKey(a, idx);
       const kb = storySumSortKey(b, idx);
-      if (ka.ev !== 1e9 && kb.ev !== 1e9 && ka.ev !== kb.ev) return ka.ev - kb.ev;
-      if (ka.fl !== 1e9 && kb.fl !== 1e9 && ka.fl !== kb.fl) return ka.fl - kb.fl;
+      if (ka.tier !== kb.tier) return ka.tier - kb.tier;
+      if (ka.ev !== kb.ev) return ka.ev - kb.ev;
+      if (ka.fl !== kb.fl) return ka.fl - kb.fl;
       if (ka.at !== kb.at) return ka.at - kb.at;
       if (ka.seq !== kb.seq) return ka.seq - kb.seq;
       return (idx.sumIdx.get(a.id) || 0) - (idx.sumIdx.get(b.id) || 0);
@@ -2550,10 +2552,26 @@
     }
     if (node.level === 2) {
       const cids = Array.isArray(node.childIds) ? node.childIds : [];
-      return cids.length > 0 && cids.every((cid) => {
+      if (!cids.length) return false;
+      const nodeAt = Number(node.at) || 0;
+      const childEvSet = new Set();
+      for (const cid of cids) {
         const child = idx.sumById.get(cid);
-        return !!child && storyIsSumIntact(st, child, idx, new Set(vis));
-      });
+        if (!child || !storyIsSumIntact(st, child, idx, new Set(vis))) return false;
+        const childAt = Number(child.at) || 0;
+        if (childAt > 0 && nodeAt > 0 && childAt > nodeAt) return false;
+        const cevs = (Array.isArray(child.childIds) && child.childIds.length) ? child.childIds : (child.eventIds || []);
+        for (const eid of cevs) if (eid) childEvSet.add(eid);
+      }
+      const ownEvs = Array.isArray(node.eventIds) ? node.eventIds.filter(Boolean) : [];
+      if (ownEvs.length) {
+        for (const eid of ownEvs) {
+          if (!idx.evById.has(eid) || !childEvSet.has(eid)) return false;
+        }
+        const ownEvSet = new Set(ownEvs);
+        if (ownEvSet.size !== childEvSet.size) return false;
+      }
+      return true;
     }
     return false;
   }
@@ -5927,7 +5945,19 @@
             const c = idx.sumById.get(cid);
             if (!c) return '<div class="sjda-formhint">（原分卷已删除）</div>';
             const cr = storySumRangeText(c);
-            return '<div class="sjda-volsub-item"><div class="sjda-volmeta">第 ' + esc(c.seq || 1) + ' 卷' + (cr ? ' · ' + esc(cr) : '') + '</div>'
+            const cIntact = storyIsSumIntact(opts.st, c, idx);
+            return '<div class="sjda-volsub-item">'
+              + '<div class="sjda-volhead">'
+              + '<span class="sjda-volmeta">第 ' + esc(c.seq || 1) + ' 卷' + (cr ? ' · ' + esc(cr) : '') + '</span>'
+              + (cIntact ? '' : '<span class="sjda-volbadge is-warn">已受损</span>')
+              + '<span class="sjda-grow"></span>'
+              + (!cIntact
+                ? '<div class="sjda-volacts">'
+                  + '<button class="sjda-mini" data-sjda-sumedit="' + esc(c.id) + '">编辑</button>'
+                  + (!c.legacy ? '<button class="sjda-mini" data-sjda-sumregen="' + esc(c.id) + '">重生成</button>' : '')
+                  + '</div>'
+                : '')
+              + '</div>'
               + '<div class="sjda-volbody">' + bodyHtml(c.text) + '</div></div>';
           }).join('')
         + '</details>'
@@ -5939,7 +5969,7 @@
       + (intact ? '' : '<span class="sjda-volbadge is-warn">已受损</span>')
       + '<span class="sjda-grow"></span>'
       + '<div class="sjda-volacts">'
-      + '<button class="sjda-mini" data-sjda-sumedit="' + esc(s.id) + '">编辑</button>'
+      + '<button class="sjda-mini" data-sjda-sumedit="' + esc(opts.isLatest ? '1' : s.id) + '">编辑</button>'
       + (!s.legacy ? '<button class="sjda-mini" data-sjda-sumregen="' + esc(s.id) + '">重生成</button>' : '')
       + '<button class="sjda-mini sjda-mini-danger" data-sjda-sumdel="' + esc(s.id) + '">删卷</button>'
       + '</div></div>'
@@ -6001,7 +6031,7 @@
     return '<div class="sjda-pfcard" data-sjda-sumcard="1">'
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">大总结 · 剧情卷宗</span><span class="sjda-pftag">不可变分卷 · L1/L2 森林</span>'
       + '<span class="sjda-grow"></span>'
-      + (last ? '<button class="sjda-mini" data-sjda-sumedit="1">编辑</button><button class="sjda-mini sjda-mini-danger" data-sjda-sumclear="1">清空</button>' : '')
+      + (last ? '<button class="sjda-mini sjda-mini-danger" data-sjda-sumclear="1">清空</button>' : '')
       + '</div>'
       + volsHtml
       + warnMany
@@ -6174,8 +6204,15 @@
       if (!target) { if (!auto) toast('info', '没有可重生成的分卷。'); return { ok: false, why: 'no_target' }; }
       const idx0 = storyBuildIndex(st0);
       if (target.level === 2) {
-        const childSums = (target.childIds || []).map((cid) => idx0.sumById.get(cid)).filter(Boolean);
+        const expectedIds = Array.isArray(target.childIds) ? target.childIds.filter(Boolean) : [];
+        const childSums = expectedIds.map((cid) => idx0.sumById.get(cid)).filter(Boolean);
         if (!childSums.length) { if (!auto) toast('warning', '该总览没有存活的子分卷，无法重生成。'); return { ok: false, why: 'no_children' }; }
+        const hasMissing = childSums.length < expectedIds.length;
+        const brokenKids = childSums.filter((c) => !storyIsSumIntact(st0, c, idx0));
+        if (hasMissing || brokenKids.length) {
+          if (!auto) toast('warning', '请先展开「查看原分卷」重生成受损子卷，或删卷后重新合卷。');
+          return { ok: false, why: 'broken_children' };
+        }
         sumBusy = true;
         let raw = '';
         try {
@@ -6421,6 +6458,7 @@
     return await storyMergeL2({ ids: batch, auto: true });
   }
   /* 自动大总结：默认关；开启后距上次封卷满 30 轮或未归卷满 20+3 条触发（留尾 3 条不压），同一 aiN 幂等防重。 */
+  let autoSumInFlightKey = '';
   async function storyMaybeAutoSummary() {
     const st = readStory();
     if (!st.autoSum) return { ok: false, why: 'off' };
@@ -6435,10 +6473,16 @@
     const byRounds = aiN > 0 && deltaRounds >= cfg.rounds;
     const byEvents = cfg.events > 0 && unsum.length >= cfg.events + cfg.keepRecent;
     if (!byRounds && !byEvents) return { ok: false, why: 'not_now' };
+    const tryKey = String(orgChatKey() || '') + '|' + aiN;
+    if (autoSumInFlightKey === tryKey) return { ok: false, why: 'busy' };
+    autoSumInFlightKey = tryKey;
     const targetEvs = byRounds ? sealable : unsum.slice(0, cfg.events);
-    st.autoSumAt = aiN;
-    writeStory(st);
-    const res = await storyGenSummary({ auto: true, eventsOverride: targetEvs });
+    let res;
+    try {
+      res = await storyGenSummary({ auto: true, eventsOverride: targetEvs });
+    } finally {
+      if (autoSumInFlightKey === tryKey) autoSumInFlightKey = '';
+    }
     if (res && res.ok) {
       try { await storyMaybeAutoMergeL2(); } catch (e) {}
     }

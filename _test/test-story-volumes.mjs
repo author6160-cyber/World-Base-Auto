@@ -221,17 +221,37 @@ console.log('\n=== 4. 删楼无痛局部降级（L2 拆回完好子 L1 + 受损�
     && inj.includes('卷1事件一（存活）'),
     inj.slice(inj.indexOf('【剧情纪事】')));
 
-  /* 单卷重生成受损卷1：只重建 v1，不动 v2/v3 */
+  /* 含受损子卷 v1 时直接重生成 L2 → 被拦截（broken_children），绝不喂入受损旧散文 */
+  const ccBlock = mkCC(['不应被调用']);
+  h.ctx.ChatCompletionService = ccBlock.svc;
+  const rgL2Blocked = await h.win.__sjdaStorySum({ regen: true, targetId: 'l2' });
+  check('含受损子卷时直接重生成 L2 → 返回 broken_children 且不调用模型',
+    rgL2Blocked.ok === false && rgL2Blocked.why === 'broken_children' && ccBlock.calls.length === 0,
+    JSON.stringify({ rgL2Blocked, calls: ccBlock.calls.length }));
+
+  /* 单卷重生成受损卷1：l2 因子卷更新时间 newer / 事件集合变化继续保持降级，不复活旧散文 */
   h.ctx.ChatCompletionService = mkCC(['重生成修复后的卷1散文。']).svc;
   const rg = await h.win.__sjdaStorySum({ regen: true, targetId: 'v1' });
   fire(h, 'GENERATION_AFTER_COMMANDS');
-  const injAfter = autoOnly(h);
-  check('重生成受损卷1后：v1 与 l2 自动恢复完好并重新以 [前情总览1] 注入',
-    rg.ok && injAfter.includes('[前情总览1') && injAfter.includes('受损L2总览散文') && injAfter.includes('完好卷3散文'),
-    injAfter.slice(injAfter.indexOf('【剧情纪事】')));
+  const injAfterV1 = autoOnly(h);
+  check('重生成受损卷1后：l2 仍判过时降级，注入新卷1 + 完好卷2 + 完好卷3（不复活旧受损L2）',
+    rg.ok && !injAfterV1.includes('受损L2总览散文')
+    && injAfterV1.includes('重生成修复后的卷1散文。')
+    && injAfterV1.includes('完好卷2散文')
+    && injAfterV1.includes('完好卷3散文'),
+    injAfterV1.slice(injAfterV1.indexOf('【剧情纪事】')));
+
+  /* 再重生成 L2 → L2 恢复完好并注入新生成的总览正文 */
+  h.ctx.ChatCompletionService = mkCC(['修复重生成后的L2总览正文。']).svc;
+  const rgL2 = await h.win.__sjdaStorySum({ regen: true, targetId: 'l2' });
+  fire(h, 'GENERATION_AFTER_COMMANDS');
+  const injAfterL2 = autoOnly(h);
+  check('先修子卷再重生成 L2 → 恢复完好并以新 [前情总览1] 正文注入',
+    rgL2.ok && injAfterL2.includes('[前情总览1') && injAfterL2.includes('修复重生成后的L2总览正文。') && injAfterL2.includes('完好卷3散文'),
+    injAfterL2.slice(injAfterL2.indexOf('【剧情纪事】')));
 }
 
-console.log('\n=== 5. 旧版存档平滑兼容 + events=0 纯轮数模式 + 30 轮增量防重 ===');
+console.log('\n=== 5. 旧版存档平滑兼容 + events=0 纯轮数模式 + 失败不推进 autoSumAt ===');
 {
   const hLeg = mkBase(2, {
     sjda_story: JSON.stringify({
@@ -266,6 +286,42 @@ console.log('\n=== 5. 旧版存档平滑兼容 + events=0 纯轮数模式 + 30 �
   check('events=0 纯轮数模式：即使 25 条未归卷事件，未满 30 轮也不触发封卷',
     ccPure.calls.length === 1 && storyOf(hPure).summaries.length === 0,
     JSON.stringify({ calls: ccPure.calls.length, sums: storyOf(hPure).summaries.length }));
+
+  /* 自动封卷失败时不提前推进 autoSumAt，第 31 轮自动重试成功 */
+  const hRetry = mkBase(30, {
+    sjda_story: JSON.stringify({
+      scene: { time: '第30天', place: '茶馆', present: ['r1'], note: '', at: 0 },
+      next: { text: '', at: 0 },
+      events: mkEvs(5, 1),
+      summaries: [],
+      autoSum: true,
+      autoSumAt: 0,
+    }),
+  });
+  let callIdx = 0;
+  hRetry.ctx.ChatCompletionService = {
+    async processRequest() {
+      callIdx++;
+      if (callIdx === 1) return { content: '<world_edit></world_edit>\n<story_edit></story_edit>' };
+      throw new Error('模拟网络超时');
+    },
+  };
+  await hRetry.win.__sjdaMgrNow();
+  await sleep(80);
+  const stAfterFail = storyOf(hRetry);
+  const okAfterFail = Number(stAfterFail.autoSumAt) === 0 && (stAfterFail.summaries || []).length === 0;
+  hRetry.ctx.chat.push({ is_user: false, mes: '第31轮正文。' });
+  hRetry.ctx.ChatCompletionService = mkCC([
+    '<world_edit></world_edit>\n<story_edit></story_edit>',
+    '第31轮补触发成功封卷。',
+  ]).svc;
+  await hRetry.win.__sjdaMgrNow();
+  await sleep(80);
+  const stAfterRetry = storyOf(hRetry);
+  check('自动封卷失败不推进 autoSumAt（保持 0），第 31 轮自动补触发并成功封卷',
+    okAfterFail && Number(stAfterRetry.autoSumAt) === 31 && (stAfterRetry.summaries || []).length === 1
+    && /第31轮补触发成功封卷/.test(stAfterRetry.summaries[0].text),
+    JSON.stringify({ failAt: stAfterFail.autoSumAt, retryAt: stAfterRetry.autoSumAt, sums: stAfterRetry.summaries }));
 }
 
 done();
