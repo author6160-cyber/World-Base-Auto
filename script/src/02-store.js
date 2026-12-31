@@ -547,6 +547,256 @@
     return { base: out, report };
   }
 
+  /* ---------- v6.14.0：双条目无损合并（Merge Item） ----------
+   * 硬约束：禁玩家条目、禁自合、必须同分类；角色分类必须同二级（禁人物与动物互合）。
+   * 迁移范围：字段/触发词/控制项/秘密、R1–R8 关系边（防自环/去重/位置折叠）、
+   *           地理子节点（防环重挂）、全局 secrets[].knowIds、玩家 debts/items 引用、scene.present。 */
+  function validateMergePair(base, srcId, dstId) {
+    const sId = String(srcId || '').trim();
+    const dId = String(dstId || '').trim();
+    if (!sId || !dId) return { ok: false, why: '请选择源条目与目标条目' };
+    if (sId === dId) return { ok: false, why: '源条目与目标条目不能相同' };
+    const ls = findItemById(base, sId);
+    const ld = findItemById(base, dId);
+    if (!ls || !ls.item || ls.item.rel || ls.cat === REL_CAT_NAME) return { ok: false, why: '源条目不存在或不是普通条目' };
+    if (!ld || !ld.item || ld.item.rel || ld.cat === REL_CAT_NAME) return { ok: false, why: '目标条目不存在或不是普通条目' };
+    if (isPlayerItem(ls.item) || isPlayerItem(ld.item)) return { ok: false, why: '禁止合并玩家条目' };
+    if (ls.cat !== ld.cat) return { ok: false, why: '必须同分类才能合并（当前：' + ls.cat + ' ↔ ' + ld.cat + '）' };
+    if (ls.cat === '角色') {
+      const sSub = String(ls.item.sub || defaultSub('角色'));
+      const dSub = String(ld.item.sub || defaultSub('角色'));
+      if (sSub !== dSub) return { ok: false, why: '角色合并必须同二级（禁止人物与动物互合）' };
+    }
+    return { ok: true, cat: ls.cat, src: ls.item, dst: ld.item };
+  }
+  function mergeItemRelSig(r) {
+    const kd = r.kind, a = r.a, b = r.b, ab = r.ab || '', ba = r.ba || '';
+    if (kd === 'role' || kd === 'orgrel') {
+      const s1 = kd + '|' + a + '|' + b + '|' + ab + '|' + ba;
+      const s2 = kd + '|' + b + '|' + a + '|' + ba + '|' + ab;
+      return s1 < s2 ? s1 : s2;
+    }
+    return kd + '|' + a + '|' + b + '|' + ab + '|' + ba;
+  }
+  function runMergeItemsInPlace(work, srcId, dstId, opts) {
+    opts = opts || {};
+    const dry = !!opts.dry;
+    const appendText = opts.appendText !== false;
+    const chk = validateMergePair(work, srcId, dstId);
+    if (!chk.ok) return { ok: false, why: chk.why };
+    const cat = chk.cat;
+    const catObj = (work.cats || []).find((c) => c && c.name === cat);
+    if (!catObj || !Array.isArray(catObj.items)) return { ok: false, why: '找不到目标分类' };
+    const srcIdx = catObj.items.findIndex((x) => x && x.id === srcId);
+    const src = catObj.items[srcIdx];
+    const dst = catObj.items.find((x) => x && x.id === dstId);
+    if (srcIdx < 0 || !src || !dst) return { ok: false, why: '条目定位失败' };
+    const srcSnapshot = JSON.parse(JSON.stringify(src));
+    const trashRecs = [];
+    const groupId = 'mrg_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+
+    const summary = {
+      ok: true,
+      cat: cat,
+      src: { id: src.id, title: src.title, sub: src.sub || '' },
+      dst: { id: dst.id, title: dst.title, sub: dst.sub || '' },
+      filledFields: [],
+      appendedFields: [],
+      mergedTriggers: [],
+      migratedRels: 0,
+      droppedRels: 0,
+      migratedChildren: 0,
+      migratedSecretRefs: 0,
+      migratedPlayerRefs: 0,
+      migratedPresent: false,
+      group: groupId,
+    };
+
+    // 1. 字段合并
+    dst.fields = dst.fields || {};
+    const sf = src.fields || {};
+    const appendKeys = ['补充', '技能', '介绍', '规则内容', '体系内容', '内容', '历史内容'];
+    for (const fk of Object.keys(sf)) {
+      const sv = String(sf[fk] == null ? '' : sf[fk]).trim();
+      if (!sv) continue;
+      const dv = String(dst.fields[fk] == null ? '' : dst.fields[fk]).trim();
+      if (!dv) {
+        dst.fields[fk] = sf[fk];
+        summary.filledFields.push(fk);
+      } else if (appendText && appendKeys.indexOf(fk) >= 0 && dv !== sv && dv.indexOf(sv) < 0 && sv.indexOf(dv) < 0) {
+        dst.fields[fk] = dv + '\n' + sv;
+        summary.appendedFields.push(fk);
+      }
+    }
+
+    // 2. 触发词合并（若 dst 有触发词且标题不同，保留 src.title 作触发词）
+    const dTr = normTriggerList(dst.trigger);
+    const sTr = normTriggerList(src.trigger);
+    const mergedTr = dTr.slice();
+    for (const t of sTr) if (mergedTr.indexOf(t) < 0) mergedTr.push(t);
+    const srcTitle = String(src.title || '').trim();
+    const dstTitle = String(dst.title || '').trim();
+    if (dTr.length && srcTitle && srcTitle !== dstTitle && mergedTr.indexOf(srcTitle) < 0) {
+      mergedTr.push(srcTitle);
+    }
+    if (mergedTr.length) {
+      dst.trigger = mergedTr;
+      summary.mergedTriggers = mergedTr.slice();
+    }
+
+    // 3. 控制项合并
+    if (src.sticky != null) {
+      const ds = dst.sticky != null ? Number(dst.sticky) : -1;
+      const ss = Number(src.sticky);
+      if (Number.isFinite(ss) && ss > ds) dst.sticky = Math.min(9, Math.max(0, Math.floor(ss)));
+    }
+    if (src.follow === true) dst.follow = true;
+    if (src.lock === true) dst.lock = true;
+    if (src.orgLock === true) dst.orgLock = true;
+
+    // 4. 秘密合并（同为角色·人物）
+    if (cat === '角色' && String(dst.sub || defaultSub('角色')) === '人物' && Array.isArray(src.secrets) && src.secrets.length) {
+      const sRes = mergeSecretLists(dst.secrets, src.secrets, dst.id);
+      if (sRes.list.length) dst.secrets = sRes.list;
+    }
+
+    // 5. 地理树防成环 + 子节点重挂
+    if (cat === '地理环境') {
+      const gIdx = geoTreeIndex(work);
+      if (geoIsStrictAncestorIn(gIdx, srcId, dstId)) {
+        if (src.parent && src.parent !== dstId) dst.parent = src.parent;
+        else delete dst.parent;
+      }
+      for (const it of catObj.items) {
+        if (it && !it.rel && it.id !== dstId && it.parent === srcId) {
+          it.parent = dstId;
+          summary.migratedChildren++;
+        }
+      }
+    }
+
+    // 6. R1–R8 关系边迁移（防自环、去重、刷新标题、place 折叠）
+    const relCat = (work.cats || []).find((c) => c && c.name === REL_CAT_NAME);
+    if (relCat && Array.isArray(relCat.items) && relCat.items.length) {
+      const seenSigs = new Set();
+      const singleUsed = new Set();
+      const keepRels = [];
+      let relChanged = false;
+      for (let i = 0; i < relCat.items.length; i++) {
+        const e = relCat.items[i];
+        if (!e || !e.rel) { keepRels.push(e); continue; }
+        const touched = (e.rel.a === srcId || e.rel.b === srcId);
+        const nr = touched ? Object.assign({}, e.rel, {
+          a: e.rel.a === srcId ? dstId : e.rel.a,
+          b: e.rel.b === srcId ? dstId : e.rel.b,
+        }) : e.rel;
+        if (nr.a === nr.b) {
+          summary.droppedRels++;
+          relChanged = true;
+          trashRecs.push({ at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: i, item: JSON.parse(JSON.stringify(e)), group: groupId });
+          continue;
+        }
+        const sig = mergeItemRelSig(nr);
+        const singleKey = (e.on !== false && (nr.kind === 'addr' || nr.kind === 'own' || nr.kind === 'master')) ? (nr.kind + '|' + nr.a) : '';
+        if (seenSigs.has(sig) || (singleKey && singleUsed.has(singleKey))) {
+          summary.droppedRels++;
+          relChanged = true;
+          trashRecs.push({ at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: i, item: JSON.parse(JSON.stringify(e)), group: groupId });
+          continue;
+        }
+        seenSigs.add(sig);
+        if (singleKey) singleUsed.add(singleKey);
+        if (touched) {
+          e.rel = nr;
+          e.title = relTitle(titleOf(work, nr.a) || '', titleOf(work, nr.b) || '', nr.ab || '', nr.ba || '');
+          summary.migratedRels++;
+          relChanged = true;
+        }
+        keepRels.push(e);
+      }
+      relCat.items = keepRels;
+      if (relChanged) {
+        try {
+          const pn = placeNormalize(work, { aId: dstId, dry: dry });
+          if (pn && pn.removed) summary.droppedRels += pn.removed;
+        } catch (e) {}
+      }
+    }
+
+    // 7. 全局所有人物与玩家的 secrets[].knowIds 替换
+    const roleCat = (work.cats || []).find((c) => c && c.name === '角色');
+    for (const it of ((roleCat && roleCat.items) || [])) {
+      if (!it || it.id === srcId || !Array.isArray(it.secrets) || !it.secrets.length) continue;
+      let changed = false;
+      for (const s of it.secrets) {
+        if (!s || !Array.isArray(s.knowIds)) continue;
+        const pos = s.knowIds.indexOf(srcId);
+        if (pos < 0) continue;
+        const next = [];
+        for (const kid of s.knowIds) {
+          const nid = (kid === srcId) ? dstId : kid;
+          if (nid && nid !== it.id && next.indexOf(nid) < 0) next.push(nid);
+        }
+        s.knowIds = next;
+        summary.migratedSecretRefs++;
+        changed = true;
+      }
+      if (changed) {
+        const secs = normSecrets(it.secrets, it.id);
+        if (secs.length) it.secrets = secs; else delete it.secrets;
+      }
+    }
+
+    // 8. 玩家 playerExt（debts[].ref / creditorRef 与 items[].relic）引用替换
+    const pl = playerOf(work);
+    if (pl && pl.playerExt) {
+      const ext = pl.playerExt;
+      for (const d of ((ext.money && ext.money.debts) || [])) {
+        if (!d) continue;
+        if (d.ref === srcId) { d.ref = dstId; summary.migratedPlayerRefs++; }
+        if (d.creditorRef === srcId) { d.creditorRef = dstId; summary.migratedPlayerRefs++; }
+      }
+      for (const pi of (ext.items || [])) {
+        if (pi && pi.relic === srcId) { pi.relic = dstId; summary.migratedPlayerRefs++; }
+      }
+    }
+
+    // 9. 移除源条目并加入回收站记录
+    catObj.items.splice(srcIdx, 1);
+    trashRecs.unshift({ at: Date.now(), kind: 'item', catId: catObj.id, catName: cat, idx: srcIdx, item: srcSnapshot, group: groupId });
+
+    // 10. 检测当前场景在场是否引用 srcId
+    try {
+      const sc = readStory().scene || {};
+      if (Array.isArray(sc.present) && sc.present.indexOf(srcId) >= 0) summary.migratedPresent = true;
+    } catch (e) {}
+
+    return { ok: true, base: work, summary, trashRecs };
+  }
+  function previewMergeItems(base, srcId, dstId, opts) {
+    const work = JSON.parse(JSON.stringify(base || readBase()));
+    const res = runMergeItemsInPlace(work, srcId, dstId, Object.assign({}, opts, { dry: true }));
+    if (!res.ok) return { ok: false, why: res.why };
+    return res.summary;
+  }
+  function mergeItems(base, srcId, dstId, opts) {
+    opts = opts || {};
+    const targetBase = base ? JSON.parse(JSON.stringify(base)) : JSON.parse(JSON.stringify(readBase()));
+    const res = runMergeItemsInPlace(targetBase, srcId, dstId, Object.assign({}, opts, { dry: !!opts.dry }));
+    if (!res.ok) return { ok: false, why: res.why };
+    if (!opts.dry) {
+      for (const rec of res.trashRecs) {
+        try { pushTrash(rec); } catch (e) {}
+      }
+      writeBase(res.base);
+      try { if (res.summary.migratedPresent) storyReplacePresentId(srcId, dstId); } catch (e) {}
+      try { weMarkBasis(); } catch (e) {}
+      try { inject(); } catch (e) {}
+      try { diagPushWarn('合并条目：' + res.summary.src.title + ' → ' + res.summary.dst.title); } catch (e) {}
+    }
+    return { ok: true, base: res.base, summary: res.summary, trashCount: res.trashRecs.length };
+  }
+
   /* 读设定（v2 单一入口）：
    *   { legacy, empty, base, raw } —— legacy=true 表示当前聊天是旧结构（v1）或解析失败，
    *   旧结构**只读、不注入、不解析、不写**（全入口门挡）。 */

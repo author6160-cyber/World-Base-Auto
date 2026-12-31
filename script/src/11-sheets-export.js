@@ -2069,6 +2069,23 @@
         rerender();
         return;
       }
+      /* v6.14.0：双条目合并弹窗下拉实时刷新预览 */
+      if (t.getAttribute('data-sjda-mrgcat') != null) {
+        mergeSheetState.cat = String(t.value || '角色');
+        mergeSheetState.srcId = ''; mergeSheetState.dstId = '';
+        openMergeSheet('', '');
+        return;
+      }
+      if (t.getAttribute('data-sjda-mrgsrc') != null || t.getAttribute('data-sjda-mrgdst') != null) {
+        const sh = sheetEl();
+        const sEl = sh && sh.querySelector('[data-sjda-mrgsrc]');
+        const dEl = sh && sh.querySelector('[data-sjda-mrgdst]');
+        mergeSheetState.srcId = sEl ? String(sEl.value || '') : mergeSheetState.srcId;
+        mergeSheetState.dstId = dEl ? String(dEl.value || '') : mergeSheetState.dstId;
+        const pvBox = sh && sh.querySelector('[data-sjda-mrgpreview]');
+        if (pvBox) pvBox.innerHTML = renderMergePreviewHtml(readBase(), mergeSheetState.srcId, mergeSheetState.dstId);
+        return;
+      }
       /* v6.13.0 秘密知晓人勾选实时同步草稿 */
       if (t.getAttribute('data-sjda-seckid') != null) {
         const box = t.closest ? t.closest('[data-sjda-secscope]') : null;
@@ -2611,6 +2628,75 @@
         /* ---- v6.0.0 P4 剧情页：场景 / 事件 / 大总结 ---- */
         'data-sjda-sceneedit':  () => openSceneSheet(),
         'data-sjda-sceneok':    () => sceneSheetOk(),
+        /* ---- v6.14.0：零 LLM 本地体检 / 双条目无损合并 / 开局拆解 / 副 API 漏层补录 ---- */
+        'data-sjda-localaudit': () => openLocalAuditSheet(),
+        'data-sjda-mergeopen':  () => openMergeSheet('', ''),
+        'data-sjda-mergepair':  (v) => {
+          const bar = String(v || '').indexOf('|');
+          if (bar > 0) openMergeSheet(v.slice(0, bar), v.slice(bar + 1));
+          else openMergeSheet('', '');
+        },
+        'data-sjda-mergeok':    () => {
+          const sh = sheetEl();
+          const sEl = sh && sh.querySelector('[data-sjda-mrgsrc]');
+          const dEl = sh && sh.querySelector('[data-sjda-mrgdst]');
+          const srcId = sEl ? String(sEl.value || '') : mergeSheetState.srcId;
+          const dstId = dEl ? String(dEl.value || '') : mergeSheetState.dstId;
+          const res = mergeItems(null, srcId, dstId);
+          if (!res.ok) { toast('warning', res.why || '无法合并'); return; }
+          mergeSheetState.srcId = ''; mergeSheetState.dstId = '';
+          closeSheet();
+          rerender();
+          toast('success', '合并完成：' + res.summary.src.title + ' → ' + res.summary.dst.title + '（源条目已进回收站）');
+        },
+        'data-sjda-assistdecomp': () => openDecomposeSheet(),
+        'data-sjda-decompmode': (v) => {
+          const sh = sheetEl();
+          if (sh) {
+            const ta = sh.querySelector('[data-sjda-decomptext]');
+            const ex = sh.querySelector('[data-sjda-decompextra]');
+            const wb = sh.querySelector('[data-sjda-decompwb]');
+            if (ta) decompSheetState.rawText = String(ta.value || '');
+            if (ex) decompSheetState.extraReq = String(ex.value || '');
+            if (wb) decompSheetState.includeWb = !!wb.checked;
+          }
+          decompSheetState.mode = (v === 'text') ? 'text' : 'card';
+          openDecomposeSheet();
+        },
+        'data-sjda-decompgo': () => {
+          const sh = sheetEl();
+          const ta = sh && sh.querySelector('[data-sjda-decomptext]');
+          const ex = sh && sh.querySelector('[data-sjda-decompextra]');
+          const wb = sh && sh.querySelector('[data-sjda-decompwb]');
+          if (ta) decompSheetState.rawText = String(ta.value || '');
+          if (ex) decompSheetState.extraReq = String(ex.value || '');
+          if (wb) decompSheetState.includeWb = !!wb.checked;
+          assistRunDecompose({
+            mode: decompSheetState.mode,
+            includeWorldbook: decompSheetState.includeWb,
+            rawText: decompSheetState.rawText,
+            extraReq: decompSheetState.extraReq,
+          });
+        },
+        'data-sjda-mgrcatchup': () => openCatchupSheet(),
+        'data-sjda-catchsel': (v) => {
+          const sh = sheetEl(); if (!sh) return;
+          const boxes = Array.from(sh.querySelectorAll('[data-sjda-catchidx]'));
+          if (v === 'all') boxes.forEach((b) => { b.checked = true; });
+          else if (v === 'none') boxes.forEach((b) => { b.checked = false; });
+          else {
+            const n = parseInt(v, 10) || 5;
+            boxes.forEach((b, i) => { b.checked = i >= Math.max(0, boxes.length - n); });
+          }
+        },
+        'data-sjda-catchrun': () => {
+          const sh = sheetEl(); if (!sh) return;
+          const idxs = Array.from(sh.querySelectorAll('[data-sjda-catchidx]:checked'))
+            .map((b) => parseInt(b.getAttribute('data-sjda-catchidx'), 10))
+            .filter((n) => Number.isFinite(n) && n >= 0);
+          mgrRunCatchup(idxs);
+        },
+        'data-sjda-catchstop': () => mgrStopCatchup(),
         'data-sjda-secadd':     (scope) => {
           const curRoot = panelRoot();
           if (scope === 'player' && playerDraft) {

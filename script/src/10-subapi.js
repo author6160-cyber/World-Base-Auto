@@ -2592,7 +2592,7 @@
               + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrskip0="1"' + (cfg.skipOpeningFloor !== false ? ' checked' : '') + '><span>跳过开场白（第 0 楼）自动整理（默认开；选好开场白发出首条消息后自动并入首轮一并整理，也可点「管理本层」提前整理）</span></label>'
               + '</div>'
               + statusHtml
-              + '<div class="sjda-itemrelacts"><button class="sjda-btn" data-sjda-mgrnow="1">立即管理本层</button><button class="sjda-btn" data-sjda-mgrundo="1">撤销本层管理</button></div>'
+              + '<div class="sjda-itemrelacts"><button class="sjda-btn" data-sjda-mgrnow="1">立即管理本层</button><button class="sjda-btn" data-sjda-mgrundo="1">撤销本层管理</button><button class="sjda-btn" data-sjda-mgrcatchup="1">检查漏同步楼层</button></div>'
               + '<div class="sjda-formhint">切换模式会把当前设定定为新基线（之前的楼层补丁 / 整理批次不再回退）。删楼回退按楼层生效（含场景日志）；删除条目进「最近删除」回收站。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增。</div>';
           })()
         : '')
@@ -2601,5 +2601,138 @@
       + '<div class="sjda-secthead"><span class="sjda-secttitle">' + (sub ? '副 API 管理员 · 模型 / 破限' : '整理模型 / 破限（旧版整理）') + '</span></div>'
       + orgSheetHtml()
       + '</div></div>';
+  }
+
+  /* ---------- v6.14.0：副 API 漏层检测与按需区间补录（严禁向聊天楼层挂微胶囊） ---------- */
+  const mgrCatchupState = { running: false, stopReq: false, total: 0, done: 0, curFloor: 0, ok: 0, fail: 0, errs: [] };
+  function mgrScanMissingFloors() {
+    const arr = ctx().chat;
+    const chat = Array.isArray(arr) ? arr : [];
+    const o = readOps();
+    const patches = (o && o.patches && typeof o.patches === 'object') ? o.patches : {};
+    const cfg = mgrCfg();
+    const hasUser = chat.some((m) => m && m.is_user && !m.is_system);
+    const aiIndices = [];
+    for (let i = 0; i < chat.length; i++) {
+      const m = chat[i];
+      if (!m || m.is_user || m.is_system) continue;
+      const body = stripWorldEditForScan(String(m.mes == null ? '' : m.mes)).trim();
+      if (!body) continue;
+      aiIndices.push(i);
+    }
+    const firstNonZeroAi = aiIndices.find((idx) => idx > 0);
+    const firstNonZeroKey = (firstNonZeroAi != null && chat[firstNonZeroAi]) ? weKey(chat[firstNonZeroAi]) : '';
+    const firstNonZeroPatched = !!(firstNonZeroKey && patches[firstNonZeroKey]);
+
+    const missing = [];
+    let synced = 0;
+    for (const i of aiIndices) {
+      const m = chat[i];
+      const key = weKey(m);
+      if (!key) continue;
+      if (patches[key]) { synced++; continue; }
+      if (i === 0 && cfg.skipOpeningFloor !== false) {
+        if (!hasUser || o.openingDoneKey === key || firstNonZeroPatched) continue;
+      }
+      const raw = stripWorldEditForScan(String(m.mes == null ? '' : m.mes)).replace(/\s+/g, ' ').trim();
+      missing.push({ idx: i, floor: i + 1, key, preview: raw.slice(0, 60) });
+    }
+    return { missing, synced, totalAi: aiIndices.length };
+  }
+  function mgrStopCatchup() {
+    if (!mgrCatchupState.running) return;
+    mgrCatchupState.stopReq = true;
+    try { paintCatchupSheet(); } catch (e) {}
+  }
+  function catchupBodyHtml() {
+    const scan = mgrScanMissingFloors();
+    const st = mgrCatchupState;
+    const prog = st.running
+      ? '<div class="sjda-catchupprog">正在补录第 <b>' + (st.curFloor || '?') + '</b> 楼（' + st.done + ' / ' + st.total + '）· 成功 ' + st.ok + ' · 失败 ' + st.fail + (st.stopReq ? '（正在停止…）' : '') + '</div>'
+      : (st.total > 0 && st.done > 0
+        ? '<div class="sjda-catchupprog">上次补录：完成 ' + st.done + '/' + st.total + ' · 成功 ' + st.ok + ' · 失败 ' + st.fail + '</div>'
+        : '');
+    const listHtml = scan.missing.length
+      ? scan.missing.map((it) =>
+          '<label class="sjda-mgrpick" style="margin:4px 0"><input type="checkbox" data-sjda-catchidx="' + it.idx + '" checked>'
+          + '<span><b>第 ' + it.floor + ' 楼</b>：' + esc(it.preview || '（空）') + '</span></label>'
+        ).join('')
+      : '<div class="sjda-relempty">✅ 未发现漏同步楼层（已同步 ' + scan.synced + ' / ' + scan.totalAi + ' 层）。</div>';
+    return '<div class="sjda-sheetnote" style="margin-top:0">按楼层升序逐层调用 <code>mgrRunFloor</code> 补录（不会向聊天区挂载任何微胶囊）。已跳过未开局/已并入第 0 楼。已同步 <b>' + scan.synced + '</b> 层 · 漏同步 <b>' + scan.missing.length + '</b> 层。</div>'
+      + prog
+      + (scan.missing.length
+        ? '<div class="sjda-itemrelacts" style="margin-bottom:6px">'
+          + '<button type="button" class="sjda-mini" data-sjda-catchsel="all">全选</button>'
+          + '<button type="button" class="sjda-mini" data-sjda-catchsel="5">最近 5 楼</button>'
+          + '<button type="button" class="sjda-mini" data-sjda-catchsel="10">最近 10 楼</button>'
+          + '<button type="button" class="sjda-mini" data-sjda-catchsel="none">清空</button>'
+          + '</div>'
+        : '')
+      + '<div class="sjda-catchuplist">' + listHtml + '</div>';
+  }
+  function paintCatchupSheet() {
+    const sh = sheetEl();
+    if (!sh) return;
+    const body = sh.querySelector('[data-sjda-catchupwrap="1"]');
+    if (!body) return;
+    body.innerHTML = catchupBodyHtml();
+  }
+  function openCatchupSheet() {
+    openSheet({
+      title: '副 API 漏层检测与补录',
+      body: '<div data-sjda-catchupwrap="1">' + catchupBodyHtml() + '</div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">关闭</button>'
+        + (mgrCatchupState.running
+          ? '<button class="sjda-btn sjda-mini-danger" data-sjda-catchstop="1">停止补录</button>'
+          : '<button class="sjda-btn sjda-btn-primary" data-sjda-catchrun="1">开始按序补录</button>'),
+    });
+  }
+  async function mgrRunCatchup(indices) {
+    if (mgrCatchupState.running) { toast('info', '正在补录中，请等待或点停止。'); return { ok: false, why: 'running' }; }
+    if (typeof maintBusy !== 'undefined' && maintBusy) { toast('warning', '整库维护正在运行，请稍后。'); return { ok: false, why: 'maint_busy' }; }
+    if (mgrRunning) { toast('warning', '副 API 正在处理楼层，请稍后。'); return { ok: false, why: 'mgr_busy' }; }
+    const uniq = Array.from(new Set((Array.isArray(indices) ? indices : []).map((x) => Math.floor(Number(x))).filter((x) => Number.isFinite(x) && x >= 0))).sort((a, b) => a - b);
+    if (!uniq.length) { toast('info', '请先勾选要补录的楼层。'); return { ok: false, why: 'empty' }; }
+    const chatKey0 = orgChatKey();
+    const metaRef0 = meta();
+    mgrCatchupState.running = true;
+    mgrCatchupState.stopReq = false;
+    mgrCatchupState.total = uniq.length;
+    mgrCatchupState.done = 0;
+    mgrCatchupState.curFloor = 0;
+    mgrCatchupState.ok = 0;
+    mgrCatchupState.fail = 0;
+    mgrCatchupState.errs = [];
+    try { paintCatchupSheet(); } catch (e) {}
+    try {
+      for (const idx of uniq) {
+        if (mgrCatchupState.stopReq || !mgrSameChat(chatKey0, metaRef0)) break;
+        mgrCatchupState.curFloor = idx + 1;
+        try { paintCatchupSheet(); } catch (e) {}
+        let r = null;
+        try {
+          r = await mgrRunFloor(idx, { manual: true, force: false });
+        } catch (err) {
+          r = { ok: false, why: (err && err.message) || String(err) };
+        }
+        if (!mgrSameChat(chatKey0, metaRef0)) break;
+        mgrCatchupState.done++;
+        if (r && r.ok !== false) mgrCatchupState.ok++;
+        else {
+          mgrCatchupState.fail++;
+          mgrCatchupState.errs.push('第 ' + (idx + 1) + ' 楼：' + String((r && r.why) || '失败'));
+        }
+        try { paintCatchupSheet(); } catch (e) {}
+      }
+    } finally {
+      mgrCatchupState.running = false;
+      mgrCatchupState.curFloor = 0;
+      try { paintCatchupSheet(); } catch (e) {}
+      try { rerender(); } catch (e) {}
+    }
+    const stopped = mgrCatchupState.stopReq;
+    toast(mgrCatchupState.fail ? 'warning' : 'success',
+      (stopped ? '已停止补录：' : '补录完成：') + '成功 ' + mgrCatchupState.ok + ' 层' + (mgrCatchupState.fail ? (' · 失败 ' + mgrCatchupState.fail + ' 层') : ''));
+    return { ok: true, done: mgrCatchupState.done, succeeded: mgrCatchupState.ok, failed: mgrCatchupState.fail, stopped };
   }
 

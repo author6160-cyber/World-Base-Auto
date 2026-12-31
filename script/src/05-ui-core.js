@@ -1761,10 +1761,13 @@
         + (skips.length ? ('<div><b>跳过：</b>' + skips.map(esc).join('；') + '</div>') : '')
         + '</div>'
       : '';
+    const missInfo = (typeof mgrScanMissingFloors === 'function') ? mgrScanMissingFloors() : { missing: [] };
+    const missN = (missInfo && Array.isArray(missInfo.missing)) ? missInfo.missing.length : 0;
     return '<div class="sjda-mgrbar ' + stateCls + '" data-sjda-mgrbar="1">'
       + '<div class="sjda-mgrbar-h"><span class="sjda-mgrbar-t">' + esc(text) + '</span>'
       + '<span class="sjda-grow"></span>'
       + (ml ? '<button class="sjda-mini" data-sjda-mgrdetail="1">' + (UI.mgrDetail ? '收起' : '明细') + '</button>' : '')
+      + '<button class="sjda-mini" data-sjda-mgrcatchup="1" title="检查并按需补录未同步的 AI 楼层">' + (missN > 0 ? ('补录(' + missN + ')') : '补录') + '</button>'
       + '<button class="sjda-mini" data-sjda-mgrnow="1">重跑</button>'
       + '<button class="sjda-mini" data-sjda-mgrundo="1">撤销</button>'
       + '</div>'

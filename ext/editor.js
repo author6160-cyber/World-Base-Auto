@@ -35,13 +35,13 @@
  * 安装：酒馆助手 → 脚本库 → 新建脚本 → 粘贴本文件 → 启用；
  *       并导入同目录《世界基底-自动-世界书.json》。
  * ============================================================ */
-export const EDITOR_VERSION = '6.13.0';
+export const EDITOR_VERSION = '6.14.0';
 export function bootEditor() {
   'use strict';
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION = '6.13.0';
+  const VERSION = '6.14.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -973,6 +973,256 @@ export function bootEditor() {
       try { placeNormalize(out, { dry: true }); } catch (e) {}
     }
     return { base: out, report };
+  }
+
+  /* ---------- v6.14.0：双条目无损合并（Merge Item） ----------
+   * 硬约束：禁玩家条目、禁自合、必须同分类；角色分类必须同二级（禁人物与动物互合）。
+   * 迁移范围：字段/触发词/控制项/秘密、R1–R8 关系边（防自环/去重/位置折叠）、
+   *           地理子节点（防环重挂）、全局 secrets[].knowIds、玩家 debts/items 引用、scene.present。 */
+  function validateMergePair(base, srcId, dstId) {
+    const sId = String(srcId || '').trim();
+    const dId = String(dstId || '').trim();
+    if (!sId || !dId) return { ok: false, why: '请选择源条目与目标条目' };
+    if (sId === dId) return { ok: false, why: '源条目与目标条目不能相同' };
+    const ls = findItemById(base, sId);
+    const ld = findItemById(base, dId);
+    if (!ls || !ls.item || ls.item.rel || ls.cat === REL_CAT_NAME) return { ok: false, why: '源条目不存在或不是普通条目' };
+    if (!ld || !ld.item || ld.item.rel || ld.cat === REL_CAT_NAME) return { ok: false, why: '目标条目不存在或不是普通条目' };
+    if (isPlayerItem(ls.item) || isPlayerItem(ld.item)) return { ok: false, why: '禁止合并玩家条目' };
+    if (ls.cat !== ld.cat) return { ok: false, why: '必须同分类才能合并（当前：' + ls.cat + ' ↔ ' + ld.cat + '）' };
+    if (ls.cat === '角色') {
+      const sSub = String(ls.item.sub || defaultSub('角色'));
+      const dSub = String(ld.item.sub || defaultSub('角色'));
+      if (sSub !== dSub) return { ok: false, why: '角色合并必须同二级（禁止人物与动物互合）' };
+    }
+    return { ok: true, cat: ls.cat, src: ls.item, dst: ld.item };
+  }
+  function mergeItemRelSig(r) {
+    const kd = r.kind, a = r.a, b = r.b, ab = r.ab || '', ba = r.ba || '';
+    if (kd === 'role' || kd === 'orgrel') {
+      const s1 = kd + '|' + a + '|' + b + '|' + ab + '|' + ba;
+      const s2 = kd + '|' + b + '|' + a + '|' + ba + '|' + ab;
+      return s1 < s2 ? s1 : s2;
+    }
+    return kd + '|' + a + '|' + b + '|' + ab + '|' + ba;
+  }
+  function runMergeItemsInPlace(work, srcId, dstId, opts) {
+    opts = opts || {};
+    const dry = !!opts.dry;
+    const appendText = opts.appendText !== false;
+    const chk = validateMergePair(work, srcId, dstId);
+    if (!chk.ok) return { ok: false, why: chk.why };
+    const cat = chk.cat;
+    const catObj = (work.cats || []).find((c) => c && c.name === cat);
+    if (!catObj || !Array.isArray(catObj.items)) return { ok: false, why: '找不到目标分类' };
+    const srcIdx = catObj.items.findIndex((x) => x && x.id === srcId);
+    const src = catObj.items[srcIdx];
+    const dst = catObj.items.find((x) => x && x.id === dstId);
+    if (srcIdx < 0 || !src || !dst) return { ok: false, why: '条目定位失败' };
+    const srcSnapshot = JSON.parse(JSON.stringify(src));
+    const trashRecs = [];
+    const groupId = 'mrg_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+
+    const summary = {
+      ok: true,
+      cat: cat,
+      src: { id: src.id, title: src.title, sub: src.sub || '' },
+      dst: { id: dst.id, title: dst.title, sub: dst.sub || '' },
+      filledFields: [],
+      appendedFields: [],
+      mergedTriggers: [],
+      migratedRels: 0,
+      droppedRels: 0,
+      migratedChildren: 0,
+      migratedSecretRefs: 0,
+      migratedPlayerRefs: 0,
+      migratedPresent: false,
+      group: groupId,
+    };
+
+    // 1. 字段合并
+    dst.fields = dst.fields || {};
+    const sf = src.fields || {};
+    const appendKeys = ['补充', '技能', '介绍', '规则内容', '体系内容', '内容', '历史内容'];
+    for (const fk of Object.keys(sf)) {
+      const sv = String(sf[fk] == null ? '' : sf[fk]).trim();
+      if (!sv) continue;
+      const dv = String(dst.fields[fk] == null ? '' : dst.fields[fk]).trim();
+      if (!dv) {
+        dst.fields[fk] = sf[fk];
+        summary.filledFields.push(fk);
+      } else if (appendText && appendKeys.indexOf(fk) >= 0 && dv !== sv && dv.indexOf(sv) < 0 && sv.indexOf(dv) < 0) {
+        dst.fields[fk] = dv + '\n' + sv;
+        summary.appendedFields.push(fk);
+      }
+    }
+
+    // 2. 触发词合并（若 dst 有触发词且标题不同，保留 src.title 作触发词）
+    const dTr = normTriggerList(dst.trigger);
+    const sTr = normTriggerList(src.trigger);
+    const mergedTr = dTr.slice();
+    for (const t of sTr) if (mergedTr.indexOf(t) < 0) mergedTr.push(t);
+    const srcTitle = String(src.title || '').trim();
+    const dstTitle = String(dst.title || '').trim();
+    if (dTr.length && srcTitle && srcTitle !== dstTitle && mergedTr.indexOf(srcTitle) < 0) {
+      mergedTr.push(srcTitle);
+    }
+    if (mergedTr.length) {
+      dst.trigger = mergedTr;
+      summary.mergedTriggers = mergedTr.slice();
+    }
+
+    // 3. 控制项合并
+    if (src.sticky != null) {
+      const ds = dst.sticky != null ? Number(dst.sticky) : -1;
+      const ss = Number(src.sticky);
+      if (Number.isFinite(ss) && ss > ds) dst.sticky = Math.min(9, Math.max(0, Math.floor(ss)));
+    }
+    if (src.follow === true) dst.follow = true;
+    if (src.lock === true) dst.lock = true;
+    if (src.orgLock === true) dst.orgLock = true;
+
+    // 4. 秘密合并（同为角色·人物）
+    if (cat === '角色' && String(dst.sub || defaultSub('角色')) === '人物' && Array.isArray(src.secrets) && src.secrets.length) {
+      const sRes = mergeSecretLists(dst.secrets, src.secrets, dst.id);
+      if (sRes.list.length) dst.secrets = sRes.list;
+    }
+
+    // 5. 地理树防成环 + 子节点重挂
+    if (cat === '地理环境') {
+      const gIdx = geoTreeIndex(work);
+      if (geoIsStrictAncestorIn(gIdx, srcId, dstId)) {
+        if (src.parent && src.parent !== dstId) dst.parent = src.parent;
+        else delete dst.parent;
+      }
+      for (const it of catObj.items) {
+        if (it && !it.rel && it.id !== dstId && it.parent === srcId) {
+          it.parent = dstId;
+          summary.migratedChildren++;
+        }
+      }
+    }
+
+    // 6. R1–R8 关系边迁移（防自环、去重、刷新标题、place 折叠）
+    const relCat = (work.cats || []).find((c) => c && c.name === REL_CAT_NAME);
+    if (relCat && Array.isArray(relCat.items) && relCat.items.length) {
+      const seenSigs = new Set();
+      const singleUsed = new Set();
+      const keepRels = [];
+      let relChanged = false;
+      for (let i = 0; i < relCat.items.length; i++) {
+        const e = relCat.items[i];
+        if (!e || !e.rel) { keepRels.push(e); continue; }
+        const touched = (e.rel.a === srcId || e.rel.b === srcId);
+        const nr = touched ? Object.assign({}, e.rel, {
+          a: e.rel.a === srcId ? dstId : e.rel.a,
+          b: e.rel.b === srcId ? dstId : e.rel.b,
+        }) : e.rel;
+        if (nr.a === nr.b) {
+          summary.droppedRels++;
+          relChanged = true;
+          trashRecs.push({ at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: i, item: JSON.parse(JSON.stringify(e)), group: groupId });
+          continue;
+        }
+        const sig = mergeItemRelSig(nr);
+        const singleKey = (e.on !== false && (nr.kind === 'addr' || nr.kind === 'own' || nr.kind === 'master')) ? (nr.kind + '|' + nr.a) : '';
+        if (seenSigs.has(sig) || (singleKey && singleUsed.has(singleKey))) {
+          summary.droppedRels++;
+          relChanged = true;
+          trashRecs.push({ at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: i, item: JSON.parse(JSON.stringify(e)), group: groupId });
+          continue;
+        }
+        seenSigs.add(sig);
+        if (singleKey) singleUsed.add(singleKey);
+        if (touched) {
+          e.rel = nr;
+          e.title = relTitle(titleOf(work, nr.a) || '', titleOf(work, nr.b) || '', nr.ab || '', nr.ba || '');
+          summary.migratedRels++;
+          relChanged = true;
+        }
+        keepRels.push(e);
+      }
+      relCat.items = keepRels;
+      if (relChanged) {
+        try {
+          const pn = placeNormalize(work, { aId: dstId, dry: dry });
+          if (pn && pn.removed) summary.droppedRels += pn.removed;
+        } catch (e) {}
+      }
+    }
+
+    // 7. 全局所有人物与玩家的 secrets[].knowIds 替换
+    const roleCat = (work.cats || []).find((c) => c && c.name === '角色');
+    for (const it of ((roleCat && roleCat.items) || [])) {
+      if (!it || it.id === srcId || !Array.isArray(it.secrets) || !it.secrets.length) continue;
+      let changed = false;
+      for (const s of it.secrets) {
+        if (!s || !Array.isArray(s.knowIds)) continue;
+        const pos = s.knowIds.indexOf(srcId);
+        if (pos < 0) continue;
+        const next = [];
+        for (const kid of s.knowIds) {
+          const nid = (kid === srcId) ? dstId : kid;
+          if (nid && nid !== it.id && next.indexOf(nid) < 0) next.push(nid);
+        }
+        s.knowIds = next;
+        summary.migratedSecretRefs++;
+        changed = true;
+      }
+      if (changed) {
+        const secs = normSecrets(it.secrets, it.id);
+        if (secs.length) it.secrets = secs; else delete it.secrets;
+      }
+    }
+
+    // 8. 玩家 playerExt（debts[].ref / creditorRef 与 items[].relic）引用替换
+    const pl = playerOf(work);
+    if (pl && pl.playerExt) {
+      const ext = pl.playerExt;
+      for (const d of ((ext.money && ext.money.debts) || [])) {
+        if (!d) continue;
+        if (d.ref === srcId) { d.ref = dstId; summary.migratedPlayerRefs++; }
+        if (d.creditorRef === srcId) { d.creditorRef = dstId; summary.migratedPlayerRefs++; }
+      }
+      for (const pi of (ext.items || [])) {
+        if (pi && pi.relic === srcId) { pi.relic = dstId; summary.migratedPlayerRefs++; }
+      }
+    }
+
+    // 9. 移除源条目并加入回收站记录
+    catObj.items.splice(srcIdx, 1);
+    trashRecs.unshift({ at: Date.now(), kind: 'item', catId: catObj.id, catName: cat, idx: srcIdx, item: srcSnapshot, group: groupId });
+
+    // 10. 检测当前场景在场是否引用 srcId
+    try {
+      const sc = readStory().scene || {};
+      if (Array.isArray(sc.present) && sc.present.indexOf(srcId) >= 0) summary.migratedPresent = true;
+    } catch (e) {}
+
+    return { ok: true, base: work, summary, trashRecs };
+  }
+  function previewMergeItems(base, srcId, dstId, opts) {
+    const work = JSON.parse(JSON.stringify(base || readBase()));
+    const res = runMergeItemsInPlace(work, srcId, dstId, Object.assign({}, opts, { dry: true }));
+    if (!res.ok) return { ok: false, why: res.why };
+    return res.summary;
+  }
+  function mergeItems(base, srcId, dstId, opts) {
+    opts = opts || {};
+    const targetBase = base ? JSON.parse(JSON.stringify(base)) : JSON.parse(JSON.stringify(readBase()));
+    const res = runMergeItemsInPlace(targetBase, srcId, dstId, Object.assign({}, opts, { dry: !!opts.dry }));
+    if (!res.ok) return { ok: false, why: res.why };
+    if (!opts.dry) {
+      for (const rec of res.trashRecs) {
+        try { pushTrash(rec); } catch (e) {}
+      }
+      writeBase(res.base);
+      try { if (res.summary.migratedPresent) storyReplacePresentId(srcId, dstId); } catch (e) {}
+      try { weMarkBasis(); } catch (e) {}
+      try { inject(); } catch (e) {}
+      try { diagPushWarn('合并条目：' + res.summary.src.title + ' → ' + res.summary.dst.title); } catch (e) {}
+    }
+    return { ok: true, base: res.base, summary: res.summary, trashCount: res.trashRecs.length };
   }
 
   /* 读设定（v2 单一入口）：
@@ -4059,6 +4309,25 @@ export function bootEditor() {
   hookSave('MESSAGE_SENT', inject);                       // 消息入 chat 后补一次
   // 切聊天 / 聊天载入完成：重新读取该聊天的设定并注入，并补齐缺失的默认分类骨架。
   // ⚠️ 必须重读（readBase 每次都现场取 meta()），因为 ST 此时刚刚换过 chat_metadata 引用。
+  /* v6.14.0：双条目合并时同步替换 sjda_story.scene.present 中的 srcId 为 dstId 并去重。 */
+  function storyReplacePresentId(srcId, dstId) {
+    const s = String(srcId || '').trim();
+    const d = String(dstId || '').trim();
+    if (!s || !d || s === d) return false;
+    const st = readStory();
+    const sc = (st && st.scene) || {};
+    const pres = Array.isArray(sc.present) ? sc.present : [];
+    if (pres.indexOf(s) < 0) return false;
+    const next = [];
+    for (const id of pres) {
+      const nid = (id === s) ? d : id;
+      if (nid && next.indexOf(nid) < 0) next.push(nid);
+    }
+    st.scene = Object.assign({}, sc, { present: next });
+    writeStory(st);
+    return true;
+  }
+
   hookSave('CHAT_CHANGED', () => {
     try { resetBaseInfoCache(); } catch (e) {}
     diagInjSig = '';                  // v6.5.0：切聊天后诊断注入签名重新计
@@ -4078,6 +4347,12 @@ export function bootEditor() {
       if (typeof rlDlg !== 'undefined') rlDlg = null;
       if (typeof relAddDlg !== 'undefined') relAddDlg = null;
       if (typeof assistResetRuntime === 'function') assistResetRuntime();
+      if (typeof mgrCatchupState !== 'undefined' && mgrCatchupState) {
+        mgrCatchupState.stopReq = true;
+        mgrCatchupState.running = false;
+        mgrCatchupState.total = 0; mgrCatchupState.done = 0; mgrCatchupState.curFloor = 0;
+        mgrCatchupState.ok = 0; mgrCatchupState.fail = 0; mgrCatchupState.errs = [];
+      }
       if (typeof maintAbortCtrl !== 'undefined' && maintAbortCtrl) {
         try { maintAbortCtrl.abort(); } catch (e) {}
         maintAbortCtrl = null;
@@ -5911,10 +6186,13 @@ export function bootEditor() {
         + (skips.length ? ('<div><b>跳过：</b>' + skips.map(esc).join('；') + '</div>') : '')
         + '</div>'
       : '';
+    const missInfo = (typeof mgrScanMissingFloors === 'function') ? mgrScanMissingFloors() : { missing: [] };
+    const missN = (missInfo && Array.isArray(missInfo.missing)) ? missInfo.missing.length : 0;
     return '<div class="sjda-mgrbar ' + stateCls + '" data-sjda-mgrbar="1">'
       + '<div class="sjda-mgrbar-h"><span class="sjda-mgrbar-t">' + esc(text) + '</span>'
       + '<span class="sjda-grow"></span>'
       + (ml ? '<button class="sjda-mini" data-sjda-mgrdetail="1">' + (UI.mgrDetail ? '收起' : '明细') + '</button>' : '')
+      + '<button class="sjda-mini" data-sjda-mgrcatchup="1" title="检查并按需补录未同步的 AI 楼层">' + (missN > 0 ? ('补录(' + missN + ')') : '补录') + '</button>'
       + '<button class="sjda-mini" data-sjda-mgrnow="1">重跑</button>'
       + '<button class="sjda-mini" data-sjda-mgrundo="1">撤销</button>'
       + '</div>'
@@ -8693,6 +8971,215 @@ export function bootEditor() {
     try { if (sheetEl() || panelRoot()) openMaintSheet(); } catch (e) {}
   }
 
+  /* ---------- v6.14.0：零 LLM 本地体检与双条目无损合并浮层 ---------- */
+  const AUDIT_BROAD_WORDS = new Set([
+    '的', '了', '是', '在', '我', '你', '他', '她', '它', '这', '那',
+    '人', '说', '看', '去', '来', '好', '不', '有', '没有', '一个',
+    '什么', '怎么', '知道', '觉得', '因为', '所以', '但是', '如果',
+  ]);
+  function auditStripHonorific(s) {
+    return String(s || '').trim()
+      .replace(/^(?:老|小|阿)/, '')
+      .replace(/(?:先生|小姐|女士|医生|教授|师兄|师姐|大人|掌门)$/, '')
+      .trim();
+  }
+  function auditBaseLocal(base, story) {
+    const b = base || readBase();
+    const st = story || (typeof readStory === 'function' ? readStory() : {});
+    const items = [];
+    const push = (level, code, title, detail, extra) => {
+      items.push(Object.assign({ level, code, title, detail }, extra || {}));
+    };
+    const relCat = (b.cats || []).find((c) => c && c.name === REL_CAT_NAME);
+    const relList = ((relCat && relCat.items) || []).filter((e) => e && e.rel);
+    const linkedIds = new Set();
+    for (const e of relList) {
+      const a = String(e.rel.a || ''), bId = String(e.rel.b || '');
+      const la = findItemById(b, a), lb = findItemById(b, bId);
+      if (!la || !lb || !la.item || !lb.item) {
+        push('error', 'rel_dangling', '悬空关系：' + String(e.title || e.id), '端点条目已不存在（' + (!la ? a : bId) + '）');
+        continue;
+      }
+      linkedIds.add(a); linkedIds.add(bId);
+    }
+
+    const trigOwners = new Map();
+    const orphans = [];
+    for (const c of (b.cats || [])) {
+      if (!c || c.name === REL_CAT_NAME) continue;
+      const def = catDef(c.name);
+      const list = (c.items || []).filter((x) => x && !x.rel && !isPlayerItem(x));
+      const seenExact = new Map();
+      const seenNear = [];
+      for (const it of list) {
+        const title = String(it.title || '').trim();
+        const sub = def && def.subs ? String(it.sub || def.defaultSub || '') : '';
+        const groupKey = c.name + '|' + sub + '|' + title;
+        // 1. 精确重名
+        if (title) {
+          if (seenExact.has(groupKey)) {
+            const first = seenExact.get(groupKey);
+            push('error', 'dup_exact', '精确重名：' + c.name + ' › ' + title,
+              '同分类下存在两条同名条目，建议合并', { itemId: it.id, mergePair: [it.id, first.id] });
+          } else {
+            seenExact.set(groupKey, it);
+          }
+          // 2. 疑似近义重复（真子串或去敬称后相同）
+          if (title.length >= 2) {
+            const norm = auditStripHonorific(title);
+            for (const prev of seenNear) {
+              if (prev.sub !== sub || prev.title === title) continue;
+              const isSub = prev.title.length >= 2 && (title.indexOf(prev.title) >= 0 || prev.title.indexOf(title) >= 0);
+              const isHon = norm.length >= 2 && norm === prev.norm;
+              if (isSub || isHon) {
+                push('warn', 'dup_near', '疑似重名：' + title + ' ↔ ' + prev.title,
+                  '位于「' + c.name + (sub ? '·' + sub : '') + '」，可能是同一对象',
+                  { itemId: it.id, mergePair: [it.id, prev.id] });
+                break;
+              }
+            }
+            seenNear.push({ id: it.id, sub, title, norm });
+          }
+        }
+        // 3. 必填缺失与占位值
+        const fs = fieldsOf(c.name, sub);
+        const fobj = it.fields || {};
+        for (const f of fs) {
+          if (f.t === 'rel') continue;
+          const v = String(fobj[f.k] == null ? '' : fobj[f.k]).trim();
+          if (f.req && !v) {
+            push('error', 'req_missing', '缺必填：' + title + ' › ' + f.k, c.name + ' 条目缺少必填字段', { itemId: it.id });
+          } else if (f.req && /^(不详|未知|不明|待补)$/.test(v)) {
+            push('info', 'req_placeholder', '待补字段：' + title + ' › ' + f.k, '当前为占位词「' + v + '」', { itemId: it.id });
+          }
+          // 7. EJS 冲突
+          if (v && v.indexOf('<%') >= 0) {
+            push('warn', 'ejs_conflict', '模板语法冲突：' + title + ' › ' + f.k, '字段含 `<%`，可能被 ST EJS 插件误解析', { itemId: it.id });
+          }
+        }
+        // 4–5. 触发词过宽 / 同条冗余 / 跨条重词
+        const trs = normTriggerList(it.trigger);
+        for (let i = 0; i < trs.length; i++) {
+          const kw = trs[i];
+          if (kw.length === 1 || AUDIT_BROAD_WORDS.has(kw)) {
+            push('warn', 'trigger_broad', '过宽触发词：' + title + '（' + kw + '）', '单字或高频虚词会导致误触发与浪费 Token', { itemId: it.id });
+          }
+          for (let j = 0; j < trs.length; j++) {
+            if (i === j || kw.length <= trs[j].length) continue;
+            if (kw.indexOf(trs[j]) >= 0) {
+              push('warn', 'trigger_redundant', '冗余触发词：' + title + '（' + kw + '）', '已包含更短触发词「' + trs[j] + '」', { itemId: it.id });
+              break;
+            }
+          }
+          const arr = trigOwners.get(kw) || [];
+          arr.push({ id: it.id, title });
+          trigOwners.set(kw, arr);
+        }
+        // 9. 孤儿关系汇总
+        if (canRelCat(c.name) && isItemOn(it) && !linkedIds.has(it.id)) {
+          orphans.push(title);
+        }
+      }
+    }
+    for (const [kw, arr] of trigOwners.entries()) {
+      if (arr.length >= 2) {
+        push('warn', 'trigger_dup', '跨条重词触发：' + kw,
+          '同时出现在：' + arr.map((x) => x.title).slice(0, 5).join('、'), { itemId: arr[0].id });
+      }
+    }
+    // 8. 当前场景在场 / 地点未建档或已停用
+    const sc = (st && st.scene) || {};
+    for (const pid of (Array.isArray(sc.present) ? sc.present : [])) {
+      const oi = findItemById(b, pid);
+      if (!oi || !oi.item || !isItemOn(oi.item)) {
+        push('info', 'scene_unmapped', '在场引用异常：' + pid, !oi ? '当前场景在场 ID 已删除' : '在场条目「' + oi.item.title + '」已停用');
+      }
+    }
+    if (String(sc.place || '').trim() && typeof resolveScenePlaceItem === 'function') {
+      if (!resolveScenePlaceItem(b, sc.place)) {
+        push('info', 'scene_unmapped', '当前地点未匹配地理条目：' + sc.place, '不会自动唤醒地理祖先链，可按需建档或改名');
+      }
+    }
+    if (orphans.length) {
+      push('info', 'orphan_rel', '无关系孤儿条目（' + orphans.length + ' 条）',
+        orphans.slice(0, 8).join('、') + (orphans.length > 8 ? ' 等' : ''));
+    }
+    const counts = { error: 0, warn: 0, info: 0 };
+    for (const x of items) if (counts[x.level] != null) counts[x.level]++;
+    return { items, counts };
+  }
+
+  function openLocalAuditSheet() {
+    const res = auditBaseLocal(readBase(), readStory());
+    const order = { error: 0, warn: 1, info: 2 };
+    const sorted = res.items.slice().sort((a, b) => (order[a.level] - order[b.level]));
+    const lvlLabel = { error: '严重', warn: '警告', info: '提示' };
+    const rows = sorted.map((x) => {
+      const acts = [];
+      if (x.mergePair && x.mergePair.length === 2) {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-mergepair="' + esc(x.mergePair[0] + '|' + x.mergePair[1]) + '">去合并</button>');
+      }
+      if (x.itemId) {
+        acts.push('<button class="sjda-mini" data-sjda-gotoitem="' + esc(x.itemId) + '">定位</button>');
+      }
+      return '<div class="sjda-auditrow sjda-audit-' + x.level + '">'
+        + '<div class="sjda-auditmain"><span class="sjda-auditbadge sjda-auditbadge-' + x.level + '">' + lvlLabel[x.level] + '</span> '
+        + '<b>' + esc(x.title) + '</b><div class="sjda-formnote">' + esc(x.detail) + '</div></div>'
+        + (acts.length ? '<div class="sjda-auditacts">' + acts.join('') + '</div>' : '')
+        + '</div>';
+    }).join('');
+    openSheet({
+      title: '零 LLM 本地体检',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">不调用任何 API，实时扫描当前设定库。严重 <b>' + res.counts.error + '</b> · 警告 <b>' + res.counts.warn + '</b> · 提示 <b>' + res.counts.info + '</b></div>'
+        + (rows || '<div class="sjda-relempty">✅ 未发现异常，当前设定库非常整洁。</div>'),
+      foot: '<button class="sjda-btn" data-sjda-mergeopen="1">打开合并</button><button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
+    });
+  }
+
+  let mergeSheetState = { cat: '', srcId: '', dstId: '' };
+  function renderMergePreviewHtml(base, srcId, dstId) {
+    if (!srcId || !dstId) return '<div class="sjda-formhint">请选择源条目（并入后进回收站）与目标条目（保留）。</div>';
+    const pv = previewMergeItems(base, srcId, dstId);
+    if (!pv.ok) return '<div class="sjda-sheeterr">' + esc(pv.why || '无法合并') + '</div>';
+    return '<div class="sjda-mergecard">'
+      + '<div><b>' + esc(pv.src.title) + '</b> → <b>' + esc(pv.dst.title) + '</b></div>'
+      + '<div class="sjda-formnote">补入空字段：' + (pv.filledFields.length ? esc(pv.filledFields.join('、')) : '无')
+      + '｜拼接字段：' + (pv.appendedFields.length ? esc(pv.appendedFields.join('、')) : '无') + '</div>'
+      + '<div class="sjda-formnote">合并后触发词：' + (pv.mergedTriggers.length ? esc(pv.mergedTriggers.join('、')) : '（常驻）') + '</div>'
+      + '<div class="sjda-formnote">迁移关系边 ' + pv.migratedRels + ' 条（去重/防自环丢弃 ' + pv.droppedRels + ' 条）'
+      + ' · 地理子节点 ' + pv.migratedChildren + ' 个 · 秘密知晓引用 ' + pv.migratedSecretRefs + ' 处 · 玩家引用 ' + pv.migratedPlayerRefs + ' 处'
+      + (pv.migratedPresent ? ' · 同步更新当前场景在场' : '') + '</div>'
+      + '</div>';
+  }
+  function openMergeSheet(preSrcId, preDstId) {
+    const base = readBase();
+    if (preSrcId) {
+      const ls = findItemById(base, preSrcId);
+      if (ls && ls.cat !== REL_CAT_NAME) mergeSheetState.cat = ls.cat;
+      mergeSheetState.srcId = preSrcId;
+    }
+    if (preDstId) mergeSheetState.dstId = preDstId;
+    const catList = CAT_NAMES.slice();
+    if (!mergeSheetState.cat || catList.indexOf(mergeSheetState.cat) < 0) mergeSheetState.cat = '角色';
+    const cObj = (base.cats || []).find((c) => c && c.name === mergeSheetState.cat);
+    const items = ((cObj && cObj.items) || []).filter((x) => x && !x.rel && !isPlayerItem(x));
+    const optsHtml = (selId) => '<option value="">（请选择）</option>' + items.map((x) =>
+      '<option value="' + esc(x.id) + '"' + (x.id === selId ? ' selected' : '') + '>'
+      + esc(String(x.title || '（无标题）') + (x.sub ? ' [' + x.sub + ']' : '')) + '</option>').join('');
+    openSheet({
+      title: '双条目无损合并',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">将<b>源条目</b>并入<b>目标条目</b>：自动迁移 R1–R8 关系、地理子节点、秘密知晓人、玩家负债/器物引用与场景在场；源条目与冲突边移入回收站，可随时还原。禁止合并玩家条目及人物↔动物互合。</div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">分类</label>'
+        + '<select class="sjda-input" data-sjda-mrgcat="1">' + catList.map((cn) => '<option value="' + esc(cn) + '"' + (cn === mergeSheetState.cat ? ' selected' : '') + '>' + esc(cn) + '</option>').join('') + '</select></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">源条目（并入后进回收站）</label>'
+        + '<select class="sjda-input" data-sjda-mrgsrc="1">' + optsHtml(mergeSheetState.srcId) + '</select></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">目标条目（保留为主）</label>'
+        + '<select class="sjda-input" data-sjda-mrgdst="1">' + optsHtml(mergeSheetState.dstId) + '</select></div>'
+        + '<div data-sjda-mrgpreview="1">' + renderMergePreviewHtml(base, mergeSheetState.srcId, mergeSheetState.dstId) + '</div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-mergeok="1">确认无损合并</button>',
+    });
+  }
+
   /* v4.0.0：不再有旧关系按钮（关系改为条目内编辑）—— 保留空实现，避免旧调用点报错。 */
   function syncHeadCounts() {}
 
@@ -8705,6 +9192,8 @@ export function bootEditor() {
     return `<div class="sjda-secthead">
       <span class="sjda-secttitle">固定 8 类 · ${n} 条设定 · ${nRel} 条关系${nOff ? ' · ' + nOff + ' 条停用（不注入）' : ''}</span>
       <span class="sjda-grow"></span>
+      <button class="sjda-mini" data-sjda-localaudit="1" title="零 LLM 本地体检：重名、过宽触发词、缺必填、悬空关系、在场未建档">体检</button>
+      <button class="sjda-mini" data-sjda-mergeopen="1" title="将同分类两条条目无损合并（全量迁移关系/地理/秘密知晓人）">合并</button>
       ${cats.length ? `<button class="sjda-mini" data-sjda-toggleall="1" title="${allOpen ? '把所有分类收起' : '把所有分类展开（条目全文一次看完）'}">${allOpen ? '全部收起' : '全部展开'}</button>` : ''}
     </div>`;
   }
@@ -8969,6 +9458,20 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-secknow{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--sjda-text-2);background:var(--sjda-bg);border:1px solid var(--sjda-border);border-radius:999px;padding:2px 8px;cursor:pointer;}
 #${PANEL_ID} .sjda-secknow input{margin:0;width:13px;height:13px;accent-color:var(--sjda-accent);}
 #${PANEL_ID} .sjda-secnote{font-size:12px;padding:5px 8px;}
+#${PANEL_ID} .sjda-auditrow{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:8px 10px;margin-top:6px;border:1px solid var(--sjda-border);border-radius:var(--sjda-r-sm);background:var(--sjda-bg);}
+#${PANEL_ID} .sjda-audit-error{border-left:3px solid var(--sjda-danger);}
+#${PANEL_ID} .sjda-audit-warn{border-left:3px solid var(--sjda-warn);}
+#${PANEL_ID} .sjda-audit-info{border-left:3px solid var(--sjda-info);}
+#${PANEL_ID} .sjda-auditmain{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.5;}
+#${PANEL_ID} .sjda-auditacts{display:flex;gap:5px;flex:0 0 auto;}
+#${PANEL_ID} .sjda-auditbadge{display:inline-block;font-size:10.5px;font-weight:600;border-radius:999px;padding:0 6px;line-height:17px;}
+#${PANEL_ID} .sjda-auditbadge-error{color:var(--sjda-danger);background:var(--sjda-danger-bg);border:1px solid var(--sjda-danger-bd);}
+#${PANEL_ID} .sjda-auditbadge-warn{color:var(--sjda-warn);background:var(--sjda-warn-bg);border:1px solid var(--sjda-warn-bd);}
+#${PANEL_ID} .sjda-auditbadge-info{color:var(--sjda-info);background:var(--sjda-info-bg);border:1px solid var(--sjda-info-bd);}
+#${PANEL_ID} .sjda-mergecard{margin-top:8px;padding:9px 11px;border:1px solid var(--sjda-accent-bd);border-radius:var(--sjda-r-sm);background:var(--sjda-accent-soft);font-size:12.5px;line-height:1.6;}
+#${PANEL_ID} .sjda-decompmodes{display:flex;gap:6px;margin-top:6px;}
+#${PANEL_ID} .sjda-catchupprog{margin:6px 0;padding:7px 10px;border:1px solid var(--sjda-info-bd);border-radius:var(--sjda-r-sm);background:var(--sjda-info-bg);font-size:12.5px;color:var(--sjda-info);}
+#${PANEL_ID} .sjda-catchuplist{max-height:260px;overflow-y:auto;}
 #${PANEL_ID} .sjda-more{flex:0 0 auto;min-width:38px;height:28px;color:var(--sjda-muted);}
 #${PANEL_ID} .sjda-itemmeta{font-size:11px;color:var(--sjda-faint);margin-top:5px;word-break:break-word;}
 #${PANEL_ID} .sjda-item:not(.sjda-item-open) .sjda-itembody{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
@@ -12012,7 +12515,7 @@ export function bootEditor() {
               + '<label class="sjda-mgrpick"><input type="checkbox" data-sjda-mgrskip0="1"' + (cfg.skipOpeningFloor !== false ? ' checked' : '') + '><span>跳过开场白（第 0 楼）自动整理（默认开；选好开场白发出首条消息后自动并入首轮一并整理，也可点「管理本层」提前整理）</span></label>'
               + '</div>'
               + statusHtml
-              + '<div class="sjda-itemrelacts"><button class="sjda-btn" data-sjda-mgrnow="1">立即管理本层</button><button class="sjda-btn" data-sjda-mgrundo="1">撤销本层管理</button></div>'
+              + '<div class="sjda-itemrelacts"><button class="sjda-btn" data-sjda-mgrnow="1">立即管理本层</button><button class="sjda-btn" data-sjda-mgrundo="1">撤销本层管理</button><button class="sjda-btn" data-sjda-mgrcatchup="1">检查漏同步楼层</button></div>'
               + '<div class="sjda-formhint">切换模式会把当前设定定为新基线（之前的楼层补丁 / 整理批次不再回退）。删楼回退按楼层生效（含场景日志）；删除条目进「最近删除」回收站。单批最多 ' + MGR_MAX_OPS + ' 行 / ' + MGR_MAX_OPS + ' 条新增。</div>';
           })()
         : '')
@@ -12021,6 +12524,139 @@ export function bootEditor() {
       + '<div class="sjda-secthead"><span class="sjda-secttitle">' + (sub ? '副 API 管理员 · 模型 / 破限' : '整理模型 / 破限（旧版整理）') + '</span></div>'
       + orgSheetHtml()
       + '</div></div>';
+  }
+
+  /* ---------- v6.14.0：副 API 漏层检测与按需区间补录（严禁向聊天楼层挂微胶囊） ---------- */
+  const mgrCatchupState = { running: false, stopReq: false, total: 0, done: 0, curFloor: 0, ok: 0, fail: 0, errs: [] };
+  function mgrScanMissingFloors() {
+    const arr = ctx().chat;
+    const chat = Array.isArray(arr) ? arr : [];
+    const o = readOps();
+    const patches = (o && o.patches && typeof o.patches === 'object') ? o.patches : {};
+    const cfg = mgrCfg();
+    const hasUser = chat.some((m) => m && m.is_user && !m.is_system);
+    const aiIndices = [];
+    for (let i = 0; i < chat.length; i++) {
+      const m = chat[i];
+      if (!m || m.is_user || m.is_system) continue;
+      const body = stripWorldEditForScan(String(m.mes == null ? '' : m.mes)).trim();
+      if (!body) continue;
+      aiIndices.push(i);
+    }
+    const firstNonZeroAi = aiIndices.find((idx) => idx > 0);
+    const firstNonZeroKey = (firstNonZeroAi != null && chat[firstNonZeroAi]) ? weKey(chat[firstNonZeroAi]) : '';
+    const firstNonZeroPatched = !!(firstNonZeroKey && patches[firstNonZeroKey]);
+
+    const missing = [];
+    let synced = 0;
+    for (const i of aiIndices) {
+      const m = chat[i];
+      const key = weKey(m);
+      if (!key) continue;
+      if (patches[key]) { synced++; continue; }
+      if (i === 0 && cfg.skipOpeningFloor !== false) {
+        if (!hasUser || o.openingDoneKey === key || firstNonZeroPatched) continue;
+      }
+      const raw = stripWorldEditForScan(String(m.mes == null ? '' : m.mes)).replace(/\s+/g, ' ').trim();
+      missing.push({ idx: i, floor: i + 1, key, preview: raw.slice(0, 60) });
+    }
+    return { missing, synced, totalAi: aiIndices.length };
+  }
+  function mgrStopCatchup() {
+    if (!mgrCatchupState.running) return;
+    mgrCatchupState.stopReq = true;
+    try { paintCatchupSheet(); } catch (e) {}
+  }
+  function catchupBodyHtml() {
+    const scan = mgrScanMissingFloors();
+    const st = mgrCatchupState;
+    const prog = st.running
+      ? '<div class="sjda-catchupprog">正在补录第 <b>' + (st.curFloor || '?') + '</b> 楼（' + st.done + ' / ' + st.total + '）· 成功 ' + st.ok + ' · 失败 ' + st.fail + (st.stopReq ? '（正在停止…）' : '') + '</div>'
+      : (st.total > 0 && st.done > 0
+        ? '<div class="sjda-catchupprog">上次补录：完成 ' + st.done + '/' + st.total + ' · 成功 ' + st.ok + ' · 失败 ' + st.fail + '</div>'
+        : '');
+    const listHtml = scan.missing.length
+      ? scan.missing.map((it) =>
+          '<label class="sjda-mgrpick" style="margin:4px 0"><input type="checkbox" data-sjda-catchidx="' + it.idx + '" checked>'
+          + '<span><b>第 ' + it.floor + ' 楼</b>：' + esc(it.preview || '（空）') + '</span></label>'
+        ).join('')
+      : '<div class="sjda-relempty">✅ 未发现漏同步楼层（已同步 ' + scan.synced + ' / ' + scan.totalAi + ' 层）。</div>';
+    return '<div class="sjda-sheetnote" style="margin-top:0">按楼层升序逐层调用 <code>mgrRunFloor</code> 补录（不会向聊天区挂载任何微胶囊）。已跳过未开局/已并入第 0 楼。已同步 <b>' + scan.synced + '</b> 层 · 漏同步 <b>' + scan.missing.length + '</b> 层。</div>'
+      + prog
+      + (scan.missing.length
+        ? '<div class="sjda-itemrelacts" style="margin-bottom:6px">'
+          + '<button type="button" class="sjda-mini" data-sjda-catchsel="all">全选</button>'
+          + '<button type="button" class="sjda-mini" data-sjda-catchsel="5">最近 5 楼</button>'
+          + '<button type="button" class="sjda-mini" data-sjda-catchsel="10">最近 10 楼</button>'
+          + '<button type="button" class="sjda-mini" data-sjda-catchsel="none">清空</button>'
+          + '</div>'
+        : '')
+      + '<div class="sjda-catchuplist">' + listHtml + '</div>';
+  }
+  function paintCatchupSheet() {
+    const sh = sheetEl();
+    if (!sh) return;
+    const body = sh.querySelector('[data-sjda-catchupwrap="1"]');
+    if (!body) return;
+    body.innerHTML = catchupBodyHtml();
+  }
+  function openCatchupSheet() {
+    openSheet({
+      title: '副 API 漏层检测与补录',
+      body: '<div data-sjda-catchupwrap="1">' + catchupBodyHtml() + '</div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">关闭</button>'
+        + (mgrCatchupState.running
+          ? '<button class="sjda-btn sjda-mini-danger" data-sjda-catchstop="1">停止补录</button>'
+          : '<button class="sjda-btn sjda-btn-primary" data-sjda-catchrun="1">开始按序补录</button>'),
+    });
+  }
+  async function mgrRunCatchup(indices) {
+    if (mgrCatchupState.running) { toast('info', '正在补录中，请等待或点停止。'); return { ok: false, why: 'running' }; }
+    if (typeof maintBusy !== 'undefined' && maintBusy) { toast('warning', '整库维护正在运行，请稍后。'); return { ok: false, why: 'maint_busy' }; }
+    if (mgrRunning) { toast('warning', '副 API 正在处理楼层，请稍后。'); return { ok: false, why: 'mgr_busy' }; }
+    const uniq = Array.from(new Set((Array.isArray(indices) ? indices : []).map((x) => Math.floor(Number(x))).filter((x) => Number.isFinite(x) && x >= 0))).sort((a, b) => a - b);
+    if (!uniq.length) { toast('info', '请先勾选要补录的楼层。'); return { ok: false, why: 'empty' }; }
+    const chatKey0 = orgChatKey();
+    const metaRef0 = meta();
+    mgrCatchupState.running = true;
+    mgrCatchupState.stopReq = false;
+    mgrCatchupState.total = uniq.length;
+    mgrCatchupState.done = 0;
+    mgrCatchupState.curFloor = 0;
+    mgrCatchupState.ok = 0;
+    mgrCatchupState.fail = 0;
+    mgrCatchupState.errs = [];
+    try { paintCatchupSheet(); } catch (e) {}
+    try {
+      for (const idx of uniq) {
+        if (mgrCatchupState.stopReq || !mgrSameChat(chatKey0, metaRef0)) break;
+        mgrCatchupState.curFloor = idx + 1;
+        try { paintCatchupSheet(); } catch (e) {}
+        let r = null;
+        try {
+          r = await mgrRunFloor(idx, { manual: true, force: false });
+        } catch (err) {
+          r = { ok: false, why: (err && err.message) || String(err) };
+        }
+        if (!mgrSameChat(chatKey0, metaRef0)) break;
+        mgrCatchupState.done++;
+        if (r && r.ok !== false) mgrCatchupState.ok++;
+        else {
+          mgrCatchupState.fail++;
+          mgrCatchupState.errs.push('第 ' + (idx + 1) + ' 楼：' + String((r && r.why) || '失败'));
+        }
+        try { paintCatchupSheet(); } catch (e) {}
+      }
+    } finally {
+      mgrCatchupState.running = false;
+      mgrCatchupState.curFloor = 0;
+      try { paintCatchupSheet(); } catch (e) {}
+      try { rerender(); } catch (e) {}
+    }
+    const stopped = mgrCatchupState.stopReq;
+    toast(mgrCatchupState.fail ? 'warning' : 'success',
+      (stopped ? '已停止补录：' : '补录完成：') + '成功 ' + mgrCatchupState.ok + ' 层' + (mgrCatchupState.fail ? (' · 失败 ' + mgrCatchupState.fail + ' 层') : ''));
+    return { ok: true, done: mgrCatchupState.done, succeeded: mgrCatchupState.ok, failed: mgrCatchupState.fail, stopped };
   }
 
   /* ============================================================
@@ -12807,7 +13443,8 @@ export function bootEditor() {
     const chatKey0 = orgChatKey();
     const metaRef0 = meta();
     const ch = assistReadChat();
-    const perm = opts.perm ? assistNormPerm(opts.perm) : ch.perm;
+    const perm = opts.forceCreate ? 'create' : (opts.perm ? assistNormPerm(opts.perm) : ch.perm);
+    const displayTxt = opts.displayText ? String(opts.displayText).trim() : msgText;
     ch.perm = perm;
     const baseNow = normBase(readBase());
     const goalsNow = readGoals();
@@ -12829,7 +13466,7 @@ export function bootEditor() {
     const ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
     assistAbortCtrl = ctrl;
     const userMsgId = assistNewId('am');
-    ch.msgs.push({ id: userMsgId, role: 'user', content: msgText, at: Date.now() });
+    ch.msgs.push({ id: userMsgId, role: 'user', content: displayTxt, at: Date.now() });
     assistWriteChat(ch);
     assistDraftInput = '';
     try { paintAssistSheet(); } catch (e) {}
@@ -12842,7 +13479,7 @@ export function bootEditor() {
         chErr.msgs.splice(idxU, 1);
         assistWriteChat(chErr);
       }
-      if (!assistDraftInput) assistDraftInput = msgText;
+      if (!assistDraftInput && !opts.displayText) assistDraftInput = msgText;
     };
 
     try {
@@ -13001,6 +13638,7 @@ export function bootEditor() {
         }).join('')
       + '</div>'
       + '<span class="sjda-grow"></span>'
+      + '<button class="sjda-mini sjda-mini-ai" data-sjda-assistdecomp="1" title="读取当前角色卡/世界书或粘贴原文，拆解为待审核变更单">📥 开局拆解</button>'
       + '<button class="sjda-mini" data-sjda-assistclear="1">清空</button>'
       + '</div>'
       + '<div class="sjda-assistmeta">' + esc(permMeta.hint) + ' · 模型：' + esc(modelLbl) + '</div>'
@@ -13010,6 +13648,7 @@ export function bootEditor() {
       const q2 = '根据我目前的设定库，推荐 2 个可以补充的冲突点和设定方向';
       h += '<div class="sjda-assistempty">和副 API 多轮聊需求，满意后再整理成「待审核变更单」勾选落盘（不会自动改库）。'
         + '<div class="sjda-assistquicks">'
+        + '<button class="sjda-mini sjda-mini-ai" data-sjda-assistdecomp="1">📥 开局拆解（角色卡 / 原文）</button>'
         + '<button class="sjda-mini" data-sjda-assistquick="' + esc(q1) + '">示例：成套设计组织</button>'
         + '<button class="sjda-mini" data-sjda-assistquick="' + esc(q2) + '">示例：推荐补充方向</button>'
         + '</div></div>';
@@ -13076,6 +13715,125 @@ export function bootEditor() {
       },
     });
     return sh;
+  }
+
+  /* ---------- v6.14.0：开局冷启动拆解（复用 10b-assist create 审单流） ---------- */
+  const ASSIST_DECOMP_CARD_MAX = 14000;
+  const ASSIST_DECOMP_TEXT_MAX = 16000;
+  const ASSIST_PLUGIN_BOOK_NAME = '【世界基底（自动）】';
+  let decompSheetState = { mode: 'card', includeWb: true, rawText: '', extraReq: '' };
+
+  function assistCollectWbEntries(rawEntries, outArr) {
+    const arr = Array.isArray(rawEntries) ? rawEntries : (rawEntries && typeof rawEntries === 'object' ? Object.values(rawEntries) : []);
+    let added = 0;
+    for (const e of arr) {
+      if (!e || typeof e !== 'object') continue;
+      if (e.enabled === false || e.disable === true) continue;
+      const content = String(e.content == null ? '' : e.content).trim();
+      if (!content) continue;
+      const title = String(e.comment || (Array.isArray(e.keys) ? e.keys.join(',') : (Array.isArray(e.key) ? e.key.join(',') : '')) || '未命名词条').trim();
+      outArr.push('【词条：' + title + '】\n' + content);
+      added++;
+    }
+    return added;
+  }
+  async function assistCollectImportSource(opts) {
+    opts = opts || {};
+    const mode = opts.mode === 'text' ? 'text' : 'card';
+    if (mode === 'text') {
+      const raw = String(opts.rawText == null ? '' : opts.rawText).trim();
+      if (!raw) return { ok: false, why: '请先粘贴世界观 / 角色设定原文' };
+      const truncated = raw.length > ASSIST_DECOMP_TEXT_MAX;
+      const text = truncated ? raw.slice(0, ASSIST_DECOMP_TEXT_MAX) : raw;
+      return { ok: true, mode: 'text', label: '粘贴原文（' + text.length + ' 字）', text, charCount: text.length, wbCount: 0, truncated };
+    }
+    const c = ctx();
+    const chars = Array.isArray(c.characters) ? c.characters : [];
+    const ch = (c.characterId != null && chars[c.characterId]) ? chars[c.characterId] : null;
+    if (!ch) return { ok: false, why: '当前没有打开角色卡，请改用「粘贴设定原文」' };
+    const data = (ch.data && typeof ch.data === 'object') ? ch.data : {};
+    const parts = [];
+    const name = String(ch.name || data.name || '').trim();
+    if (name) parts.push('角色名：' + name);
+    const desc = String(data.description != null ? data.description : (ch.description || '')).trim();
+    if (desc) parts.push('角色描述：\n' + desc);
+    const pers = String(data.personality != null ? data.personality : (ch.personality || '')).trim();
+    if (pers) parts.push('性格：\n' + pers);
+    const scen = String(data.scenario != null ? data.scenario : (ch.scenario || '')).trim();
+    if (scen) parts.push('场景：\n' + scen);
+    const chat0 = (Array.isArray(c.chat) && c.chat[0] && c.chat[0].mes) ? String(c.chat[0].mes).trim() : '';
+    const first = String(data.first_mes != null ? data.first_mes : (ch.first_mes || '')).trim() || chat0;
+    if (first) parts.push('开场白：\n' + first);
+    let wbCount = 0;
+    if (opts.includeWorldbook !== false) {
+      const wbParts = [];
+      if (data.character_book && data.character_book.entries) {
+        wbCount += assistCollectWbEntries(data.character_book.entries, wbParts);
+      }
+      const extWorld = String((data.extensions && data.extensions.world) || '').trim();
+      if (extWorld && extWorld !== ASSIST_PLUGIN_BOOK_NAME && typeof c.loadWorldInfo === 'function') {
+        try {
+          const wi = await c.loadWorldInfo(extWorld);
+          if (wi && wi.entries) wbCount += assistCollectWbEntries(wi.entries, wbParts);
+        } catch (e) {}
+      }
+      if (wbParts.length) parts.push('绑定/内嵌世界书：\n' + wbParts.join('\n\n'));
+    }
+    const raw = parts.join('\n\n').trim();
+    if (!raw) return { ok: false, why: '当前角色卡内容为空' };
+    const truncated = raw.length > ASSIST_DECOMP_CARD_MAX;
+    const text = truncated ? raw.slice(0, ASSIST_DECOMP_CARD_MAX) : raw;
+    return {
+      ok: true,
+      mode: 'card',
+      label: '角色卡「' + (name || '当前角色') + '」' + (wbCount ? (' + 世界书 ' + wbCount + ' 条') : ''),
+      text,
+      charCount: text.length,
+      wbCount,
+      truncated,
+    };
+  }
+  async function assistRunDecompose(opts) {
+    opts = opts || {};
+    const src = await assistCollectImportSource(opts);
+    if (!src.ok) { toast('warning', src.why || '采集原文失败'); return src; }
+    const extra = String(opts.extraReq || '').trim();
+    const prompt = [
+      '请把下面的设定原文拆解为「世界基底（自动）」的 8 类结构化条目（<world_edit> 区块，供作者勾选审单后落盘）：',
+      '- 对照现有目录，不要重复新建已有条目；',
+      '- 仅使用 `+` 新建条目、`=` 新建关系 与 `%` 记录原文明确写到的人物/玩家秘密（禁改删已有条目）；',
+      '- 人物/玩家原文写明的能力专长写入 `技能`；每个条目配最短不重叠触发词；',
+      extra ? ('- 额外要求：' + extra) : '',
+      src.truncated ? '- （注意：原文过长已截断至上限，请只拆解下方可见内容，不要脑补。）' : '',
+      '',
+      '【来源】' + src.label,
+      '【设定原文】',
+      src.text,
+    ].filter(Boolean).join('\n');
+    try { openAssistSheet('decomp'); } catch (e) {}
+    return assistSend(prompt, {
+      forceCreate: true,
+      displayText: '【开局拆解】' + src.label + (extra ? ('｜' + extra) : '') + (src.truncated ? '（已截断）' : ''),
+    });
+  }
+  function openDecomposeSheet() {
+    const mode = decompSheetState.mode === 'text' ? 'text' : 'card';
+    const body = '<div class="sjda-sheetnote" style="margin-top:0">强制使用助手「设定创作（create）」权限生成待审核变更单：<b>不会自动写库</b>，需你逐项勾选后确认应用，并支持一键撤销。读取绑定世界书时会自动跳过插件自身规则书 <code>' + esc(ASSIST_PLUGIN_BOOK_NAME) + '</code>。</div>'
+      + '<div class="sjda-decompmodes">'
+      + '<button type="button" class="sjda-assistpill' + (mode === 'card' ? ' is-on' : '') + '" data-sjda-decompmode="card">当前角色卡</button>'
+      + '<button type="button" class="sjda-assistpill' + (mode === 'text' ? ' is-on' : '') + '" data-sjda-decompmode="text">粘贴设定原文</button>'
+      + '</div>'
+      + (mode === 'card'
+        ? '<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-decompwb="1"' + (decompSheetState.includeWb ? ' checked' : '') + '> 同时读取角色内嵌 / 绑定世界书<span>（上限 14000 字，自动跳过插件规则书）</span></label>'
+        : '<div class="sjda-field" style="margin-top:8px"><label class="sjda-flabel">设定原文<span class="sjda-formnote">上限 16000 字</span></label>'
+          + '<textarea class="sjda-textarea" rows="7" data-sjda-decomptext="1" placeholder="粘贴小说设定集、大纲、角色卡介绍或世界观文本…">' + esc(decompSheetState.rawText) + '</textarea></div>')
+      + '<div class="sjda-field"><label class="sjda-flabel">额外要求<span class="sjda-formnote">可选</span></label>'
+      + '<input class="sjda-input" data-sjda-decompextra="1" value="' + esc(decompSheetState.extraReq) + '" placeholder="如：优先拆出主要人物、势力、地理与技能"></div>';
+    openSheet({
+      title: '开局冷启动拆解',
+      body,
+      foot: '<button class="sjda-btn" data-sjda-assistopen="1">返回助手</button><button class="sjda-btn sjda-btn-primary" data-sjda-decompgo="1">生成审单提案</button>',
+    });
   }
   /* ---------- 面板关系操作（v4.0.0：固定关系；prompt 选对象 + 自由称谓）---------- */
   /* ---------- v4.0.2 关系双向称谓对话框（角色关系 / 势力关系） ----------
@@ -15148,6 +15906,23 @@ export function bootEditor() {
         rerender();
         return;
       }
+      /* v6.14.0：双条目合并弹窗下拉实时刷新预览 */
+      if (t.getAttribute('data-sjda-mrgcat') != null) {
+        mergeSheetState.cat = String(t.value || '角色');
+        mergeSheetState.srcId = ''; mergeSheetState.dstId = '';
+        openMergeSheet('', '');
+        return;
+      }
+      if (t.getAttribute('data-sjda-mrgsrc') != null || t.getAttribute('data-sjda-mrgdst') != null) {
+        const sh = sheetEl();
+        const sEl = sh && sh.querySelector('[data-sjda-mrgsrc]');
+        const dEl = sh && sh.querySelector('[data-sjda-mrgdst]');
+        mergeSheetState.srcId = sEl ? String(sEl.value || '') : mergeSheetState.srcId;
+        mergeSheetState.dstId = dEl ? String(dEl.value || '') : mergeSheetState.dstId;
+        const pvBox = sh && sh.querySelector('[data-sjda-mrgpreview]');
+        if (pvBox) pvBox.innerHTML = renderMergePreviewHtml(readBase(), mergeSheetState.srcId, mergeSheetState.dstId);
+        return;
+      }
       /* v6.13.0 秘密知晓人勾选实时同步草稿 */
       if (t.getAttribute('data-sjda-seckid') != null) {
         const box = t.closest ? t.closest('[data-sjda-secscope]') : null;
@@ -15690,6 +16465,75 @@ export function bootEditor() {
         /* ---- v6.0.0 P4 剧情页：场景 / 事件 / 大总结 ---- */
         'data-sjda-sceneedit':  () => openSceneSheet(),
         'data-sjda-sceneok':    () => sceneSheetOk(),
+        /* ---- v6.14.0：零 LLM 本地体检 / 双条目无损合并 / 开局拆解 / 副 API 漏层补录 ---- */
+        'data-sjda-localaudit': () => openLocalAuditSheet(),
+        'data-sjda-mergeopen':  () => openMergeSheet('', ''),
+        'data-sjda-mergepair':  (v) => {
+          const bar = String(v || '').indexOf('|');
+          if (bar > 0) openMergeSheet(v.slice(0, bar), v.slice(bar + 1));
+          else openMergeSheet('', '');
+        },
+        'data-sjda-mergeok':    () => {
+          const sh = sheetEl();
+          const sEl = sh && sh.querySelector('[data-sjda-mrgsrc]');
+          const dEl = sh && sh.querySelector('[data-sjda-mrgdst]');
+          const srcId = sEl ? String(sEl.value || '') : mergeSheetState.srcId;
+          const dstId = dEl ? String(dEl.value || '') : mergeSheetState.dstId;
+          const res = mergeItems(null, srcId, dstId);
+          if (!res.ok) { toast('warning', res.why || '无法合并'); return; }
+          mergeSheetState.srcId = ''; mergeSheetState.dstId = '';
+          closeSheet();
+          rerender();
+          toast('success', '合并完成：' + res.summary.src.title + ' → ' + res.summary.dst.title + '（源条目已进回收站）');
+        },
+        'data-sjda-assistdecomp': () => openDecomposeSheet(),
+        'data-sjda-decompmode': (v) => {
+          const sh = sheetEl();
+          if (sh) {
+            const ta = sh.querySelector('[data-sjda-decomptext]');
+            const ex = sh.querySelector('[data-sjda-decompextra]');
+            const wb = sh.querySelector('[data-sjda-decompwb]');
+            if (ta) decompSheetState.rawText = String(ta.value || '');
+            if (ex) decompSheetState.extraReq = String(ex.value || '');
+            if (wb) decompSheetState.includeWb = !!wb.checked;
+          }
+          decompSheetState.mode = (v === 'text') ? 'text' : 'card';
+          openDecomposeSheet();
+        },
+        'data-sjda-decompgo': () => {
+          const sh = sheetEl();
+          const ta = sh && sh.querySelector('[data-sjda-decomptext]');
+          const ex = sh && sh.querySelector('[data-sjda-decompextra]');
+          const wb = sh && sh.querySelector('[data-sjda-decompwb]');
+          if (ta) decompSheetState.rawText = String(ta.value || '');
+          if (ex) decompSheetState.extraReq = String(ex.value || '');
+          if (wb) decompSheetState.includeWb = !!wb.checked;
+          assistRunDecompose({
+            mode: decompSheetState.mode,
+            includeWorldbook: decompSheetState.includeWb,
+            rawText: decompSheetState.rawText,
+            extraReq: decompSheetState.extraReq,
+          });
+        },
+        'data-sjda-mgrcatchup': () => openCatchupSheet(),
+        'data-sjda-catchsel': (v) => {
+          const sh = sheetEl(); if (!sh) return;
+          const boxes = Array.from(sh.querySelectorAll('[data-sjda-catchidx]'));
+          if (v === 'all') boxes.forEach((b) => { b.checked = true; });
+          else if (v === 'none') boxes.forEach((b) => { b.checked = false; });
+          else {
+            const n = parseInt(v, 10) || 5;
+            boxes.forEach((b, i) => { b.checked = i >= Math.max(0, boxes.length - n); });
+          }
+        },
+        'data-sjda-catchrun': () => {
+          const sh = sheetEl(); if (!sh) return;
+          const idxs = Array.from(sh.querySelectorAll('[data-sjda-catchidx]:checked'))
+            .map((b) => parseInt(b.getAttribute('data-sjda-catchidx'), 10))
+            .filter((n) => Number.isFinite(n) && n >= 0);
+          mgrRunCatchup(idxs);
+        },
+        'data-sjda-catchstop': () => mgrStopCatchup(),
         'data-sjda-secadd':     (scope) => {
           const curRoot = panelRoot();
           if (scope === 'player' && playerDraft) {

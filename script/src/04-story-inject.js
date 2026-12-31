@@ -1856,6 +1856,25 @@
   hookSave('MESSAGE_SENT', inject);                       // 消息入 chat 后补一次
   // 切聊天 / 聊天载入完成：重新读取该聊天的设定并注入，并补齐缺失的默认分类骨架。
   // ⚠️ 必须重读（readBase 每次都现场取 meta()），因为 ST 此时刚刚换过 chat_metadata 引用。
+  /* v6.14.0：双条目合并时同步替换 sjda_story.scene.present 中的 srcId 为 dstId 并去重。 */
+  function storyReplacePresentId(srcId, dstId) {
+    const s = String(srcId || '').trim();
+    const d = String(dstId || '').trim();
+    if (!s || !d || s === d) return false;
+    const st = readStory();
+    const sc = (st && st.scene) || {};
+    const pres = Array.isArray(sc.present) ? sc.present : [];
+    if (pres.indexOf(s) < 0) return false;
+    const next = [];
+    for (const id of pres) {
+      const nid = (id === s) ? d : id;
+      if (nid && next.indexOf(nid) < 0) next.push(nid);
+    }
+    st.scene = Object.assign({}, sc, { present: next });
+    writeStory(st);
+    return true;
+  }
+
   hookSave('CHAT_CHANGED', () => {
     try { resetBaseInfoCache(); } catch (e) {}
     diagInjSig = '';                  // v6.5.0：切聊天后诊断注入签名重新计
@@ -1875,6 +1894,12 @@
       if (typeof rlDlg !== 'undefined') rlDlg = null;
       if (typeof relAddDlg !== 'undefined') relAddDlg = null;
       if (typeof assistResetRuntime === 'function') assistResetRuntime();
+      if (typeof mgrCatchupState !== 'undefined' && mgrCatchupState) {
+        mgrCatchupState.stopReq = true;
+        mgrCatchupState.running = false;
+        mgrCatchupState.total = 0; mgrCatchupState.done = 0; mgrCatchupState.curFloor = 0;
+        mgrCatchupState.ok = 0; mgrCatchupState.fail = 0; mgrCatchupState.errs = [];
+      }
       if (typeof maintAbortCtrl !== 'undefined' && maintAbortCtrl) {
         try { maintAbortCtrl.abort(); } catch (e) {}
         maintAbortCtrl = null;

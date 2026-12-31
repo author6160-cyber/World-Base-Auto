@@ -782,7 +782,8 @@
     const chatKey0 = orgChatKey();
     const metaRef0 = meta();
     const ch = assistReadChat();
-    const perm = opts.perm ? assistNormPerm(opts.perm) : ch.perm;
+    const perm = opts.forceCreate ? 'create' : (opts.perm ? assistNormPerm(opts.perm) : ch.perm);
+    const displayTxt = opts.displayText ? String(opts.displayText).trim() : msgText;
     ch.perm = perm;
     const baseNow = normBase(readBase());
     const goalsNow = readGoals();
@@ -804,7 +805,7 @@
     const ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
     assistAbortCtrl = ctrl;
     const userMsgId = assistNewId('am');
-    ch.msgs.push({ id: userMsgId, role: 'user', content: msgText, at: Date.now() });
+    ch.msgs.push({ id: userMsgId, role: 'user', content: displayTxt, at: Date.now() });
     assistWriteChat(ch);
     assistDraftInput = '';
     try { paintAssistSheet(); } catch (e) {}
@@ -817,7 +818,7 @@
         chErr.msgs.splice(idxU, 1);
         assistWriteChat(chErr);
       }
-      if (!assistDraftInput) assistDraftInput = msgText;
+      if (!assistDraftInput && !opts.displayText) assistDraftInput = msgText;
     };
 
     try {
@@ -976,6 +977,7 @@
         }).join('')
       + '</div>'
       + '<span class="sjda-grow"></span>'
+      + '<button class="sjda-mini sjda-mini-ai" data-sjda-assistdecomp="1" title="读取当前角色卡/世界书或粘贴原文，拆解为待审核变更单">📥 开局拆解</button>'
       + '<button class="sjda-mini" data-sjda-assistclear="1">清空</button>'
       + '</div>'
       + '<div class="sjda-assistmeta">' + esc(permMeta.hint) + ' · 模型：' + esc(modelLbl) + '</div>'
@@ -985,6 +987,7 @@
       const q2 = '根据我目前的设定库，推荐 2 个可以补充的冲突点和设定方向';
       h += '<div class="sjda-assistempty">和副 API 多轮聊需求，满意后再整理成「待审核变更单」勾选落盘（不会自动改库）。'
         + '<div class="sjda-assistquicks">'
+        + '<button class="sjda-mini sjda-mini-ai" data-sjda-assistdecomp="1">📥 开局拆解（角色卡 / 原文）</button>'
         + '<button class="sjda-mini" data-sjda-assistquick="' + esc(q1) + '">示例：成套设计组织</button>'
         + '<button class="sjda-mini" data-sjda-assistquick="' + esc(q2) + '">示例：推荐补充方向</button>'
         + '</div></div>';
@@ -1051,4 +1054,123 @@
       },
     });
     return sh;
+  }
+
+  /* ---------- v6.14.0：开局冷启动拆解（复用 10b-assist create 审单流） ---------- */
+  const ASSIST_DECOMP_CARD_MAX = 14000;
+  const ASSIST_DECOMP_TEXT_MAX = 16000;
+  const ASSIST_PLUGIN_BOOK_NAME = '【世界基底（自动）】';
+  let decompSheetState = { mode: 'card', includeWb: true, rawText: '', extraReq: '' };
+
+  function assistCollectWbEntries(rawEntries, outArr) {
+    const arr = Array.isArray(rawEntries) ? rawEntries : (rawEntries && typeof rawEntries === 'object' ? Object.values(rawEntries) : []);
+    let added = 0;
+    for (const e of arr) {
+      if (!e || typeof e !== 'object') continue;
+      if (e.enabled === false || e.disable === true) continue;
+      const content = String(e.content == null ? '' : e.content).trim();
+      if (!content) continue;
+      const title = String(e.comment || (Array.isArray(e.keys) ? e.keys.join(',') : (Array.isArray(e.key) ? e.key.join(',') : '')) || '未命名词条').trim();
+      outArr.push('【词条：' + title + '】\n' + content);
+      added++;
+    }
+    return added;
+  }
+  async function assistCollectImportSource(opts) {
+    opts = opts || {};
+    const mode = opts.mode === 'text' ? 'text' : 'card';
+    if (mode === 'text') {
+      const raw = String(opts.rawText == null ? '' : opts.rawText).trim();
+      if (!raw) return { ok: false, why: '请先粘贴世界观 / 角色设定原文' };
+      const truncated = raw.length > ASSIST_DECOMP_TEXT_MAX;
+      const text = truncated ? raw.slice(0, ASSIST_DECOMP_TEXT_MAX) : raw;
+      return { ok: true, mode: 'text', label: '粘贴原文（' + text.length + ' 字）', text, charCount: text.length, wbCount: 0, truncated };
+    }
+    const c = ctx();
+    const chars = Array.isArray(c.characters) ? c.characters : [];
+    const ch = (c.characterId != null && chars[c.characterId]) ? chars[c.characterId] : null;
+    if (!ch) return { ok: false, why: '当前没有打开角色卡，请改用「粘贴设定原文」' };
+    const data = (ch.data && typeof ch.data === 'object') ? ch.data : {};
+    const parts = [];
+    const name = String(ch.name || data.name || '').trim();
+    if (name) parts.push('角色名：' + name);
+    const desc = String(data.description != null ? data.description : (ch.description || '')).trim();
+    if (desc) parts.push('角色描述：\n' + desc);
+    const pers = String(data.personality != null ? data.personality : (ch.personality || '')).trim();
+    if (pers) parts.push('性格：\n' + pers);
+    const scen = String(data.scenario != null ? data.scenario : (ch.scenario || '')).trim();
+    if (scen) parts.push('场景：\n' + scen);
+    const chat0 = (Array.isArray(c.chat) && c.chat[0] && c.chat[0].mes) ? String(c.chat[0].mes).trim() : '';
+    const first = String(data.first_mes != null ? data.first_mes : (ch.first_mes || '')).trim() || chat0;
+    if (first) parts.push('开场白：\n' + first);
+    let wbCount = 0;
+    if (opts.includeWorldbook !== false) {
+      const wbParts = [];
+      if (data.character_book && data.character_book.entries) {
+        wbCount += assistCollectWbEntries(data.character_book.entries, wbParts);
+      }
+      const extWorld = String((data.extensions && data.extensions.world) || '').trim();
+      if (extWorld && extWorld !== ASSIST_PLUGIN_BOOK_NAME && typeof c.loadWorldInfo === 'function') {
+        try {
+          const wi = await c.loadWorldInfo(extWorld);
+          if (wi && wi.entries) wbCount += assistCollectWbEntries(wi.entries, wbParts);
+        } catch (e) {}
+      }
+      if (wbParts.length) parts.push('绑定/内嵌世界书：\n' + wbParts.join('\n\n'));
+    }
+    const raw = parts.join('\n\n').trim();
+    if (!raw) return { ok: false, why: '当前角色卡内容为空' };
+    const truncated = raw.length > ASSIST_DECOMP_CARD_MAX;
+    const text = truncated ? raw.slice(0, ASSIST_DECOMP_CARD_MAX) : raw;
+    return {
+      ok: true,
+      mode: 'card',
+      label: '角色卡「' + (name || '当前角色') + '」' + (wbCount ? (' + 世界书 ' + wbCount + ' 条') : ''),
+      text,
+      charCount: text.length,
+      wbCount,
+      truncated,
+    };
+  }
+  async function assistRunDecompose(opts) {
+    opts = opts || {};
+    const src = await assistCollectImportSource(opts);
+    if (!src.ok) { toast('warning', src.why || '采集原文失败'); return src; }
+    const extra = String(opts.extraReq || '').trim();
+    const prompt = [
+      '请把下面的设定原文拆解为「世界基底（自动）」的 8 类结构化条目（<world_edit> 区块，供作者勾选审单后落盘）：',
+      '- 对照现有目录，不要重复新建已有条目；',
+      '- 仅使用 `+` 新建条目、`=` 新建关系 与 `%` 记录原文明确写到的人物/玩家秘密（禁改删已有条目）；',
+      '- 人物/玩家原文写明的能力专长写入 `技能`；每个条目配最短不重叠触发词；',
+      extra ? ('- 额外要求：' + extra) : '',
+      src.truncated ? '- （注意：原文过长已截断至上限，请只拆解下方可见内容，不要脑补。）' : '',
+      '',
+      '【来源】' + src.label,
+      '【设定原文】',
+      src.text,
+    ].filter(Boolean).join('\n');
+    try { openAssistSheet('decomp'); } catch (e) {}
+    return assistSend(prompt, {
+      forceCreate: true,
+      displayText: '【开局拆解】' + src.label + (extra ? ('｜' + extra) : '') + (src.truncated ? '（已截断）' : ''),
+    });
+  }
+  function openDecomposeSheet() {
+    const mode = decompSheetState.mode === 'text' ? 'text' : 'card';
+    const body = '<div class="sjda-sheetnote" style="margin-top:0">强制使用助手「设定创作（create）」权限生成待审核变更单：<b>不会自动写库</b>，需你逐项勾选后确认应用，并支持一键撤销。读取绑定世界书时会自动跳过插件自身规则书 <code>' + esc(ASSIST_PLUGIN_BOOK_NAME) + '</code>。</div>'
+      + '<div class="sjda-decompmodes">'
+      + '<button type="button" class="sjda-assistpill' + (mode === 'card' ? ' is-on' : '') + '" data-sjda-decompmode="card">当前角色卡</button>'
+      + '<button type="button" class="sjda-assistpill' + (mode === 'text' ? ' is-on' : '') + '" data-sjda-decompmode="text">粘贴设定原文</button>'
+      + '</div>'
+      + (mode === 'card'
+        ? '<label class="sjda-secrow" style="margin-top:8px"><input type="checkbox" data-sjda-decompwb="1"' + (decompSheetState.includeWb ? ' checked' : '') + '> 同时读取角色内嵌 / 绑定世界书<span>（上限 14000 字，自动跳过插件规则书）</span></label>'
+        : '<div class="sjda-field" style="margin-top:8px"><label class="sjda-flabel">设定原文<span class="sjda-formnote">上限 16000 字</span></label>'
+          + '<textarea class="sjda-textarea" rows="7" data-sjda-decomptext="1" placeholder="粘贴小说设定集、大纲、角色卡介绍或世界观文本…">' + esc(decompSheetState.rawText) + '</textarea></div>')
+      + '<div class="sjda-field"><label class="sjda-flabel">额外要求<span class="sjda-formnote">可选</span></label>'
+      + '<input class="sjda-input" data-sjda-decompextra="1" value="' + esc(decompSheetState.extraReq) + '" placeholder="如：优先拆出主要人物、势力、地理与技能"></div>';
+    openSheet({
+      title: '开局冷启动拆解',
+      body,
+      foot: '<button class="sjda-btn" data-sjda-assistopen="1">返回助手</button><button class="sjda-btn sjda-btn-primary" data-sjda-decompgo="1">生成审单提案</button>',
+    });
   }

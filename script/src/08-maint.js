@@ -669,6 +669,215 @@
     try { if (sheetEl() || panelRoot()) openMaintSheet(); } catch (e) {}
   }
 
+  /* ---------- v6.14.0：零 LLM 本地体检与双条目无损合并浮层 ---------- */
+  const AUDIT_BROAD_WORDS = new Set([
+    '的', '了', '是', '在', '我', '你', '他', '她', '它', '这', '那',
+    '人', '说', '看', '去', '来', '好', '不', '有', '没有', '一个',
+    '什么', '怎么', '知道', '觉得', '因为', '所以', '但是', '如果',
+  ]);
+  function auditStripHonorific(s) {
+    return String(s || '').trim()
+      .replace(/^(?:老|小|阿)/, '')
+      .replace(/(?:先生|小姐|女士|医生|教授|师兄|师姐|大人|掌门)$/, '')
+      .trim();
+  }
+  function auditBaseLocal(base, story) {
+    const b = base || readBase();
+    const st = story || (typeof readStory === 'function' ? readStory() : {});
+    const items = [];
+    const push = (level, code, title, detail, extra) => {
+      items.push(Object.assign({ level, code, title, detail }, extra || {}));
+    };
+    const relCat = (b.cats || []).find((c) => c && c.name === REL_CAT_NAME);
+    const relList = ((relCat && relCat.items) || []).filter((e) => e && e.rel);
+    const linkedIds = new Set();
+    for (const e of relList) {
+      const a = String(e.rel.a || ''), bId = String(e.rel.b || '');
+      const la = findItemById(b, a), lb = findItemById(b, bId);
+      if (!la || !lb || !la.item || !lb.item) {
+        push('error', 'rel_dangling', '悬空关系：' + String(e.title || e.id), '端点条目已不存在（' + (!la ? a : bId) + '）');
+        continue;
+      }
+      linkedIds.add(a); linkedIds.add(bId);
+    }
+
+    const trigOwners = new Map();
+    const orphans = [];
+    for (const c of (b.cats || [])) {
+      if (!c || c.name === REL_CAT_NAME) continue;
+      const def = catDef(c.name);
+      const list = (c.items || []).filter((x) => x && !x.rel && !isPlayerItem(x));
+      const seenExact = new Map();
+      const seenNear = [];
+      for (const it of list) {
+        const title = String(it.title || '').trim();
+        const sub = def && def.subs ? String(it.sub || def.defaultSub || '') : '';
+        const groupKey = c.name + '|' + sub + '|' + title;
+        // 1. 精确重名
+        if (title) {
+          if (seenExact.has(groupKey)) {
+            const first = seenExact.get(groupKey);
+            push('error', 'dup_exact', '精确重名：' + c.name + ' › ' + title,
+              '同分类下存在两条同名条目，建议合并', { itemId: it.id, mergePair: [it.id, first.id] });
+          } else {
+            seenExact.set(groupKey, it);
+          }
+          // 2. 疑似近义重复（真子串或去敬称后相同）
+          if (title.length >= 2) {
+            const norm = auditStripHonorific(title);
+            for (const prev of seenNear) {
+              if (prev.sub !== sub || prev.title === title) continue;
+              const isSub = prev.title.length >= 2 && (title.indexOf(prev.title) >= 0 || prev.title.indexOf(title) >= 0);
+              const isHon = norm.length >= 2 && norm === prev.norm;
+              if (isSub || isHon) {
+                push('warn', 'dup_near', '疑似重名：' + title + ' ↔ ' + prev.title,
+                  '位于「' + c.name + (sub ? '·' + sub : '') + '」，可能是同一对象',
+                  { itemId: it.id, mergePair: [it.id, prev.id] });
+                break;
+              }
+            }
+            seenNear.push({ id: it.id, sub, title, norm });
+          }
+        }
+        // 3. 必填缺失与占位值
+        const fs = fieldsOf(c.name, sub);
+        const fobj = it.fields || {};
+        for (const f of fs) {
+          if (f.t === 'rel') continue;
+          const v = String(fobj[f.k] == null ? '' : fobj[f.k]).trim();
+          if (f.req && !v) {
+            push('error', 'req_missing', '缺必填：' + title + ' › ' + f.k, c.name + ' 条目缺少必填字段', { itemId: it.id });
+          } else if (f.req && /^(不详|未知|不明|待补)$/.test(v)) {
+            push('info', 'req_placeholder', '待补字段：' + title + ' › ' + f.k, '当前为占位词「' + v + '」', { itemId: it.id });
+          }
+          // 7. EJS 冲突
+          if (v && v.indexOf('<%') >= 0) {
+            push('warn', 'ejs_conflict', '模板语法冲突：' + title + ' › ' + f.k, '字段含 `<%`，可能被 ST EJS 插件误解析', { itemId: it.id });
+          }
+        }
+        // 4–5. 触发词过宽 / 同条冗余 / 跨条重词
+        const trs = normTriggerList(it.trigger);
+        for (let i = 0; i < trs.length; i++) {
+          const kw = trs[i];
+          if (kw.length === 1 || AUDIT_BROAD_WORDS.has(kw)) {
+            push('warn', 'trigger_broad', '过宽触发词：' + title + '（' + kw + '）', '单字或高频虚词会导致误触发与浪费 Token', { itemId: it.id });
+          }
+          for (let j = 0; j < trs.length; j++) {
+            if (i === j || kw.length <= trs[j].length) continue;
+            if (kw.indexOf(trs[j]) >= 0) {
+              push('warn', 'trigger_redundant', '冗余触发词：' + title + '（' + kw + '）', '已包含更短触发词「' + trs[j] + '」', { itemId: it.id });
+              break;
+            }
+          }
+          const arr = trigOwners.get(kw) || [];
+          arr.push({ id: it.id, title });
+          trigOwners.set(kw, arr);
+        }
+        // 9. 孤儿关系汇总
+        if (canRelCat(c.name) && isItemOn(it) && !linkedIds.has(it.id)) {
+          orphans.push(title);
+        }
+      }
+    }
+    for (const [kw, arr] of trigOwners.entries()) {
+      if (arr.length >= 2) {
+        push('warn', 'trigger_dup', '跨条重词触发：' + kw,
+          '同时出现在：' + arr.map((x) => x.title).slice(0, 5).join('、'), { itemId: arr[0].id });
+      }
+    }
+    // 8. 当前场景在场 / 地点未建档或已停用
+    const sc = (st && st.scene) || {};
+    for (const pid of (Array.isArray(sc.present) ? sc.present : [])) {
+      const oi = findItemById(b, pid);
+      if (!oi || !oi.item || !isItemOn(oi.item)) {
+        push('info', 'scene_unmapped', '在场引用异常：' + pid, !oi ? '当前场景在场 ID 已删除' : '在场条目「' + oi.item.title + '」已停用');
+      }
+    }
+    if (String(sc.place || '').trim() && typeof resolveScenePlaceItem === 'function') {
+      if (!resolveScenePlaceItem(b, sc.place)) {
+        push('info', 'scene_unmapped', '当前地点未匹配地理条目：' + sc.place, '不会自动唤醒地理祖先链，可按需建档或改名');
+      }
+    }
+    if (orphans.length) {
+      push('info', 'orphan_rel', '无关系孤儿条目（' + orphans.length + ' 条）',
+        orphans.slice(0, 8).join('、') + (orphans.length > 8 ? ' 等' : ''));
+    }
+    const counts = { error: 0, warn: 0, info: 0 };
+    for (const x of items) if (counts[x.level] != null) counts[x.level]++;
+    return { items, counts };
+  }
+
+  function openLocalAuditSheet() {
+    const res = auditBaseLocal(readBase(), readStory());
+    const order = { error: 0, warn: 1, info: 2 };
+    const sorted = res.items.slice().sort((a, b) => (order[a.level] - order[b.level]));
+    const lvlLabel = { error: '严重', warn: '警告', info: '提示' };
+    const rows = sorted.map((x) => {
+      const acts = [];
+      if (x.mergePair && x.mergePair.length === 2) {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-mergepair="' + esc(x.mergePair[0] + '|' + x.mergePair[1]) + '">去合并</button>');
+      }
+      if (x.itemId) {
+        acts.push('<button class="sjda-mini" data-sjda-gotoitem="' + esc(x.itemId) + '">定位</button>');
+      }
+      return '<div class="sjda-auditrow sjda-audit-' + x.level + '">'
+        + '<div class="sjda-auditmain"><span class="sjda-auditbadge sjda-auditbadge-' + x.level + '">' + lvlLabel[x.level] + '</span> '
+        + '<b>' + esc(x.title) + '</b><div class="sjda-formnote">' + esc(x.detail) + '</div></div>'
+        + (acts.length ? '<div class="sjda-auditacts">' + acts.join('') + '</div>' : '')
+        + '</div>';
+    }).join('');
+    openSheet({
+      title: '零 LLM 本地体检',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">不调用任何 API，实时扫描当前设定库。严重 <b>' + res.counts.error + '</b> · 警告 <b>' + res.counts.warn + '</b> · 提示 <b>' + res.counts.info + '</b></div>'
+        + (rows || '<div class="sjda-relempty">✅ 未发现异常，当前设定库非常整洁。</div>'),
+      foot: '<button class="sjda-btn" data-sjda-mergeopen="1">打开合并</button><button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
+    });
+  }
+
+  let mergeSheetState = { cat: '', srcId: '', dstId: '' };
+  function renderMergePreviewHtml(base, srcId, dstId) {
+    if (!srcId || !dstId) return '<div class="sjda-formhint">请选择源条目（并入后进回收站）与目标条目（保留）。</div>';
+    const pv = previewMergeItems(base, srcId, dstId);
+    if (!pv.ok) return '<div class="sjda-sheeterr">' + esc(pv.why || '无法合并') + '</div>';
+    return '<div class="sjda-mergecard">'
+      + '<div><b>' + esc(pv.src.title) + '</b> → <b>' + esc(pv.dst.title) + '</b></div>'
+      + '<div class="sjda-formnote">补入空字段：' + (pv.filledFields.length ? esc(pv.filledFields.join('、')) : '无')
+      + '｜拼接字段：' + (pv.appendedFields.length ? esc(pv.appendedFields.join('、')) : '无') + '</div>'
+      + '<div class="sjda-formnote">合并后触发词：' + (pv.mergedTriggers.length ? esc(pv.mergedTriggers.join('、')) : '（常驻）') + '</div>'
+      + '<div class="sjda-formnote">迁移关系边 ' + pv.migratedRels + ' 条（去重/防自环丢弃 ' + pv.droppedRels + ' 条）'
+      + ' · 地理子节点 ' + pv.migratedChildren + ' 个 · 秘密知晓引用 ' + pv.migratedSecretRefs + ' 处 · 玩家引用 ' + pv.migratedPlayerRefs + ' 处'
+      + (pv.migratedPresent ? ' · 同步更新当前场景在场' : '') + '</div>'
+      + '</div>';
+  }
+  function openMergeSheet(preSrcId, preDstId) {
+    const base = readBase();
+    if (preSrcId) {
+      const ls = findItemById(base, preSrcId);
+      if (ls && ls.cat !== REL_CAT_NAME) mergeSheetState.cat = ls.cat;
+      mergeSheetState.srcId = preSrcId;
+    }
+    if (preDstId) mergeSheetState.dstId = preDstId;
+    const catList = CAT_NAMES.slice();
+    if (!mergeSheetState.cat || catList.indexOf(mergeSheetState.cat) < 0) mergeSheetState.cat = '角色';
+    const cObj = (base.cats || []).find((c) => c && c.name === mergeSheetState.cat);
+    const items = ((cObj && cObj.items) || []).filter((x) => x && !x.rel && !isPlayerItem(x));
+    const optsHtml = (selId) => '<option value="">（请选择）</option>' + items.map((x) =>
+      '<option value="' + esc(x.id) + '"' + (x.id === selId ? ' selected' : '') + '>'
+      + esc(String(x.title || '（无标题）') + (x.sub ? ' [' + x.sub + ']' : '')) + '</option>').join('');
+    openSheet({
+      title: '双条目无损合并',
+      body: '<div class="sjda-sheetnote" style="margin-top:0">将<b>源条目</b>并入<b>目标条目</b>：自动迁移 R1–R8 关系、地理子节点、秘密知晓人、玩家负债/器物引用与场景在场；源条目与冲突边移入回收站，可随时还原。禁止合并玩家条目及人物↔动物互合。</div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">分类</label>'
+        + '<select class="sjda-input" data-sjda-mrgcat="1">' + catList.map((cn) => '<option value="' + esc(cn) + '"' + (cn === mergeSheetState.cat ? ' selected' : '') + '>' + esc(cn) + '</option>').join('') + '</select></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">源条目（并入后进回收站）</label>'
+        + '<select class="sjda-input" data-sjda-mrgsrc="1">' + optsHtml(mergeSheetState.srcId) + '</select></div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">目标条目（保留为主）</label>'
+        + '<select class="sjda-input" data-sjda-mrgdst="1">' + optsHtml(mergeSheetState.dstId) + '</select></div>'
+        + '<div data-sjda-mrgpreview="1">' + renderMergePreviewHtml(base, mergeSheetState.srcId, mergeSheetState.dstId) + '</div>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-mergeok="1">确认无损合并</button>',
+    });
+  }
+
   /* v4.0.0：不再有旧关系按钮（关系改为条目内编辑）—— 保留空实现，避免旧调用点报错。 */
   function syncHeadCounts() {}
 
@@ -681,6 +890,8 @@
     return `<div class="sjda-secthead">
       <span class="sjda-secttitle">固定 8 类 · ${n} 条设定 · ${nRel} 条关系${nOff ? ' · ' + nOff + ' 条停用（不注入）' : ''}</span>
       <span class="sjda-grow"></span>
+      <button class="sjda-mini" data-sjda-localaudit="1" title="零 LLM 本地体检：重名、过宽触发词、缺必填、悬空关系、在场未建档">体检</button>
+      <button class="sjda-mini" data-sjda-mergeopen="1" title="将同分类两条条目无损合并（全量迁移关系/地理/秘密知晓人）">合并</button>
       ${cats.length ? `<button class="sjda-mini" data-sjda-toggleall="1" title="${allOpen ? '把所有分类收起' : '把所有分类展开（条目全文一次看完）'}">${allOpen ? '全部收起' : '全部展开'}</button>` : ''}
     </div>`;
   }
