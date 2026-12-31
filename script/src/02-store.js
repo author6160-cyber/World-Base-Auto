@@ -401,6 +401,8 @@
       for (const it of (c.items || [])) dstIndex.set(itemMatchKey(out, c.name, it), it);
     }
     const dstPlayer = playerOf(out);
+    let dstPlayerMerged = false;
+    let dstPlayerSkipIdx = -1;
     for (const sc of add.cats) {
       if (sc.name === REL_CAT_NAME) continue;
       const tgt = out.cats.find((c) => c.name === sc.name);
@@ -420,8 +422,9 @@
             if (Array.isArray(sit.secrets) && sit.secrets.length) {
               pendingPlayerSecrets.push(sit.secrets);
             }
-            if (merged) report.addedItems++;
+            if (merged) { report.addedItems++; dstPlayerMerged = true; }
             if (fieldsSig(dstPlayer) === fieldsSig(sit) || !merged) {
+              dstPlayerSkipIdx = report.skipped.length;
               report.skipped.push({ kind: 'identical', cat: sc.name, title: sit.title });
             } else {
               report.conflicts.push({ cat: sc.name, title: sit.title });
@@ -475,12 +478,20 @@
       else delete copy.secrets;
     }
     if (dstPlayer && pendingPlayerSecrets.length) {
+      let secretChanged = false;
       for (const rawSecs of pendingPlayerSecrets) {
         const remapped = normSecrets(rawSecs, '').map((s) => Object.assign({}, s, {
           knowIds: (s.knowIds || []).map((k) => idMap[k] || k),
         }));
         const res = mergeSecretLists(dstPlayer.secrets, remapped, dstPlayer.id);
         if (res.list.length) dstPlayer.secrets = res.list;
+        if (res.changed) secretChanged = true;
+      }
+      if (secretChanged && !dstPlayerMerged) {
+        report.addedItems++;
+        if (dstPlayerSkipIdx >= 0 && dstPlayerSkipIdx < report.skipped.length) {
+          report.skipped.splice(dstPlayerSkipIdx, 1);
+        }
       }
     }
     const finalPl = playerOf(out);

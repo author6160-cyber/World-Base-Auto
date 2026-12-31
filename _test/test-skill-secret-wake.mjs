@@ -193,4 +193,111 @@ function findChar(h, title) {
   check('关闭 sceneWake 后不再自动唤醒在场人物与地点', !autoOff.includes('- 林知夏') && !autoOff.includes('- 青石镇'), autoOff.slice(0, 400));
 }
 
+// ============================================================
+// 4–6. 纯 Node 直调：便携导出导入重绑 / mergeBase 玩家仅新增秘密 / 共创助手 % 协议与权限
+// ============================================================
+import vm from 'node:vm';
+import { SRC } from './_v2h.mjs';
+{
+  const h = makeHarness();
+  const tail = '\n  globalThis.__t007 = { portableOfBase, parseImportEx, mergeBase, assistFilterWorldOp, assistSystemPrompt, weParseLine };\n})();';
+  const closeIdx = SRC.lastIndexOf('})();');
+  const patchedSrc = SRC.slice(0, closeIdx) + tail;
+  const g = {
+    SillyTavern: { getContext: () => h.ctx },
+    console,
+    setTimeout, clearTimeout,
+    Date, Math, JSON, Object, Array, String, Number, Boolean, RegExp, Error, Map, Set, WeakMap,
+    encodeURIComponent, decodeURIComponent,
+    isFinite, parseInt, parseFloat,
+    globalThis: null,
+  };
+  g.globalThis = g;
+  vm.runInNewContext(patchedSrc, g, { filename: 'editor-t007.js' });
+  const api = g.__t007;
+
+  // 4. 便携导出导入重绑（人物 & 玩家秘密 knowIds + 未建档 knowNote）
+  const srcBase = JSON.parse(v2Seed([
+    {
+      name: '角色',
+      items: [
+        { id: 'player', title: '<user>', sub: '人物', player: true, fields: { 性别: '女', 技能: '炼丹' } },
+        roleSpec('林知夏', { 技能: '医术' }, { id: 'r1' }),
+        roleSpec('沈砚', {}, { id: 'r2' }),
+      ],
+    },
+  ]));
+  const srcRole = srcBase.cats.find((c) => c.name === '角色').items;
+  srcRole.find((x) => x.id === 'player').secrets = [{ id: 'ps1', text: '藏有古卷', knowIds: ['r1'], knowNote: '师尊' }];
+  srcRole.find((x) => x.id === 'r1').secrets = [{ id: 's1', text: '出身名门', knowIds: ['player', 'r2'], knowNote: '失踪师兄' }];
+
+  const port = api.portableOfBase(srcBase);
+  check('portableOfBase 导出玩家技能与秘密(标题)', port.玩家 && port.玩家.技能 === '炼丹' && port.玩家.秘密 && port.玩家.秘密[0].知晓人.includes('林知夏'), JSON.stringify(port.玩家));
+  const portLin = port.分类.find((c) => c.名称 === '角色').条目.find((x) => x.标题 === '林知夏');
+  check('portableOfBase 导出人物技能与秘密(宏/标题/备注)', portLin && portLin.字段.技能 === '医术' && portLin.秘密[0].知晓人.includes('<user>') && portLin.秘密[0].知晓人.includes('沈砚') && portLin.秘密[0].知晓备注 === '失踪师兄', JSON.stringify(portLin));
+
+  const imp = api.parseImportEx(JSON.stringify(port));
+  check('parseImportEx 往返无错误', imp && imp.ok && (!imp.errors || !imp.errors.length), JSON.stringify(imp && imp.errors));
+  const impRole = imp.base.cats.find((c) => c.name === '角色').items;
+  const impPl = impRole.find((x) => x.id === 'player');
+  const impLin = impRole.find((x) => x.title === '林知夏');
+  const impShen = impRole.find((x) => x.title === '沈砚');
+  check('导入后玩家秘密 knowIds 与 knowNote 正确重绑', impPl && impPl.secrets && impPl.secrets[0].knowIds.includes(impLin.id) && impPl.secrets[0].knowNote === '师尊', JSON.stringify(impPl && impPl.secrets));
+  check('导入后人物秘密 knowIds 与 knowNote 正确重绑', impLin && impShen && impLin.secrets && impLin.secrets[0].knowIds.includes('player') && impLin.secrets[0].knowIds.includes(impShen.id) && impLin.secrets[0].knowNote === '失踪师兄', JSON.stringify(impLin && impLin.secrets));
+
+  // 5. mergeBase：仅玩家新增秘密时 addedItems >= 1 且不误判 skipped
+  const dstM = JSON.parse(v2Seed([
+    {
+      name: '角色',
+      items: [
+        { id: 'player', title: '<user>', sub: '人物', player: true, fields: { 性别: '男', 技能: '剑法' } },
+        roleSpec('沈砚', {}, { id: 's_dst' }),
+      ],
+    },
+  ]));
+  const srcM = JSON.parse(v2Seed([
+    {
+      name: '角色',
+      items: [
+        { id: 'player', title: '<user>', sub: '人物', player: true, fields: { 性别: '男', 技能: '剑法' } },
+        roleSpec('沈砚', {}, { id: 's_src' }),
+      ],
+    },
+  ]));
+  srcM.cats.find((c) => c.name === '角色').items.find((x) => x.id === 'player').secrets = [
+    { id: 'p_new', text: '身怀秘宝', knowIds: ['s_src'], knowNote: '' },
+  ];
+  const merged = api.mergeBase(dstM, srcM);
+  const mPl = merged.base.cats.find((c) => c.name === '角色').items.find((x) => x.id === 'player');
+  const skippedPl = (merged.report.skipped || []).filter((x) => x.title === '<user>');
+  check('mergeBase 仅玩家新增秘密时 report.addedItems >= 1 且无误判 skipped',
+    merged.report.addedItems >= 1 && skippedPl.length === 0 && mPl.secrets && mPl.secrets.length === 1 && mPl.secrets[0].knowIds.includes('s_dst'),
+    JSON.stringify({ report: merged.report, secrets: mPl && mPl.secrets }));
+
+  // 6. 共创助手 assistFilterWorldOp & assistSystemPrompt 对 % 秘密行的支持
+  const aBase = JSON.parse(v2Seed([
+    {
+      name: '角色',
+      items: [
+        roleSpec('林知夏', {}, { id: 'ar1' }),
+        roleSpec('锁定甲', {}, { id: 'ar2', lock: true }),
+        { id: 'aa1', title: '小猫', sub: '动物', fields: { 性别: '雌', 种族: '猫' } },
+      ],
+    },
+  ]));
+  const opOk = api.weParseLine('% 林知夏｜手腕有旧伤｜知晓:仅本人');
+  const opAnimal = api.weParseLine('% 小猫｜偷吃鱼干｜知晓:林知夏');
+  const opLock = api.weParseLine('% 锁定甲｜不能写的秘密');
+  check('assistFilterWorldOp read 档拦截 %', !!api.assistFilterWorldOp(opOk, 'read', aBase));
+  check('assistFilterWorldOp create 档放行 %', api.assistFilterWorldOp(opOk, 'create', aBase) === '');
+  check('assistFilterWorldOp edit 档放行 %', api.assistFilterWorldOp(opOk, 'edit', aBase) === '');
+  check('assistFilterWorldOp 拦截动物 %', !!api.assistFilterWorldOp(opAnimal, 'edit', aBase));
+  check('assistFilterWorldOp 拦截锁定人物 %', !!api.assistFilterWorldOp(opLock, 'edit', aBase));
+  const sysCreate = api.assistSystemPrompt('create', aBase, [], []);
+  const sysEdit = api.assistSystemPrompt('edit', aBase, [], []);
+  check('assistSystemPrompt create/edit 含 % 秘密协议说明',
+    sysCreate.includes('% 角色名｜秘密内容') && sysCreate.includes('`%`') && sysEdit.includes('% 角色名｜秘密内容') && sysEdit.includes('不得删除秘密'),
+    sysCreate.slice(0, 300));
+}
+
 done();

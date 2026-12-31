@@ -1988,6 +1988,7 @@
       o.金钱 = mo;
     }
     if (ext.items.length) o.物品 = ext.items.map(function (x) { var io = { 名称: x.name, 数量: x.qty }; if (x.loc) io.位置 = x.loc; if (x.note) io.说明 = x.note; if (x.relic) { var ri = itemOfIn(st, x.relic); if (ri) io.器物 = String(ri.title || ''); } return io; });
+    if (Array.isArray(pl.secrets) && pl.secrets.length) o.秘密 = JSON.parse(JSON.stringify(pl.secrets));
     return o;
   }
   function playerFromPortableD(st, obj, errors) {
@@ -2072,6 +2073,7 @@
     });
     if (!st.cats['角色']) st.cats['角色'] = [];
     var pi = { id: 'player', title: name, sub: '人物', fields: F, player: true, playerExt: ext };
+    if (Array.isArray(obj.秘密) && obj.秘密.length) pi.secrets = JSON.parse(JSON.stringify(obj.秘密));
     st.cats['角色'].push(pi);
     return pi;
   }
@@ -2112,6 +2114,9 @@
           if (it.follow === true) o.跟随 = true;
           if (it.lock === true) o.锁定 = true;
           if (it.orgLock === true) o.禁整 = true;
+          if (def.name === '角色' && String(it.sub || def.defaultSub || '') === '人物' && Array.isArray(it.secrets) && it.secrets.length) {
+            o.秘密 = JSON.parse(JSON.stringify(it.secrets));
+          }
           return o;
         })
       };
@@ -2215,6 +2220,9 @@
         if (it.锁定 === true) item.lock = true;
         if (it.禁整 === true) item.orgLock = true;
         if (it.停用 === true) item.off = true;
+        if (cname === '角色' && sub === '人物' && Array.isArray(it.秘密) && it.秘密.length) {
+          item.secrets = JSON.parse(JSON.stringify(it.秘密));
+        }
         st.cats[cname].push(item);
         if (def.tree) {
           geoItems.push(item);

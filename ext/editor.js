@@ -829,6 +829,8 @@ export function bootEditor() {
       for (const it of (c.items || [])) dstIndex.set(itemMatchKey(out, c.name, it), it);
     }
     const dstPlayer = playerOf(out);
+    let dstPlayerMerged = false;
+    let dstPlayerSkipIdx = -1;
     for (const sc of add.cats) {
       if (sc.name === REL_CAT_NAME) continue;
       const tgt = out.cats.find((c) => c.name === sc.name);
@@ -848,8 +850,9 @@ export function bootEditor() {
             if (Array.isArray(sit.secrets) && sit.secrets.length) {
               pendingPlayerSecrets.push(sit.secrets);
             }
-            if (merged) report.addedItems++;
+            if (merged) { report.addedItems++; dstPlayerMerged = true; }
             if (fieldsSig(dstPlayer) === fieldsSig(sit) || !merged) {
+              dstPlayerSkipIdx = report.skipped.length;
               report.skipped.push({ kind: 'identical', cat: sc.name, title: sit.title });
             } else {
               report.conflicts.push({ cat: sc.name, title: sit.title });
@@ -903,12 +906,20 @@ export function bootEditor() {
       else delete copy.secrets;
     }
     if (dstPlayer && pendingPlayerSecrets.length) {
+      let secretChanged = false;
       for (const rawSecs of pendingPlayerSecrets) {
         const remapped = normSecrets(rawSecs, '').map((s) => Object.assign({}, s, {
           knowIds: (s.knowIds || []).map((k) => idMap[k] || k),
         }));
         const res = mergeSecretLists(dstPlayer.secrets, remapped, dstPlayer.id);
         if (res.list.length) dstPlayer.secrets = res.list;
+        if (res.changed) secretChanged = true;
+      }
+      if (secretChanged && !dstPlayerMerged) {
+        report.addedItems++;
+        if (dstPlayerSkipIdx >= 0 && dstPlayerSkipIdx < report.skipped.length) {
+          report.skipped.splice(dstPlayerSkipIdx, 1);
+        }
       }
     }
     const finalPl = playerOf(out);
@@ -7848,24 +7859,32 @@ export function bootEditor() {
       : '';
 
     /* 命中记录：与注入同一套口径（readHits 存的就是"第几楼提到"）。 */
+    const fullBase = readBase();
     const hits = readHits();
     const len = chatLen();
+    const sceneWokeIds = activeSceneWakeIds(fullBase);
+    const sceneWokeSet = {};
+    for (const id of sceneWokeIds) sceneWokeSet[id] = 1;
+    const hitIdSet = {};
     const hitRows = [];
     for (const c of (ab.cats || [])) for (const it of (c.items || [])) {
       const at = (hits && typeof hits[it.id] === 'number') ? hits[it.id] : null;
       if (at != null && isEntryActive(it, hits, len)) {
         const sticky = (it.sticky != null) ? it.sticky : 1;
         const left = Math.max(0, sticky - (len - 1 - at));
-        hitRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(it.title || '（无标题）')) + '</span>'
+        const inScene = !!sceneWokeSet[it.id];
+        hitIdSet[it.id] = 1;
+        hitRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(it.title || '（无标题）'))
+          + (inScene ? ' <span class="sjda-scenebadge">场景在场</span>' : '') + '</span>'
           + '<span class="sjda-v">第 ' + (at + 1) + ' 楼 · 粘性剩 ' + left + ' 轮'
           + (it.rel ? ' · 关系' : '') + '</span></div>');
       }
     }
-    /* v6.13.0：场景在场自动唤醒条目（不占 20 触发配额，不写 hits） */
-    const sceneWokeIds = activeSceneWakeIds(readBase());
+    /* v6.13.0：仅列出未靠触发命中、纯粹由场景自动唤醒的条目（不占 20 触发配额，不写 hits） */
     const sceneWokeRows = [];
     for (const id of sceneWokeIds) {
-      const oi = findItemById(readBase(), id);
+      if (hitIdSet[id]) continue;
+      const oi = findItemById(fullBase, id);
       if (!oi || !oi.item || !isItemOn(oi.item)) continue;
       const kindLbl = oi.cat === '地理环境' ? '当前地点' : '在场人物';
       sceneWokeRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(oi.item.title || '（无标题）'))
@@ -12241,8 +12260,8 @@ export function bootEditor() {
     const permRule = perm === 'read'
       ? '【当前权限：仅讨论（read）】只做设定构思、分析与问答。禁止输出任何 <world_edit> 或 <dir_edit> 区块。'
       : (perm === 'create'
-        ? '【当前权限：设定创作（create）】需要给出可落盘提案时，输出 <world_edit>（仅限 `+` 新增条目 与 `=` 新增关系）和/或 <dir_edit>（仅限 `+ 方向｜...`）。严禁输出 `~`、`-`、`- =`、`$`、`@`。尽量一次配套齐全：关联地理/势力/人物/器物/历史 + 相互 `=` 关系 + 精简触发词。'
-        : '【当前权限：设定编辑（edit）】需要给出可落盘提案时，可输出 <world_edit>（`+` / `~` / `=` / `- =`）和/或 <dir_edit>（`+ 方向｜...` / `! 方向｜关键字`）。严禁输出 `-` 删条目、`$`、`@`，不得修改已锁定/禁整条目，不得修改玩家的名称/性别/触发词。');
+        ? '【当前权限：设定创作（create）】需要给出可落盘提案时，输出 <world_edit>（仅限 `+` 新增条目、`=` 新增关系 与 `%` 新增/合并人物或玩家秘密）和/或 <dir_edit>（仅限 `+ 方向｜...`）。严禁输出 `~`、`-`、`- =`、`$`、`@`。尽量一次配套齐全：关联地理/势力/人物/器物/历史 + 相互 `=` 关系 + 精简触发词。'
+        : '【当前权限：设定编辑（edit）】需要给出可落盘提案时，可输出 <world_edit>（`+` / `~` / `=` / `- =` / `%`）和/或 <dir_edit>（`+ 方向｜...` / `! 方向｜关键字`）。严禁输出 `-` 删条目、`$`、`@`，不得修改已锁定/禁整条目，不得删除秘密，不得修改玩家的名称/性别/触发词。');
     const catsInfo = assistCatsInfoText();
     return [
       '你是「世界基底（自动）」的设定共创助手。你只帮助作者讨论设定、成套构思世界观与整理「待审核变更单」；所有变更都会由作者人工勾选审单后再落盘。',
@@ -12252,6 +12271,7 @@ export function bootEditor() {
       '- 只有当用户明确要求创建/修改/整理成变更单时，才在回复末尾输出 <world_edit>…</world_edit> 和/或 <dir_edit>…</dir_edit>；纯讨论不要硬吐区块；',
       '- <world_edit> 每行一条（与插件协议一致），最多 ' + ASSIST_MAX_OPS + ' 行：',
       '  + 分类｜标题｜字段:值｜…（新建）；~ 分类｜标题｜字段:值（局部修改）；= 甲｜乙｜关系类型（或 甲称:X｜乙称:Y）；- = 甲｜乙｜关系类型（解除关系）',
+      '  % 角色名｜秘密内容｜知晓:人1,人2（追加知晓人用 知晓+:人名；仅人物与玩家，禁删）',
       '  控制项：二级:… / 上级:…（仅地理） / 触发:词1,词2 / 粘性:数字 / 跟随:是 / 停用:是（严禁写 锁定 / 长期规划 / - / $ / @）',
       '  8 种固定关系：角色关系(人-人,甲称/乙称) / 常住地址(人→地) / 归属(器物→人) / 隶属(人→势力,甲称) / 势力关系(势力-势力,甲称/乙称) / 位置(势力→地,甲称可选) / 主人(动物→人) / 关联(历史→目标)',
       '  示例：\n  + 势力组织｜青云宗｜类型:宗门帮派｜介绍:隐世剑派｜触发:青云宗\n  = 青云宗｜云顶峰｜位置｜甲称:山门',
@@ -15034,6 +15054,18 @@ export function bootEditor() {
         catCfgCountRow(row, t.getAttribute('data-sjda-catprompt'));
         return;
       }
+      /* v6.13.0 秘密文本/备注实时同步草稿（防止 AI 重绘或点关系丢输入） */
+      if (t.getAttribute('data-sjda-sectext') != null || t.getAttribute('data-sjda-secnote') != null) {
+        const box = t.closest ? t.closest('[data-sjda-secscope]') : null;
+        const scope = box ? String(box.getAttribute('data-sjda-secscope') || '') : '';
+        if (scope === 'player' && playerDraft && playerDraft.cur) {
+          const pl = playerOf(readBase());
+          playerDraft.cur.secrets = readSecretsFromDom(root, (pl && pl.id) || PLAYER_ID, true);
+        } else {
+          syncItemFormDraft(root);
+        }
+        return;
+      }
       /* v6.10.0 条目表单草稿实时同步（重绘 / 点关系不丢字） */
       if (t.getAttribute('data-sjda-f') != null
         || t.getAttribute('data-sjda-f-title') != null
@@ -15114,6 +15146,18 @@ export function bootEditor() {
         writePlayCausal(!!t.checked);
         try { inject(); } catch (err) {}
         rerender();
+        return;
+      }
+      /* v6.13.0 秘密知晓人勾选实时同步草稿 */
+      if (t.getAttribute('data-sjda-seckid') != null) {
+        const box = t.closest ? t.closest('[data-sjda-secscope]') : null;
+        const scope = box ? String(box.getAttribute('data-sjda-secscope') || '') : '';
+        if (scope === 'player' && playerDraft && playerDraft.cur) {
+          const pl = playerOf(readBase());
+          playerDraft.cur.secrets = readSecretsFromDom(root, (pl && pl.id) || PLAYER_ID, true);
+        } else {
+          syncItemFormDraft(root);
+        }
         return;
       }
       /* v6.10.0 条目表单复选框/下拉实时同步草稿 */

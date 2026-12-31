@@ -1975,6 +1975,18 @@
         catCfgCountRow(row, t.getAttribute('data-sjda-catprompt'));
         return;
       }
+      /* v6.13.0 秘密文本/备注实时同步草稿（防止 AI 重绘或点关系丢输入） */
+      if (t.getAttribute('data-sjda-sectext') != null || t.getAttribute('data-sjda-secnote') != null) {
+        const box = t.closest ? t.closest('[data-sjda-secscope]') : null;
+        const scope = box ? String(box.getAttribute('data-sjda-secscope') || '') : '';
+        if (scope === 'player' && playerDraft && playerDraft.cur) {
+          const pl = playerOf(readBase());
+          playerDraft.cur.secrets = readSecretsFromDom(root, (pl && pl.id) || PLAYER_ID, true);
+        } else {
+          syncItemFormDraft(root);
+        }
+        return;
+      }
       /* v6.10.0 条目表单草稿实时同步（重绘 / 点关系不丢字） */
       if (t.getAttribute('data-sjda-f') != null
         || t.getAttribute('data-sjda-f-title') != null
@@ -2055,6 +2067,18 @@
         writePlayCausal(!!t.checked);
         try { inject(); } catch (err) {}
         rerender();
+        return;
+      }
+      /* v6.13.0 秘密知晓人勾选实时同步草稿 */
+      if (t.getAttribute('data-sjda-seckid') != null) {
+        const box = t.closest ? t.closest('[data-sjda-secscope]') : null;
+        const scope = box ? String(box.getAttribute('data-sjda-secscope') || '') : '';
+        if (scope === 'player' && playerDraft && playerDraft.cur) {
+          const pl = playerOf(readBase());
+          playerDraft.cur.secrets = readSecretsFromDom(root, (pl && pl.id) || PLAYER_ID, true);
+        } else {
+          syncItemFormDraft(root);
+        }
         return;
       }
       /* v6.10.0 条目表单复选框/下拉实时同步草稿 */

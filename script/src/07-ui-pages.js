@@ -1653,24 +1653,32 @@
       : '';
 
     /* 命中记录：与注入同一套口径（readHits 存的就是"第几楼提到"）。 */
+    const fullBase = readBase();
     const hits = readHits();
     const len = chatLen();
+    const sceneWokeIds = activeSceneWakeIds(fullBase);
+    const sceneWokeSet = {};
+    for (const id of sceneWokeIds) sceneWokeSet[id] = 1;
+    const hitIdSet = {};
     const hitRows = [];
     for (const c of (ab.cats || [])) for (const it of (c.items || [])) {
       const at = (hits && typeof hits[it.id] === 'number') ? hits[it.id] : null;
       if (at != null && isEntryActive(it, hits, len)) {
         const sticky = (it.sticky != null) ? it.sticky : 1;
         const left = Math.max(0, sticky - (len - 1 - at));
-        hitRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(it.title || '（无标题）')) + '</span>'
+        const inScene = !!sceneWokeSet[it.id];
+        hitIdSet[it.id] = 1;
+        hitRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(it.title || '（无标题）'))
+          + (inScene ? ' <span class="sjda-scenebadge">场景在场</span>' : '') + '</span>'
           + '<span class="sjda-v">第 ' + (at + 1) + ' 楼 · 粘性剩 ' + left + ' 轮'
           + (it.rel ? ' · 关系' : '') + '</span></div>');
       }
     }
-    /* v6.13.0：场景在场自动唤醒条目（不占 20 触发配额，不写 hits） */
-    const sceneWokeIds = activeSceneWakeIds(readBase());
+    /* v6.13.0：仅列出未靠触发命中、纯粹由场景自动唤醒的条目（不占 20 触发配额，不写 hits） */
     const sceneWokeRows = [];
     for (const id of sceneWokeIds) {
-      const oi = findItemById(readBase(), id);
+      if (hitIdSet[id]) continue;
+      const oi = findItemById(fullBase, id);
       if (!oi || !oi.item || !isItemOn(oi.item)) continue;
       const kindLbl = oi.cat === '地理环境' ? '当前地点' : '在场人物';
       sceneWokeRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(oi.item.title || '（无标题）'))
