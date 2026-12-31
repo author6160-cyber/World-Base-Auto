@@ -382,6 +382,7 @@
         + '<div class="sjda-tplops">'
         + '<button class="sjda-mini" data-sjda-tpluse="' + esc(t.name) + '">套用到本聊天</button>'
         + '<button class="sjda-mini" data-sjda-tplreplace="' + esc(t.name) + '" title="把本聊天当前的设定整体写回这套模板（名称与用户绑定不变）">用本聊天替换</button>'
+        + '<button class="sjda-mini sjda-mini-ai" data-sjda-tpldiff="' + esc(t.name) + '" title="对比本聊天与该模板，按需勾选增量回写（不删除模板既有条目）">增量同步…</button>'
         + '<button class="sjda-mini" ' + bindAttr + '>' + esc(bindTxt) + '</button>'
         + '<button class="sjda-mini" data-sjda-tpldef="' + esc(t.name) + '">' + (isDef ? '取消默认' : '设为新聊天默认') + '</button>'
         + '<button class="sjda-mini" data-sjda-tplren="' + esc(t.name) + '">改名</button>'
@@ -577,6 +578,335 @@
     const on = tplSkipped();
     tplSetSkip(!on);
     toast('success', on ? '本聊天已恢复「自动套用模板」。' : '本聊天不会再自动套用模板了。');
+    doTemplates();
+  }
+
+  /* ---------- v6.15.0 模板库「增量 Diff 回写」（绝不删除模板既有条目） ---------- */
+  function tplCtrlSig(it) {
+    const tr = Array.isArray(it && it.trigger) ? it.trigger.map((x) => String(x || '').trim()).filter(Boolean) : [];
+    return JSON.stringify({
+      trigger: tr,
+      sticky: Number(it && it.sticky) || 0,
+      follow: !!(it && it.follow),
+      lock: !!(it && it.lock),
+      orgLock: !!(it && it.orgLock),
+      on: !(it && it.on === false),
+    });
+  }
+  function tplItemDiffSummary(chatIt, tplIt) {
+    const diffs = [];
+    const cf = (chatIt && chatIt.fields) || {};
+    const tf = (tplIt && tplIt.fields) || {};
+    const keys = Array.from(new Set(Object.keys(cf).concat(Object.keys(tf))));
+    const fChanged = keys.filter((k) => String(cf[k] == null ? '' : cf[k]) !== String(tf[k] == null ? '' : tf[k]));
+    if (fChanged.length) diffs.push('字段变化：' + fChanged.slice(0, 4).join('、') + (fChanged.length > 4 ? '等' : ''));
+    const ctr = (a, b) => JSON.stringify((a || []).map((x) => String(x || '').trim()).filter(Boolean)) !== JSON.stringify((b || []).map((x) => String(x || '').trim()).filter(Boolean));
+    if (ctr(chatIt.trigger, tplIt.trigger)) diffs.push('触发词变化');
+    if ((Number(chatIt.sticky) || 0) !== (Number(tplIt.sticky) || 0)) diffs.push('粘性变化');
+    if (!!(chatIt.on === false) !== !!(tplIt.on === false)) diffs.push('启停状态变化');
+    if (!!chatIt.follow !== !!tplIt.follow) diffs.push('跟随变化');
+    if (!!chatIt.lock !== !!tplIt.lock) diffs.push('锁定变化');
+    if (!!chatIt.orgLock !== !!tplIt.orgLock) diffs.push('禁整变化');
+    const cs = normSecrets(chatIt.secrets, chatIt.id).map((s) => normSecretTextKey(s.text) + ':' + (s.knowIds || []).slice().sort().join(',') + ':' + (s.knowNote || '')).sort().join('|');
+    const ts = normSecrets(tplIt.secrets, tplIt.id).map((s) => normSecretTextKey(s.text) + ':' + (s.knowIds || []).slice().sort().join(',') + ':' + (s.knowNote || '')).sort().join('|');
+    if (cs !== ts) diffs.push('秘密变化');
+    if (isPlayerItem(chatIt) && JSON.stringify(normPlayerExt(chatIt.playerExt)) !== JSON.stringify(normPlayerExt(tplIt.playerExt))) {
+      diffs.push('玩家状态变化');
+    }
+    return diffs.join('；') || '内容有差异';
+  }
+  function tplEndSemKey(base, id) {
+    const loc = findItemById(base, id);
+    if (!loc || !loc.item) return '';
+    if (isPlayerItem(loc.item)) return 'player';
+    return itemMatchKey(base, loc.cat, loc.item);
+  }
+  function tplRelSemSig(base, relItem) {
+    const r = relItem && relItem.rel;
+    if (!r) return '';
+    const ka = tplEndSemKey(base, r.a);
+    const kb = tplEndSemKey(base, r.b);
+    if (!ka || !kb) return '';
+    const k = String(r.kind || '');
+    const ab = String(r.ab || '').trim();
+    const ba = String(r.ba || '').trim();
+    return [k, ka, kb, ab, ba].join('\u0001');
+  }
+  function diffBaseToTemplate(chatBase, tplBase) {
+    const cb = chatBase || { cats: [] };
+    const tb = tplBase || { cats: [] };
+    const tplByKey = {};
+    for (const c of (tb.cats || [])) {
+      if (!c || c.name === REL_CAT_NAME) continue;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel) continue;
+        tplByKey[itemMatchKey(tb, c.name, it)] = { cat: c.name, item: it };
+      }
+    }
+    const addedItems = [];
+    const changedItems = [];
+    for (const c of (cb.cats || [])) {
+      if (!c || c.name === REL_CAT_NAME) continue;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel) continue;
+        const key = itemMatchKey(cb, c.name, it);
+        const hit = tplByKey[key];
+        if (!hit) {
+          addedItems.push({ id: it.id, cat: c.name, sub: String(it.sub || ''), title: String(it.title || ''), key, item: it });
+        } else if (fieldsSig(it) !== fieldsSig(hit.item) || tplCtrlSig(it) !== tplCtrlSig(hit.item)) {
+          changedItems.push({
+            id: it.id,
+            tplId: hit.item.id,
+            cat: c.name,
+            sub: String(it.sub || ''),
+            title: String(it.title || ''),
+            key,
+            diffSummary: tplItemDiffSummary(it, hit.item),
+            item: it,
+          });
+        }
+      }
+    }
+    const tplRelSigs = new Set();
+    const trc = relCatOf(tb);
+    for (const r of ((trc && trc.items) || [])) {
+      if (!r || !r.rel || !isItemOn(r)) continue;
+      const sig = tplRelSemSig(tb, r);
+      if (sig) tplRelSigs.add(sig);
+    }
+    const addedRels = [];
+    const crc = relCatOf(cb);
+    for (const r of ((crc && crc.items) || [])) {
+      if (!r || !r.rel || !isItemOn(r)) continue;
+      const sig = tplRelSemSig(cb, r);
+      if (!sig || tplRelSigs.has(sig)) continue;
+      const la = findItemById(cb, r.rel.a);
+      const lb = findItemById(cb, r.rel.b);
+      const label = ((la && la.item && la.item.title) || '?')
+        + ' —[' + ((REL_DEFS[r.rel.kind] && REL_DEFS[r.rel.kind].label) || r.rel.kind)
+        + (r.rel.ab ? ':' + r.rel.ab : '') + ']→ '
+        + ((lb && lb.item && lb.item.title) || '?');
+      addedRels.push({
+        sig,
+        kind: String(r.rel.kind || ''),
+        aKey: tplEndSemKey(cb, r.rel.a),
+        bKey: tplEndSemKey(cb, r.rel.b),
+        ab: String(r.rel.ab || ''),
+        ba: String(r.rel.ba || ''),
+        label,
+        edge: r,
+      });
+    }
+    return { addedItems, changedItems, addedRels, total: addedItems.length + changedItems.length + addedRels.length };
+  }
+
+  function applyTemplateIncrementalSync(tplName, sel) {
+    const r = tplLoadLib();
+    if (r.unavailable) return { ok: false, error: '全局存储不可用' };
+    const t = tplFind(r.lib, tplName);
+    if (!t || t.schema !== 2) return { ok: false, error: '找不到 v2 基础模板：' + tplName };
+    const chatBase = readBase();
+    const diff = diffBaseToTemplate(chatBase, t.base);
+    const addSet = new Set((sel && Array.isArray(sel.addIds)) ? sel.addIds : []);
+    const updSet = new Set((sel && Array.isArray(sel.updIds)) ? sel.updIds : []);
+    const relSet = new Set((sel && Array.isArray(sel.relSigs)) ? sel.relSigs : []);
+    const next = JSON.parse(JSON.stringify(t.base || emptyBase()));
+
+    const findOrCreateCat = (catName) => {
+      let c = (next.cats || []).find((x) => x.name === catName);
+      if (!c) { c = { id: newId(), name: catName, items: [] }; next.cats.push(c); }
+      return c;
+    };
+    const buildIdByTitle = (b) => {
+      const m = {};
+      for (const c of (b.cats || [])) {
+        if (!c || c.name === REL_CAT_NAME) continue;
+        for (const it of (c.items || [])) {
+          if (!it || it.rel) continue;
+          const t0 = String(it.title || '').trim();
+          if (t0 && !m[t0]) m[t0] = it.id;
+        }
+      }
+      return m;
+    };
+    const buildIdBySemKey = (b) => {
+      const m = {};
+      for (const c of (b.cats || [])) {
+        if (!c || c.name === REL_CAT_NAME) continue;
+        for (const it of (c.items || [])) {
+          if (!it || it.rel) continue;
+          m[itemMatchKey(b, c.name, it)] = it.id;
+          if (isPlayerItem(it)) m.player = it.id;
+        }
+      }
+      return m;
+    };
+    const remapSecretsToTarget = (srcSecrets, targetItemId, srcBase, dstBase) => {
+      if (!Array.isArray(srcSecrets) || !srcSecrets.length) return [];
+      const dstByTitle = buildIdByTitle(dstBase);
+      const dstByKey = buildIdBySemKey(dstBase);
+      return srcSecrets.map((s) => {
+        const knowIds = [];
+        for (const kid of (s.knowIds || [])) {
+          const sl = findItemById(srcBase, kid);
+          if (!sl || !sl.item) continue;
+          const sk = isPlayerItem(sl.item) ? 'player' : itemMatchKey(srcBase, sl.cat, sl.item);
+          const mapped = dstByKey[sk] || dstByTitle[String(sl.item.title || '').trim()];
+          if (mapped && knowIds.indexOf(mapped) < 0) knowIds.push(mapped);
+        }
+        return Object.assign({}, s, { id: s.id || newId(), knowIds });
+      }).filter((x) => String(x.text || '').trim());
+    };
+
+    const geoAdded = [];
+    let added = 0, updated = 0;
+    const chatToNewId = {};
+
+    /* 1. 新增条目（生成新 ID；地理条目待本批全部加入后补齐 parent） */
+    for (const a of diff.addedItems) {
+      if (!addSet.has(a.id)) continue;
+      const cloned = JSON.parse(JSON.stringify(a.item));
+      const freshId = newId();
+      cloned.id = freshId;
+      chatToNewId[a.id] = freshId;
+      if (a.cat === '地理环境') {
+        geoAdded.push({ cloned, origParent: String(a.item.parent || '') });
+        cloned.parent = '';
+      }
+      findOrCreateCat(a.cat).items.push(cloned);
+      added++;
+    }
+    /* 补齐新增地理条目 parent */
+    const dstGeoByTitle = {};
+    const dstGeoByKey = {};
+    const dstGeoCat = (next.cats || []).find((x) => x.name === '地理环境');
+    for (const g of ((dstGeoCat && dstGeoCat.items) || [])) {
+      if (!g || g.rel) continue;
+      dstGeoByTitle[String(g.title || '').trim()] = g.id;
+      dstGeoByKey[itemMatchKey(next, '地理环境', g)] = g.id;
+    }
+    for (const ga of geoAdded) {
+      if (!ga.origParent) continue;
+      if (chatToNewId[ga.origParent]) { ga.cloned.parent = chatToNewId[ga.origParent]; continue; }
+      const pl = findItemById(chatBase, ga.origParent);
+      if (pl && pl.item) {
+        const pKey = itemMatchKey(chatBase, '地理环境', pl.item);
+        ga.cloned.parent = dstGeoByKey[pKey] || dstGeoByTitle[String(pl.item.title || '').trim()] || '';
+      }
+    }
+
+    /* 2. 更新已有条目（保留模板原 id，不断开模板既有关系边） */
+    const updatedPairs = [];
+    for (const u of diff.changedItems) {
+      if (!updSet.has(u.id)) continue;
+      const loc = findItemById(next, u.tplId);
+      if (!loc || !loc.item) continue;
+      loc.item.fields = JSON.parse(JSON.stringify(u.item.fields || {}));
+      loc.item.trigger = Array.isArray(u.item.trigger) ? u.item.trigger.slice() : [];
+      loc.item.sticky = Number(u.item.sticky) || 0;
+      loc.item.follow = !!u.item.follow;
+      loc.item.lock = !!u.item.lock;
+      loc.item.orgLock = !!u.item.orgLock;
+      loc.item.on = !(u.item.on === false);
+      if (isPlayerItem(u.item)) {
+        loc.item.playerExt = normPlayerExt(u.item.playerExt);
+      }
+      updatedPairs.push({ src: u.item, dst: loc.item });
+      updated++;
+    }
+    /* 在全部新增/更新条目就绪后再重映射 secrets[].knowIds */
+    for (const a of diff.addedItems) {
+      if (!addSet.has(a.id) || !chatToNewId[a.id]) continue;
+      const loc = findItemById(next, chatToNewId[a.id]);
+      if (loc && loc.item && Array.isArray(a.item.secrets) && a.item.secrets.length) {
+        loc.item.secrets = remapSecretsToTarget(a.item.secrets, loc.item.id, chatBase, next);
+      }
+    }
+    for (const p of updatedPairs) {
+      if (Array.isArray(p.src.secrets)) {
+        p.dst.secrets = remapSecretsToTarget(p.src.secrets, p.dst.id, chatBase, next);
+      }
+    }
+
+    /* 3. 新增关系边（按语义键对齐两端 ID） */
+    const dstSem = buildIdBySemKey(next);
+    let relsAdded = 0, relsSkipped = 0;
+    for (const rel of diff.addedRels) {
+      if (!relSet.has(rel.sig)) continue;
+      const aId = dstSem[rel.aKey];
+      const bId = dstSem[rel.bKey];
+      if (!aId || !bId || aId === bId) { relsSkipped++; continue; }
+      const up = relUpsert(next, rel.kind, aId, bId, rel.ab, rel.ba);
+      if (up && up.ok) relsAdded++;
+      else relsSkipped++;
+    }
+
+    t.base = normBase(next);
+    t.updatedAt = tplNow();
+    if (!tplSaveLib(r.lib)) return { ok: false, error: '保存失败（全局存储写入被拒绝）。' };
+    return { ok: true, added, updated, relsAdded, relsSkipped };
+  }
+
+  function openTplDiffSheet(tplName) {
+    const r = tplLoadLib();
+    if (r.unavailable) { toast('error', '全局存储不可用。'); return; }
+    const t = tplFind(r.lib, tplName);
+    if (!t || t.schema !== 2) { toast('warning', '找不到 v2 基础模板：' + tplName); return; }
+    const diff = diffBaseToTemplate(readBase(), t.base);
+    if (!diff.total) {
+      openSheet({
+        title: '增量同步模板 · ' + tplName,
+        body: '<div class="sjda-relempty">当前聊天与模板《' + esc(tplName) + '》在新增条目、字段差异与新增关系上完全一致，无需回写。</div>',
+        foot: '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
+      });
+      return;
+    }
+    const secHtml = (title, items, render) => !items.length ? ''
+      : ('<div class="sjda-tpldiff-sec"><div class="sjda-tpldiff-h">' + esc(title) + '（' + items.length + '）</div>' + items.map(render).join('') + '</div>');
+    const body = '<div class="sjda-sheetnote" style="margin-top:0">对比当前聊天 → 模板《<b>' + esc(tplName) + '</b>》。<b>绝不删除</b>模板中已有条目，保留模板名称、默认状态与用户绑定。</div>'
+      + '<div class="sjda-itemrelacts" style="margin:6px 0">'
+      + '<button class="sjda-mini" data-sjda-tpldiffsel="all">全选</button>'
+      + '<button class="sjda-mini" data-sjda-tpldiffsel="none">清空</button>'
+      + '</div>'
+      + secHtml('当前聊天新增条目', diff.addedItems, (x) =>
+        '<label class="sjda-tpldiff-row"><input type="checkbox" data-sjda-td-add="' + esc(x.id) + '" checked>'
+        + '<span><b>' + esc(x.title || '（未命名）') + '</b> <span class="sjda-tplmeta">' + esc(x.cat + (x.sub ? '·' + x.sub : '')) + '</span></span></label>'
+      )
+      + secHtml('有变更的条目', diff.changedItems, (x) =>
+        '<label class="sjda-tpldiff-row"><input type="checkbox" data-sjda-td-upd="' + esc(x.id) + '" checked>'
+        + '<span><b>' + esc(x.title || '（未命名）') + '</b> <span class="sjda-tplmeta">' + esc(x.cat + (x.sub ? '·' + x.sub : '')) + '</span>'
+        + '<div class="sjda-tpldiff-sub">' + esc(x.diffSummary) + '</div></span></label>'
+      )
+      + secHtml('新增关系边', diff.addedRels, (x) =>
+        '<label class="sjda-tpldiff-row"><input type="checkbox" data-sjda-td-rel="' + esc(x.sig) + '" checked>'
+        + '<span>' + esc(x.label) + '</span></label>'
+      );
+    openSheet({
+      title: '增量同步模板 · ' + tplName,
+      body,
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button>'
+        + '<button class="sjda-btn sjda-btn-primary" data-sjda-tpldiffok="' + esc(tplName) + '">回写勾选项到模板</button>',
+    });
+  }
+  function tplDiffToggleAll(on) {
+    const sh = sheetEl();
+    if (!sh || !sh.querySelectorAll) return;
+    Array.from(sh.querySelectorAll('[data-sjda-td-add],[data-sjda-td-upd],[data-sjda-td-rel]')).forEach((el) => { el.checked = !!on; });
+  }
+  function tplDiffCommit(tplName) {
+    const sh = sheetEl();
+    if (!sh || !sh.querySelectorAll) return;
+    const addIds = Array.from(sh.querySelectorAll('[data-sjda-td-add]')).filter((el) => el.checked).map((el) => el.getAttribute('data-sjda-td-add'));
+    const updIds = Array.from(sh.querySelectorAll('[data-sjda-td-upd]')).filter((el) => el.checked).map((el) => el.getAttribute('data-sjda-td-upd'));
+    const relSigs = Array.from(sh.querySelectorAll('[data-sjda-td-rel]')).filter((el) => el.checked).map((el) => el.getAttribute('data-sjda-td-rel'));
+    if (!addIds.length && !updIds.length && !relSigs.length) {
+      toast('warning', '请至少勾选一项要回写的变更。');
+      return;
+    }
+    const res = applyTemplateIncrementalSync(tplName, { addIds, updIds, relSigs });
+    if (!res.ok) { toast('error', res.error || '增量同步失败'); return; }
+    toast('success', '已增量同步《' + tplName + '》：新增 ' + res.added + ' 条、更新 ' + res.updated + ' 条、新增关系 ' + res.relsAdded + ' 条'
+      + (res.relsSkipped ? '（跳过 ' + res.relsSkipped + ' 条端点缺失关系）' : '') + '。');
     doTemplates();
   }
 

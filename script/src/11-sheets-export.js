@@ -1270,6 +1270,10 @@
       if (Object.keys(cm).length) extra.catsCfg = { v: 1, cats: cm };
     }
     if (typeof port.叙事视角 === 'string' && PLAY_MODES.indexOf(port.叙事视角) >= 0) extra.playMode = port.叙事视角;
+    if (Array.isArray(port.前传编年史) && port.前传编年史.length) {
+      const pq = port.前传编年史.filter((x) => x && typeof x === 'object' && String(x.内容 != null ? x.内容 : (x.text != null ? x.text : '')).trim());
+      if (pq.length) extra.prequel = pq;
+    }
     /* v4.0.14：导入 / 合并后按地理树归一位置关系（只留最具体的一处；不写回收站）。 */
     try { placeNormalize(base, { noFx: true }); } catch (e) {}
     return { ok: true, base: normBase(base), report: { addedItems: countItems(base), addedCats: [], skipped: [], conflicts: [], errors: [] }, extra: extra };
@@ -1438,6 +1442,9 @@
         + '<div class="sjda-setrow" data-sjda-diaglog="1">'
         + '<span class="sjda-setmain"><span class="sjda-settitle">诊断日志 · ' + nLog + ' 条</span><span class="sjda-setsub">最近几十轮的 AI 写入结果、注入字数与警告。出问题时进来复制即可。</span></span>'
         + '<span class="sjda-setarr">›</span></div>'
+        + '<div class="sjda-setrow" data-sjda-explorebook="1">'
+        + '<span class="sjda-setmain"><span class="sjda-settitle">导出标准 ST 世界书</span><span class="sjda-setsub">无损转为原生 SillyTavern 世界书 JSON（脱离本插件可用）。</span></span>'
+        + '<span class="sjda-setarr">›</span></div>'
         + '<label class="sjda-setrow"><span class="sjda-setmain"><span class="sjda-settitle">注入玩家状态</span><span class="sjda-setsub">把【玩家】块放在注入最前（常驻）；关闭后不注入（全局设置，不随导出）。</span></span>'
         + '<input type="checkbox" data-sjda-pswitch="1"' + (playerInjectOn() ? ' checked' : '') + '></label>'
         + '</div>'
@@ -1584,14 +1591,17 @@
     else { box.textContent = ''; box.style.display = 'none'; }
   }
 
-  /* v6.5.0：导出可选附带项（分类配置 / 叙事视角） */
-  const exportInc = { cats: false, play: false };
+  /* v6.5.0：导出可选附带项（分类配置 / 叙事视角）；v6.15.0：前传编年史（续集继承） */
+  const exportInc = { cats: false, play: false, chronicle: false };
   function buildExportText(base) {
     const port = portableOfBase(base);
     if (exportInc.cats) {
       try { const cc = readCatsCfg(); if (Object.keys(cc.cats || {}).length) port.分类配置 = cc; } catch (e) {}
     }
     if (exportInc.play) { try { port.叙事视角 = readPlayMode(); } catch (e) {} }
+    if (exportInc.chronicle) {
+      try { const pq = exportChroniclePortable(readStory()); if (pq.length) port.前传编年史 = pq; } catch (e) {}
+    }
     return JSON.stringify(port, null, 2);
   }
   function doExport() {
@@ -1621,6 +1631,7 @@
       + '<div class="sjda-itemrelacts" style="margin-top:2px;flex-wrap:wrap">'
       + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="cats"' + (exportInc.cats ? ' checked' : '') + '> 分类配置</label>'
       + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="play"' + (exportInc.play ? ' checked' : '') + '> 叙事视角</label>'
+      + '<label class="sjda-secrow" style="margin:0"><input type="checkbox" data-sjda-expinc="chronicle"' + (exportInc.chronicle ? ' checked' : '') + '> 前传编年史（续集继承）</label>'
       + '</div>';
     openSheet({
       title: legacy ? '导出旧结构（版本 1）' : '导出设定（版本 2）',
@@ -1630,6 +1641,7 @@
         + '<div class="sjda-sheetnote ' + (copied ? 'sjda-sheetok">✓ 已复制到剪贴板，可直接去目标聊天粘贴' : 'sjda-sheetbad">✗ 复制到剪贴板失败 —— 请点下面的文本框全选后手动复制') + '</div>'
         + '<textarea class="sjda-sheetarea" data-sjda-exporttext="1" readonly>' + esc(text) + '</textarea>',
       foot: '<button class="sjda-btn" data-sjda-sheetcopy="1">再复制一次</button>'
+        + (!legacy ? '<button class="sjda-btn" data-sjda-explorebook="1" title="转为标准 SillyTavern 世界书 JSON">导出 ST 世界书</button>' : '')
         + '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetsave="1" title="部分设备的浏览器不允许下载；失败就用复制">保存为文件</button>'
         + '<button class="sjda-btn sjda-btn-close" data-sjda-sheetclose="1">关闭</button>',
     });
@@ -1772,9 +1784,12 @@
 
   /* v1.9.0：名词库 / 「转为引用」/ 正文纯文字扫描 一并删除（[[ ]] 机制整体下线）。 */
 
-  /* v6.5.0：应用导入文件里的可选附带项（分类配置 / 叙事视角） */
+  /* v6.5.0：应用导入文件里的可选附带项（分类配置 / 叙事视角）；v6.15.0：前传编年史（替换与合并均支持） */
   function applyImportExtra(extra, merge) {
     if (!extra || typeof extra !== 'object') return;
+    if (Array.isArray(extra.prequel) && extra.prequel.length) {
+      try { importChronicleAsPrequel(extra.prequel, !!merge); } catch (e) {}
+    }
     if (merge) return;
     if (extra.catsCfg) {
       try { writeCatsCfg(extra.catsCfg); applyCatsRuntime(); } catch (e) {}
@@ -1793,6 +1808,7 @@
     if (!r.ok) { sheetErr(r.error); return; }        // 不清空输入，方便改
     const w = hostWin();
     const n = countItems(r.base);
+    const pqCount = (r.extra && Array.isArray(r.extra.prequel)) ? r.extra.prequel.length : 0;
     const legacy = isLegacyChat();
 
     if (merge && legacy) {
@@ -1803,7 +1819,9 @@
     if (!merge) {
       const curB = readBase();
       const willSnap = legacy ? true : countItems(curB) > 0;
-      if (w.confirm && !w.confirm('将替换为 ' + n + ' 条设定（版本 2）。\n'
+      if (w.confirm && !w.confirm('将替换为 ' + n + ' 条设定（版本 2）'
+        + (pqCount ? '，并继承 ' + pqCount + ' 卷前传编年史' : '')
+        + '。\n'
         + (willSnap ? '当前的设定会先存一份到「最近删除」，之后可以换回来。\n' : '')
         + '继续？')) return;
       UI.catId = null; UI.itemId = null; UI.mode = 'read';
@@ -1814,7 +1832,9 @@
       try { applyImportExtra(r.extra, false); } catch (e) {}
       tplUsedWrite(null);
       inject(); closeSheet(); rerender();
-      toast('success', '已导入 ' + n + ' 条设定（版本 2）。'
+      toast('success', '已导入 ' + n + ' 条设定（版本 2）'
+        + (pqCount ? '，并继承 ' + pqCount + ' 卷前传编年史' : '')
+        + '。'
         + (snapped ? '原来的设定已存进「最近删除」，可以换回来。' : ''));
       return;
     }
@@ -1822,13 +1842,14 @@
     // ---- 合并 ----
     const mg = mergeBase(readBase(), r.base);
     const rep = mg.report;
-    if (!rep.addedItems && !rep.addedRels) {
+    if (!rep.addedItems && !rep.addedRels && !pqCount) {
       toast('info', '没有新内容 —— 文件里的条目当前都已经有了（' + rep.skipped.length + ' 条重复被跳过）。');
       log('合并导入：无新增', JSON.stringify(rep));
       return;                                        // 浮层不关，让用户看清提示
     }
     const preview = '合并预览：\n'
       + '· 新增 ' + rep.addedItems + ' 条设定' + (rep.addedRels ? '、' + rep.addedRels + ' 条关系' : '')
+      + (pqCount ? '\n· 含 ' + pqCount + ' 卷前传编年史（去重追加，标记为不可变前传）' : '')
       + '\n· 跳过 ' + rep.skipped.filter((x) => x.kind !== 'rel').length + ' 条重复（字段完全一样）'
       + (rep.conflicts.length ? '\n· ' + rep.conflicts.length + ' 条同名但字段不同 → 两条都会保留，稍后请自己核对' : '')
       + '\n\n现有设定的 id / 顺序 / 内容不会被动。继续？';
@@ -1838,7 +1859,10 @@
     writeBase(mg.base);
     try { applyImportExtra(r.extra, true); } catch (e) {}
     inject(); closeSheet(); rerender();
-    toast('success', '已合并：新增 ' + rep.addedItems + ' 条设定' + (rep.addedRels ? '、' + rep.addedRels + ' 条关系' : '') + ' / 跳过 ' + rep.skipped.length + ' 条重复。');
+    toast('success', '已合并：新增 ' + rep.addedItems + ' 条设定'
+      + (rep.addedRels ? '、' + rep.addedRels + ' 条关系' : '')
+      + (pqCount ? '、前传编年史 ' + pqCount + ' 卷' : '')
+      + ' / 跳过 ' + rep.skipped.length + ' 条重复。');
     if (rep.conflicts.length) {
       toast('warning', '同名但字段不同、两条都保留了：' + rep.conflicts.slice(0, 3)
         .map((x) => '「' + (x.title || '(无标题)') + '」')
@@ -1969,6 +1993,8 @@
       if (t.getAttribute('data-sjda-beat-text') != null) { syncNextDraftFromDom(); refreshNextDraftUi(); return; }
       /* v6.9.0 助手抽屉草稿 */
       if (t.getAttribute('data-sjda-assistin') != null) { assistDraftInput = String(t.value || ''); return; }
+      /* v6.15.0 图谱关键词过滤 */
+      if (t.getAttribute('data-sjda-graphq') != null) { graphSheetState.query = String(t.value || ''); paintGraphSheet(); return; }
       /* v6.0.0 分类浮层：提示词字数实时更新 */
       if (t.getAttribute('data-sjda-catprompt') != null) {
         const row = t.closest ? t.closest('[data-sjda-catcfgrow]') : null;
@@ -2149,6 +2175,19 @@
         const k = String(t.getAttribute('data-sjda-expinc') || '');
         if (Object.prototype.hasOwnProperty.call(exportInc, k)) exportInc[k] = !!t.checked;
         try { doExport(); } catch (e) {}
+        return;
+      }
+      /* v6.15.0：编年史导出选项 / ST 世界书导出选项 */
+      if (t.getAttribute('data-sjda-chrnopt') != null) {
+        const k = String(t.getAttribute('data-sjda-chrnopt') || '');
+        if (Object.prototype.hasOwnProperty.call(chronicleSheetState, k)) chronicleSheetState[k] = !!t.checked;
+        paintChronicleSheet();
+        return;
+      }
+      if (t.getAttribute('data-sjda-loreopt') != null) {
+        const k = String(t.getAttribute('data-sjda-loreopt') || '');
+        if (Object.prototype.hasOwnProperty.call(loreExpOpts, k)) loreExpOpts[k] = !!t.checked;
+        paintLorebookExportSheet();
         return;
       }
       /* v5.2.0：设定维护模式（主 API / 副 API）+ 最近对话轮数 */
@@ -2529,6 +2568,37 @@
           }
         },
         'data-sjda-tplbkrun':   () => tplBackupDo(),
+        /* v6.15.0：分视角图谱 / 编年史阅读导出 / ST 世界书导出 / 模板增量同步 */
+        'data-sjda-graphview':  (v) => { graphSheetState.view = v; paintGraphSheet(); },
+        'data-sjda-gnode':      (v) => { graphSheetState.selId = (graphSheetState.selId === v) ? '' : v; paintGraphSheet(); },
+        'data-sjda-gforce':     (v) => { toggleForce(v); paintGraphSheet(); },
+        'data-sjda-chrnmode':   (v) => { chronicleSheetState.mode = (v === 'md') ? 'md' : 'read'; paintChronicleSheet(); },
+        'data-sjda-chrncopy':   () => {
+          const md = storyChronicleToMarkdown(readStory(), readBase(), chronicleSheetState);
+          const ok = copyText(md);
+          toast(ok ? 'success' : 'error', ok ? '已复制编年史 Markdown。' : '复制失败，请切换到 Markdown 原文手动复制。');
+        },
+        'data-sjda-chrnsave':   () => {
+          const md = storyChronicleToMarkdown(readStory(), readBase(), chronicleSheetState);
+          saveTextAsFile(md, '世界基底-编年史-' + stamp() + '.md', 'text/markdown;charset=utf-8');
+        },
+        'data-sjda-explorebook': () => openLorebookExportSheet(),
+        'data-sjda-lorecopy':   () => {
+          const sh = sheetEl();
+          const ta = sh && sh.querySelector('[data-sjda-loretext]');
+          const txt = ta ? ta.value : JSON.stringify(baseToStLorebook(readBase(), loreExpOpts), null, 2);
+          const ok = copyText(txt);
+          toast(ok ? 'success' : 'error', ok ? '已复制 ST 世界书 JSON。' : '复制失败，请全选文本框手动复制。');
+        },
+        'data-sjda-loresave':   () => {
+          const sh = sheetEl();
+          const ta = sh && sh.querySelector('[data-sjda-loretext]');
+          const txt = ta ? ta.value : JSON.stringify(baseToStLorebook(readBase(), loreExpOpts), null, 2);
+          saveTextAsFile(txt, '世界基底-ST世界书-' + stamp() + '.json', 'application/json;charset=utf-8');
+        },
+        'data-sjda-tpldiff':    (v) => openTplDiffSheet(v),
+        'data-sjda-tpldiffsel': (v) => tplDiffToggleAll(v === 'all'),
+        'data-sjda-tpldiffok':  (v) => tplDiffCommit(v),
       };
       const PANEL_ACTIONS = {
         /* 点分类 = 展开 / 收起（v1.9.0）。原来是"进入该分类的另一个页面"，
@@ -2565,6 +2635,8 @@
         'data-sjda-fbmore':     () => { UI.fbMore = !UI.fbMore; rerender(); },
         'data-sjda-theme':      () => toggleTheme(),
         'data-sjda-settings':   () => openSettingsSheet(),
+        'data-sjda-graphopen':  () => openGraphSheet(),
+        'data-sjda-chronicle':  () => openChronicleSheet(),
         'data-sjda-restorecats': () => restoreCats(),
         'data-sjda-export':     () => doExport(),
         'data-sjda-import':     () => doImport(),

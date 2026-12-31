@@ -159,6 +159,7 @@
     return '<div class="sjda-pfcard" data-sjda-sumcard="1">'
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">大总结 · 剧情卷宗</span><span class="sjda-pftag">不可变分卷 · L1/L2 森林</span>'
       + '<span class="sjda-grow"></span>'
+      + '<button class="sjda-mini" data-sjda-chronicle="1" title="时间轴阅读或导出为 Markdown 故事梗概">阅读/导出</button>'
       + (last ? '<button class="sjda-mini sjda-mini-danger" data-sjda-sumclear="1">清空</button>' : '')
       + '</div>'
       + volsHtml

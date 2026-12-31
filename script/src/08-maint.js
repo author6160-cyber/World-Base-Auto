@@ -892,6 +892,7 @@
       <span class="sjda-grow"></span>
       <button class="sjda-mini" data-sjda-localaudit="1" title="零 LLM 本地体检：重名、过宽触发词、缺必填、悬空关系、在场未建档">体检</button>
       <button class="sjda-mini" data-sjda-mergeopen="1" title="将同分类两条条目无损合并（全量迁移关系/地理/秘密知晓人）">合并</button>
+      <button class="sjda-mini" data-sjda-graphopen="1" title="分视角关系图谱（角色 / 势力 / 器物 / 地理树）">图谱</button>
       ${cats.length ? `<button class="sjda-mini" data-sjda-toggleall="1" title="${allOpen ? '把所有分类收起' : '把所有分类展开（条目全文一次看完）'}">${allOpen ? '全部收起' : '全部展开'}</button>` : ''}
     </div>`;
   }

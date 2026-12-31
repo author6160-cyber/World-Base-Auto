@@ -32,6 +32,7 @@ const EDITOR_MODULES = [
   '05-ui-core.js',
   '07-ui-pages.js',
   '08-maint.js',
+  '08b-graph-export.js',
   '09-panel.css',
   '10-subapi.js',
   '10b-assist.js',
