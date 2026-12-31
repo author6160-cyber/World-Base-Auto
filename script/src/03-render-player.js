@@ -222,8 +222,41 @@
     return out;
   }
 
+  /* v6.13.0：渲染条目秘密行（非破坏性忽略已删/停用或非人物的 knowIds）。 */
+  function renderSecretLines(it, full, R, stat) {
+    if (!it || !Array.isArray(it.secrets) || !it.secrets.length) return [];
+    const secs = normSecrets(it.secrets, it.id);
+    if (!secs.length) return [];
+    const out = [];
+    for (const s of secs) {
+      const knowNames = [];
+      for (const kid of (s.knowIds || [])) {
+        if (!kid || kid === it.id) continue;
+        const loc = findItemById(full, kid);
+        if (!loc || !loc.item || !isItemOn(loc.item)) continue;
+        if (loc.cat !== '角色') continue;
+        if (!isPlayerItem(loc.item) && String(loc.item.sub || defaultSub('角色')) !== '人物') continue;
+        const nm = (R && R.nameMap && R.nameMap[kid]) || String(loc.item.title || '').trim() || (isPlayerItem(loc.item) ? PLAYER_DEFAULT_NAME : '');
+        if (nm && knowNames.indexOf(nm) < 0) knowNames.push(nm);
+      }
+      if (s.knowNote) {
+        for (const p of String(s.knowNote).split(/[,，、;；]/)) {
+          const pn = p.trim();
+          if (pn && knowNames.indexOf(pn) < 0) knowNames.push(pn);
+        }
+      }
+      const tail = knowNames.length
+        ? ('（知晓人：本人、' + knowNames.join('、') + '；未列角色不知情）')
+        : '（知晓人：仅本人；其余角色不知情）';
+      out.push('秘密：' + s.text + tail);
+      if (stat && typeof stat.secrets === 'number') stat.secrets++;
+    }
+    return out;
+  }
+  const INFO_BOUNDARY_LINE = '【信息边界】标有「知晓人」的秘密仅所列对象知情；未列在场角色严禁凭空识破、借机试探或脱口而出，除非正文自然发生揭露。';
+
   /* 单条的注入行（缩进由 depth 决定；地理树按层递归）。 */
-  function itemRenderLines(it, cat, sub, full, R, hang, depth) {
+  function itemRenderLines(it, cat, sub, full, R, hang, depth, stat) {
     if (!it || !isItemOn(it)) return [];
     const ind = '  '.repeat(depth || 0);
     const cont = ind + '  ';
@@ -245,6 +278,9 @@
       for (let i = 1; i < parts.length; i++) lines.push(cont + '  ' + parts[i]);
     }
     for (const ln of ((hang && hang[it.id]) || [])) lines.push(cont + ln);
+    if (cat === '角色' && (isPlayerItem(it) || String(sub || defaultSub('角色')) === '人物')) {
+      for (const ln of renderSecretLines(it, full, R, stat)) lines.push(cont + ln);
+    }
     if (isGodMode() && isPlayerItem(it) && it.playerExt) {
       const extG = normPlayerExt(it.playerExt);
       const curByIdG = {}; for (const cu of extG.money.currencies) curByIdG[cu.id] = cu;
@@ -300,13 +336,13 @@
   const PLAYER_LEGACY_NAME = '玩家';       // 初版默认名：迁移用 + AI 写 `~ 角色｜玩家｜…` 的兼容别名
   const PLAYER_FIELDS = [
     { k: '性别', t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' }, { k: '种族', t: 'line' },
-    { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' }, { k: '爱好', t: 'line' }, { k: '习惯', t: 'line' }, { k: '性癖', t: 'line' }, { k: '补充', t: 'text' },
+    { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' }, { k: '技能', t: 'text' }, { k: '爱好', t: 'line' }, { k: '习惯', t: 'line' }, { k: '性癖', t: 'line' }, { k: '补充', t: 'text' },
     /* v6.3.0：补 性格 / 内心想法；内心想法仅上帝模式（用户不扮演该角色时）可写、注入、显示 */
     { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' },
     /* v6.6.0：长期规划（作者锁定）/ 规划进展（副 API 记已发生；只注入在场） */
     { k: '长期规划', t: 'text' }, { k: '规划进展', t: 'text' },
   ];
-  const PLAYER_AI_FIELDS = ['年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作', '规划进展'];   // AI 可写；名称 / 性别 / 长期规划 禁改（上帝模式放开常规字段，见 weUpdV2Player）
+  const PLAYER_AI_FIELDS = ['年龄', '性格', '种族', '外貌', '衣装', '技能', '爱好', '习惯', '性癖', '补充', '当前动作', '规划进展'];   // AI 可写；名称 / 性别 / 长期规划 禁改（上帝模式放开常规字段，见 weUpdV2Player）
   const ROLE_STATE_FIELDS = ['当前动作', '内心想法'];
   const STATE_FIELD_LIMIT = { '当前动作': 30, '内心想法': 30 };
   const PLAYER_INJECT_KEY = 'sjda_pinject';                                  // 全局开关（默认开；'0' 关）
@@ -454,6 +490,8 @@
     if (it && it.lock === true) out.lock = true;
     if (it && it.orgLock === true) out.orgLock = true;
     if (it && it.on === false) out.on = false;
+    const pSecs = normSecrets(it && it.secrets, out.id);
+    if (pSecs.length) out.secrets = pSecs;
     return out;
   }
   /* 首次打开玩家页且本聊天无玩家 → 建条目。名称固定写 <user> 宏，注入时由 ST 换成当前用户角色名。读路径绝不调用。 */
@@ -621,9 +659,9 @@
   /* 常驻 `【玩家】` 块（放在 <world_auto> 最前；无玩家 / 开关关 → ''）。
    * withHowto=false（副 API 接管模式给主 AI 的注入）：去掉尾行「【玩家维护】…」——
    * 主 AI 只写正文，维护语法只给管理员看（mgrUserPrompt 走默认 true）。 */
-  function playerBlockText(full, withHowto, keepInGod, relCtx) {
+  function playerBlockText(full, withHowto, keepInGod, relCtx, stat) {
     if (!full || !playerInjectOn()) return '';
-    if (isGodMode() && !keepInGod) return '';      // v6.3.0 上帝模式：玩家条目按普通角色条目渲染，不再走【玩家】块
+    if (isGodMode() && !keepInGod) return '';      // v6.3.0 上帝模式：玩家条目按普通角色渲染，不再走【玩家】块
     const pl = playerOf(full);
     if (!pl || !isItemOn(pl)) return '';
     const R = relCtx || relIndex(full);
@@ -640,7 +678,7 @@
       lines.push(k + '：' + ps[0]);
       for (let i = 1; i < ps.length; i++) lines.push('　' + ps[i]);
     };
-    pushF('性格'); pushF('外貌'); pushF('衣装'); pushF('爱好'); pushF('习惯'); pushF('性癖'); pushF('补充'); pushF('当前动作');
+    pushF('性格'); pushF('外貌'); pushF('衣装'); pushF('技能'); pushF('爱好'); pushF('习惯'); pushF('性癖'); pushF('补充'); pushF('当前动作');
     const withLabel = (x) => x.name + (x.label ? '（' + x.label + '）' : '');
     const aff = (R.affilBy[pl.id] || []).map(withLabel).join('、');
     if (aff) lines.push('所属：' + aff);
@@ -679,8 +717,9 @@
     const fmtIt = (x) => x.name + (x.qty > 1 ? '×' + x.qty : '');
     if (eq.length) lines.push('物品：' + eq.map(fmtIt).join('、'));
     if (oth.length) lines.push('其他物品：' + oth.map((x) => fmtIt(x) + '（' + x.loc + '）').join('、'));
+    for (const ln of renderSecretLines(pl, full, R, stat)) lines.push(ln);
     if (withHowto !== false) {
-      lines.push('【玩家维护】改年龄/性格/种族/外貌/衣装/爱好/习惯/性癖/补充/当前动作：~ 角色｜' + title + '｜字段:值（当前动作写此刻正在做的事 / 处境）；金钱：$ 金钱｜账户｜±金额；新建账户 $ 金钱｜+账户｜币种｜余额:金额（可省=0）；改名 $ 金钱｜~账户｜改名:新名；删除 $ 金钱｜-账户｜转入:另一同币种账户（余额不为 0 必须转入，不能虚空删）；负债：$ 负债｜债主｜±金额（须正文写明借贷）；物品：$ 物品｜+名｜随身｜数量:1（- 减 / ~ 改）；名称/性别不可改。');
+      lines.push('【玩家维护】改年龄/性格/种族/外貌/衣装/技能/爱好/习惯/性癖/补充/当前动作：~ 角色｜' + title + '｜字段:值（当前动作写此刻正在做的事 / 处境）；金钱：$ 金钱｜账户｜±金额；新建账户 $ 金钱｜+账户｜币种｜余额:金额（可省=0）；改名 $ 金钱｜~账户｜改名:新名；删除 $ 金钱｜-账户｜转入:另一同币种账户（余额不为 0 必须转入，不能虚空删）；负债：$ 负债｜债主｜±金额（须正文写明借贷）；物品：$ 物品｜+名｜随身｜数量:1（- 减 / ~ 改）；名称/性别不可改。');
     }
     return '【玩家】\n' + lines.join('\n');
   }
@@ -689,16 +728,19 @@
   function coreText(base, full, withHowto, withStory, keepPlayerInGod) {
     const fb = full || base;
     const rctx = renderCtx(fb);                    // v6.5.0：relIndex 只建一次（玩家块 / 正文共用）
-    const ptext = playerBlockText(fb, withHowto, keepPlayerInGod, rctx.rel);
+    const stat = { secrets: 0 };
+    const ptext = playerBlockText(fb, withHowto, keepPlayerInGod, rctx.rel, stat);
     /* v6.0.0 P4：注入布局 <world_auto> 内顺序 = 【玩家】 → 【当前场景】 → 【剧情纪事】 → 8 类条目。
      * withStory=false（管理员上下文）：场景 / 事件另用独立小节给出，不混进「设定正文」。 */
     const stext = (withStory === false) ? '' : storyInjectText(fb);
-    const body = renderText(base, rctx);
-    return [ptext, stext, body].filter(Boolean).join('\n\n');
+    const body = renderText(base, rctx, stat);
+    const parts = [ptext, stext, body].filter(Boolean);
+    if (stat.secrets > 0) parts.push(INFO_BOUNDARY_LINE);
+    return parts.join('\n\n');
   }
 
   /* 注入正文（v2）：按 CAT_DEFS 顺序；有二级的按「分类 · 二级」分组；每条必带标题名。 */
-  function renderText(base, ctx) {
+  function renderText(base, ctx, stat) {
     const full = (ctx && ctx.full) || base;
     const R = (ctx && ctx.rel) || relIndex(full);
     if (!R.nameMap) {
@@ -727,14 +769,14 @@
             if (isPlayerItem(it) && !godPlayer) continue;          // 玩家单独走【玩家】块（上帝模式改为普通条目渲染）
             const isub = String(it.sub || def.defaultSub || def.subs[0]);
             if (isub !== sub) continue;
-            lines.push(...itemRenderLines(it, def.name, sub, full, R, hang, 0));
+            lines.push(...itemRenderLines(it, def.name, sub, full, R, hang, 0, stat));
           }
           if (lines.length) blocks.push('【' + def.name + ' · ' + sub + '】\n' + lines.join('\n'));
         }
         continue;
       }
       const lines = [];
-      for (const it of c.items) { if (isPlayerItem(it) && !godPlayer) continue; lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0)); }
+      for (const it of c.items) { if (isPlayerItem(it) && !godPlayer) continue; lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0, stat)); }
       if (lines.length) blocks.push('【' + def.name + '】\n' + lines.join('\n'));
     }
     return blocks.join('\n\n');

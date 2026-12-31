@@ -181,10 +181,10 @@
   function weParseLine(raw) {
     const line = String(raw == null ? '' : raw).trim();
     if (!line) return null;
-    const m = line.match(/^([+\-~＝=＃#？?！!＋－～$＄])\s*(.*)$/);
+    const m = line.match(/^([+\-~＝=＃#？?！!＋－～$＄%％])\s*(.*)$/);
     if (!m) return null;
     const sym = m[1].replace(/[＋]/g, '+').replace(/[－]/g, '-').replace(/[～]/g, '~')
-      .replace(/[＝]/g, '=').replace(/[＃]/g, '#').replace(/[？]/g, '?').replace(/[！]/g, '!').replace(/[＄]/g, '$');
+      .replace(/[＝]/g, '=').replace(/[＃]/g, '#').replace(/[？]/g, '?').replace(/[！]/g, '!').replace(/[＄]/g, '$').replace(/[％]/g, '%');
     /* 竖线家族全认：`｜`(全角) `|` `丨`(竖笔画) `∣` `¦` `│` `‖`。空格分隔不认。 */
     let parts = String(m[2] || '').split(/\s*[｜|丨∣¦│‖]\s*/).map((x) => String(x || '').trim());
     parts = parts.filter((x) => x !== '');       // v6.5.0：空段全部过滤（含尾随分隔符）
@@ -1304,6 +1304,118 @@
    * manual：手动重试 / 重扫不受「本轮额度」限制。
    * dry：重放中间态（只改传入的 base，不落盘）；noFx：不写回收站 / 不写反馈箱；
    * layerKey + opIdx：新建 id 的确定性种子（与标题 / 路径无关，重放稳定）。 */
+  /* v6.13.0：% 秘密行解析与执行（新增/合并秘密，或 知晓+: 追加知晓人；走楼层补丁可回退；禁 AI 删除）。 */
+  function weResolveSecretKnowers(base, rawVal, selfId) {
+    const knowIds = [];
+    const knowNotes = [];
+    const pl = playerOf(base);
+    const roleCat = (base.cats || []).find((c) => c && c.name === '角色');
+    const humans = ((roleCat && roleCat.items) || []).filter((x) =>
+      x && !x.rel && !isPlayerItem(x) && isItemOn(x) && String(x.sub || defaultSub('角色')) === '人物');
+    const toks = String(rawVal == null ? '' : rawVal).split(/[,，、;；]/).map((x) => x.trim()).filter(Boolean);
+    for (const tok of toks) {
+      if (/^(仅本人|本人|自己|无|无人|none)$/i.test(tok)) continue;
+      let hitId = '';
+      if (pl && isItemOn(pl) && titleHitsItem(pl, tok)) {
+        hitId = pl.id || PLAYER_ID;
+      } else {
+        const byTitle = humans.filter((x) => String(x.title || '').trim() === tok);
+        if (byTitle.length === 1) {
+          hitId = byTitle[0].id;
+        } else {
+          const byTr = humans.filter((x) => Array.isArray(x.trigger) && x.trigger.some((t) => String(t || '').trim() === tok));
+          if (byTr.length === 1) hitId = byTr[0].id;
+        }
+      }
+      if (hitId) {
+        if (hitId !== selfId && knowIds.indexOf(hitId) < 0) knowIds.push(hitId);
+      } else if (knowNotes.indexOf(tok) < 0) {
+        knowNotes.push(tok);
+      }
+    }
+    return { knowIds, knowNote: normSecretNote(knowNotes.join('、')) };
+  }
+  function weSecretOp(base, parts, ctx) {
+    if (!ctx.replay && isCatOff('角色')) {
+      return { ok: false, why: '分类「角色」已停用，AI 不能写入秘密' };
+    }
+    const name = String((parts && parts[0]) || '').trim();
+    const rawBody = String((parts && parts[1]) || '').trim();
+    if (!name || !rawBody) return { ok: false, why: '秘密行格式：% 角色名｜秘密内容｜知晓:人1,人2' };
+    const pl = playerOf(base);
+    let target = (pl && titleHitsItem(pl, name)) ? pl : null;
+    if (!target) {
+      const loc = weLocateItem(base, '角色', name, '');
+      if (!loc || !loc.ok || !loc.item) return { ok: false, why: (loc && loc.why) || ('找不到角色「' + name + '」') };
+      target = loc.item;
+    }
+    if (!isItemOn(target)) return { ok: false, why: '「' + String(target.title || name) + '」已停用，先启用再写秘密' };
+    if (!isPlayerItem(target) && String(target.sub || defaultSub('角色')) !== '人物') {
+      return { ok: false, why: '「' + String(target.title || name) + '」是动物，动物不支持秘密' };
+    }
+    if (target.lock === true) return { ok: false, why: '「' + String(target.title || name) + '」已锁定，AI 不能改' };
+
+    let appendMode = false;
+    let knowerRaw = '';
+    for (const seg of (parts || []).slice(2)) {
+      const s = String(seg || '').trim();
+      if (!s) continue;
+      if (/^(删除|删|移除)\s*[:：]?/.test(s) || /^知晓\s*[-－]\s*[:：]/.test(s)) {
+        return { ok: false, why: 'AI 不能删除秘密或移除知晓人（仅限作者在面板操作）' };
+      }
+      const mAdd = s.match(/^知晓\s*[+＋]\s*[:：]\s*(.*)$/);
+      if (mAdd) { appendMode = true; knowerRaw = (knowerRaw ? knowerRaw + ',' : '') + mAdd[1]; continue; }
+      const mSet = s.match(/^(?:知晓|知晓人)\s*[:：]\s*(.*)$/);
+      if (mSet) { knowerRaw = (knowerRaw ? knowerRaw + ',' : '') + mSet[1]; continue; }
+      return { ok: false, why: '秘密行含不认识的段：' + s };
+    }
+    const { knowIds, knowNote } = weResolveSecretKnowers(base, knowerRaw, target.id);
+    const cur = normSecrets(target.secrets, target.id);
+    const titleLabel = String(target.title || name);
+
+    if (appendMode) {
+      if (!knowIds.length && !knowNote) return { ok: false, why: '知晓+: 后面缺少有效知晓人' };
+      const kwKey = normSecretTextKey(rawBody);
+      let hits = cur.filter((s) => normSecretTextKey(s.text) === kwKey);
+      if (!hits.length) hits = cur.filter((s) => normSecretTextKey(s.text).indexOf(kwKey) >= 0);
+      if (!hits.length) return { ok: false, why: '「' + titleLabel + '」没有匹配「' + rawBody.slice(0, 20) + '」的已有秘密' };
+      if (hits.length > 1) return { ok: false, why: '关键词命中「' + titleLabel + '」的多条秘密，请写更长或原文' };
+      const hit = hits[0];
+      let changed = false;
+      for (const kid of knowIds) if (hit.knowIds.indexOf(kid) < 0) { hit.knowIds.push(kid); changed = true; }
+      if (knowNote) {
+        const nextNote = normSecretNote((hit.knowNote ? hit.knowNote + '、' : '') + knowNote);
+        if (nextNote !== hit.knowNote) { hit.knowNote = nextNote; changed = true; }
+      }
+      if (!changed) return { ok: true, updated: false, title: '秘密知晓（已存在）：' + titleLabel };
+      target.secrets = cur;
+      return { ok: true, updated: true, title: '秘密知晓+：' + titleLabel };
+    }
+
+    const text = stripRefs(rawBody).replace(/\r\n?/g, ' ').replace(/\n+/g, ' ').trim().slice(0, SECRET_TEXT_MAX);
+    if (!text) return { ok: false, why: '秘密内容为空' };
+    const key = normSecretTextKey(text);
+    const existing = cur.find((s) => normSecretTextKey(s.text) === key);
+    if (existing) {
+      let changed = false;
+      for (const kid of knowIds) if (existing.knowIds.indexOf(kid) < 0) { existing.knowIds.push(kid); changed = true; }
+      if (knowNote) {
+        const nextNote = normSecretNote((existing.knowNote ? existing.knowNote + '、' : '') + knowNote);
+        if (nextNote !== existing.knowNote) { existing.knowNote = nextNote; changed = true; }
+      }
+      if (!changed) return { ok: true, updated: false, title: '秘密（已存在）：' + titleLabel };
+      target.secrets = cur;
+      return { ok: true, updated: true, title: '秘密合并：' + titleLabel };
+    }
+    if (cur.length >= SECRET_MAX_PER_ITEM) {
+      return { ok: false, why: '「' + titleLabel + '」秘密已达上限（' + SECRET_MAX_PER_ITEM + ' 条）' };
+    }
+    const secId = newId('sec|' + String(ctx.layerKey || 'x') + '|' + String(ctx.opIdx || 0) + '|' + key);
+    cur.push({ id: secId, text, knowIds, knowNote });
+    target.secrets = cur;
+    return { ok: true, updated: true, title: '秘密：' + titleLabel };
+  }
+
   function weApply(ops, opts) {
     opts = opts || {};
     const allowAdd = !!opts.allowAdd;
@@ -1376,6 +1488,7 @@
         }
         else if (op.sym === '!') r = weGoalDone(op.parts, { noFx: noFx, silent: silent });
         else if (op.sym === '$') r = wePlayerOp(base, op.parts, ctx);
+        else if (op.sym === '%') r = weSecretOp(base, op.parts, ctx);
         else r = { ok: false, why: '不认识的符号' };
       } catch (e) {
         r = { ok: false, why: '应用出错：' + ((e && e.message) || e) };

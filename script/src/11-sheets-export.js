@@ -687,6 +687,75 @@
   /* --- 导出 / 导入（v2 便携格式）---
    * 导出：{ 版本:2, 分类:[{名称, 条目:[{标题, 二级?, 上级?, 字段{…}, 触发词?, 粘性?, 跟随?, 停用?, 锁定?}]}], 关系:[…] }
    * 导入：只收 版本 2（v1 → 报错并指路桌面编辑器）；全有或全无（任一错误拒收并列出全部错误）。 */
+  /* v6.13.0：秘密导出（知晓人 ID → 标题/宏）与导入原始规整 */
+  function secretsToPortable(base, it) {
+    if (!it || !Array.isArray(it.secrets) || !it.secrets.length) return [];
+    const secs = normSecrets(it.secrets, it.id);
+    const out = [];
+    for (const s of secs) {
+      const knowNames = [];
+      for (const kid of (s.knowIds || [])) {
+        if (!kid || kid === it.id) continue;
+        const loc = findItemById(base, kid);
+        if (!loc || !loc.item || loc.cat !== '角色') continue;
+        if (!isPlayerItem(loc.item) && String(loc.item.sub || defaultSub('角色')) !== '人物') continue;
+        const nm = String(loc.item.title || '').trim() || (isPlayerItem(loc.item) ? PLAYER_DEFAULT_NAME : '');
+        if (nm && knowNames.indexOf(nm) < 0) knowNames.push(nm);
+      }
+      const one = { 内容: s.text };
+      if (knowNames.length) one.知晓人 = knowNames;
+      if (s.knowNote) one.知晓备注 = s.knowNote;
+      out.push(one);
+    }
+    return out;
+  }
+  function bindImportedSecrets(base, pendingList) {
+    if (!Array.isArray(pendingList) || !pendingList.length) return;
+    const pl = playerOf(base);
+    const roleCat = (base.cats || []).find((c) => c && c.name === '角色');
+    const humans = ((roleCat && roleCat.items) || []).filter((x) =>
+      x && !x.rel && !isPlayerItem(x) && String(x.sub || defaultSub('角色')) === '人物');
+    for (const ent of pendingList) {
+      const target = ent && ent.item;
+      const raw = ent && ent.raw;
+      if (!target || !Array.isArray(raw) || !raw.length) continue;
+      const built = [];
+      for (const s0 of raw) {
+        if (!s0 || typeof s0 !== 'object') continue;
+        const text = stripRefs(s0.内容 != null ? s0.内容 : s0.text).replace(/\r\n?/g, ' ').replace(/\n+/g, ' ').trim().slice(0, SECRET_TEXT_MAX);
+        if (!text) continue;
+        const knowIds = [];
+        const notes = [];
+        const rawNote = s0.知晓备注 != null ? s0.知晓备注 : s0.knowNote;
+        if (rawNote) {
+          for (const p of String(rawNote).split(/[,，、;；]/)) {
+            const pn = p.trim();
+            if (pn && notes.indexOf(pn) < 0) notes.push(pn);
+          }
+        }
+        const rawKnow = Array.isArray(s0.知晓人) ? s0.知晓人 : [];
+        for (const nm0 of rawKnow) {
+          const nm = String(nm0 == null ? '' : nm0).trim();
+          if (!nm || /^(仅本人|本人|自己|无|无人)$/.test(nm)) continue;
+          let hitId = '';
+          if (pl && titleHitsItem(pl, nm)) hitId = pl.id || PLAYER_ID;
+          else {
+            const hits = humans.filter((x) => String(x.title || '').trim() === nm);
+            if (hits.length === 1) hitId = hits[0].id;
+          }
+          if (hitId) {
+            if (hitId !== target.id && knowIds.indexOf(hitId) < 0) knowIds.push(hitId);
+          } else if (notes.indexOf(nm) < 0) {
+            notes.push(nm);
+          }
+        }
+        built.push({ id: s0.id || newId('sec|' + target.id + '|' + normSecretTextKey(text)), text, knowIds, knowNote: normSecretNote(notes.join('、')) });
+      }
+      const secs = normSecrets(built, target.id);
+      if (secs.length) target.secrets = secs;
+    }
+  }
+
   /* 玩家 → 便携 `玩家` 对象（v5.0.0）：身份字段 + 金钱（币种/账户/负债，金额用可读表达式）+ 物品；关系仍在 关系 数组里按名称引用 */
   function playerToPortable(base, pl) {
     const ext = normPlayerExt(pl.playerExt);
@@ -699,6 +768,8 @@
     }
     if (Array.isArray(pl.trigger) && pl.trigger.length) o.触发词 = pl.trigger.slice();
     if (pl.sticky != null && pl.sticky !== '') o.粘性 = pl.sticky;
+    const pSecs = secretsToPortable(base, pl);
+    if (pSecs.length) o.秘密 = pSecs;
     const m = ext.money;
     const curById = {}; for (const c of m.currencies) curById[c.id] = c;
     const baseCur = curById[m.base] || m.currencies[0] || null;
@@ -860,6 +931,10 @@
           if (it.follow === true) o.跟随 = true;
           if (it.lock === true) o.锁定 = true;
           if (it.orgLock === true) o.禁整 = true;      // v5.1.0：禁止自动整理
+          if (c.name === '角色' && String(it.sub || defaultSub('角色')) === '人物') {
+            const pSecs = secretsToPortable(base, it);
+            if (pSecs.length) o.秘密 = pSecs;
+          }
           return o;
         }),
       };
@@ -1009,6 +1084,7 @@
     const base = emptyBase();
     const seenCat = {};
     const geoPending = [];
+    const secretPending = [];
     const geoItems = [];
     for (const c of port.分类) {
       const cname = String(c && c.名称 != null ? c.名称 : '').trim();
@@ -1058,6 +1134,9 @@
             geoPending.push({ item: item, parentPath: pp, where: where });
           }
         }
+        if (cname === '角色' && sub === '人物' && Array.isArray(it.秘密) && it.秘密.length) {
+          secretPending.push({ item: item, raw: it.秘密 });
+        }
         target.items.push(item);
       }
     }
@@ -1089,7 +1168,14 @@
       }
     }
     /* v5.0.0：玩家（可选，顶层 `玩家` 对象）——先建玩家条目，关系数组里按玩家名可绑定；重名检测一并覆盖 */
-    if (port.玩家 != null) playerFromPortable(base, port.玩家, errors);
+    if (port.玩家 != null) {
+      playerFromPortable(base, port.玩家, errors);
+      const impPl = playerOf(base);
+      if (impPl && Array.isArray(port.玩家.秘密) && port.玩家.秘密.length) {
+        secretPending.push({ item: impPl, raw: port.玩家.秘密 });
+      }
+    }
+    bindImportedSecrets(base, secretPending);
     /* 重名检测（按判重键） */
     for (const c of base.cats) {
       if (c.name === REL_CAT_NAME) continue;
@@ -1944,6 +2030,9 @@
         lock: qc('[data-sjda-f-lock]') != null ? qc('[data-sjda-f-lock]') : !!(editing && editing.lock === true),
         orgLock: qc('[data-sjda-f-orglock]') != null ? qc('[data-sjda-f-orglock]') : !!(editing && editing.orgLock === true),
         fields: prevFields,
+        secrets: curRoot.querySelector && curRoot.querySelector('[data-sjda-secscope="item"]')
+          ? readSecretsFromDom(curRoot, editing ? editing.id : '', true)
+          : (UI.formDraft && Array.isArray(UI.formDraft.secrets) ? UI.formDraft.secrets : (editing && Array.isArray(editing.secrets) ? JSON.parse(JSON.stringify(editing.secrets)) : [])),
       };
     }
 
@@ -1952,6 +2041,15 @@
     root.addEventListener('change', (e) => {
       const t = e.target;
       if (!t || !t.getAttribute) return;
+      /* v6.13.0 剧情页「当前场景 · 在场人物与地点自动注入」开关 */
+      if (t.getAttribute('data-sjda-scenewake') != null) {
+        const st = readStory();
+        st.sceneWake = !!t.checked;
+        writeStory(st);
+        try { inject(); } catch (err) {}
+        rerender();
+        return;
+      }
       /* v6.10.0 玩家页「允许行动受阻（自然因果）」小开关 */
       if (t.getAttribute('data-sjda-playcausal') != null) {
         writePlayCausal(!!t.checked);
@@ -2171,6 +2269,9 @@
           lock: qc('[data-sjda-f-lock]') != null ? qc('[data-sjda-f-lock]') : !!(editing && editing.lock === true),
           orgLock: qc('[data-sjda-f-orglock]') != null ? qc('[data-sjda-f-orglock]') : !!(editing && editing.orgLock === true),
           fields: prevFields,
+          secrets: curRoot && curRoot.querySelector && curRoot.querySelector('[data-sjda-secscope="item"]')
+            ? readSecretsFromDom(curRoot, editing ? editing.id : '', true)
+            : (UI.formDraft && Array.isArray(UI.formDraft.secrets) ? UI.formDraft.secrets : (editing && Array.isArray(editing.secrets) ? JSON.parse(JSON.stringify(editing.secrets)) : [])),
         };
         rerender();
         return;
@@ -2486,6 +2587,45 @@
         /* ---- v6.0.0 P4 剧情页：场景 / 事件 / 大总结 ---- */
         'data-sjda-sceneedit':  () => openSceneSheet(),
         'data-sjda-sceneok':    () => sceneSheetOk(),
+        'data-sjda-secadd':     (scope) => {
+          const curRoot = panelRoot();
+          if (scope === 'player' && playerDraft) {
+            const pl = playerOf(readBase());
+            const list = readSecretsFromDom(curRoot, pl ? pl.id : PLAYER_ID, true);
+            if (list.length >= SECRET_MAX_PER_ITEM) { toast('warning', '每人最多 ' + SECRET_MAX_PER_ITEM + ' 条秘密。'); return; }
+            list.push({ id: newId(), text: '', knowIds: [], knowNote: '' });
+            playerDraft.cur.secrets = list;
+            rerender();
+          } else {
+            syncItemFormDraft(curRoot);
+            if (!UI.formDraft) return;
+            const list = Array.isArray(UI.formDraft.secrets) ? UI.formDraft.secrets.slice() : [];
+            if (list.length >= SECRET_MAX_PER_ITEM) { toast('warning', '每人最多 ' + SECRET_MAX_PER_ITEM + ' 条秘密。'); return; }
+            list.push({ id: newId(), text: '', knowIds: [], knowNote: '' });
+            UI.formDraft.secrets = list;
+            rerender();
+          }
+        },
+        'data-sjda-secdel':     (v) => {
+          const bar = String(v || '').indexOf('|');
+          const scope = bar >= 0 ? v.slice(0, bar) : 'item';
+          const idx = parseInt(bar >= 0 ? v.slice(bar + 1) : v, 10);
+          const curRoot = panelRoot();
+          if (scope === 'player' && playerDraft) {
+            const pl = playerOf(readBase());
+            const list = readSecretsFromDom(curRoot, pl ? pl.id : PLAYER_ID, true);
+            if (Number.isInteger(idx) && idx >= 0 && idx < list.length) list.splice(idx, 1);
+            playerDraft.cur.secrets = list;
+            rerender();
+          } else {
+            syncItemFormDraft(curRoot);
+            if (!UI.formDraft) return;
+            const list = Array.isArray(UI.formDraft.secrets) ? UI.formDraft.secrets.slice() : [];
+            if (Number.isInteger(idx) && idx >= 0 && idx < list.length) list.splice(idx, 1);
+            UI.formDraft.secrets = list;
+            rerender();
+          }
+        },
         'data-sjda-evnew':      () => openEventSheet(''),
         'data-sjda-evedit':     (v) => openEventSheet(v),
         'data-sjda-evdel':      (v) => eventDel(v),

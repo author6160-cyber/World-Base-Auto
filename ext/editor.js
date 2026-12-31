@@ -35,13 +35,13 @@
  * 安装：酒馆助手 → 脚本库 → 新建脚本 → 粘贴本文件 → 启用；
  *       并导入同目录《世界基底-自动-世界书.json》。
  * ============================================================ */
-export const EDITOR_VERSION = '6.12.0';
+export const EDITOR_VERSION = '6.13.0';
 export function bootEditor() {
   'use strict';
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION = '6.12.0';
+  const VERSION = '6.13.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -128,6 +128,7 @@ export function bootEditor() {
         { k: '性别', req: true, t: 'line' }, { k: '年龄', req: true, t: 'line' }, { k: '性格', req: true, t: 'line' },
         { k: '种族', req: true, t: 'line' }, { k: '外貌', req: true, t: 'text' },
         { k: '衣装', t: 'text' },      // v5.2.0 优化 6：衣装从玩家独有扩为所有角色可空字段（放在 外貌 后、关系字段前）
+        { k: '技能', t: 'text' },      // v6.13.0：纯文字事实能力/专长/境界（仅限人物与玩家；动物无此项）
         { k: '所属势力组织', t: 'rel', rel: 'affil' }, { k: '器物', t: 'rel', rel: 'own', agg: true },
         { k: '爱好', t: 'line' }, { k: '习惯', t: 'line' }, { k: '性癖', t: 'line' }, { k: '宠物', t: 'rel', rel: 'pet', agg: true },
         { k: '补充', t: 'text' },
@@ -156,7 +157,7 @@ export function bootEditor() {
     "地理环境": "地理环境（必填：介绍。可写 位置:方位、上级:地名 —— 地理是树，子条目挂上级下）\n地理：需要上级时才建上级；建好上级，就把该挂其下的现有条目用 ~ 地理环境｜子条目｜上级:新上级 移入。",
     "律法制度": "律法制度（必填：内容、适用范围）",
     "势力组织": "势力组织（必填：介绍。可写 类型:国家 / 政府机构 / 军队 / 协会 / 宗门帮派 / 教会 / 家族 / 公司 / 学校 / 医院 / 基金会 / 俱乐部 / 其他）",
-    "角色": "角色（可写 类别:人物 / 动物。人物必填：性别、年龄、性格、种族、外貌，另有 衣装、爱好、习惯、性癖、补充、当前动作、内心想法。动物必填：性别、种族，另有 年龄、性格、外貌、衣装、习惯、补充、当前动作、内心想法；动物没有性癖）\n衣装：此刻穿着；换装 / 衣着明显变化时 ~ 角色｜名｜衣装:当前穿戴（不写换衣过程，不把衣服写进外貌）。\n习惯与性癖：习惯 = 长期稳定的日常小习惯 / 癖好，性癖 = 亲密关系里的长期偏好（只写人物与玩家，动物没有性癖）；正文明确写到或新揭示时用 ~ 角色｜名｜习惯:…（或 性癖:…）补写 / 覆盖；没写到就空着，不编造、不每轮复述。\n当前状态：当前动作 = 此刻正在做的事 / 处境（客观可见）；内心想法 = 此刻心里的念头（未必说出口）；都只写当下、二三十字以内，不复述性格。变了才用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖，没变不要每轮复述。",
+    "角色": "角色（可写 类别:人物 / 动物。人物必填：性别、年龄、性格、种族、外貌，另有 衣装、技能、爱好、习惯、性癖、补充、当前动作、内心想法。动物必填：性别、种族，另有 年龄、性格、外貌、衣装、习惯、补充、当前动作、内心想法；动物没有技能和性癖）\n衣装：此刻穿着；换装 / 衣着明显变化时 ~ 角色｜名｜衣装:当前穿戴（不写换衣过程，不把衣服写进外貌）。\n技能：事实能力 / 专长 / 境界（只写人物与玩家，无数值等级；动物没有技能）；正文明确展示、习得或变动时 ~ 角色｜名｜技能:…，没写到空着不编造。\n秘密：客观隐藏事实（只写人物与玩家，动物无秘密）；仅在正文明确交代秘密或有人明确得知秘密时写 % 角色名｜秘密内容｜知晓:人1,人2（省略或「仅本人」= 仅本人；追加知晓人用 % 角色名｜关键词｜知晓+:新知晓人）；严禁编造或删除秘密。\n习惯与性癖：习惯 = 长期稳定的日常小习惯 / 癖好，性癖 = 亲密关系里的长期偏好（只写人物与玩家，动物没有性癖）；正文明确写到或新揭示时用 ~ 角色｜名｜习惯:…（或 性癖:…）补写 / 覆盖；没写到就空着，不编造、不每轮复述。\n当前状态：当前动作 = 此刻正在做的事 / 处境（客观可见）；内心想法 = 此刻心里的念头（未必说出口）；都只写当下、二三十字以内，不复述性格。变了才用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖，没变不要每轮复述。",
     "器物": "器物（必填：介绍。可选：特殊功能）",
     "历史": "历史（必填：历史内容）\n「历史」只记正文没演出来的世界背景与旧事（只被暗示的前置旧事、从未交代的背景）；正文已写出的不记。",
     "力量体系": "力量体系（必填：体系内容、适用范围）"
@@ -278,6 +279,8 @@ export function bootEditor() {
     '状态': '当前动作', '当前状况': '当前动作', '近况': '当前动作', '当前状态': '当前动作',
     /* v5.2.2：角色「衣装」的常见别名（角色·人物 / 动物 模板现已含 衣装） */
     '服装': '衣装', '衣着': '衣装', '穿着': '衣装', '服饰': '衣装',
+    /* v6.13.0：角色·人物 / 玩家「技能」的常见别名（动物无技能字段，normFieldKey 会自动挡下） */
+    '能力': '技能', '特长': '技能', '武功': '技能', '法术': '技能', '擅长': '技能',
   };
   function normFieldKey(cat, sub, rawKey) {
     const key = String(rawKey == null ? '' : rawKey).trim();
@@ -488,6 +491,81 @@ export function bootEditor() {
     return out;
   }
 
+  /* ---------- v6.13.0：结构化秘密（仅限 角色·人物 与 玩家；非破坏性归一） ----------
+   * 每条：{ id, text, knowIds, knowNote }。
+   * 绝不因知晓人暂不在当前 base 中而读时删 ID（渲染层忽略已删/停用对象）。 */
+  const SECRET_MAX_PER_ITEM = 15;
+  const SECRET_TEXT_MAX = 200;
+  const SECRET_NOTE_MAX = 60;
+  function normSecretTextKey(s) {
+    return stripRefs(s).replace(/\s+/g, ' ').trim();
+  }
+  function normSecretNote(s) {
+    const raw = String(s == null ? '' : s).split(/[,，、;；]/).map((x) => x.trim()).filter(Boolean);
+    const out = [];
+    for (const x of raw) if (out.indexOf(x) < 0) out.push(x);
+    return out.join('、').slice(0, SECRET_NOTE_MAX);
+  }
+  function normSecrets(raw, selfId) {
+    if (!Array.isArray(raw) || !raw.length) return [];
+    const self = String(selfId || '').trim();
+    const out = [];
+    const byKey = {};
+    for (const s0 of raw) {
+      if (!s0 || typeof s0 !== 'object') continue;
+      const text = stripRefs(s0.text != null ? s0.text : s0['内容']).replace(/\r\n?/g, ' ').replace(/\n+/g, ' ').trim().slice(0, SECRET_TEXT_MAX);
+      if (!text) continue;
+      const key = normSecretTextKey(text);
+      const rawKids = Array.isArray(s0.knowIds) ? s0.knowIds : [];
+      const kids = [];
+      for (const kid0 of rawKids) {
+        const kid = String(kid0 == null ? '' : kid0).trim();
+        if (!kid || (self && kid === self) || kids.indexOf(kid) >= 0) continue;
+        kids.push(kid);
+      }
+      const note = normSecretNote(s0.knowNote != null ? s0.knowNote : s0['知晓备注']);
+      if (byKey[key]) {
+        const prev = byKey[key];
+        for (const kid of kids) if (prev.knowIds.indexOf(kid) < 0) prev.knowIds.push(kid);
+        if (note) prev.knowNote = normSecretNote((prev.knowNote ? prev.knowNote + '、' : '') + note);
+        continue;
+      }
+      if (out.length >= SECRET_MAX_PER_ITEM) break;
+      const id = String(s0.id || '').trim() || newId('sec|' + self + '|' + key);
+      const one = { id, text, knowIds: kids, knowNote: note };
+      byKey[key] = one;
+      out.push(one);
+    }
+    return out;
+  }
+  function mergeSecretLists(dstList, srcList, selfId) {
+    const base = normSecrets(dstList, selfId);
+    const add = normSecrets(srcList, selfId);
+    if (!add.length) return { list: base, changed: false };
+    let changed = false;
+    const byKey = {};
+    for (const s of base) byKey[normSecretTextKey(s.text)] = s;
+    for (const s of add) {
+      const key = normSecretTextKey(s.text);
+      const prev = byKey[key];
+      if (prev) {
+        for (const kid of (s.knowIds || [])) {
+          if (kid && kid !== selfId && prev.knowIds.indexOf(kid) < 0) { prev.knowIds.push(kid); changed = true; }
+        }
+        if (s.knowNote) {
+          const nextNote = normSecretNote((prev.knowNote ? prev.knowNote + '、' : '') + s.knowNote);
+          if (nextNote !== prev.knowNote) { prev.knowNote = nextNote; changed = true; }
+        }
+      } else if (base.length < SECRET_MAX_PER_ITEM) {
+        const copy = { id: s.id || newId('sec|' + (selfId || '') + '|' + key), text: s.text, knowIds: (s.knowIds || []).slice(), knowNote: s.knowNote || '' };
+        base.push(copy);
+        byKey[key] = copy;
+        changed = true;
+      }
+    }
+    return { list: base, changed };
+  }
+
   /* 条目归一（v2，非破坏性）：只做结构归一 —— 字符串化、二级缺省补齐、
    * 字段只保留模板键。**绝不因 parent 失效 / 关系端点缺失而删存储字段**
    * （渲染与索引层忽略悬空即可；否则「先恢复子条目再恢复父条目」会被读时清空）。 */
@@ -529,6 +607,10 @@ export function bootEditor() {
     if (it.lock === true) out.lock = true;
     if (it.orgLock === true) out.orgLock = true;   // v5.1.0：禁止自动整理（关系与触发词都不动）
     if (it.on === false) out.on = false;
+    if (cat === '角色' && out.sub === '人物') {
+      const secs = normSecrets(it.secrets, out.id);
+      if (secs.length) out.secrets = secs;
+    }
     return out;
   }
   // 条目是否参与注入（缺字段视为启用）
@@ -721,6 +803,10 @@ export function bootEditor() {
     if (isPlayerItem(it)) {
       sig += '\u0002' + JSON.stringify(normPlayerExt(it && it.playerExt));
     }
+    if (it && Array.isArray(it.secrets) && it.secrets.length) {
+      const ss = normSecrets(it.secrets, it.id).map((s) => normSecretTextKey(s.text) + ':' + (s.knowIds || []).slice().sort().join(',') + ':' + (s.knowNote || '')).sort();
+      sig += '\u0003' + ss.join('\u0004');
+    }
     return sig;
   }
 
@@ -735,6 +821,8 @@ export function bootEditor() {
     const report = { addedCats: [], addedItems: 0, addedRels: 0, skipped: [], conflicts: [] };
     const idMap = {};
     const pendingParent = [];
+    const pendingSecretItems = [];
+    const pendingPlayerSecrets = [];
     const dstIndex = new Map();
     for (const c of out.cats) {
       if (c.name === REL_CAT_NAME) continue;
@@ -757,6 +845,9 @@ export function bootEditor() {
                 dstPlayer.fields[fk] = sf[fk]; merged = true;
               }
             }
+            if (Array.isArray(sit.secrets) && sit.secrets.length) {
+              pendingPlayerSecrets.push(sit.secrets);
+            }
             if (merged) report.addedItems++;
             if (fieldsSig(dstPlayer) === fieldsSig(sit) || !merged) {
               report.skipped.push({ kind: 'identical', cat: sc.name, title: sit.title });
@@ -769,6 +860,7 @@ export function bootEditor() {
           copyPl.id = PLAYER_ID;
           tgt.items.push(copyPl);
           idMap[sit.id] = PLAYER_ID;
+          if (Array.isArray(copyPl.secrets) && copyPl.secrets.length) pendingSecretItems.push(copyPl);
           dstIndex.set(itemMatchKey(out, sc.name, copyPl), copyPl);
           report.addedItems++;
           continue;
@@ -793,6 +885,7 @@ export function bootEditor() {
         tgt.items.push(copy);
         idMap[sit.id] = copy.id;
         if (srcParent) pendingParent.push([copy, srcParent]);
+        if (Array.isArray(copy.secrets) && copy.secrets.length) pendingSecretItems.push(copy);
         if (hit) report.conflicts.push({ cat: sc.name, title: sit.title });
         report.addedItems++;
       }
@@ -800,6 +893,23 @@ export function bootEditor() {
     for (const [copy, srcParent] of pendingParent) {
       const pid = idMap[srcParent];
       if (pid) copy.parent = pid;
+    }
+    for (const copy of pendingSecretItems) {
+      const remapped = copy.secrets.map((s) => Object.assign({}, s, {
+        knowIds: (s.knowIds || []).map((k) => idMap[k] || k),
+      }));
+      const secs = normSecrets(remapped, copy.id);
+      if (secs.length) copy.secrets = secs;
+      else delete copy.secrets;
+    }
+    if (dstPlayer && pendingPlayerSecrets.length) {
+      for (const rawSecs of pendingPlayerSecrets) {
+        const remapped = normSecrets(rawSecs, '').map((s) => Object.assign({}, s, {
+          knowIds: (s.knowIds || []).map((k) => idMap[k] || k),
+        }));
+        const res = mergeSecretLists(dstPlayer.secrets, remapped, dstPlayer.id);
+        if (res.list.length) dstPlayer.secrets = res.list;
+      }
     }
     const finalPl = playerOf(out);
     if (finalPl && finalPl.playerExt) {
@@ -1520,8 +1630,41 @@ export function bootEditor() {
     return out;
   }
 
+  /* v6.13.0：渲染条目秘密行（非破坏性忽略已删/停用或非人物的 knowIds）。 */
+  function renderSecretLines(it, full, R, stat) {
+    if (!it || !Array.isArray(it.secrets) || !it.secrets.length) return [];
+    const secs = normSecrets(it.secrets, it.id);
+    if (!secs.length) return [];
+    const out = [];
+    for (const s of secs) {
+      const knowNames = [];
+      for (const kid of (s.knowIds || [])) {
+        if (!kid || kid === it.id) continue;
+        const loc = findItemById(full, kid);
+        if (!loc || !loc.item || !isItemOn(loc.item)) continue;
+        if (loc.cat !== '角色') continue;
+        if (!isPlayerItem(loc.item) && String(loc.item.sub || defaultSub('角色')) !== '人物') continue;
+        const nm = (R && R.nameMap && R.nameMap[kid]) || String(loc.item.title || '').trim() || (isPlayerItem(loc.item) ? PLAYER_DEFAULT_NAME : '');
+        if (nm && knowNames.indexOf(nm) < 0) knowNames.push(nm);
+      }
+      if (s.knowNote) {
+        for (const p of String(s.knowNote).split(/[,，、;；]/)) {
+          const pn = p.trim();
+          if (pn && knowNames.indexOf(pn) < 0) knowNames.push(pn);
+        }
+      }
+      const tail = knowNames.length
+        ? ('（知晓人：本人、' + knowNames.join('、') + '；未列角色不知情）')
+        : '（知晓人：仅本人；其余角色不知情）';
+      out.push('秘密：' + s.text + tail);
+      if (stat && typeof stat.secrets === 'number') stat.secrets++;
+    }
+    return out;
+  }
+  const INFO_BOUNDARY_LINE = '【信息边界】标有「知晓人」的秘密仅所列对象知情；未列在场角色严禁凭空识破、借机试探或脱口而出，除非正文自然发生揭露。';
+
   /* 单条的注入行（缩进由 depth 决定；地理树按层递归）。 */
-  function itemRenderLines(it, cat, sub, full, R, hang, depth) {
+  function itemRenderLines(it, cat, sub, full, R, hang, depth, stat) {
     if (!it || !isItemOn(it)) return [];
     const ind = '  '.repeat(depth || 0);
     const cont = ind + '  ';
@@ -1543,6 +1686,9 @@ export function bootEditor() {
       for (let i = 1; i < parts.length; i++) lines.push(cont + '  ' + parts[i]);
     }
     for (const ln of ((hang && hang[it.id]) || [])) lines.push(cont + ln);
+    if (cat === '角色' && (isPlayerItem(it) || String(sub || defaultSub('角色')) === '人物')) {
+      for (const ln of renderSecretLines(it, full, R, stat)) lines.push(cont + ln);
+    }
     if (isGodMode() && isPlayerItem(it) && it.playerExt) {
       const extG = normPlayerExt(it.playerExt);
       const curByIdG = {}; for (const cu of extG.money.currencies) curByIdG[cu.id] = cu;
@@ -1598,13 +1744,13 @@ export function bootEditor() {
   const PLAYER_LEGACY_NAME = '玩家';       // 初版默认名：迁移用 + AI 写 `~ 角色｜玩家｜…` 的兼容别名
   const PLAYER_FIELDS = [
     { k: '性别', t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' }, { k: '种族', t: 'line' },
-    { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' }, { k: '爱好', t: 'line' }, { k: '习惯', t: 'line' }, { k: '性癖', t: 'line' }, { k: '补充', t: 'text' },
+    { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' }, { k: '技能', t: 'text' }, { k: '爱好', t: 'line' }, { k: '习惯', t: 'line' }, { k: '性癖', t: 'line' }, { k: '补充', t: 'text' },
     /* v6.3.0：补 性格 / 内心想法；内心想法仅上帝模式（用户不扮演该角色时）可写、注入、显示 */
     { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' },
     /* v6.6.0：长期规划（作者锁定）/ 规划进展（副 API 记已发生；只注入在场） */
     { k: '长期规划', t: 'text' }, { k: '规划进展', t: 'text' },
   ];
-  const PLAYER_AI_FIELDS = ['年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作', '规划进展'];   // AI 可写；名称 / 性别 / 长期规划 禁改（上帝模式放开常规字段，见 weUpdV2Player）
+  const PLAYER_AI_FIELDS = ['年龄', '性格', '种族', '外貌', '衣装', '技能', '爱好', '习惯', '性癖', '补充', '当前动作', '规划进展'];   // AI 可写；名称 / 性别 / 长期规划 禁改（上帝模式放开常规字段，见 weUpdV2Player）
   const ROLE_STATE_FIELDS = ['当前动作', '内心想法'];
   const STATE_FIELD_LIMIT = { '当前动作': 30, '内心想法': 30 };
   const PLAYER_INJECT_KEY = 'sjda_pinject';                                  // 全局开关（默认开；'0' 关）
@@ -1752,6 +1898,8 @@ export function bootEditor() {
     if (it && it.lock === true) out.lock = true;
     if (it && it.orgLock === true) out.orgLock = true;
     if (it && it.on === false) out.on = false;
+    const pSecs = normSecrets(it && it.secrets, out.id);
+    if (pSecs.length) out.secrets = pSecs;
     return out;
   }
   /* 首次打开玩家页且本聊天无玩家 → 建条目。名称固定写 <user> 宏，注入时由 ST 换成当前用户角色名。读路径绝不调用。 */
@@ -1919,9 +2067,9 @@ export function bootEditor() {
   /* 常驻 `【玩家】` 块（放在 <world_auto> 最前；无玩家 / 开关关 → ''）。
    * withHowto=false（副 API 接管模式给主 AI 的注入）：去掉尾行「【玩家维护】…」——
    * 主 AI 只写正文，维护语法只给管理员看（mgrUserPrompt 走默认 true）。 */
-  function playerBlockText(full, withHowto, keepInGod, relCtx) {
+  function playerBlockText(full, withHowto, keepInGod, relCtx, stat) {
     if (!full || !playerInjectOn()) return '';
-    if (isGodMode() && !keepInGod) return '';      // v6.3.0 上帝模式：玩家条目按普通角色条目渲染，不再走【玩家】块
+    if (isGodMode() && !keepInGod) return '';      // v6.3.0 上帝模式：玩家条目按普通角色渲染，不再走【玩家】块
     const pl = playerOf(full);
     if (!pl || !isItemOn(pl)) return '';
     const R = relCtx || relIndex(full);
@@ -1938,7 +2086,7 @@ export function bootEditor() {
       lines.push(k + '：' + ps[0]);
       for (let i = 1; i < ps.length; i++) lines.push('　' + ps[i]);
     };
-    pushF('性格'); pushF('外貌'); pushF('衣装'); pushF('爱好'); pushF('习惯'); pushF('性癖'); pushF('补充'); pushF('当前动作');
+    pushF('性格'); pushF('外貌'); pushF('衣装'); pushF('技能'); pushF('爱好'); pushF('习惯'); pushF('性癖'); pushF('补充'); pushF('当前动作');
     const withLabel = (x) => x.name + (x.label ? '（' + x.label + '）' : '');
     const aff = (R.affilBy[pl.id] || []).map(withLabel).join('、');
     if (aff) lines.push('所属：' + aff);
@@ -1977,8 +2125,9 @@ export function bootEditor() {
     const fmtIt = (x) => x.name + (x.qty > 1 ? '×' + x.qty : '');
     if (eq.length) lines.push('物品：' + eq.map(fmtIt).join('、'));
     if (oth.length) lines.push('其他物品：' + oth.map((x) => fmtIt(x) + '（' + x.loc + '）').join('、'));
+    for (const ln of renderSecretLines(pl, full, R, stat)) lines.push(ln);
     if (withHowto !== false) {
-      lines.push('【玩家维护】改年龄/性格/种族/外貌/衣装/爱好/习惯/性癖/补充/当前动作：~ 角色｜' + title + '｜字段:值（当前动作写此刻正在做的事 / 处境）；金钱：$ 金钱｜账户｜±金额；新建账户 $ 金钱｜+账户｜币种｜余额:金额（可省=0）；改名 $ 金钱｜~账户｜改名:新名；删除 $ 金钱｜-账户｜转入:另一同币种账户（余额不为 0 必须转入，不能虚空删）；负债：$ 负债｜债主｜±金额（须正文写明借贷）；物品：$ 物品｜+名｜随身｜数量:1（- 减 / ~ 改）；名称/性别不可改。');
+      lines.push('【玩家维护】改年龄/性格/种族/外貌/衣装/技能/爱好/习惯/性癖/补充/当前动作：~ 角色｜' + title + '｜字段:值（当前动作写此刻正在做的事 / 处境）；金钱：$ 金钱｜账户｜±金额；新建账户 $ 金钱｜+账户｜币种｜余额:金额（可省=0）；改名 $ 金钱｜~账户｜改名:新名；删除 $ 金钱｜-账户｜转入:另一同币种账户（余额不为 0 必须转入，不能虚空删）；负债：$ 负债｜债主｜±金额（须正文写明借贷）；物品：$ 物品｜+名｜随身｜数量:1（- 减 / ~ 改）；名称/性别不可改。');
     }
     return '【玩家】\n' + lines.join('\n');
   }
@@ -1987,16 +2136,19 @@ export function bootEditor() {
   function coreText(base, full, withHowto, withStory, keepPlayerInGod) {
     const fb = full || base;
     const rctx = renderCtx(fb);                    // v6.5.0：relIndex 只建一次（玩家块 / 正文共用）
-    const ptext = playerBlockText(fb, withHowto, keepPlayerInGod, rctx.rel);
+    const stat = { secrets: 0 };
+    const ptext = playerBlockText(fb, withHowto, keepPlayerInGod, rctx.rel, stat);
     /* v6.0.0 P4：注入布局 <world_auto> 内顺序 = 【玩家】 → 【当前场景】 → 【剧情纪事】 → 8 类条目。
      * withStory=false（管理员上下文）：场景 / 事件另用独立小节给出，不混进「设定正文」。 */
     const stext = (withStory === false) ? '' : storyInjectText(fb);
-    const body = renderText(base, rctx);
-    return [ptext, stext, body].filter(Boolean).join('\n\n');
+    const body = renderText(base, rctx, stat);
+    const parts = [ptext, stext, body].filter(Boolean);
+    if (stat.secrets > 0) parts.push(INFO_BOUNDARY_LINE);
+    return parts.join('\n\n');
   }
 
   /* 注入正文（v2）：按 CAT_DEFS 顺序；有二级的按「分类 · 二级」分组；每条必带标题名。 */
-  function renderText(base, ctx) {
+  function renderText(base, ctx, stat) {
     const full = (ctx && ctx.full) || base;
     const R = (ctx && ctx.rel) || relIndex(full);
     if (!R.nameMap) {
@@ -2025,14 +2177,14 @@ export function bootEditor() {
             if (isPlayerItem(it) && !godPlayer) continue;          // 玩家单独走【玩家】块（上帝模式改为普通条目渲染）
             const isub = String(it.sub || def.defaultSub || def.subs[0]);
             if (isub !== sub) continue;
-            lines.push(...itemRenderLines(it, def.name, sub, full, R, hang, 0));
+            lines.push(...itemRenderLines(it, def.name, sub, full, R, hang, 0, stat));
           }
           if (lines.length) blocks.push('【' + def.name + ' · ' + sub + '】\n' + lines.join('\n'));
         }
         continue;
       }
       const lines = [];
-      for (const it of c.items) { if (isPlayerItem(it) && !godPlayer) continue; lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0)); }
+      for (const it of c.items) { if (isPlayerItem(it) && !godPlayer) continue; lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0, stat)); }
       if (lines.length) blocks.push('【' + def.name + '】\n' + lines.join('\n'));
     }
     return blocks.join('\n\n');
@@ -2379,7 +2531,7 @@ export function bootEditor() {
     return max + 1;
   }
   const storySlot = kvSlot(STORY_KEY,
-    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0, sumCfg: storySumCfgNorm(null) }),
+    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0, sumCfg: storySumCfgNorm(null), sceneWake: true }),
     (o) => {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
       const sums = Array.isArray(o.summaries)
@@ -2395,11 +2547,13 @@ export function bootEditor() {
         autoSum: o.autoSum === true,
         autoSumAt: Number(o.autoSumAt) || 0,
         sumCfg: storySumCfgNorm(o.sumCfg),
+        sceneWake: o.sceneWake !== false,
       };
     },
     (v) => {
       if (!v) return true;
       if (v.autoSum === true) return false;      // 自动大总结开关是配置，开着的聊天不能把槽删掉
+      if (v.sceneWake === false) return false;   // 关闭场景自动唤醒时必须保留配置
       if (!storySumCfgIsDefault(v.sumCfg)) return false;
       if (String((v.next && v.next.text) || '').trim() || ((v.next && v.next.beats) || []).length) return false;
       if (String((v.nextLast && v.nextLast.text) || '').trim() || ((v.nextLast && v.nextLast.beats) || []).length) return false;
@@ -3361,6 +3515,53 @@ export function bootEditor() {
     return String(ow.id);
   }
 
+  /* v6.13.0：把当前场景 place 文本解析为启用的「地理环境」条目（精确路径 → 唯一精确标题 → 末段唯一标题）。 */
+  function resolveScenePlaceItem(base, placeText) {
+    const raw = String(placeText == null ? '' : placeText).trim();
+    if (!raw || !base) return null;
+    const geoCat = (base.cats || []).find((c) => c && c.name === '地理环境');
+    if (!geoCat || !Array.isArray(geoCat.items) || !geoCat.items.length) return null;
+    const segs = weGeoPathSegs(raw);
+    if (segs.length >= 2) {
+      const hit = weFindGeoByPath(base, segs);
+      if (hit && hit.item && isItemOn(hit.item)) return hit.item;
+    }
+    const exact = geoCat.items.filter((it) => it && isItemOn(it) && String(it.title || '').trim() === raw);
+    if (exact.length === 1) return exact[0];
+    if (segs.length >= 2) {
+      const tail = segs[segs.length - 1];
+      if (tail) {
+        const tailHits = geoCat.items.filter((it) => it && isItemOn(it) && String(it.title || '').trim() === tail);
+        if (tailHits.length === 1) return tailHits[0];
+      }
+    }
+    return null;
+  }
+  /* 本轮因「当前场景」自动唤醒的条目 ID（在场人物 + 当前地点；跳过停用/玩家）。 */
+  function activeSceneWakeIds(base) {
+    const st = readStory();
+    if (st && st.sceneWake === false) return [];
+    const sc = (st && st.scene) || {};
+    const b = base || readBase();
+    const out = [];
+    const seen = {};
+    for (const id of (Array.isArray(sc.present) ? sc.present : [])) {
+      if (!id || id === PLAYER_ID || seen[id]) continue;
+      const oi = findItemById(b, id);
+      if (!oi || !oi.item || !isItemOn(oi.item)) continue;
+      if (oi.cat !== '角色' || isPlayerItem(oi.item)) continue;
+      if (String(oi.item.sub || defaultSub('角色')) !== '人物') continue;
+      seen[id] = 1;
+      out.push(id);
+    }
+    const placeIt = resolveScenePlaceItem(b, sc.place);
+    if (placeIt && placeIt.id && !seen[placeIt.id]) {
+      seen[placeIt.id] = 1;
+      out.push(placeIt.id);
+    }
+    return out;
+  }
+
   /* 本轮注入的 base（v2）：
    *   · 普通条目按 常驻 / 触发词 / 粘性 筛选，触发条目受 MAX_INJECT_HIT 截断；
    *   · 「跟随关系」唤醒（沿用）；
@@ -3410,6 +3611,19 @@ export function bootEditor() {
 
     /* 强注补齐：触发词没命中 / 被 20 条截掉的强制条目，在这里直接进注入（不占任何配额）。 */
     for (const id of forcedIds) {
+      if (keep[id]) continue;
+      const oi = findItemById(base, id);
+      if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
+      const ci = ciOf(oi.item);
+      if (ci < 0 || ci >= cats.length) continue;
+      cats[ci].items.push(oi.item);
+      keep[id] = 1;
+    }
+
+    /* v6.13.0：当前场景自动唤醒（scene.present 在场人物 + scene.place 当前地点；
+     * 跳过停用/玩家，不占 20 条触发配额，不写 hits；位于跟随唤醒前，专属器物与 follow 势力自然连带）。 */
+    const sceneWokeIds = activeSceneWakeIds(base);
+    for (const id of sceneWokeIds) {
       if (keep[id]) continue;
       const oi = findItemById(base, id);
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
@@ -4299,6 +4513,94 @@ export function bootEditor() {
   }
 
   /* 条目卡（非地理分类）：标题 + 摘要（展开看全部字段）+ 操作。 */
+  /* ---------- v6.13.0：秘密（含知晓人）UI 辅助 ---------- */
+  function secretCandidates(base, selfId) {
+    const out = [];
+    const pl = playerOf(base);
+    if (pl && pl.id !== selfId && isItemOn(pl)) {
+      out.push({ id: pl.id || PLAYER_ID, label: (String(pl.title || '').trim() || PLAYER_DEFAULT_NAME) + '（玩家）' });
+    }
+    const c = (base && base.cats || []).find((x) => x && x.name === '角色');
+    for (const it of ((c && c.items) || [])) {
+      if (!it || it.rel || isPlayerItem(it) || it.id === selfId || !isItemOn(it)) continue;
+      if (String(it.sub || defaultSub('角色')) !== '人物') continue;
+      out.push({ id: it.id, label: String(it.title || '').trim() || '（未命名）' });
+    }
+    return out;
+  }
+  function secretsViewHtml(base, it) {
+    if (!it || !Array.isArray(it.secrets) || !it.secrets.length) return '';
+    const secs = normSecrets(it.secrets, it.id);
+    if (!secs.length) return '';
+    const rows = secs.map((s) => {
+      const names = [];
+      for (const kid of (s.knowIds || [])) {
+        if (!kid || kid === it.id) continue;
+        const loc = findItemById(base, kid);
+        if (!loc || !loc.item || !isItemOn(loc.item)) continue;
+        if (loc.cat !== '角色') continue;
+        if (!isPlayerItem(loc.item) && String(loc.item.sub || defaultSub('角色')) !== '人物') continue;
+        const nm = String(loc.item.title || '').trim() || (isPlayerItem(loc.item) ? PLAYER_DEFAULT_NAME : '');
+        if (nm && names.indexOf(nm) < 0) names.push(nm);
+      }
+      if (s.knowNote) {
+        for (const p of String(s.knowNote).split(/[,，、;；]/)) {
+          const pn = p.trim();
+          if (pn && names.indexOf(pn) < 0) names.push(pn);
+        }
+      }
+      const pills = names.length
+        ? '<span class="sjda-secchip">本人</span>' + names.map((n) => '<span class="sjda-secchip">' + esc(n) + '</span>').join('')
+        : '<span class="sjda-secchip">仅本人</span>';
+      return '<div class="sjda-secview-row"><div class="sjda-secview-t">' + esc(s.text) + '</div><div class="sjda-secview-k">知晓：' + pills + '</div></div>';
+    }).join('');
+    return '<div class="sjda-secview" data-sjda-secview="1"><div class="sjda-secview-h">秘密（防透视边界）</div>' + rows + '</div>';
+  }
+  function secretsEditorHtml(base, selfId, rawSecrets, scope) {
+    const secs = Array.isArray(rawSecrets) ? rawSecrets : [];
+    const cands = secretCandidates(base, selfId);
+    const rows = secs.map((s, idx) => {
+      const kids = Array.isArray(s && s.knowIds) ? s.knowIds : [];
+      const chips = cands.map((cd) =>
+        '<label class="sjda-secknow"><input type="checkbox" data-sjda-seckid="' + idx + '|' + esc(cd.id) + '"'
+        + (kids.indexOf(cd.id) >= 0 ? ' checked' : '') + '><span>' + esc(cd.label) + '</span></label>'
+      ).join('');
+      return '<div class="sjda-secitem" data-sjda-secidx="' + idx + '" data-sjda-secid="' + esc((s && s.id) || '') + '">'
+        + '<div class="sjda-secrow-head"><span class="sjda-formnote">秘密 #' + (idx + 1) + '</span><span class="sjda-grow"></span>'
+        + '<button type="button" class="sjda-mini sjda-mini-danger" data-sjda-secdel="' + esc(scope + '|' + idx) + '">删</button></div>'
+        + '<textarea class="sjda-textarea sjda-sectext" rows="2" data-sjda-sectext="' + idx + '" placeholder="客观隐藏事实（≤200字，不写阶段/倒计时）">' + esc((s && s.text) || '') + '</textarea>'
+        + (cands.length ? '<div class="sjda-secknows"><span class="sjda-formnote">知晓人：</span>' + chips + '</div>' : '')
+        + '<input class="sjda-input sjda-secnote" data-sjda-secnote="' + idx + '" placeholder="未建档知晓方备注（可选，如：黑鸦高层）" value="' + esc((s && s.knowNote) || '') + '">'
+        + '</div>';
+    }).join('');
+    return '<div class="sjda-field" data-sjda-field="秘密" data-sjda-secscope="' + esc(scope) + '">'
+      + '<label class="sjda-flabel">秘密（含知晓人）<span class="sjda-formnote">仅用于防不知情角色全知透视；不勾知晓人 = 仅本人知情</span></label>'
+      + '<div class="sjda-seclist">' + (rows || '<div class="sjda-formhint">暂无秘密。</div>') + '</div>'
+      + '<div class="sjda-itemrelacts"><button type="button" class="sjda-mini sjda-mini-ai" data-sjda-secadd="' + esc(scope) + '">＋ 添加一条秘密</button></div>'
+      + '</div>';
+  }
+  function readSecretsFromDom(root, selfId, keepEmpty) {
+    if (!root) return [];
+    const nodes = Array.from(root.querySelectorAll('.sjda-secitem[data-sjda-secidx]'));
+    const out = [];
+    for (const node of nodes) {
+      const idx = node.getAttribute('data-sjda-secidx');
+      const sid = String(node.getAttribute('data-sjda-secid') || '').trim();
+      const tEl = node.querySelector('[data-sjda-sectext="' + idx + '"]');
+      const nEl = node.querySelector('[data-sjda-secnote="' + idx + '"]');
+      const text = tEl ? String(tEl.value || '').trim() : '';
+      const knowNote = nEl ? String(nEl.value || '').trim() : '';
+      const knowIds = Array.from(node.querySelectorAll('[data-sjda-seckid]:checked')).map((el) => {
+        const v = String(el.getAttribute('data-sjda-seckid') || '');
+        const bar = v.indexOf('|');
+        return bar >= 0 ? v.slice(bar + 1) : '';
+      }).filter((id) => id && id !== selfId);
+      if (!keepEmpty && !text) continue;
+      out.push({ id: sid, text, knowIds, knowNote });
+    }
+    return keepEmpty ? out.slice(0, SECRET_MAX_PER_ITEM) : normSecrets(out, selfId);
+  }
+
   function itemCardHtml(c, it, arr, hits, len, forceSet, base) {
     const on = isItemOn(it);
     const open = !!UI.expanded[it.id];
@@ -4308,6 +4610,8 @@ export function bootEditor() {
     const itChars = itemCharCount(c.name, it);
     const ii = arr.indexOf(it);
     const fl = open ? itemFieldLines(c.name, it).map((x) => `<div class="sjda-fv"><span class="sjda-fk">${esc(x.k)}：</span>${bodyHtml(x.v)}</div>`).join('') : '';
+    const secHtml = (open && c.name === '角色' && !isPlayerItem(it) && String(it.sub || defaultSub('角色')) === '人物')
+      ? secretsViewHtml(base || readBase(), it) : '';
     return `
       <div class="sjda-item${on ? (live ? ' sjda-item-live' : ' sjda-item-idle') : ' sjda-item-off'}${open ? ' sjda-item-open' : ''}" data-sjda-itemcard="${esc(it.id)}" data-sjda-incat="${esc(c.id)}">
         <div class="sjda-itemhead">
@@ -4322,7 +4626,7 @@ export function bootEditor() {
           ${on ? hitBadge(it, hits, len) : ''}
           <button class="sjda-mini sjda-more" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起：只留标题与摘要' : '看全部字段与操作'}">${open ? '收起' : '⋯'}</button>
         </div>
-        ${open && fl ? `<div class="sjda-itemfields">${fl}</div>` : `<div class="sjda-itembody sjda-itemsum">${bodyHtml(itemSummaryV2(c.name, it))}</div>`}
+        ${open && (fl || secHtml) ? `<div class="sjda-itemfields">${fl}${secHtml}</div>` : `<div class="sjda-itembody sjda-itemsum">${bodyHtml(itemSummaryV2(c.name, it))}</div>`}
         <div class="sjda-itemmeta"><span class="sjda-len" title="标题 + 字段共 ${itChars} 字（注入时还会加上分类标题与格式）">${itChars} 字</span>${on ? (hasTrig ? ' · 触发：' + esc(it.trigger.join('、')) : ' · 常驻（每轮都注入）') : ' · 停用（不注入）'}</div>
         <div class="sjda-itemacts">
           <button class="sjda-mini${on ? ' sjda-tgl-on' : ''}" data-sjda-itemtoggle="${esc(it.id)}" title="${on ? '这一条会注入给 AI。点一下停用（内容保留，随时开回来）' : '已停用：不注入给 AI。点一下启用'}">${on ? '开' : '关'}</button>
@@ -4651,6 +4955,7 @@ export function bootEditor() {
         </div>
         ${parentSel}
         ${plainFieldsHtml}
+        ${(c.name === '角色' && sub === '人物') ? secretsEditorHtml(base, editing ? editing.id : '', (fdDraft && Array.isArray(fdDraft.secrets)) ? fdDraft.secrets : (editing ? editing.secrets : []), 'item') : ''}
         ${relFieldsHtml}
         ${extraRel}
         ${relFollowNote}
@@ -4793,6 +5098,18 @@ export function bootEditor() {
         const n = Math.floor(Number(stickyRaw));
         if (stickyRaw !== '' && Number.isFinite(n) && n >= 0) pl.sticky = Math.min(n, 9); else delete pl.sticky;
         changed = true;
+      }
+    }
+    if (!changed) {
+      const pSecDom = root.querySelector('[data-sjda-secscope="player"]') ? readSecretsFromDom(root, pl.id) : null;
+      if (pSecDom && JSON.stringify(pSecDom) !== JSON.stringify(normSecrets(snap.secrets, pl.id))) {
+        if (pSecDom.length) pl.secrets = pSecDom; else delete pl.secrets;
+        changed = true;
+      }
+    } else {
+      const pSecDom = root.querySelector('[data-sjda-secscope="player"]') ? readSecretsFromDom(root, pl.id) : null;
+      if (pSecDom) {
+        if (pSecDom.length) pl.secrets = pSecDom; else delete pl.secrets;
       }
     }
     if (!changed) { playerEditExit(); rerender({ top: true }); return true; }
@@ -5168,7 +5485,7 @@ export function bootEditor() {
    * · v6.0.0：玩家状态页浮层取消；「当前动作」并入编辑资料表单（资料页只读展示；保存仍按字段级 diff）。 */
   /* v6.3.0：玩家资料编辑字段（含 性格；上帝模式再加 内心想法） */
   function playerEditFields() {
-    const list = ['性别', '年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作'];
+    const list = ['性别', '年龄', '性格', '种族', '外貌', '衣装', '技能', '爱好', '习惯', '性癖', '补充', '当前动作'];
     if (isGodMode()) list.push('内心想法');
     list.push('长期规划', '规划进展');
     return list;
@@ -5180,7 +5497,8 @@ export function bootEditor() {
     for (const k of playerEditFields()) f[k] = String(F[k] == null ? '' : F[k]);
     const trig = Array.isArray(pl && pl.trigger) ? pl.trigger.join(',') : '';
     const sticky = (pl && pl.sticky != null) ? String(pl.sticky) : '';
-    return { title: String((pl && pl.title) || ''), f: f, trigger: trig, sticky: sticky };
+    const secrets = normSecrets(pl && pl.secrets, pl && pl.id);
+    return { title: String((pl && pl.title) || ''), f: f, trigger: trig, sticky: sticky, secrets: secrets };
   }
   function playerEditStart() {
     const base = readBase(); const pl = playerOf(base);
@@ -5270,9 +5588,10 @@ export function bootEditor() {
     const lookCard = '<div class="sjda-pfcard"><div class="sjda-pfcard-h"><span class="sjda-pfcard-t">外在</span></div>'
       + kv('性格')
       + '<div class="sjda-pfgrid">' + para('外貌') + para('衣装') + '</div>'
-      + kv('爱好') + kv('习惯') + kv('性癖') + para('补充') + '</div>';
+      + kv('技能') + kv('爱好') + kv('习惯') + kv('性癖') + para('补充') + '</div>';
     const planCard = '<div class="sjda-pfcard" data-sjda-pfplan="1"><div class="sjda-pfcard-h"><span class="sjda-pfcard-t">长期规划</span><span class="sjda-pftag">仅在场时作为背景注入</span></div>'
       + kv('长期规划') + kv('规划进展') + '</div>';
+    const secretView = secretsViewHtml(base, pl);
     /* 关系（复用设定页组件；角色关系单独一组用于标注玩家） */
     const relBlk = (label, f, note) => '<div class="sjda-field" data-sjda-pfield="' + esc(label) + '"><label class="sjda-flabel">' + esc(label) + (note ? '<span class="sjda-formnote">' + esc(note) + '</span>' : '') + '</label>' + relFieldHtml(base, '角色', '人物', f, pl) + '</div>';
     const roleEdges = itemRelEdges(base, pl.id, 'role');
@@ -5355,7 +5674,7 @@ export function bootEditor() {
       + '</div>';
     return '<div class="sjda-profile sjda-formpage sjda-playerpage" data-sjda-player="1" data-sjda-pmode="view">'
       + playModeBarHtml()
-      + head + stateCard + lookCard + planCard
+      + head + stateCard + lookCard + planCard + secretView
       + relBlk('所属势力', { k: '所属势力组织', rel: 'affil' }, '身份 / 职位必填') + relBlk('宠物', { k: '宠物', rel: 'pet' }) + roleBlk + relBlk('常住地址', { k: '常住地址', rel: 'addr' })
       + moneySec + itemSec
       + '</div>';
@@ -5394,9 +5713,10 @@ export function bootEditor() {
       + '<button class="sjda-btn" data-sjda-pcancel="1">取消</button>'
       + '<button class="sjda-btn sjda-btn-primary" data-sjda-psave="1">保存资料</button></div>'
       + aiNote
-      + nameField + fld('性别') + fld('年龄') + fld('性格') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('习惯') + fld('性癖') + fld('补充') + fld('当前动作')
+      + nameField + fld('性别') + fld('年龄') + fld('性格') + fld('种族') + fld('外貌') + fld('衣装') + fld('技能') + fld('爱好') + fld('习惯') + fld('性癖') + fld('补充') + fld('当前动作')
       + (isGodMode() ? fld('内心想法') : '')
       + fld('长期规划') + fld('规划进展')
+      + secretsEditorHtml(base, pl.id, Array.isArray(cur.secrets) ? cur.secrets : [], 'player')
       + (isGodMode()
         ? '<div class="sjda-field" data-sjda-pfield="触发词"><label class="sjda-flabel">触发词<span class="sjda-formnote">逗号分隔；留空 = 常驻</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="触发词" value="' + esc(cur.trigger || '') + '"></div>'
           + '<div class="sjda-field" data-sjda-pfield="粘性"><label class="sjda-flabel">粘性<span class="sjda-formnote">触发后继续注入的轮数（0–9，可空）</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="粘性" value="' + esc(cur.sticky || '') + '"></div>'
@@ -5732,6 +6052,7 @@ export function bootEditor() {
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">当前场景</span><span class="sjda-pftag">' + esc(sub) + '</span>'
       + '<span class="sjda-grow"></span><button class="sjda-mini" data-sjda-sceneedit="1" title="手动修改当前场景：时间 / 地点 / 在场角色 / 备注">改</button></div>'
       + kv('时间', sc.time) + kv('地点', sc.place) + kv('在场', names.join('、')) + kv('备注', sc.note)
+      + '<label class="sjda-secrow" style="margin:6px 0 0"><input type="checkbox" data-sjda-scenewake="1"' + (st.sceneWake !== false ? ' checked' : '') + '> 在场人物与地点自动注入<span>（不占 20 条触发配额）</span></label>'
       + '</div>';
   }
   function openSceneSheet() {
@@ -7540,8 +7861,19 @@ export function bootEditor() {
           + (it.rel ? ' · 关系' : '') + '</span></div>');
       }
     }
-    const hitHtml = hitRows.length
-      ? hitRows.join('')
+    /* v6.13.0：场景在场自动唤醒条目（不占 20 触发配额，不写 hits） */
+    const sceneWokeIds = activeSceneWakeIds(readBase());
+    const sceneWokeRows = [];
+    for (const id of sceneWokeIds) {
+      const oi = findItemById(readBase(), id);
+      if (!oi || !oi.item || !isItemOn(oi.item)) continue;
+      const kindLbl = oi.cat === '地理环境' ? '当前地点' : '在场人物';
+      sceneWokeRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(oi.item.title || '（无标题）'))
+        + ' <span class="sjda-scenebadge">场景在场</span></span>'
+        + '<span class="sjda-v">' + kindLbl + ' · 不占触发配额</span></div>');
+    }
+    const hitHtml = (sceneWokeRows.length || hitRows.length)
+      ? (sceneWokeRows.join('') + hitRows.join(''))
       : '<div class="sjda-injtip">本轮没有靠触发词命中的条目（常驻条目不需要命中）。</div>';
 
     /* v6.1.1 / v6.12.0：剧情块（当前场景 / 前情总览 / 分卷 / 事件）不在条目里、也不进体量分布，单独标出来让作者看得到 */
@@ -8602,6 +8934,22 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-grow{flex:1 1 auto;min-width:0;}
 #${PANEL_ID} .sjda-kind{font-size:10.5px;font-weight:500;color:var(--sjda-accent);background:var(--sjda-accent-bg);border:1px solid var(--sjda-accent-bd);border-radius:999px;padding:0 6px;line-height:18px;flex:0 0 auto;}
 #${PANEL_ID} .sjda-lockbadge{font-size:11px;line-height:1;opacity:.85;flex:0 0 auto;}
+#${PANEL_ID} .sjda-scenebadge{display:inline-block;font-size:10.5px;font-weight:600;color:var(--sjda-info);background:var(--sjda-info-bg);border:1px solid var(--sjda-info-bd);border-radius:999px;padding:0 6px;line-height:17px;margin-left:4px;vertical-align:middle;}
+#${PANEL_ID} .sjda-secview{margin-top:8px;padding:8px 10px;border:1px solid var(--sjda-border);border-radius:var(--sjda-r-sm);background:var(--sjda-subtle);}
+#${PANEL_ID} .sjda-secview-h{font-size:11px;font-weight:600;color:var(--sjda-muted);margin-bottom:5px;}
+#${PANEL_ID} .sjda-secview-row{padding:5px 0;border-top:1px dashed var(--sjda-border-soft);}
+#${PANEL_ID} .sjda-secview-row:first-of-type{border-top:0;padding-top:0;}
+#${PANEL_ID} .sjda-secview-t{font-size:12.5px;color:var(--sjda-text);line-height:1.55;word-break:break-word;}
+#${PANEL_ID} .sjda-secview-k{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:4px;font-size:11px;color:var(--sjda-muted);}
+#${PANEL_ID} .sjda-secchip{display:inline-block;font-size:10.5px;color:var(--sjda-accent);background:var(--sjda-accent-bg);border:1px solid var(--sjda-accent-bd);border-radius:999px;padding:0 6px;line-height:17px;}
+#${PANEL_ID} .sjda-seclist{display:flex;flex-direction:column;gap:8px;}
+#${PANEL_ID} .sjda-secitem{border:1px solid var(--sjda-border);border-radius:var(--sjda-r-sm);padding:8px 10px;background:var(--sjda-subtle);display:flex;flex-direction:column;gap:6px;}
+#${PANEL_ID} .sjda-secrow-head{display:flex;align-items:center;gap:6px;}
+#${PANEL_ID} .sjda-sectext{min-height:48px;}
+#${PANEL_ID} .sjda-secknows{display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px;}
+#${PANEL_ID} .sjda-secknow{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--sjda-text-2);background:var(--sjda-bg);border:1px solid var(--sjda-border);border-radius:999px;padding:2px 8px;cursor:pointer;}
+#${PANEL_ID} .sjda-secknow input{margin:0;width:13px;height:13px;accent-color:var(--sjda-accent);}
+#${PANEL_ID} .sjda-secnote{font-size:12px;padding:5px 8px;}
 #${PANEL_ID} .sjda-more{flex:0 0 auto;min-width:38px;height:28px;color:var(--sjda-muted);}
 #${PANEL_ID} .sjda-itemmeta{font-size:11px;color:var(--sjda-faint);margin-top:5px;word-break:break-word;}
 #${PANEL_ID} .sjda-item:not(.sjda-item-open) .sjda-itembody{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
@@ -9196,6 +9544,8 @@ export function bootEditor() {
       follow: !!(root.querySelector('[data-sjda-f-follow]') || {}).checked,
       lock: !!(root.querySelector('[data-sjda-f-lock]') || {}).checked,
       orgLock: !!(root.querySelector('[data-sjda-f-orglock]') || {}).checked,
+      secrets: (c.name === '角色' && sub === '人物' && root.querySelector('[data-sjda-secscope="item"]'))
+        ? readSecretsFromDom(root, editing ? editing.id : '') : null,
     };
   }
 
@@ -9260,6 +9610,12 @@ export function bootEditor() {
       if (vals.follow) editing.follow = true; else delete editing.follow;
       if (vals.lock) editing.lock = true; else delete editing.lock;
       if (vals.orgLock) editing.orgLock = true; else delete editing.orgLock;
+      if (c.name === '角色' && sub === '人物') {
+        if (vals.secrets && vals.secrets.length) editing.secrets = normSecrets(vals.secrets, editing.id);
+        else delete editing.secrets;
+      } else {
+        delete editing.secrets;
+      }
     } else {
       if ((c.items || []).filter((x) => x && !x.rel).length >= MAX_ITEMS) { toast('warning', '该分类已达上限 ' + MAX_ITEMS + ' 条。'); return false; }
       const ni = { id: newId(), title: vals.title, fields: vals.fields };
@@ -9271,6 +9627,9 @@ export function bootEditor() {
       if (vals.follow) ni.follow = true;
       if (vals.lock) ni.lock = true;
       if (vals.orgLock) ni.orgLock = true;
+      if (c.name === '角色' && sub === '人物' && vals.secrets && vals.secrets.length) {
+        ni.secrets = normSecrets(vals.secrets, ni.id);
+      }
       c.items = c.items || [];
       c.items.push(ni);
       target = ni;
@@ -10655,6 +11014,7 @@ export function bootEditor() {
       '- 分类｜标题                        （删除条目；进回收站）',
       '= 甲｜乙｜甲称:称谓｜乙称:称谓       （关系；按下方八种写）',
       '- = 甲｜乙｜关系类型                 （解除关系）',
+      '% 角色名｜秘密内容｜知晓:人1,人2      （新增/合并人物或玩家秘密；省略或「仅本人」= 仅本人；追加知晓人用 知晓+:人名；禁删秘密、动物无秘密）',
       '$ 金钱｜账户｜±金额                 （改已有账户余额，例：$ 金钱｜现金｜-30元；余额不足会被挡下）',
       '$ 金钱｜+ 账户名｜币种｜余额:金额     （新建账户；币种照【玩家 · 金钱账户与币种】写；余额可省=0；若这笔钱来自已有账户，同批再写一行 $ 金钱｜原账户｜-金额 扣掉来源）',
       '$ 金钱｜~ 旧账户名｜改名:新账户名     （账户改名；余额与币种不变）',
@@ -10699,10 +11059,10 @@ export function bootEditor() {
       '',
       ...(god ? [
         '【主角条目（上帝模式：用户不扮演它，把它当普通角色；标题是 <user> 或角色名）】',
-        '  - 可改字段（用 ~ 角色｜名字｜字段:新值）：性别、年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法、规划进展；名称可改但别随意动；触发词 / 控制项不要写；长期规划由作者填写，不能改。',
+        '  - 可改字段（用 ~ 角色｜名字｜字段:新值）：性别、年龄、性格、种族、外貌、衣装、技能、爱好、习惯、性癖、补充、当前动作、内心想法、规划进展；名称可改但别随意动；触发词 / 控制项不要写；长期规划由作者填写，不能改。',
       ] : [
         '【玩家（特殊条目：角色·人物；标题是 <user> 或玩家名，面板「玩家」页的隐藏条目）】',
-        '  - 可改字段（用 ~ 角色｜玩家名｜字段:新值；玩家名照【玩家】块标题或正文里的名字写）：年龄、性格、种族、外貌、衣装、爱好、习惯、性癖、补充、当前动作、规划进展；玩家没有「内心想法」；玩家的名称、性别不可改；玩家条目的触发词不动；长期规划由作者填写，不能改。',
+        '  - 可改字段（用 ~ 角色｜玩家名｜字段:新值；玩家名照【玩家】块标题或正文里的名字写）：年龄、性格、种族、外貌、衣装、技能、爱好、习惯、性癖、补充、当前动作、规划进展；玩家没有「内心想法」；玩家的名称、性别不可改；玩家条目的触发词不动；长期规划由作者填写，不能改。',
       ]),
       '  - 金钱（账户）：正文明确发生花钱 / 收钱 / 转账 / 付款时，用 $ 金钱｜账户名｜±金额 更新已有账户余额；账户名与金额单位必须照【玩家】块「金钱：账户 余额」或【玩家 · 金钱账户与币种】原样写（例：$ 金钱｜现金｜-30元）；余额不足会被挡下。',
       '  - 账户新建：正文明确开户 / 办银行卡 / 开新钱包时，用 $ 金钱｜+ 账户名｜币种｜余额:金额 新建（如 $ 金钱｜+ 银行卡｜人民币｜余额:0元；余额可省=0；币种必须是已有币种；若开户存入的钱来自某个已有账户，同批再写一行 $ 金钱｜原账户｜-金额 扣掉来源，引擎不会自动扣）。',
@@ -10716,6 +11076,9 @@ export function bootEditor() {
       '【衣装（所有角色 · 玩家）】',
       '  - 衣装 = 某人此刻的穿着（如 碎花家居长裙、黑色风衣、校服）；新建角色时正文写了穿着可带上 衣装，没写可空（非必填）。',
       '  - 正文明确写到某人的衣着 / 换装变化（穿上、换上、披上、脱下、弄脏、破损、改扮、换回等）时，必须用 ~ 分类｜标题｜衣装:当前穿戴 更新（例：~ 角色｜莫莉·韦斯莱｜衣装:碎花家居长裙、~ 角色｜玩家名｜衣装:黑色风衣）；写当前这一身，不要写「换了衣服」这种过程；没有衣着变化不写；不要把衣服写进 外貌。',
+      '【技能与秘密（仅限角色·人物与玩家；动物无此两项）】',
+      '  - 技能 = 事实能力 / 专长 / 境界（纯文字无数值等级），正文明确展示/习得/变动时用 ~ 角色｜名｜技能:… 补写，没写不编造。',
+      '  - 秘密 = 客观隐藏事实；仅在正文明确交代新秘密或有人明确得知秘密时写 % 角色名｜秘密内容｜知晓:人1,人2（追加知晓人优先用 % 角色名｜关键词｜知晓+:新知晓人，参考【活跃条目】已有秘密避免重复建条）；严禁编造或删除秘密。',
       '',
       '【习惯 / 性癖（人物 · 玩家；动物只有习惯，没有性癖）】',
       '  - 「习惯」= 长期稳定的日常小习惯 / 癖好（例：思考时爱转笔、睡前一定要喝茶、走路靠墙走）；「性癖」= 亲密关系里的长期偏好（只写人物与玩家；动物没有该字段，写性癖会被挡下）。',
@@ -11964,9 +12327,30 @@ export function bootEditor() {
     }
     if (sym === '-') return '当前助手不直接删除条目，请在设定页或整库维护操作';
     if (perm === 'create') {
-      if (sym !== '+' && !(sym === '=' && !op.del)) {
+      if (sym !== '+' && sym !== '%' && !(sym === '=' && !op.del)) {
         return '当前处于「设定创作」模式，仅允许新增条目与关系，已拦截修改/删除';
       }
+    }
+    if (sym === '%') {
+      if (isCatOff('角色')) return '分类「角色」已停用，助手不能写入秘密';
+      const p0 = op.parts || [];
+      const nm = String(p0[0] || '').trim();
+      if (!nm) return '秘密行缺少角色名';
+      const pl = playerOf(base);
+      let target = (pl && titleHitsItem(pl, nm)) ? pl : null;
+      if (!target) {
+        const loc = weLocateItem(base, '角色', nm, '');
+        if (loc && loc.ok && loc.item) target = loc.item;
+      }
+      if (target) {
+        if (!isPlayerItem(target) && String(target.sub || defaultSub('角色')) !== '人物') {
+          return '「' + String(target.title || nm) + '」是动物，不支持秘密';
+        }
+        if (target.lock === true) {
+          return '「' + String(target.title || nm) + '」已锁定，助手不改它';
+        }
+      }
+      return '';
     }
     if (sym === '+') {
       const p0 = op.parts || [];
@@ -13362,6 +13746,75 @@ export function bootEditor() {
   /* --- 导出 / 导入（v2 便携格式）---
    * 导出：{ 版本:2, 分类:[{名称, 条目:[{标题, 二级?, 上级?, 字段{…}, 触发词?, 粘性?, 跟随?, 停用?, 锁定?}]}], 关系:[…] }
    * 导入：只收 版本 2（v1 → 报错并指路桌面编辑器）；全有或全无（任一错误拒收并列出全部错误）。 */
+  /* v6.13.0：秘密导出（知晓人 ID → 标题/宏）与导入原始规整 */
+  function secretsToPortable(base, it) {
+    if (!it || !Array.isArray(it.secrets) || !it.secrets.length) return [];
+    const secs = normSecrets(it.secrets, it.id);
+    const out = [];
+    for (const s of secs) {
+      const knowNames = [];
+      for (const kid of (s.knowIds || [])) {
+        if (!kid || kid === it.id) continue;
+        const loc = findItemById(base, kid);
+        if (!loc || !loc.item || loc.cat !== '角色') continue;
+        if (!isPlayerItem(loc.item) && String(loc.item.sub || defaultSub('角色')) !== '人物') continue;
+        const nm = String(loc.item.title || '').trim() || (isPlayerItem(loc.item) ? PLAYER_DEFAULT_NAME : '');
+        if (nm && knowNames.indexOf(nm) < 0) knowNames.push(nm);
+      }
+      const one = { 内容: s.text };
+      if (knowNames.length) one.知晓人 = knowNames;
+      if (s.knowNote) one.知晓备注 = s.knowNote;
+      out.push(one);
+    }
+    return out;
+  }
+  function bindImportedSecrets(base, pendingList) {
+    if (!Array.isArray(pendingList) || !pendingList.length) return;
+    const pl = playerOf(base);
+    const roleCat = (base.cats || []).find((c) => c && c.name === '角色');
+    const humans = ((roleCat && roleCat.items) || []).filter((x) =>
+      x && !x.rel && !isPlayerItem(x) && String(x.sub || defaultSub('角色')) === '人物');
+    for (const ent of pendingList) {
+      const target = ent && ent.item;
+      const raw = ent && ent.raw;
+      if (!target || !Array.isArray(raw) || !raw.length) continue;
+      const built = [];
+      for (const s0 of raw) {
+        if (!s0 || typeof s0 !== 'object') continue;
+        const text = stripRefs(s0.内容 != null ? s0.内容 : s0.text).replace(/\r\n?/g, ' ').replace(/\n+/g, ' ').trim().slice(0, SECRET_TEXT_MAX);
+        if (!text) continue;
+        const knowIds = [];
+        const notes = [];
+        const rawNote = s0.知晓备注 != null ? s0.知晓备注 : s0.knowNote;
+        if (rawNote) {
+          for (const p of String(rawNote).split(/[,，、;；]/)) {
+            const pn = p.trim();
+            if (pn && notes.indexOf(pn) < 0) notes.push(pn);
+          }
+        }
+        const rawKnow = Array.isArray(s0.知晓人) ? s0.知晓人 : [];
+        for (const nm0 of rawKnow) {
+          const nm = String(nm0 == null ? '' : nm0).trim();
+          if (!nm || /^(仅本人|本人|自己|无|无人)$/.test(nm)) continue;
+          let hitId = '';
+          if (pl && titleHitsItem(pl, nm)) hitId = pl.id || PLAYER_ID;
+          else {
+            const hits = humans.filter((x) => String(x.title || '').trim() === nm);
+            if (hits.length === 1) hitId = hits[0].id;
+          }
+          if (hitId) {
+            if (hitId !== target.id && knowIds.indexOf(hitId) < 0) knowIds.push(hitId);
+          } else if (notes.indexOf(nm) < 0) {
+            notes.push(nm);
+          }
+        }
+        built.push({ id: s0.id || newId('sec|' + target.id + '|' + normSecretTextKey(text)), text, knowIds, knowNote: normSecretNote(notes.join('、')) });
+      }
+      const secs = normSecrets(built, target.id);
+      if (secs.length) target.secrets = secs;
+    }
+  }
+
   /* 玩家 → 便携 `玩家` 对象（v5.0.0）：身份字段 + 金钱（币种/账户/负债，金额用可读表达式）+ 物品；关系仍在 关系 数组里按名称引用 */
   function playerToPortable(base, pl) {
     const ext = normPlayerExt(pl.playerExt);
@@ -13374,6 +13827,8 @@ export function bootEditor() {
     }
     if (Array.isArray(pl.trigger) && pl.trigger.length) o.触发词 = pl.trigger.slice();
     if (pl.sticky != null && pl.sticky !== '') o.粘性 = pl.sticky;
+    const pSecs = secretsToPortable(base, pl);
+    if (pSecs.length) o.秘密 = pSecs;
     const m = ext.money;
     const curById = {}; for (const c of m.currencies) curById[c.id] = c;
     const baseCur = curById[m.base] || m.currencies[0] || null;
@@ -13535,6 +13990,10 @@ export function bootEditor() {
           if (it.follow === true) o.跟随 = true;
           if (it.lock === true) o.锁定 = true;
           if (it.orgLock === true) o.禁整 = true;      // v5.1.0：禁止自动整理
+          if (c.name === '角色' && String(it.sub || defaultSub('角色')) === '人物') {
+            const pSecs = secretsToPortable(base, it);
+            if (pSecs.length) o.秘密 = pSecs;
+          }
           return o;
         }),
       };
@@ -13684,6 +14143,7 @@ export function bootEditor() {
     const base = emptyBase();
     const seenCat = {};
     const geoPending = [];
+    const secretPending = [];
     const geoItems = [];
     for (const c of port.分类) {
       const cname = String(c && c.名称 != null ? c.名称 : '').trim();
@@ -13733,6 +14193,9 @@ export function bootEditor() {
             geoPending.push({ item: item, parentPath: pp, where: where });
           }
         }
+        if (cname === '角色' && sub === '人物' && Array.isArray(it.秘密) && it.秘密.length) {
+          secretPending.push({ item: item, raw: it.秘密 });
+        }
         target.items.push(item);
       }
     }
@@ -13764,7 +14227,14 @@ export function bootEditor() {
       }
     }
     /* v5.0.0：玩家（可选，顶层 `玩家` 对象）——先建玩家条目，关系数组里按玩家名可绑定；重名检测一并覆盖 */
-    if (port.玩家 != null) playerFromPortable(base, port.玩家, errors);
+    if (port.玩家 != null) {
+      playerFromPortable(base, port.玩家, errors);
+      const impPl = playerOf(base);
+      if (impPl && Array.isArray(port.玩家.秘密) && port.玩家.秘密.length) {
+        secretPending.push({ item: impPl, raw: port.玩家.秘密 });
+      }
+    }
+    bindImportedSecrets(base, secretPending);
     /* 重名检测（按判重键） */
     for (const c of base.cats) {
       if (c.name === REL_CAT_NAME) continue;
@@ -14619,6 +15089,9 @@ export function bootEditor() {
         lock: qc('[data-sjda-f-lock]') != null ? qc('[data-sjda-f-lock]') : !!(editing && editing.lock === true),
         orgLock: qc('[data-sjda-f-orglock]') != null ? qc('[data-sjda-f-orglock]') : !!(editing && editing.orgLock === true),
         fields: prevFields,
+        secrets: curRoot.querySelector && curRoot.querySelector('[data-sjda-secscope="item"]')
+          ? readSecretsFromDom(curRoot, editing ? editing.id : '', true)
+          : (UI.formDraft && Array.isArray(UI.formDraft.secrets) ? UI.formDraft.secrets : (editing && Array.isArray(editing.secrets) ? JSON.parse(JSON.stringify(editing.secrets)) : [])),
       };
     }
 
@@ -14627,6 +15100,15 @@ export function bootEditor() {
     root.addEventListener('change', (e) => {
       const t = e.target;
       if (!t || !t.getAttribute) return;
+      /* v6.13.0 剧情页「当前场景 · 在场人物与地点自动注入」开关 */
+      if (t.getAttribute('data-sjda-scenewake') != null) {
+        const st = readStory();
+        st.sceneWake = !!t.checked;
+        writeStory(st);
+        try { inject(); } catch (err) {}
+        rerender();
+        return;
+      }
       /* v6.10.0 玩家页「允许行动受阻（自然因果）」小开关 */
       if (t.getAttribute('data-sjda-playcausal') != null) {
         writePlayCausal(!!t.checked);
@@ -14846,6 +15328,9 @@ export function bootEditor() {
           lock: qc('[data-sjda-f-lock]') != null ? qc('[data-sjda-f-lock]') : !!(editing && editing.lock === true),
           orgLock: qc('[data-sjda-f-orglock]') != null ? qc('[data-sjda-f-orglock]') : !!(editing && editing.orgLock === true),
           fields: prevFields,
+          secrets: curRoot && curRoot.querySelector && curRoot.querySelector('[data-sjda-secscope="item"]')
+            ? readSecretsFromDom(curRoot, editing ? editing.id : '', true)
+            : (UI.formDraft && Array.isArray(UI.formDraft.secrets) ? UI.formDraft.secrets : (editing && Array.isArray(editing.secrets) ? JSON.parse(JSON.stringify(editing.secrets)) : [])),
         };
         rerender();
         return;
@@ -15161,6 +15646,45 @@ export function bootEditor() {
         /* ---- v6.0.0 P4 剧情页：场景 / 事件 / 大总结 ---- */
         'data-sjda-sceneedit':  () => openSceneSheet(),
         'data-sjda-sceneok':    () => sceneSheetOk(),
+        'data-sjda-secadd':     (scope) => {
+          const curRoot = panelRoot();
+          if (scope === 'player' && playerDraft) {
+            const pl = playerOf(readBase());
+            const list = readSecretsFromDom(curRoot, pl ? pl.id : PLAYER_ID, true);
+            if (list.length >= SECRET_MAX_PER_ITEM) { toast('warning', '每人最多 ' + SECRET_MAX_PER_ITEM + ' 条秘密。'); return; }
+            list.push({ id: newId(), text: '', knowIds: [], knowNote: '' });
+            playerDraft.cur.secrets = list;
+            rerender();
+          } else {
+            syncItemFormDraft(curRoot);
+            if (!UI.formDraft) return;
+            const list = Array.isArray(UI.formDraft.secrets) ? UI.formDraft.secrets.slice() : [];
+            if (list.length >= SECRET_MAX_PER_ITEM) { toast('warning', '每人最多 ' + SECRET_MAX_PER_ITEM + ' 条秘密。'); return; }
+            list.push({ id: newId(), text: '', knowIds: [], knowNote: '' });
+            UI.formDraft.secrets = list;
+            rerender();
+          }
+        },
+        'data-sjda-secdel':     (v) => {
+          const bar = String(v || '').indexOf('|');
+          const scope = bar >= 0 ? v.slice(0, bar) : 'item';
+          const idx = parseInt(bar >= 0 ? v.slice(bar + 1) : v, 10);
+          const curRoot = panelRoot();
+          if (scope === 'player' && playerDraft) {
+            const pl = playerOf(readBase());
+            const list = readSecretsFromDom(curRoot, pl ? pl.id : PLAYER_ID, true);
+            if (Number.isInteger(idx) && idx >= 0 && idx < list.length) list.splice(idx, 1);
+            playerDraft.cur.secrets = list;
+            rerender();
+          } else {
+            syncItemFormDraft(curRoot);
+            if (!UI.formDraft) return;
+            const list = Array.isArray(UI.formDraft.secrets) ? UI.formDraft.secrets.slice() : [];
+            if (Number.isInteger(idx) && idx >= 0 && idx < list.length) list.splice(idx, 1);
+            UI.formDraft.secrets = list;
+            rerender();
+          }
+        },
         'data-sjda-evnew':      () => openEventSheet(''),
         'data-sjda-evedit':     (v) => openEventSheet(v),
         'data-sjda-evdel':      (v) => eventDel(v),
@@ -15485,10 +16009,10 @@ export function bootEditor() {
   function weParseLine(raw) {
     const line = String(raw == null ? '' : raw).trim();
     if (!line) return null;
-    const m = line.match(/^([+\-~＝=＃#？?！!＋－～$＄])\s*(.*)$/);
+    const m = line.match(/^([+\-~＝=＃#？?！!＋－～$＄%％])\s*(.*)$/);
     if (!m) return null;
     const sym = m[1].replace(/[＋]/g, '+').replace(/[－]/g, '-').replace(/[～]/g, '~')
-      .replace(/[＝]/g, '=').replace(/[＃]/g, '#').replace(/[？]/g, '?').replace(/[！]/g, '!').replace(/[＄]/g, '$');
+      .replace(/[＝]/g, '=').replace(/[＃]/g, '#').replace(/[？]/g, '?').replace(/[！]/g, '!').replace(/[＄]/g, '$').replace(/[％]/g, '%');
     /* 竖线家族全认：`｜`(全角) `|` `丨`(竖笔画) `∣` `¦` `│` `‖`。空格分隔不认。 */
     let parts = String(m[2] || '').split(/\s*[｜|丨∣¦│‖]\s*/).map((x) => String(x || '').trim());
     parts = parts.filter((x) => x !== '');       // v6.5.0：空段全部过滤（含尾随分隔符）
@@ -16608,6 +17132,118 @@ export function bootEditor() {
    * manual：手动重试 / 重扫不受「本轮额度」限制。
    * dry：重放中间态（只改传入的 base，不落盘）；noFx：不写回收站 / 不写反馈箱；
    * layerKey + opIdx：新建 id 的确定性种子（与标题 / 路径无关，重放稳定）。 */
+  /* v6.13.0：% 秘密行解析与执行（新增/合并秘密，或 知晓+: 追加知晓人；走楼层补丁可回退；禁 AI 删除）。 */
+  function weResolveSecretKnowers(base, rawVal, selfId) {
+    const knowIds = [];
+    const knowNotes = [];
+    const pl = playerOf(base);
+    const roleCat = (base.cats || []).find((c) => c && c.name === '角色');
+    const humans = ((roleCat && roleCat.items) || []).filter((x) =>
+      x && !x.rel && !isPlayerItem(x) && isItemOn(x) && String(x.sub || defaultSub('角色')) === '人物');
+    const toks = String(rawVal == null ? '' : rawVal).split(/[,，、;；]/).map((x) => x.trim()).filter(Boolean);
+    for (const tok of toks) {
+      if (/^(仅本人|本人|自己|无|无人|none)$/i.test(tok)) continue;
+      let hitId = '';
+      if (pl && isItemOn(pl) && titleHitsItem(pl, tok)) {
+        hitId = pl.id || PLAYER_ID;
+      } else {
+        const byTitle = humans.filter((x) => String(x.title || '').trim() === tok);
+        if (byTitle.length === 1) {
+          hitId = byTitle[0].id;
+        } else {
+          const byTr = humans.filter((x) => Array.isArray(x.trigger) && x.trigger.some((t) => String(t || '').trim() === tok));
+          if (byTr.length === 1) hitId = byTr[0].id;
+        }
+      }
+      if (hitId) {
+        if (hitId !== selfId && knowIds.indexOf(hitId) < 0) knowIds.push(hitId);
+      } else if (knowNotes.indexOf(tok) < 0) {
+        knowNotes.push(tok);
+      }
+    }
+    return { knowIds, knowNote: normSecretNote(knowNotes.join('、')) };
+  }
+  function weSecretOp(base, parts, ctx) {
+    if (!ctx.replay && isCatOff('角色')) {
+      return { ok: false, why: '分类「角色」已停用，AI 不能写入秘密' };
+    }
+    const name = String((parts && parts[0]) || '').trim();
+    const rawBody = String((parts && parts[1]) || '').trim();
+    if (!name || !rawBody) return { ok: false, why: '秘密行格式：% 角色名｜秘密内容｜知晓:人1,人2' };
+    const pl = playerOf(base);
+    let target = (pl && titleHitsItem(pl, name)) ? pl : null;
+    if (!target) {
+      const loc = weLocateItem(base, '角色', name, '');
+      if (!loc || !loc.ok || !loc.item) return { ok: false, why: (loc && loc.why) || ('找不到角色「' + name + '」') };
+      target = loc.item;
+    }
+    if (!isItemOn(target)) return { ok: false, why: '「' + String(target.title || name) + '」已停用，先启用再写秘密' };
+    if (!isPlayerItem(target) && String(target.sub || defaultSub('角色')) !== '人物') {
+      return { ok: false, why: '「' + String(target.title || name) + '」是动物，动物不支持秘密' };
+    }
+    if (target.lock === true) return { ok: false, why: '「' + String(target.title || name) + '」已锁定，AI 不能改' };
+
+    let appendMode = false;
+    let knowerRaw = '';
+    for (const seg of (parts || []).slice(2)) {
+      const s = String(seg || '').trim();
+      if (!s) continue;
+      if (/^(删除|删|移除)\s*[:：]?/.test(s) || /^知晓\s*[-－]\s*[:：]/.test(s)) {
+        return { ok: false, why: 'AI 不能删除秘密或移除知晓人（仅限作者在面板操作）' };
+      }
+      const mAdd = s.match(/^知晓\s*[+＋]\s*[:：]\s*(.*)$/);
+      if (mAdd) { appendMode = true; knowerRaw = (knowerRaw ? knowerRaw + ',' : '') + mAdd[1]; continue; }
+      const mSet = s.match(/^(?:知晓|知晓人)\s*[:：]\s*(.*)$/);
+      if (mSet) { knowerRaw = (knowerRaw ? knowerRaw + ',' : '') + mSet[1]; continue; }
+      return { ok: false, why: '秘密行含不认识的段：' + s };
+    }
+    const { knowIds, knowNote } = weResolveSecretKnowers(base, knowerRaw, target.id);
+    const cur = normSecrets(target.secrets, target.id);
+    const titleLabel = String(target.title || name);
+
+    if (appendMode) {
+      if (!knowIds.length && !knowNote) return { ok: false, why: '知晓+: 后面缺少有效知晓人' };
+      const kwKey = normSecretTextKey(rawBody);
+      let hits = cur.filter((s) => normSecretTextKey(s.text) === kwKey);
+      if (!hits.length) hits = cur.filter((s) => normSecretTextKey(s.text).indexOf(kwKey) >= 0);
+      if (!hits.length) return { ok: false, why: '「' + titleLabel + '」没有匹配「' + rawBody.slice(0, 20) + '」的已有秘密' };
+      if (hits.length > 1) return { ok: false, why: '关键词命中「' + titleLabel + '」的多条秘密，请写更长或原文' };
+      const hit = hits[0];
+      let changed = false;
+      for (const kid of knowIds) if (hit.knowIds.indexOf(kid) < 0) { hit.knowIds.push(kid); changed = true; }
+      if (knowNote) {
+        const nextNote = normSecretNote((hit.knowNote ? hit.knowNote + '、' : '') + knowNote);
+        if (nextNote !== hit.knowNote) { hit.knowNote = nextNote; changed = true; }
+      }
+      if (!changed) return { ok: true, updated: false, title: '秘密知晓（已存在）：' + titleLabel };
+      target.secrets = cur;
+      return { ok: true, updated: true, title: '秘密知晓+：' + titleLabel };
+    }
+
+    const text = stripRefs(rawBody).replace(/\r\n?/g, ' ').replace(/\n+/g, ' ').trim().slice(0, SECRET_TEXT_MAX);
+    if (!text) return { ok: false, why: '秘密内容为空' };
+    const key = normSecretTextKey(text);
+    const existing = cur.find((s) => normSecretTextKey(s.text) === key);
+    if (existing) {
+      let changed = false;
+      for (const kid of knowIds) if (existing.knowIds.indexOf(kid) < 0) { existing.knowIds.push(kid); changed = true; }
+      if (knowNote) {
+        const nextNote = normSecretNote((existing.knowNote ? existing.knowNote + '、' : '') + knowNote);
+        if (nextNote !== existing.knowNote) { existing.knowNote = nextNote; changed = true; }
+      }
+      if (!changed) return { ok: true, updated: false, title: '秘密（已存在）：' + titleLabel };
+      target.secrets = cur;
+      return { ok: true, updated: true, title: '秘密合并：' + titleLabel };
+    }
+    if (cur.length >= SECRET_MAX_PER_ITEM) {
+      return { ok: false, why: '「' + titleLabel + '」秘密已达上限（' + SECRET_MAX_PER_ITEM + ' 条）' };
+    }
+    const secId = newId('sec|' + String(ctx.layerKey || 'x') + '|' + String(ctx.opIdx || 0) + '|' + key);
+    cur.push({ id: secId, text, knowIds, knowNote });
+    target.secrets = cur;
+    return { ok: true, updated: true, title: '秘密：' + titleLabel };
+  }
+
   function weApply(ops, opts) {
     opts = opts || {};
     const allowAdd = !!opts.allowAdd;
@@ -16680,6 +17316,7 @@ export function bootEditor() {
         }
         else if (op.sym === '!') r = weGoalDone(op.parts, { noFx: noFx, silent: silent });
         else if (op.sym === '$') r = wePlayerOp(base, op.parts, ctx);
+        else if (op.sym === '%') r = weSecretOp(base, op.parts, ctx);
         else r = { ok: false, why: '不认识的符号' };
       } catch (e) {
         r = { ok: false, why: '应用出错：' + ((e && e.message) || e) };

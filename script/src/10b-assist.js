@@ -321,9 +321,30 @@
     }
     if (sym === '-') return '当前助手不直接删除条目，请在设定页或整库维护操作';
     if (perm === 'create') {
-      if (sym !== '+' && !(sym === '=' && !op.del)) {
+      if (sym !== '+' && sym !== '%' && !(sym === '=' && !op.del)) {
         return '当前处于「设定创作」模式，仅允许新增条目与关系，已拦截修改/删除';
       }
+    }
+    if (sym === '%') {
+      if (isCatOff('角色')) return '分类「角色」已停用，助手不能写入秘密';
+      const p0 = op.parts || [];
+      const nm = String(p0[0] || '').trim();
+      if (!nm) return '秘密行缺少角色名';
+      const pl = playerOf(base);
+      let target = (pl && titleHitsItem(pl, nm)) ? pl : null;
+      if (!target) {
+        const loc = weLocateItem(base, '角色', nm, '');
+        if (loc && loc.ok && loc.item) target = loc.item;
+      }
+      if (target) {
+        if (!isPlayerItem(target) && String(target.sub || defaultSub('角色')) !== '人物') {
+          return '「' + String(target.title || nm) + '」是动物，不支持秘密';
+        }
+        if (target.lock === true) {
+          return '「' + String(target.title || nm) + '」已锁定，助手不改它';
+        }
+      }
+      return '';
     }
     if (sym === '+') {
       const p0 = op.parts || [];

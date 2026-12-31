@@ -339,7 +339,7 @@
     return max + 1;
   }
   const storySlot = kvSlot(STORY_KEY,
-    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0, sumCfg: storySumCfgNorm(null) }),
+    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0, sumCfg: storySumCfgNorm(null), sceneWake: true }),
     (o) => {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
       const sums = Array.isArray(o.summaries)
@@ -355,11 +355,13 @@
         autoSum: o.autoSum === true,
         autoSumAt: Number(o.autoSumAt) || 0,
         sumCfg: storySumCfgNorm(o.sumCfg),
+        sceneWake: o.sceneWake !== false,
       };
     },
     (v) => {
       if (!v) return true;
       if (v.autoSum === true) return false;      // 自动大总结开关是配置，开着的聊天不能把槽删掉
+      if (v.sceneWake === false) return false;   // 关闭场景自动唤醒时必须保留配置
       if (!storySumCfgIsDefault(v.sumCfg)) return false;
       if (String((v.next && v.next.text) || '').trim() || ((v.next && v.next.beats) || []).length) return false;
       if (String((v.nextLast && v.nextLast.text) || '').trim() || ((v.nextLast && v.nextLast.beats) || []).length) return false;
@@ -1321,6 +1323,53 @@
     return String(ow.id);
   }
 
+  /* v6.13.0：把当前场景 place 文本解析为启用的「地理环境」条目（精确路径 → 唯一精确标题 → 末段唯一标题）。 */
+  function resolveScenePlaceItem(base, placeText) {
+    const raw = String(placeText == null ? '' : placeText).trim();
+    if (!raw || !base) return null;
+    const geoCat = (base.cats || []).find((c) => c && c.name === '地理环境');
+    if (!geoCat || !Array.isArray(geoCat.items) || !geoCat.items.length) return null;
+    const segs = weGeoPathSegs(raw);
+    if (segs.length >= 2) {
+      const hit = weFindGeoByPath(base, segs);
+      if (hit && hit.item && isItemOn(hit.item)) return hit.item;
+    }
+    const exact = geoCat.items.filter((it) => it && isItemOn(it) && String(it.title || '').trim() === raw);
+    if (exact.length === 1) return exact[0];
+    if (segs.length >= 2) {
+      const tail = segs[segs.length - 1];
+      if (tail) {
+        const tailHits = geoCat.items.filter((it) => it && isItemOn(it) && String(it.title || '').trim() === tail);
+        if (tailHits.length === 1) return tailHits[0];
+      }
+    }
+    return null;
+  }
+  /* 本轮因「当前场景」自动唤醒的条目 ID（在场人物 + 当前地点；跳过停用/玩家）。 */
+  function activeSceneWakeIds(base) {
+    const st = readStory();
+    if (st && st.sceneWake === false) return [];
+    const sc = (st && st.scene) || {};
+    const b = base || readBase();
+    const out = [];
+    const seen = {};
+    for (const id of (Array.isArray(sc.present) ? sc.present : [])) {
+      if (!id || id === PLAYER_ID || seen[id]) continue;
+      const oi = findItemById(b, id);
+      if (!oi || !oi.item || !isItemOn(oi.item)) continue;
+      if (oi.cat !== '角色' || isPlayerItem(oi.item)) continue;
+      if (String(oi.item.sub || defaultSub('角色')) !== '人物') continue;
+      seen[id] = 1;
+      out.push(id);
+    }
+    const placeIt = resolveScenePlaceItem(b, sc.place);
+    if (placeIt && placeIt.id && !seen[placeIt.id]) {
+      seen[placeIt.id] = 1;
+      out.push(placeIt.id);
+    }
+    return out;
+  }
+
   /* 本轮注入的 base（v2）：
    *   · 普通条目按 常驻 / 触发词 / 粘性 筛选，触发条目受 MAX_INJECT_HIT 截断；
    *   · 「跟随关系」唤醒（沿用）；
@@ -1370,6 +1419,19 @@
 
     /* 强注补齐：触发词没命中 / 被 20 条截掉的强制条目，在这里直接进注入（不占任何配额）。 */
     for (const id of forcedIds) {
+      if (keep[id]) continue;
+      const oi = findItemById(base, id);
+      if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
+      const ci = ciOf(oi.item);
+      if (ci < 0 || ci >= cats.length) continue;
+      cats[ci].items.push(oi.item);
+      keep[id] = 1;
+    }
+
+    /* v6.13.0：当前场景自动唤醒（scene.present 在场人物 + scene.place 当前地点；
+     * 跳过停用/玩家，不占 20 条触发配额，不写 hits；位于跟随唤醒前，专属器物与 follow 势力自然连带）。 */
+    const sceneWokeIds = activeSceneWakeIds(base);
+    for (const id of sceneWokeIds) {
       if (keep[id]) continue;
       const oi = findItemById(base, id);
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;

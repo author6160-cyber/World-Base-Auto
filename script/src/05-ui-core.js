@@ -374,6 +374,94 @@
   }
 
   /* 条目卡（非地理分类）：标题 + 摘要（展开看全部字段）+ 操作。 */
+  /* ---------- v6.13.0：秘密（含知晓人）UI 辅助 ---------- */
+  function secretCandidates(base, selfId) {
+    const out = [];
+    const pl = playerOf(base);
+    if (pl && pl.id !== selfId && isItemOn(pl)) {
+      out.push({ id: pl.id || PLAYER_ID, label: (String(pl.title || '').trim() || PLAYER_DEFAULT_NAME) + '（玩家）' });
+    }
+    const c = (base && base.cats || []).find((x) => x && x.name === '角色');
+    for (const it of ((c && c.items) || [])) {
+      if (!it || it.rel || isPlayerItem(it) || it.id === selfId || !isItemOn(it)) continue;
+      if (String(it.sub || defaultSub('角色')) !== '人物') continue;
+      out.push({ id: it.id, label: String(it.title || '').trim() || '（未命名）' });
+    }
+    return out;
+  }
+  function secretsViewHtml(base, it) {
+    if (!it || !Array.isArray(it.secrets) || !it.secrets.length) return '';
+    const secs = normSecrets(it.secrets, it.id);
+    if (!secs.length) return '';
+    const rows = secs.map((s) => {
+      const names = [];
+      for (const kid of (s.knowIds || [])) {
+        if (!kid || kid === it.id) continue;
+        const loc = findItemById(base, kid);
+        if (!loc || !loc.item || !isItemOn(loc.item)) continue;
+        if (loc.cat !== '角色') continue;
+        if (!isPlayerItem(loc.item) && String(loc.item.sub || defaultSub('角色')) !== '人物') continue;
+        const nm = String(loc.item.title || '').trim() || (isPlayerItem(loc.item) ? PLAYER_DEFAULT_NAME : '');
+        if (nm && names.indexOf(nm) < 0) names.push(nm);
+      }
+      if (s.knowNote) {
+        for (const p of String(s.knowNote).split(/[,，、;；]/)) {
+          const pn = p.trim();
+          if (pn && names.indexOf(pn) < 0) names.push(pn);
+        }
+      }
+      const pills = names.length
+        ? '<span class="sjda-secchip">本人</span>' + names.map((n) => '<span class="sjda-secchip">' + esc(n) + '</span>').join('')
+        : '<span class="sjda-secchip">仅本人</span>';
+      return '<div class="sjda-secview-row"><div class="sjda-secview-t">' + esc(s.text) + '</div><div class="sjda-secview-k">知晓：' + pills + '</div></div>';
+    }).join('');
+    return '<div class="sjda-secview" data-sjda-secview="1"><div class="sjda-secview-h">秘密（防透视边界）</div>' + rows + '</div>';
+  }
+  function secretsEditorHtml(base, selfId, rawSecrets, scope) {
+    const secs = Array.isArray(rawSecrets) ? rawSecrets : [];
+    const cands = secretCandidates(base, selfId);
+    const rows = secs.map((s, idx) => {
+      const kids = Array.isArray(s && s.knowIds) ? s.knowIds : [];
+      const chips = cands.map((cd) =>
+        '<label class="sjda-secknow"><input type="checkbox" data-sjda-seckid="' + idx + '|' + esc(cd.id) + '"'
+        + (kids.indexOf(cd.id) >= 0 ? ' checked' : '') + '><span>' + esc(cd.label) + '</span></label>'
+      ).join('');
+      return '<div class="sjda-secitem" data-sjda-secidx="' + idx + '" data-sjda-secid="' + esc((s && s.id) || '') + '">'
+        + '<div class="sjda-secrow-head"><span class="sjda-formnote">秘密 #' + (idx + 1) + '</span><span class="sjda-grow"></span>'
+        + '<button type="button" class="sjda-mini sjda-mini-danger" data-sjda-secdel="' + esc(scope + '|' + idx) + '">删</button></div>'
+        + '<textarea class="sjda-textarea sjda-sectext" rows="2" data-sjda-sectext="' + idx + '" placeholder="客观隐藏事实（≤200字，不写阶段/倒计时）">' + esc((s && s.text) || '') + '</textarea>'
+        + (cands.length ? '<div class="sjda-secknows"><span class="sjda-formnote">知晓人：</span>' + chips + '</div>' : '')
+        + '<input class="sjda-input sjda-secnote" data-sjda-secnote="' + idx + '" placeholder="未建档知晓方备注（可选，如：黑鸦高层）" value="' + esc((s && s.knowNote) || '') + '">'
+        + '</div>';
+    }).join('');
+    return '<div class="sjda-field" data-sjda-field="秘密" data-sjda-secscope="' + esc(scope) + '">'
+      + '<label class="sjda-flabel">秘密（含知晓人）<span class="sjda-formnote">仅用于防不知情角色全知透视；不勾知晓人 = 仅本人知情</span></label>'
+      + '<div class="sjda-seclist">' + (rows || '<div class="sjda-formhint">暂无秘密。</div>') + '</div>'
+      + '<div class="sjda-itemrelacts"><button type="button" class="sjda-mini sjda-mini-ai" data-sjda-secadd="' + esc(scope) + '">＋ 添加一条秘密</button></div>'
+      + '</div>';
+  }
+  function readSecretsFromDom(root, selfId, keepEmpty) {
+    if (!root) return [];
+    const nodes = Array.from(root.querySelectorAll('.sjda-secitem[data-sjda-secidx]'));
+    const out = [];
+    for (const node of nodes) {
+      const idx = node.getAttribute('data-sjda-secidx');
+      const sid = String(node.getAttribute('data-sjda-secid') || '').trim();
+      const tEl = node.querySelector('[data-sjda-sectext="' + idx + '"]');
+      const nEl = node.querySelector('[data-sjda-secnote="' + idx + '"]');
+      const text = tEl ? String(tEl.value || '').trim() : '';
+      const knowNote = nEl ? String(nEl.value || '').trim() : '';
+      const knowIds = Array.from(node.querySelectorAll('[data-sjda-seckid]:checked')).map((el) => {
+        const v = String(el.getAttribute('data-sjda-seckid') || '');
+        const bar = v.indexOf('|');
+        return bar >= 0 ? v.slice(bar + 1) : '';
+      }).filter((id) => id && id !== selfId);
+      if (!keepEmpty && !text) continue;
+      out.push({ id: sid, text, knowIds, knowNote });
+    }
+    return keepEmpty ? out.slice(0, SECRET_MAX_PER_ITEM) : normSecrets(out, selfId);
+  }
+
   function itemCardHtml(c, it, arr, hits, len, forceSet, base) {
     const on = isItemOn(it);
     const open = !!UI.expanded[it.id];
@@ -383,6 +471,8 @@
     const itChars = itemCharCount(c.name, it);
     const ii = arr.indexOf(it);
     const fl = open ? itemFieldLines(c.name, it).map((x) => `<div class="sjda-fv"><span class="sjda-fk">${esc(x.k)}：</span>${bodyHtml(x.v)}</div>`).join('') : '';
+    const secHtml = (open && c.name === '角色' && !isPlayerItem(it) && String(it.sub || defaultSub('角色')) === '人物')
+      ? secretsViewHtml(base || readBase(), it) : '';
     return `
       <div class="sjda-item${on ? (live ? ' sjda-item-live' : ' sjda-item-idle') : ' sjda-item-off'}${open ? ' sjda-item-open' : ''}" data-sjda-itemcard="${esc(it.id)}" data-sjda-incat="${esc(c.id)}">
         <div class="sjda-itemhead">
@@ -397,7 +487,7 @@
           ${on ? hitBadge(it, hits, len) : ''}
           <button class="sjda-mini sjda-more" data-sjda-itemexpand="${esc(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? '收起：只留标题与摘要' : '看全部字段与操作'}">${open ? '收起' : '⋯'}</button>
         </div>
-        ${open && fl ? `<div class="sjda-itemfields">${fl}</div>` : `<div class="sjda-itembody sjda-itemsum">${bodyHtml(itemSummaryV2(c.name, it))}</div>`}
+        ${open && (fl || secHtml) ? `<div class="sjda-itemfields">${fl}${secHtml}</div>` : `<div class="sjda-itembody sjda-itemsum">${bodyHtml(itemSummaryV2(c.name, it))}</div>`}
         <div class="sjda-itemmeta"><span class="sjda-len" title="标题 + 字段共 ${itChars} 字（注入时还会加上分类标题与格式）">${itChars} 字</span>${on ? (hasTrig ? ' · 触发：' + esc(it.trigger.join('、')) : ' · 常驻（每轮都注入）') : ' · 停用（不注入）'}</div>
         <div class="sjda-itemacts">
           <button class="sjda-mini${on ? ' sjda-tgl-on' : ''}" data-sjda-itemtoggle="${esc(it.id)}" title="${on ? '这一条会注入给 AI。点一下停用（内容保留，随时开回来）' : '已停用：不注入给 AI。点一下启用'}">${on ? '开' : '关'}</button>
@@ -726,6 +816,7 @@
         </div>
         ${parentSel}
         ${plainFieldsHtml}
+        ${(c.name === '角色' && sub === '人物') ? secretsEditorHtml(base, editing ? editing.id : '', (fdDraft && Array.isArray(fdDraft.secrets)) ? fdDraft.secrets : (editing ? editing.secrets : []), 'item') : ''}
         ${relFieldsHtml}
         ${extraRel}
         ${relFollowNote}
@@ -868,6 +959,18 @@
         const n = Math.floor(Number(stickyRaw));
         if (stickyRaw !== '' && Number.isFinite(n) && n >= 0) pl.sticky = Math.min(n, 9); else delete pl.sticky;
         changed = true;
+      }
+    }
+    if (!changed) {
+      const pSecDom = root.querySelector('[data-sjda-secscope="player"]') ? readSecretsFromDom(root, pl.id) : null;
+      if (pSecDom && JSON.stringify(pSecDom) !== JSON.stringify(normSecrets(snap.secrets, pl.id))) {
+        if (pSecDom.length) pl.secrets = pSecDom; else delete pl.secrets;
+        changed = true;
+      }
+    } else {
+      const pSecDom = root.querySelector('[data-sjda-secscope="player"]') ? readSecretsFromDom(root, pl.id) : null;
+      if (pSecDom) {
+        if (pSecDom.length) pl.secrets = pSecDom; else delete pl.secrets;
       }
     }
     if (!changed) { playerEditExit(); rerender({ top: true }); return true; }
@@ -1243,7 +1346,7 @@
    * · v6.0.0：玩家状态页浮层取消；「当前动作」并入编辑资料表单（资料页只读展示；保存仍按字段级 diff）。 */
   /* v6.3.0：玩家资料编辑字段（含 性格；上帝模式再加 内心想法） */
   function playerEditFields() {
-    const list = ['性别', '年龄', '性格', '种族', '外貌', '衣装', '爱好', '习惯', '性癖', '补充', '当前动作'];
+    const list = ['性别', '年龄', '性格', '种族', '外貌', '衣装', '技能', '爱好', '习惯', '性癖', '补充', '当前动作'];
     if (isGodMode()) list.push('内心想法');
     list.push('长期规划', '规划进展');
     return list;
@@ -1255,7 +1358,8 @@
     for (const k of playerEditFields()) f[k] = String(F[k] == null ? '' : F[k]);
     const trig = Array.isArray(pl && pl.trigger) ? pl.trigger.join(',') : '';
     const sticky = (pl && pl.sticky != null) ? String(pl.sticky) : '';
-    return { title: String((pl && pl.title) || ''), f: f, trigger: trig, sticky: sticky };
+    const secrets = normSecrets(pl && pl.secrets, pl && pl.id);
+    return { title: String((pl && pl.title) || ''), f: f, trigger: trig, sticky: sticky, secrets: secrets };
   }
   function playerEditStart() {
     const base = readBase(); const pl = playerOf(base);
@@ -1345,9 +1449,10 @@
     const lookCard = '<div class="sjda-pfcard"><div class="sjda-pfcard-h"><span class="sjda-pfcard-t">外在</span></div>'
       + kv('性格')
       + '<div class="sjda-pfgrid">' + para('外貌') + para('衣装') + '</div>'
-      + kv('爱好') + kv('习惯') + kv('性癖') + para('补充') + '</div>';
+      + kv('技能') + kv('爱好') + kv('习惯') + kv('性癖') + para('补充') + '</div>';
     const planCard = '<div class="sjda-pfcard" data-sjda-pfplan="1"><div class="sjda-pfcard-h"><span class="sjda-pfcard-t">长期规划</span><span class="sjda-pftag">仅在场时作为背景注入</span></div>'
       + kv('长期规划') + kv('规划进展') + '</div>';
+    const secretView = secretsViewHtml(base, pl);
     /* 关系（复用设定页组件；角色关系单独一组用于标注玩家） */
     const relBlk = (label, f, note) => '<div class="sjda-field" data-sjda-pfield="' + esc(label) + '"><label class="sjda-flabel">' + esc(label) + (note ? '<span class="sjda-formnote">' + esc(note) + '</span>' : '') + '</label>' + relFieldHtml(base, '角色', '人物', f, pl) + '</div>';
     const roleEdges = itemRelEdges(base, pl.id, 'role');
@@ -1430,7 +1535,7 @@
       + '</div>';
     return '<div class="sjda-profile sjda-formpage sjda-playerpage" data-sjda-player="1" data-sjda-pmode="view">'
       + playModeBarHtml()
-      + head + stateCard + lookCard + planCard
+      + head + stateCard + lookCard + planCard + secretView
       + relBlk('所属势力', { k: '所属势力组织', rel: 'affil' }, '身份 / 职位必填') + relBlk('宠物', { k: '宠物', rel: 'pet' }) + roleBlk + relBlk('常住地址', { k: '常住地址', rel: 'addr' })
       + moneySec + itemSec
       + '</div>';
@@ -1469,9 +1574,10 @@
       + '<button class="sjda-btn" data-sjda-pcancel="1">取消</button>'
       + '<button class="sjda-btn sjda-btn-primary" data-sjda-psave="1">保存资料</button></div>'
       + aiNote
-      + nameField + fld('性别') + fld('年龄') + fld('性格') + fld('种族') + fld('外貌') + fld('衣装') + fld('爱好') + fld('习惯') + fld('性癖') + fld('补充') + fld('当前动作')
+      + nameField + fld('性别') + fld('年龄') + fld('性格') + fld('种族') + fld('外貌') + fld('衣装') + fld('技能') + fld('爱好') + fld('习惯') + fld('性癖') + fld('补充') + fld('当前动作')
       + (isGodMode() ? fld('内心想法') : '')
       + fld('长期规划') + fld('规划进展')
+      + secretsEditorHtml(base, pl.id, Array.isArray(cur.secrets) ? cur.secrets : [], 'player')
       + (isGodMode()
         ? '<div class="sjda-field" data-sjda-pfield="触发词"><label class="sjda-flabel">触发词<span class="sjda-formnote">逗号分隔；留空 = 常驻</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="触发词" value="' + esc(cur.trigger || '') + '"></div>'
           + '<div class="sjda-field" data-sjda-pfield="粘性"><label class="sjda-flabel">粘性<span class="sjda-formnote">触发后继续注入的轮数（0–9，可空）</span></label><input class="sjda-input sjda-pinput" data-sjda-pf="粘性" value="' + esc(cur.sticky || '') + '"></div>'
@@ -1807,6 +1913,7 @@
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">当前场景</span><span class="sjda-pftag">' + esc(sub) + '</span>'
       + '<span class="sjda-grow"></span><button class="sjda-mini" data-sjda-sceneedit="1" title="手动修改当前场景：时间 / 地点 / 在场角色 / 备注">改</button></div>'
       + kv('时间', sc.time) + kv('地点', sc.place) + kv('在场', names.join('、')) + kv('备注', sc.note)
+      + '<label class="sjda-secrow" style="margin:6px 0 0"><input type="checkbox" data-sjda-scenewake="1"' + (st.sceneWake !== false ? ' checked' : '') + '> 在场人物与地点自动注入<span>（不占 20 条触发配额）</span></label>'
       + '</div>';
   }
   function openSceneSheet() {

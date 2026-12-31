@@ -1666,8 +1666,19 @@
           + (it.rel ? ' · 关系' : '') + '</span></div>');
       }
     }
-    const hitHtml = hitRows.length
-      ? hitRows.join('')
+    /* v6.13.0：场景在场自动唤醒条目（不占 20 触发配额，不写 hits） */
+    const sceneWokeIds = activeSceneWakeIds(readBase());
+    const sceneWokeRows = [];
+    for (const id of sceneWokeIds) {
+      const oi = findItemById(readBase(), id);
+      if (!oi || !oi.item || !isItemOn(oi.item)) continue;
+      const kindLbl = oi.cat === '地理环境' ? '当前地点' : '在场人物';
+      sceneWokeRows.push('<div class="sjda-kv"><span class="sjda-k">' + esc(String(oi.item.title || '（无标题）'))
+        + ' <span class="sjda-scenebadge">场景在场</span></span>'
+        + '<span class="sjda-v">' + kindLbl + ' · 不占触发配额</span></div>');
+    }
+    const hitHtml = (sceneWokeRows.length || hitRows.length)
+      ? (sceneWokeRows.join('') + hitRows.join(''))
       : '<div class="sjda-injtip">本轮没有靠触发词命中的条目（常驻条目不需要命中）。</div>';
 
     /* v6.1.1 / v6.12.0：剧情块（当前场景 / 前情总览 / 分卷 / 事件）不在条目里、也不进体量分布，单独标出来让作者看得到 */

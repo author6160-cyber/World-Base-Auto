@@ -63,6 +63,81 @@
     return out;
   }
 
+  /* ---------- v6.13.0：结构化秘密（仅限 角色·人物 与 玩家；非破坏性归一） ----------
+   * 每条：{ id, text, knowIds, knowNote }。
+   * 绝不因知晓人暂不在当前 base 中而读时删 ID（渲染层忽略已删/停用对象）。 */
+  const SECRET_MAX_PER_ITEM = 15;
+  const SECRET_TEXT_MAX = 200;
+  const SECRET_NOTE_MAX = 60;
+  function normSecretTextKey(s) {
+    return stripRefs(s).replace(/\s+/g, ' ').trim();
+  }
+  function normSecretNote(s) {
+    const raw = String(s == null ? '' : s).split(/[,，、;；]/).map((x) => x.trim()).filter(Boolean);
+    const out = [];
+    for (const x of raw) if (out.indexOf(x) < 0) out.push(x);
+    return out.join('、').slice(0, SECRET_NOTE_MAX);
+  }
+  function normSecrets(raw, selfId) {
+    if (!Array.isArray(raw) || !raw.length) return [];
+    const self = String(selfId || '').trim();
+    const out = [];
+    const byKey = {};
+    for (const s0 of raw) {
+      if (!s0 || typeof s0 !== 'object') continue;
+      const text = stripRefs(s0.text != null ? s0.text : s0['内容']).replace(/\r\n?/g, ' ').replace(/\n+/g, ' ').trim().slice(0, SECRET_TEXT_MAX);
+      if (!text) continue;
+      const key = normSecretTextKey(text);
+      const rawKids = Array.isArray(s0.knowIds) ? s0.knowIds : [];
+      const kids = [];
+      for (const kid0 of rawKids) {
+        const kid = String(kid0 == null ? '' : kid0).trim();
+        if (!kid || (self && kid === self) || kids.indexOf(kid) >= 0) continue;
+        kids.push(kid);
+      }
+      const note = normSecretNote(s0.knowNote != null ? s0.knowNote : s0['知晓备注']);
+      if (byKey[key]) {
+        const prev = byKey[key];
+        for (const kid of kids) if (prev.knowIds.indexOf(kid) < 0) prev.knowIds.push(kid);
+        if (note) prev.knowNote = normSecretNote((prev.knowNote ? prev.knowNote + '、' : '') + note);
+        continue;
+      }
+      if (out.length >= SECRET_MAX_PER_ITEM) break;
+      const id = String(s0.id || '').trim() || newId('sec|' + self + '|' + key);
+      const one = { id, text, knowIds: kids, knowNote: note };
+      byKey[key] = one;
+      out.push(one);
+    }
+    return out;
+  }
+  function mergeSecretLists(dstList, srcList, selfId) {
+    const base = normSecrets(dstList, selfId);
+    const add = normSecrets(srcList, selfId);
+    if (!add.length) return { list: base, changed: false };
+    let changed = false;
+    const byKey = {};
+    for (const s of base) byKey[normSecretTextKey(s.text)] = s;
+    for (const s of add) {
+      const key = normSecretTextKey(s.text);
+      const prev = byKey[key];
+      if (prev) {
+        for (const kid of (s.knowIds || [])) {
+          if (kid && kid !== selfId && prev.knowIds.indexOf(kid) < 0) { prev.knowIds.push(kid); changed = true; }
+        }
+        if (s.knowNote) {
+          const nextNote = normSecretNote((prev.knowNote ? prev.knowNote + '、' : '') + s.knowNote);
+          if (nextNote !== prev.knowNote) { prev.knowNote = nextNote; changed = true; }
+        }
+      } else if (base.length < SECRET_MAX_PER_ITEM) {
+        const copy = { id: s.id || newId('sec|' + (selfId || '') + '|' + key), text: s.text, knowIds: (s.knowIds || []).slice(), knowNote: s.knowNote || '' };
+        base.push(copy);
+        byKey[key] = copy;
+        changed = true;
+      }
+    }
+    return { list: base, changed };
+  }
+
   /* 条目归一（v2，非破坏性）：只做结构归一 —— 字符串化、二级缺省补齐、
    * 字段只保留模板键。**绝不因 parent 失效 / 关系端点缺失而删存储字段**
    * （渲染与索引层忽略悬空即可；否则「先恢复子条目再恢复父条目」会被读时清空）。 */
@@ -104,6 +179,10 @@
     if (it.lock === true) out.lock = true;
     if (it.orgLock === true) out.orgLock = true;   // v5.1.0：禁止自动整理（关系与触发词都不动）
     if (it.on === false) out.on = false;
+    if (cat === '角色' && out.sub === '人物') {
+      const secs = normSecrets(it.secrets, out.id);
+      if (secs.length) out.secrets = secs;
+    }
     return out;
   }
   // 条目是否参与注入（缺字段视为启用）
@@ -296,6 +375,10 @@
     if (isPlayerItem(it)) {
       sig += '\u0002' + JSON.stringify(normPlayerExt(it && it.playerExt));
     }
+    if (it && Array.isArray(it.secrets) && it.secrets.length) {
+      const ss = normSecrets(it.secrets, it.id).map((s) => normSecretTextKey(s.text) + ':' + (s.knowIds || []).slice().sort().join(',') + ':' + (s.knowNote || '')).sort();
+      sig += '\u0003' + ss.join('\u0004');
+    }
     return sig;
   }
 
@@ -310,6 +393,8 @@
     const report = { addedCats: [], addedItems: 0, addedRels: 0, skipped: [], conflicts: [] };
     const idMap = {};
     const pendingParent = [];
+    const pendingSecretItems = [];
+    const pendingPlayerSecrets = [];
     const dstIndex = new Map();
     for (const c of out.cats) {
       if (c.name === REL_CAT_NAME) continue;
@@ -332,6 +417,9 @@
                 dstPlayer.fields[fk] = sf[fk]; merged = true;
               }
             }
+            if (Array.isArray(sit.secrets) && sit.secrets.length) {
+              pendingPlayerSecrets.push(sit.secrets);
+            }
             if (merged) report.addedItems++;
             if (fieldsSig(dstPlayer) === fieldsSig(sit) || !merged) {
               report.skipped.push({ kind: 'identical', cat: sc.name, title: sit.title });
@@ -344,6 +432,7 @@
           copyPl.id = PLAYER_ID;
           tgt.items.push(copyPl);
           idMap[sit.id] = PLAYER_ID;
+          if (Array.isArray(copyPl.secrets) && copyPl.secrets.length) pendingSecretItems.push(copyPl);
           dstIndex.set(itemMatchKey(out, sc.name, copyPl), copyPl);
           report.addedItems++;
           continue;
@@ -368,6 +457,7 @@
         tgt.items.push(copy);
         idMap[sit.id] = copy.id;
         if (srcParent) pendingParent.push([copy, srcParent]);
+        if (Array.isArray(copy.secrets) && copy.secrets.length) pendingSecretItems.push(copy);
         if (hit) report.conflicts.push({ cat: sc.name, title: sit.title });
         report.addedItems++;
       }
@@ -375,6 +465,23 @@
     for (const [copy, srcParent] of pendingParent) {
       const pid = idMap[srcParent];
       if (pid) copy.parent = pid;
+    }
+    for (const copy of pendingSecretItems) {
+      const remapped = copy.secrets.map((s) => Object.assign({}, s, {
+        knowIds: (s.knowIds || []).map((k) => idMap[k] || k),
+      }));
+      const secs = normSecrets(remapped, copy.id);
+      if (secs.length) copy.secrets = secs;
+      else delete copy.secrets;
+    }
+    if (dstPlayer && pendingPlayerSecrets.length) {
+      for (const rawSecs of pendingPlayerSecrets) {
+        const remapped = normSecrets(rawSecs, '').map((s) => Object.assign({}, s, {
+          knowIds: (s.knowIds || []).map((k) => idMap[k] || k),
+        }));
+        const res = mergeSecretLists(dstPlayer.secrets, remapped, dstPlayer.id);
+        if (res.list.length) dstPlayer.secrets = res.list;
+      }
     }
     const finalPl = playerOf(out);
     if (finalPl && finalPl.playerExt) {

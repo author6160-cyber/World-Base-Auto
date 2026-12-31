@@ -8,7 +8,7 @@
       "modelHint": "heavy"
     },
     "worker": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/06183079-9ed4-4501-b546-a6a1192f8637",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/a37b5363-b37d-4d81-a334-4b32023b0336",
       "modelHint": "light"
     }
   },
@@ -17,9 +17,9 @@
     "title": "人物技能、结构化秘密（含知晓人）与当前场景在场自动唤醒（v6.13.0）",
     "docPath": "_docs/方案-v6.13.0-人物技能秘密与场景在场唤醒.md",
     "mode": "planned",
-    "phase": "READY_FOR_DEV",
+    "phase": "READY_FOR_REVIEW",
     "round": 1,
-    "updatedAt": "2026-12-31T02:58:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2026-12-31T03:13:00Z",
+    "updatedBy": "worker"
   }
 }
