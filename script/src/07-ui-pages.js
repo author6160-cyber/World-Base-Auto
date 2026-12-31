@@ -1,112 +1,302 @@
-  /* ---- 大总结 ---- */
+  /* ---- 大总结 · 剧情卷宗（v6.12.0 不可变 L1 分卷 + 可选 L2 合卷森林） ---- */
+  function curAiCount() {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    let n = 0;
+    for (const m of arr) if (m && !m.is_user) n++;
+    return n;
+  }
+  function storyRangeOfEvents(evs) {
+    const list = Array.isArray(evs) ? evs : [];
+    const floors = list.map((e) => {
+      const n = Number(e && e.floor);
+      return (e && e.floor !== '' && Number.isFinite(n) && n > 0) ? n : 0;
+    }).filter((n) => n > 0);
+    const fromFloor = floors.length ? String(Math.min.apply(null, floors)) : '';
+    const toFloor = floors.length ? String(Math.max.apply(null, floors)) : '';
+    const times = list.map((e) => String((e && e.time) || '').trim()).filter(Boolean);
+    return {
+      fromFloor,
+      toFloor,
+      timeStart: times.length ? times[0].slice(0, 40) : '',
+      timeEnd: times.length ? times[times.length - 1].slice(0, 40) : '',
+    };
+  }
+  function storyRangeOfSums(sums) {
+    const list = Array.isArray(sums) ? sums : [];
+    const floors = [];
+    const evIds = [];
+    let timeStart = '', timeEnd = '';
+    for (const s of list) {
+      if (!s) continue;
+      if (s.fromFloor !== '' && Number.isFinite(Number(s.fromFloor)) && Number(s.fromFloor) > 0) floors.push(Number(s.fromFloor));
+      if (s.toFloor !== '' && Number.isFinite(Number(s.toFloor)) && Number(s.toFloor) > 0) floors.push(Number(s.toFloor));
+      if (!timeStart && s.timeStart) timeStart = String(s.timeStart).slice(0, 40);
+      if (s.timeEnd) timeEnd = String(s.timeEnd).slice(0, 40);
+      else if (s.timeStart) timeEnd = String(s.timeStart).slice(0, 40);
+      for (const id of (Array.isArray(s.eventIds) ? s.eventIds : (s.childIds || []))) {
+        if (id && evIds.indexOf(id) < 0) evIds.push(id);
+      }
+    }
+    return {
+      fromFloor: floors.length ? String(Math.min.apply(null, floors)) : '',
+      toFloor: floors.length ? String(Math.max.apply(null, floors)) : '',
+      timeStart,
+      timeEnd,
+      eventIds: evIds,
+    };
+  }
+  function storyUncollectedIntactL1Roots(st, idxOpt) {
+    const idx = idxOpt || storyBuildIndex(st);
+    const list = idx.sums.filter((s) => s && s.level === 1 && !idx.collectedL1Ids.has(s.id) && storyIsSumIntact(st, s, idx));
+    return storySortSums(list, idx);
+  }
+  function storyVolCardHtml(s, idx, opts) {
+    opts = opts || {};
+    const intact = storyIsSumIntact(opts.st, s, idx);
+    const isL2 = s.level === 2;
+    const range = storySumRangeText(s);
+    const title = isL2 ? ('前情总览 ' + (s.seq || 1)) : ('第 ' + (s.seq || 1) + ' 卷');
+    const meta = [];
+    if (range) meta.push(range);
+    if (s.legacy) meta.push('旧版迁移');
+    else if (isL2) meta.push('合 ' + (s.childIds || []).length + ' 卷');
+    else meta.push((s.childIds || []).length + ' 条事件');
+    if (s.at) meta.push(agoText(s.at));
+    if (s.model) meta.push(s.model);
+    const canSel = !!opts.canSel;
+    const selList = Array.isArray(UI.sumSel) ? UI.sumSel : [];
+    const checked = canSel && selList.indexOf(s.id) >= 0;
+    const childHtml = isL2
+      ? '<details class="sjda-volsub"><summary>查看原分卷（' + (s.childIds || []).length + ' 卷）</summary>'
+        + (s.childIds || []).map((cid) => {
+            const c = idx.sumById.get(cid);
+            if (!c) return '<div class="sjda-formhint">（原分卷已删除）</div>';
+            const cr = storySumRangeText(c);
+            return '<div class="sjda-volsub-item"><div class="sjda-volmeta">第 ' + esc(c.seq || 1) + ' 卷' + (cr ? ' · ' + esc(cr) : '') + '</div>'
+              + '<div class="sjda-volbody">' + bodyHtml(c.text) + '</div></div>';
+          }).join('')
+        + '</details>'
+      : '';
+    return '<div class="sjda-vol' + (isL2 ? ' sjda-vol-l2' : '') + (intact ? '' : ' sjda-vol-broken') + '" data-sjda-vol="' + esc(s.id) + '">'
+      + '<div class="sjda-volhead">'
+      + (canSel ? '<input type="checkbox" class="sjda-volchk" data-sjda-sumsel="' + esc(s.id) + '"' + (checked ? ' checked' : '') + ' title="勾选连续分卷以合并为总览">' : '')
+      + '<span class="sjda-volbadge' + (isL2 ? ' is-l2' : '') + '">' + esc(title) + '</span>'
+      + (intact ? '' : '<span class="sjda-volbadge is-warn">已受损</span>')
+      + '<span class="sjda-grow"></span>'
+      + '<div class="sjda-volacts">'
+      + '<button class="sjda-mini" data-sjda-sumedit="' + esc(s.id) + '">编辑</button>'
+      + (!s.legacy ? '<button class="sjda-mini" data-sjda-sumregen="' + esc(s.id) + '">重生成</button>' : '')
+      + '<button class="sjda-mini sjda-mini-danger" data-sjda-sumdel="' + esc(s.id) + '">删卷</button>'
+      + '</div></div>'
+      + '<div class="sjda-volbody sjda-storysum" data-sjda-sumview="' + esc(opts.isLatest ? '1' : s.id) + '">' + bodyHtml(s.text) + '</div>'
+      + '<div class="sjda-volmeta" data-sjda-summeta="' + esc(opts.isLatest ? '1' : s.id) + '">' + esc(meta.join(' · ')) + '</div>'
+      + (!intact ? '<div class="sjda-pfainote" data-sjda-sumstale="1" style="margin-top:6px">该卷可能包含已删除的楼层 / 事件；注入时已自动降级为存活事件，可点本卷「重生成」。</div>' : '')
+      + childHtml
+      + '</div>';
+  }
   function storySummaryCardHtml() {
     const st = readStory();
-    const arr = st.summaries || [];
-    const last = storyLatestSummary(st);
-    const unsum = storyUnsummarizedEvents(st, last).length;
-    const stale = storySummaryStale(st);
-    const meta = [];
-    if (last) {
-      if (last.fromFloor || last.toFloor) {
-        meta.push('覆盖 ' + (last.fromFloor ? ('第 ' + last.fromFloor + ' 楼') : '?')
-          + (last.toFloor && String(last.toFloor) !== String(last.fromFloor) ? (' – 第 ' + last.toFloor + ' 楼') : ''));
-      }
-      meta.push('共 ' + arr.length + ' 版（保留最近 2 版）');
-      if (last.at) meta.push(agoText(last.at));
-      if (last.model) meta.push(last.model);
-    }
-    const older = arr.length > 1 ? arr.slice(0, -1) : [];
+    const cfg = storySumCfgNorm(st.sumCfg);
+    const idx = storyBuildIndex(st);
+    const roots = storyRootSummaries(st);
+    const unsum = storyUnsummarizedEvents(st).length;
+    const aiN = curAiCount();
+    const deltaRounds = Math.max(0, aiN - Math.min(Number(st.autoSumAt) || 0, aiN));
+    const l1Roots = storyUncollectedIntactL1Roots(st, idx);
+    const l1RootIds = new Set(l1Roots.map((x) => x.id));
+    const canMergeAny = l1Roots.length >= 2;
+    const selValid = (Array.isArray(UI.sumSel) ? UI.sumSel : []).filter((id) => l1RootIds.has(id));
+    const recentRoots = roots.length > 2 ? roots.slice(-2) : roots;
+    const earlierRoots = roots.length > 2 ? roots.slice(0, -2) : [];
+    const last = roots.length ? roots[roots.length - 1] : null;
+    const volsHtml = roots.length
+      ? '<div class="sjda-vollist">'
+        + (earlierRoots.length
+          ? '<details class="sjda-volfold"><summary>展开更早分卷（' + earlierRoots.length + ' 卷）</summary>'
+            + earlierRoots.map((s) => storyVolCardHtml(s, idx, { st, canSel: l1RootIds.has(s.id) && canMergeAny })).join('')
+            + '</details>'
+          : '')
+        + recentRoots.map((s, i) => storyVolCardHtml(s, idx, {
+            st,
+            canSel: l1RootIds.has(s.id) && canMergeAny,
+            isLatest: i === recentRoots.length - 1,
+          })).join('')
+        + '</div>'
+      : '<div class="sjda-formhint" data-sjda-sumempty="1">还没有大总结分卷。积累事件后点「生成本卷总结」：仅压缩当前未归卷事件为独立分卷永久保存（L1 ≤ ' + STORY_SUM_L1_HARD + ' 字），不覆盖旧卷、不反复滚雪球失真。</div>';
+    const warnMany = (!st.autoSum && unsum >= 15)
+      ? '<div class="sjda-pfainote" style="margin-top:6px">未归卷事件已较多（' + unsum + ' 条），建议点击「生成本卷总结」。</div>'
+      : '';
+    const autoDesc = '每 ' + cfg.rounds + ' 轮'
+      + (cfg.events > 0 ? ('或未归卷满 ' + (cfg.events + cfg.keepRecent) + ' 条') : '')
+      + '自动封卷'
+      + (cfg.keepRecent > 0 ? ('（留尾 ' + cfg.keepRecent + ' 条不压）') : '')
+      + (cfg.autoL2 ? ('；满 ' + (cfg.l2Batch + cfg.l2KeepRecent) + ' 卷自动合总览') : '')
+      + '（默认关；副 API 管理员完成后触发）';
+    const cfgHtml = '<details class="sjda-volcfg"><summary>分卷与合卷参数</summary>'
+      + '<div class="sjda-volcfg-grid">'
+      + '<label class="sjda-volcfg-item"><span>自动触发轮数</span><input type="number" class="sjda-input" min="5" max="200" data-sjda-sumcfg="rounds" value="' + cfg.rounds + '"></label>'
+      + '<label class="sjda-volcfg-item"><span>条数兜底（0=关）</span><input type="number" class="sjda-input" min="0" max="100" data-sjda-sumcfg="events" value="' + cfg.events + '"></label>'
+      + '<label class="sjda-volcfg-item"><span>留尾不压条数</span><input type="number" class="sjda-input" min="0" max="10" data-sjda-sumcfg="keepRecent" value="' + cfg.keepRecent + '"></label>'
+      + '<label class="sjda-volcfg-item"><span>合卷批数 L1</span><input type="number" class="sjda-input" min="2" max="10" data-sjda-sumcfg="l2Batch" value="' + cfg.l2Batch + '"></label>'
+      + '<label class="sjda-volcfg-item"><span>合卷留尾卷数</span><input type="number" class="sjda-input" min="0" max="6" data-sjda-sumcfg="l2KeepRecent" value="' + cfg.l2KeepRecent + '"></label>'
+      + '</div>'
+      + '<label class="sjda-mgrpick" style="margin-top:6px"><input type="checkbox" data-sjda-sumcfg="autoL2"' + (cfg.autoL2 ? ' checked' : '') + '>'
+      + '<span>自动二级合卷 L2（原 L1 分卷完整保留可查看）</span></label>'
+      + '</details>';
     return '<div class="sjda-pfcard" data-sjda-sumcard="1">'
-      + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">大总结</span><span class="sjda-pftag">长程记忆 · 滚动压缩</span>'
+      + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">大总结 · 剧情卷宗</span><span class="sjda-pftag">不可变分卷 · L1/L2 森林</span>'
       + '<span class="sjda-grow"></span>'
       + (last ? '<button class="sjda-mini" data-sjda-sumedit="1">编辑</button><button class="sjda-mini sjda-mini-danger" data-sjda-sumclear="1">清空</button>' : '')
       + '</div>'
-      + (last
-        ? '<div class="sjda-pfkv"><span class="sjda-pfkv-v sjda-storysum" data-sjda-sumview="1">' + bodyHtml(last.text) + '</span></div>'
-          + '<div class="sjda-formhint" data-sjda-summeta="1">' + esc(meta.join(' · ')) + '</div>'
-          + (stale ? '<div class="sjda-pfainote" data-sjda-sumstale="1" style="margin-top:6px">大总结可能包含已删除的楼层 / 事件，可点「重生成」。</div>' : '')
-          + (older.length && UI.sumOld ? '<div class="sjda-formhint" data-sjda-sumoldbox="1">上一版：' + esc(older[older.length - 1].text) + '</div>' : '')
-        : '<div class="sjda-formhint" data-sjda-sumempty="1">还没有大总结。积累事件后点「生成大总结」：用上一版总结 + 其后的未总结事件压缩成一段（≤' + STORY_SUMMARY_MAX + ' 字）存为新版本；保留上一版可查看。</div>')
-      + '<div class="sjda-field" style="margin-top:6px"><label class="sjda-flabel">追加要求<span class="sjda-formnote">可选（只影响这一次生成）</span></label>'
-      + '<input class="sjda-input" data-sjda-sumadd="1" placeholder="如 重点保留与钟楼有关的线索；压缩到 200 字内"></div>'
+      + volsHtml
+      + warnMany
+      + '<div class="sjda-field" style="margin-top:8px"><label class="sjda-flabel">追加要求<span class="sjda-formnote">可选（只影响这一次生成）</span></label>'
+      + '<input class="sjda-input" data-sjda-sumadd="1" placeholder="如 重点保留与钟楼有关的线索；精简过渡过程"></div>'
       + '<div class="sjda-itemrelacts">'
-      + '<button class="sjda-btn sjda-btn-primary" data-sjda-sumgen="1" title="用最后一版大总结 + 之后未总结的事件生成新版本（保留上一版）">生成大总结</button>'
-      + (last ? '<button class="sjda-btn" data-sjda-sumregen="1" title="以更早的版本为底，把最新一版连同新事件重新总结（旧版仍保留可查）">重生成</button>' : '')
-      + (older.length ? '<button class="sjda-btn" data-sjda-sumold="1">' + (UI.sumOld ? '收起旧版' : '看上一版') + '</button>' : '')
+      + '<button class="sjda-btn sjda-btn-primary" data-sjda-sumgen="1" title="仅把当前未归卷事件压缩为新的独立 L1 分卷">生成本卷总结</button>'
+      + (canMergeAny ? '<button class="sjda-btn" data-sjda-summerge="1"' + (selValid.length >= 2 ? '' : ' title="请先勾选至少 2 卷连续 L1 分卷"') + '>合并所选为总览' + (selValid.length ? ('（' + selValid.length + '）') : '') + '</button>' : '')
       + '</div>'
-      + '<div class="sjda-formhint" data-sjda-sumunsum="1">未总结事件：' + unsum + ' 条。' + (mgrIsSub() ? '' : '主模式不自动记事件（可手动记）；') + '</div>'
+      + '<div class="sjda-formhint" data-sjda-sumunsum="1">未归卷事件：' + unsum + ' 条 · 距上次封卷 ' + deltaRounds + ' 轮 · 共 ' + roots.length + ' 个根卷。' + (mgrIsSub() ? '' : '主模式不自动记事件（可手动记）；') + '</div>'
       + '<label class="sjda-mgrpick" style="margin-top:6px"><input type="checkbox" data-sjda-sumauto="1"' + (st.autoSum ? ' checked' : '') + '>'
-      + '<span>每 ' + STORY_AUTO_SUM_ROUNDS + ' 轮或未总结满 ' + STORY_AUTO_SUM_EVENTS + ' 条自动生成大总结（默认关；副 API 管理员完成后触发）</span></label>'
+      + '<span>' + esc(autoDesc) + '</span></label>'
+      + cfgHtml
       + '</div>';
   }
-  function summaryEditSheet() {
+  function resolveSummaryTarget(st, id) {
+    const sums = (st && st.summaries) || [];
+    if (!sums.length) return null;
+    const key = String(id || '').trim();
+    if (!key || key === '1') return storyLatestSummary(st);
+    return sums.find((s) => s && s.id === key) || null;
+  }
+  function summaryEditSheet(id) {
     const st = readStory();
-    const last = storyLatestSummary(st);
-    if (!last) { toast('info', '还没有大总结。'); return; }
+    const target = resolveSummaryTarget(st, id);
+    if (!target) { toast('info', '还没有可编辑的大总结分卷。'); return; }
+    const lim = target.level === 2 ? STORY_SUM_L2_HARD : STORY_SUM_L1_HARD;
+    const title = target.level === 2 ? ('编辑前情总览 ' + (target.seq || 1)) : ('编辑第 ' + (target.seq || 1) + ' 卷');
     openSheet({
-      title: '编辑大总结',
-      body: '<div class="sjda-sheetnote" style="margin-top:0">直接修改最新版大总结正文（≤' + STORY_SUMMARY_MAX + ' 字）。要清空请用卡片上的「清空」。</div>'
-        + '<div class="sjda-field"><label class="sjda-flabel">大总结正文</label>'
-        + '<textarea class="sjda-textarea" data-sjda-sumedit-ta="1" rows="8">' + esc(last.text) + '</textarea></div>'
+      title,
+      body: '<div class="sjda-sheetnote" style="margin-top:0">直接修改本卷正文（≤' + lim + ' 字，超长优先句末截断）。要删除本卷请用卡片上的「删卷」。</div>'
+        + '<div class="sjda-field"><label class="sjda-flabel">总结正文</label>'
+        + '<textarea class="sjda-textarea" data-sjda-sumedit-ta="1" rows="8">' + esc(target.text) + '</textarea></div>'
         + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>',
-      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-sumeditok="1">保存</button>',
+      foot: '<button class="sjda-btn" data-sjda-sheetclose="1">取消</button><button class="sjda-btn sjda-btn-primary" data-sjda-sumeditok="' + esc(target.id) + '">保存</button>',
     });
   }
-  function summaryEditOk() {
+  function summaryEditOk(id) {
     const sh = sheetEl(); if (!sh) return;
     const el = sh.querySelector('[data-sjda-sumedit-ta]');
-    const txt = String(el ? el.value : '').replace(/\r\n?/g, '\n').trim().slice(0, STORY_SUMMARY_MAX);
-    if (!txt) { relLabelErr('大总结正文不能为空（要清空请用卡片上的「清空」）。'); return; }
     const st = readStory();
-    const arr = (st.summaries || []).slice();
-    if (!arr.length) { relLabelErr('还没有大总结。'); return; }
-    arr[arr.length - 1] = storySumNorm(Object.assign({}, arr[arr.length - 1], { text: txt, at: Date.now(), model: '作者手改' }));
-    st.summaries = arr;
+    const target = resolveSummaryTarget(st, id);
+    if (!target) { relLabelErr('找不到要编辑的分卷。'); return; }
+    const lim = target.level === 2 ? STORY_SUM_L2_HARD : STORY_SUM_L1_HARD;
+    const txt = storySmartClip(String(el ? el.value : '').replace(/\r\n?/g, '\n').trim(), lim);
+    if (!txt) { relLabelErr('总结正文不能为空（要删除请用「删卷」）。'); return; }
+    st.summaries = (st.summaries || []).map((s) => (s && s.id === target.id)
+      ? storySumNorm(Object.assign({}, s, { text: txt, at: Date.now(), model: '作者手改' }))
+      : s);
     writeStory(st);
     closeSheet();
     inject(); rerender();
-    toast('success', '大总结已更新。');
+    toast('success', '分卷总结已更新。');
+  }
+  function summaryDelete(id) {
+    const st = readStory();
+    const target = resolveSummaryTarget(st, id);
+    if (!target) return;
+    const w = hostWin();
+    const msg = target.level === 2
+      ? ('删除前情总览 ' + (target.seq || 1) + '？（原 L1 分卷会保留并恢复为独立根卷）')
+      : ('删除第 ' + (target.seq || 1) + ' 卷？（底层事件会保留并回到「未归卷」，可重新封卷）');
+    if (w && typeof w.confirm === 'function' && !w.confirm(msg)) return;
+    st.summaries = (st.summaries || []).filter((s) => !(s && s.id === target.id));
+    if (!st.summaries.length) st.autoSumAt = 0;
+    UI.sumSel = (Array.isArray(UI.sumSel) ? UI.sumSel : []).filter((x) => x !== target.id);
+    writeStory(st);
+    inject(); rerender();
+    toast('info', target.level === 2 ? '已删除总览（原 L1 分卷已保留）。' : '已删除该卷（事件已保留并回到未归卷）。');
   }
   function summaryClear() {
     const st = readStory();
     if (!(st.summaries || []).length) return;
     const w = hostWin();
-    if (w && typeof w.confirm === 'function' && !w.confirm('清空大总结？（事件流水会保留，可重新生成）')) return;
+    if (w && typeof w.confirm === 'function' && !w.confirm('清空全部大总结分卷？（事件流水会保留，可重新生成）')) return;
     st.summaries = [];
+    st.autoSumAt = 0;
+    UI.sumSel = [];
     writeStory(st);
     inject(); rerender();
-    toast('info', '大总结已清空（事件保留，可重新生成）。');
+    toast('info', '大总结分卷已清空（事件保留，可重新生成）。');
   }
-  function mgrSummarySystemPrompt() {
+  function mgrSummaryL1SystemPrompt() {
     return [
-      '你是「世界基底」的剧情纪要整理员。任务：把此前的「大总结」和之后新增的「事件流水」压缩成一段新的「大总结」。',
-      '要求：',
-      '1. 严格依据给定材料，不编造未出现的情节、人物或设定；只做归纳，不写评论或猜测。',
-      '2. 按时间顺序，保留对后续剧情有影响的关键事实：人物去向 / 处境变化、关系变化、承诺或约定、目标与计划、重要物品与线索、未解悬念；略去日常寒暄与重复描述。',
-      '3. 写成紧凑的段落（可少量分句），不要分点列表、不要标题、不要 XML / 标签 / 代码块。',
-      '4. 总字数控制在 ' + STORY_SUMMARY_MAX + ' 字以内（越紧凑越好）。',
-      '5. 只输出大总结正文本身，不要任何解释或前后缀。',
+      '你是「世界基底」的剧情分卷纪要员。任务：将本卷待归档的「事件流水」压缩为一段独立的剧情分卷总结（L1）。',
+      '核心铁律：',
+      '1. 只归纳给定事件，严禁编造、评论或重写「上一卷衔接锚点」里的内容；锚点仅用于理解时间与人物衔接。',
+      '2. 命题保真：严格区分亲见事实 / 某人口述 / 推测打算，不升级确定性；重要约定须将条件→对象→后果→期限成对保留。',
+      '3. 时间锚点：沿用材料内具体时间或绑定事件，不用无锚的“昨天 / 明天”。',
+      '4. 与设定库分工去重：人物静态外貌与基础身份、当前金钱余额与常规物品清单已在设定库维护，本卷聚焦剧情因果链、关键转折、关系拐点、约定代价与未解悬念。',
+      '5. 写成单段紧凑自然短句，不要标题、分点列表、XML / 标签或代码块。',
+      '6. 参考 ' + STORY_SUM_L1_SOFT + ' 字以内，硬上限 ' + STORY_SUM_L1_HARD + ' 字；只输出总结正文。',
     ].join('\n');
   }
-  function mgrSummaryUserPrompt(prev, evs, addendum, st) {
+  function mgrSummaryL1UserPrompt(prevSum, evs, addendum, st) {
     const secs = [];
-    secs.push('【上一版大总结】\n' + ((prev && prev.text) ? prev.text : '（无）'));
+    if (prevSum && prevSum.text) {
+      const anchor = storySmartClip(String(prevSum.text || '').slice(-120), 120);
+      const label = prevSum.level === 2 ? ('前情总览' + (prevSum.seq || 1)) : ('第' + (prevSum.seq || 1) + '卷');
+      const range = storySumRangeText(prevSum);
+      secs.push('【上一卷末尾衔接锚点（只供时间与人物衔接，严禁重写或并入本卷正文）】\n[' + label + (range ? ' · ' + range : '') + '] ' + anchor);
+    }
     const lines = evs.map((e, i) => {
       const tm = [e.time, e.place].filter(Boolean).join(' · ');
       const fl = e.floor ? ('第' + e.floor + '楼 ') : '';
       return (i + 1) + '. ' + fl + (tm ? ('[' + tm + '] ') : '') + String(e.text || '');
     });
-    secs.push('【之后新增的事件（按时间先后）】\n' + (lines.join('\n') || '（无）'));
+    secs.push('【本卷待归档事件（按时间先后）】\n' + (lines.join('\n') || '（无）'));
     const sc = (st && st.scene) || null;
     if (sc && (sc.time || sc.place)) {
-      secs.push('【当前场景】\n' + [sc.time ? ('时间：' + sc.time) : '', sc.place ? ('地点：' + sc.place) : ''].filter(Boolean).join(' ｜ '));
+      secs.push('【当前场景参考】\n' + [sc.time ? ('时间：' + sc.time) : '', sc.place ? ('地点：' + sc.place) : ''].filter(Boolean).join(' ｜ '));
     }
     if (addendum) secs.push('【作者追加要求】\n' + addendum);
-    secs.push('【任务】\n请输出新的「大总结」正文（≤' + STORY_SUMMARY_MAX + ' 字，只输出正文）。');
+    secs.push('【任务】\n请输出本卷独立总结正文（参考 ≤' + STORY_SUM_L1_SOFT + ' 字，上限 ' + STORY_SUM_L1_HARD + ' 字，只输出正文）。');
     return secs.join('\n\n');
   }
+  function mgrSummaryL2SystemPrompt() {
+    return [
+      '你是「世界基底」的剧情总览整理员。任务：将多卷连续的 L1 分卷总结同层合并为一段阶段性「前情总览」（L2）。',
+      '核心铁律：',
+      '1. 以「阶段变化与持续后果」为叙述单位，删去已了结的过程细节与失效数值，保留持续影响后续的转折、长期约定与未解悬念。',
+      '2. 严守命题保真：不编造、不把行为臆测为内心结论、不混淆传闻与事实；保留因果链与时间推进顺序。',
+      '3. 与设定库分工去重：不罗列人物静态设定或当前余额库存。',
+      '4. 写成单段紧凑自然文本，不要标题、分点列表、XML / 标签或代码块。',
+      '5. 参考 ' + STORY_SUM_L2_SOFT + ' 字以内，硬上限 ' + STORY_SUM_L2_HARD + ' 字；只输出总览正文。',
+    ].join('\n');
+  }
+  function mgrSummaryL2UserPrompt(sums, addendum, st) {
+    const secs = [];
+    const lines = sums.map((s, i) => {
+      const range = storySumRangeText(s);
+      return (i + 1) + '. [第' + (s.seq || 1) + '卷' + (range ? ' · ' + range : '') + '] ' + String(s.text || '');
+    });
+    secs.push('【待合并的连续分卷（按时间先后）】\n' + lines.join('\n'));
+    const sc = (st && st.scene) || null;
+    if (sc && (sc.time || sc.place)) {
+      secs.push('【当前场景参考】\n' + [sc.time ? ('时间：' + sc.time) : '', sc.place ? ('地点：' + sc.place) : ''].filter(Boolean).join(' ｜ '));
+    }
+    if (addendum) secs.push('【作者追加要求】\n' + addendum);
+    secs.push('【任务】\n请输出合并后的「前情总览」正文（参考 ≤' + STORY_SUM_L2_SOFT + ' 字，上限 ' + STORY_SUM_L2_HARD + ' 字，只输出正文）。');
+    return secs.join('\n\n');
+  }
+  function cleanSummaryModelText(raw, maxLen) {
+    let txt = String(raw == null ? '' : raw).replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+    txt = txt.replace(/^```[a-zA-Z]*\s*/, '').replace(/```$/, '').trim();
+    return txt ? storySmartClip(txt, maxLen) : '';
+  }
   let sumBusy = false;
-  /* 生成 / 重生成大总结：输入 = 底版总结 + 其后的未总结事件（+ 可选追加要求）→ 副 API 模型 → 新版本（保留最近 2 版）。 */
+  /* 生成新 L1 分卷 / 单卷重生成（L1 或 L2）：绝不混压旧卷，绝不 .slice(-2) 丢卷。 */
   async function storyGenSummary(opts) {
     opts = opts || {};
     const regen = !!opts.regen;
@@ -115,13 +305,204 @@
     if (isLegacyChat()) { if (!auto) toast('warning', '旧结构（只读）不参与大总结。'); return { ok: false, why: 'legacy' }; }
     const chkKey = orgChatKey();
     const st0 = readStory();
-    const list = st0.summaries || [];
-    const prevLatest = list.length ? list[list.length - 1] : null;
-    const baseSum = regen ? (list.length >= 2 ? list[list.length - 2] : null) : prevLatest;
-    const evs = storyUnsummarizedEvents(st0, baseSum);
+    let addendum = '';
+    if (!auto) {
+      try {
+        const root = panelRoot();
+        const el = root && root.querySelector('[data-sjda-sumadd]');
+        addendum = el ? String(el.value || '').trim().slice(0, 200) : '';
+      } catch (e) {}
+    }
+
+    /* 分支 A：单卷重生成 */
+    if (regen) {
+      const target = resolveSummaryTarget(st0, opts.targetId);
+      if (!target) { if (!auto) toast('info', '没有可重生成的分卷。'); return { ok: false, why: 'no_target' }; }
+      const idx0 = storyBuildIndex(st0);
+      if (target.level === 2) {
+        const childSums = (target.childIds || []).map((cid) => idx0.sumById.get(cid)).filter(Boolean);
+        if (!childSums.length) { if (!auto) toast('warning', '该总览没有存活的子分卷，无法重生成。'); return { ok: false, why: 'no_children' }; }
+        sumBusy = true;
+        let raw = '';
+        try {
+          raw = await orgCallModel(mgrSummaryL2SystemPrompt(), mgrSummaryL2UserPrompt(storySortSums(childSums, idx0), addendum, st0));
+        } catch (e) {
+          sumBusy = false;
+          const msg = String((e && e.message) || e).slice(0, 140);
+          toast('warning', '重生成总览失败：' + msg);
+          return { ok: false, why: msg };
+        }
+        sumBusy = false;
+        if (chkKey && orgChatKey() !== chkKey) return { ok: false, why: 'chat_changed' };
+        const txt = cleanSummaryModelText(raw, STORY_SUM_L2_HARD);
+        if (!txt) { toast('warning', '重生成总览失败：返回为空'); return { ok: false, why: 'empty' }; }
+        const st = readStory();
+        const idx = storyBuildIndex(st);
+        const liveKids = storySortSums((target.childIds || []).map((cid) => idx.sumById.get(cid)).filter(Boolean), idx);
+        const range = storyRangeOfSums(liveKids);
+        const updated = storySumNorm(Object.assign({}, target, {
+          text: txt,
+          childIds: liveKids.map((x) => x.id),
+          eventIds: range.eventIds,
+          fromFloor: range.fromFloor,
+          toFloor: range.toFloor,
+          timeStart: range.timeStart,
+          timeEnd: range.timeEnd,
+          legacy: false,
+          at: Date.now(),
+          model: orgModelLabel(),
+        }));
+        st.summaries = (st.summaries || []).map((s) => (s && s.id === target.id) ? updated : s);
+        writeStory(st);
+        try { inject(); } catch (e) {}
+        try { rerender(); } catch (e) {}
+        toast('success', '前情总览 ' + (updated.seq || 1) + ' 已重生成。');
+        return { ok: true, sum: updated };
+      }
+      /* L1 重生成 */
+      const cids = (Array.isArray(target.childIds) && target.childIds.length) ? target.childIds : (target.eventIds || []);
+      const evs = cids.map((id) => idx0.evById.get(id)).filter(Boolean)
+        .sort((a, b) => (idx0.evIdx.get(a.id) || 0) - (idx0.evIdx.get(b.id) || 0));
+      if (!evs.length) {
+        if (!auto) toast('warning', target.legacy ? '旧版迁移总结未绑定事件，无法重生成（可直接编辑）。' : '该卷下已无存活事件，无法重生成。');
+        return { ok: false, why: 'no_events' };
+      }
+      const allRoots = storyRootSummaries(st0);
+      const tPos = allRoots.findIndex((s) => s && s.id === target.id);
+      const prevAnchor = (tPos > 0 && storyIsSumIntact(st0, allRoots[tPos - 1], idx0)) ? allRoots[tPos - 1] : null;
+      sumBusy = true;
+      let raw = '';
+      try {
+        raw = await orgCallModel(mgrSummaryL1SystemPrompt(), mgrSummaryL1UserPrompt(prevAnchor, evs, addendum, st0));
+      } catch (e) {
+        sumBusy = false;
+        const msg = String((e && e.message) || e).slice(0, 140);
+        toast('warning', '重生成分卷失败：' + msg);
+        return { ok: false, why: msg };
+      }
+      sumBusy = false;
+      if (chkKey && orgChatKey() !== chkKey) return { ok: false, why: 'chat_changed' };
+      const txt = cleanSummaryModelText(raw, STORY_SUM_L1_HARD);
+      if (!txt) { toast('warning', '重生成分卷失败：返回为空'); return { ok: false, why: 'empty' }; }
+      const st = readStory();
+      const idx = storyBuildIndex(st);
+      const liveEvs = evs.map((e) => idx.evById.get(e.id)).filter(Boolean);
+      const liveIds = liveEvs.map((e) => e.id);
+      const range = storyRangeOfEvents(liveEvs);
+      const updated = storySumNorm(Object.assign({}, target, {
+        text: txt,
+        childIds: liveIds,
+        eventIds: liveIds,
+        fromFloor: range.fromFloor,
+        toFloor: range.toFloor,
+        timeStart: range.timeStart,
+        timeEnd: range.timeEnd,
+        legacy: false,
+        at: Date.now(),
+        model: orgModelLabel(),
+      }));
+      st.summaries = (st.summaries || []).map((s) => (s && s.id === target.id) ? updated : s);
+      writeStory(st);
+      try { inject(); } catch (e) {}
+      try { rerender(); } catch (e) {}
+      toast('success', '第 ' + (updated.seq || 1) + ' 卷已重生成。');
+      return { ok: true, sum: updated };
+    }
+
+    /* 分支 B：新增 L1 不可变分卷 */
+    const unsum = storyUnsummarizedEvents(st0);
+    let evs = [];
+    if (Array.isArray(opts.eventsOverride)) {
+      evs = opts.eventsOverride.filter((e) => e && e.id);
+    } else if (auto) {
+      const cfg = storySumCfgNorm(st0.sumCfg);
+      evs = cfg.keepRecent > 0 ? unsum.slice(0, Math.max(0, unsum.length - cfg.keepRecent)) : unsum;
+    } else {
+      const kr = Number.isFinite(Number(opts.keepRecent)) ? Math.max(0, Math.round(Number(opts.keepRecent))) : 0;
+      evs = kr > 0 ? unsum.slice(0, Math.max(0, unsum.length - kr)) : unsum;
+    }
     if (!evs.length) {
-      if (!auto) toast('info', regen ? '没有可用来重生成的事件。' : '没有新的未总结事件（可点「重生成」）。');
+      if (!auto) toast('info', '没有可归档的未归卷事件。');
       return { ok: false, why: 'no_events' };
+    }
+    const idx0 = storyBuildIndex(st0);
+    const roots0 = storyRootSummaries(st0);
+    let prevAnchor = null;
+    for (let i = roots0.length - 1; i >= 0; i--) {
+      if (storyIsSumIntact(st0, roots0[i], idx0)) { prevAnchor = roots0[i]; break; }
+    }
+    sumBusy = true;
+    let raw = '';
+    try {
+      raw = await orgCallModel(mgrSummaryL1SystemPrompt(), mgrSummaryL1UserPrompt(prevAnchor, evs, addendum, st0));
+    } catch (e) {
+      sumBusy = false;
+      const msg = String((e && e.message) || e).slice(0, 140);
+      if (auto) log('[大总结] 自动封卷失败：' + msg); else toast('warning', '生成分卷总结失败：' + msg);
+      return { ok: false, why: msg };
+    }
+    sumBusy = false;
+    if (chkKey && orgChatKey() !== chkKey) return { ok: false, why: 'chat_changed' };
+    const txt = cleanSummaryModelText(raw, STORY_SUM_L1_HARD);
+    if (!txt) { if (auto) log('[大总结] 自动封卷返回为空'); else toast('warning', '生成分卷总结失败：返回为空'); return { ok: false, why: 'empty' }; }
+    const st = readStory();
+    const curById = new Map((st.events || []).map((e) => [e.id, e]));
+    const liveEvs = evs.map((e) => curById.get(e.id)).filter(Boolean);
+    const incIds = liveEvs.map((e) => e.id);
+    if (!incIds.length) return { ok: false, why: 'no_events' };
+    const range = storyRangeOfEvents(liveEvs);
+    const seq = storyNextSeq(st, 1);
+    const sum = storySumNorm({
+      id: storyNewId('sm'),
+      level: 1,
+      seq,
+      text: txt,
+      childIds: incIds,
+      eventIds: incIds,
+      fromFloor: range.fromFloor,
+      toFloor: range.toFloor,
+      timeStart: range.timeStart,
+      timeEnd: range.timeEnd,
+      legacy: false,
+      at: Date.now(),
+      model: orgModelLabel(),
+    });
+    st.summaries = (st.summaries || []).concat([sum]).slice(-STORY_SUM_MAX_NODES);
+    st.autoSumAt = curAiCount();
+    writeStory(st);
+    UI.sumOld = false;
+    UI.sumSel = [];
+    try { inject(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    if (auto) log('[大总结] 已自动封存第 ' + seq + ' 卷（' + incIds.length + ' 条事件，覆盖到第 ' + (range.toFloor || '?') + ' 楼）');
+    else toast('success', '已封存第 ' + seq + ' 卷（' + incIds.length + ' 条事件）。');
+    return { ok: true, sum };
+  }
+  /* 合并多卷完好 L1 为 1 条 L2 总览（保留原 L1 完整不删除） */
+  async function storyMergeL2(opts) {
+    opts = opts || {};
+    const auto = !!opts.auto;
+    if (sumBusy) { if (!auto) toast('info', '大总结正在生成，稍等…'); return { ok: false, why: 'busy' }; }
+    if (isLegacyChat()) { if (!auto) toast('warning', '旧结构（只读）不支持合卷。'); return { ok: false, why: 'legacy' }; }
+    const chkKey = orgChatKey();
+    const st0 = readStory();
+    const idx0 = storyBuildIndex(st0);
+    const availL1 = storyUncollectedIntactL1Roots(st0, idx0);
+    const rawIds = Array.isArray(opts.ids) ? opts.ids.map(String).filter(Boolean) : [];
+    const reqSet = new Set(rawIds);
+    const selSums = availL1.filter((s) => reqSet.has(s.id));
+    if (selSums.length < 2 || selSums.length !== reqSet.size) {
+      if (!auto) toast('warning', '请勾选至少 2 卷未归属总览的完好 L1 分卷。');
+      return { ok: false, why: 'invalid_selection' };
+    }
+    if (!auto) {
+      const positions = selSums.map((s) => availL1.findIndex((x) => x.id === s.id));
+      for (let i = 1; i < positions.length; i++) {
+        if (positions[i] !== positions[i - 1] + 1) {
+          toast('warning', '手动合卷必须勾选连续的 L1 分卷。');
+          return { ok: false, why: 'not_contiguous' };
+        }
+      }
     }
     let addendum = '';
     if (!auto) {
@@ -131,62 +512,83 @@
         addendum = el ? String(el.value || '').trim().slice(0, 200) : '';
       } catch (e) {}
     }
-    let raw = '';
     sumBusy = true;
+    let raw = '';
     try {
-      raw = await orgCallModel(mgrSummarySystemPrompt(), mgrSummaryUserPrompt(baseSum, evs, addendum, st0));
+      raw = await orgCallModel(mgrSummaryL2SystemPrompt(), mgrSummaryL2UserPrompt(selSums, addendum, st0));
     } catch (e) {
       sumBusy = false;
       const msg = String((e && e.message) || e).slice(0, 140);
-      if (auto) log('[大总结] 自动生成失败：' + msg); else toast('warning', '生成大总结失败：' + msg);
+      if (auto) log('[大总结] 自动合卷 L2 失败：' + msg); else toast('warning', '合卷失败：' + msg);
       return { ok: false, why: msg };
     }
     sumBusy = false;
     if (chkKey && orgChatKey() !== chkKey) return { ok: false, why: 'chat_changed' };
-    let txt = String(raw == null ? '' : raw).replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
-    txt = txt.replace(/^```[a-zA-Z]*\s*/, '').replace(/```$/, '').trim();
-    if (!txt) { if (auto) log('[大总结] 自动生成返回为空'); else toast('warning', '生成大总结失败：返回为空'); return { ok: false, why: 'empty' }; }
-    if (txt.length > STORY_SUMMARY_MAX) txt = txt.slice(0, STORY_SUMMARY_MAX);
+    const txt = cleanSummaryModelText(raw, STORY_SUM_L2_HARD);
+    if (!txt) { if (auto) log('[大总结] 自动合卷返回为空'); else toast('warning', '合卷失败：返回为空'); return { ok: false, why: 'empty' }; }
     const st = readStory();
-    const curIds = (st.events || []).map((e) => e.id);
-    const incIds = evs.map((e) => e.id).filter((id) => curIds.indexOf(id) >= 0);
-    const baseIds = (baseSum && Array.isArray(baseSum.eventIds)) ? baseSum.eventIds : [];
-    const eventIds = Array.from(new Set(baseIds.concat(incIds)));
-    const floors = incIds.map((id) => {
-      const e = (st.events || []).find((x) => x && x.id === id);
-      const n = Number(e && e.floor);
-      return (e && e.floor !== '' && Number.isFinite(n) && n > 0) ? n : 0;
-    }).filter((n) => n > 0);
-    let fromFloor = (baseSum && baseSum.fromFloor) ? String(baseSum.fromFloor) : (floors.length ? String(Math.min.apply(null, floors)) : '');
-    let toFloor = '';
-    if (floors.length) toFloor = String(Math.max.apply(null, floors.concat((baseSum && baseSum.toFloor && Number.isFinite(Number(baseSum.toFloor))) ? [Number(baseSum.toFloor)] : [])));
-    else if (baseSum && baseSum.toFloor) toFloor = String(baseSum.toFloor);
-    const sum = storySumNorm({ id: storyNewId('sm'), text: txt, fromFloor, toFloor, eventIds, at: Date.now(), model: orgModelLabel() });
-    st.summaries = (st.summaries || []).concat([sum]).slice(-2);
+    const idx = storyBuildIndex(st);
+    const liveSums = storySortSums(selSums.map((s) => idx.sumById.get(s.id)).filter(Boolean), idx);
+    if (liveSums.length < 2) return { ok: false, why: 'children_changed' };
+    const range = storyRangeOfSums(liveSums);
+    const seq = storyNextSeq(st, 2);
+    const l2 = storySumNorm({
+      id: storyNewId('sm'),
+      level: 2,
+      seq,
+      text: txt,
+      childIds: liveSums.map((s) => s.id),
+      eventIds: range.eventIds,
+      fromFloor: range.fromFloor,
+      toFloor: range.toFloor,
+      timeStart: range.timeStart,
+      timeEnd: range.timeEnd,
+      legacy: false,
+      at: Date.now(),
+      model: orgModelLabel(),
+    });
+    st.summaries = (st.summaries || []).concat([l2]).slice(-STORY_SUM_MAX_NODES);
     writeStory(st);
-    UI.sumOld = false;
+    UI.sumSel = [];
     try { inject(); } catch (e) {}
     try { rerender(); } catch (e) {}
-    if (auto) log('[大总结] 已自动生成（覆盖到第 ' + (toFloor || '?') + ' 楼）');
-    else toast('success', '大总结已生成（基于 ' + evs.length + ' 条事件）。');
-    return { ok: true, sum };
+    if (auto) log('[大总结] 已自动合卷前情总览 ' + seq + '（含 ' + liveSums.length + ' 卷 L1）');
+    else toast('success', '已合并为前情总览 ' + seq + '（原 ' + liveSums.length + ' 卷 L1 完整保留）。');
+    return { ok: true, sum: l2 };
   }
-  /* 自动大总结：默认关；开启后未总结事件满 12 条或每 20 轮（AI 回复数）在管理员完成后触发一次（同一轮不重复触发）。 */
+  async function storyMaybeAutoMergeL2() {
+    const st = readStory();
+    if (!st.autoSum) return { ok: false, why: 'off' };
+    const cfg = storySumCfgNorm(st.sumCfg);
+    if (!cfg.autoL2) return { ok: false, why: 'l2_off' };
+    const rootsL1 = storyUncollectedIntactL1Roots(st);
+    if (rootsL1.length < cfg.l2Batch + cfg.l2KeepRecent) return { ok: false, why: 'not_enough_l1' };
+    const batch = rootsL1.slice(0, cfg.l2Batch).map((s) => s.id);
+    return await storyMergeL2({ ids: batch, auto: true });
+  }
+  /* 自动大总结：默认关；开启后距上次封卷满 30 轮或未归卷满 20+3 条触发（留尾 3 条不压），同一 aiN 幂等防重。 */
   async function storyMaybeAutoSummary() {
     const st = readStory();
     if (!st.autoSum) return { ok: false, why: 'off' };
-    const unsum = storyUnsummarizedEvents(st, storyLatestSummary(st)).length;
-    if (!unsum) return { ok: false, why: 'no_events' };
-    let arr = [];
-    try { arr = ctx().chat || []; } catch (e) { arr = []; }
-    const aiN = arr.filter((m) => m && !m.is_user).length;
-    const byEvents = unsum >= STORY_AUTO_SUM_EVENTS;
-    const byRounds = aiN > 0 && aiN % STORY_AUTO_SUM_ROUNDS === 0;
-    if (!byEvents && !byRounds) return { ok: false, why: 'not_now' };
-    if (Number(st.autoSumAt) === aiN) return { ok: false, why: 'done' };
+    const cfg = storySumCfgNorm(st.sumCfg);
+    const unsum = storyUnsummarizedEvents(st);
+    const sealable = cfg.keepRecent > 0 ? unsum.slice(0, Math.max(0, unsum.length - cfg.keepRecent)) : unsum;
+    if (!sealable.length) return { ok: false, why: 'no_events' };
+    const aiN = curAiCount();
+    if (aiN > 0 && Number(st.autoSumAt) === aiN) return { ok: false, why: 'done' };
+    const baseAiN = Math.min(Number(st.autoSumAt) || 0, aiN);
+    const deltaRounds = aiN - baseAiN;
+    const byRounds = aiN > 0 && deltaRounds >= cfg.rounds;
+    const byEvents = cfg.events > 0 && unsum.length >= cfg.events + cfg.keepRecent;
+    if (!byRounds && !byEvents) return { ok: false, why: 'not_now' };
+    const targetEvs = byRounds ? sealable : unsum.slice(0, cfg.events);
     st.autoSumAt = aiN;
     writeStory(st);
-    return await storyGenSummary({ auto: true });
+    const res = await storyGenSummary({ auto: true, eventsOverride: targetEvs });
+    if (res && res.ok) {
+      try { await storyMaybeAutoMergeL2(); } catch (e) {}
+    }
+    return res;
   }
 
   /* ---------- v6.0.0 角色状态页浮层：当前动作 / 内心想法（两格）----------
@@ -1242,16 +1644,22 @@
       ? hitRows.join('')
       : '<div class="sjda-injtip">本轮没有靠触发词命中的条目（常驻条目不需要命中）。</div>';
 
-    /* v6.1.1：剧情块（当前场景 / 大总结 / 未总结事件）不在条目里、也不进体量分布，单独标出来让作者看得到 */
+    /* v6.1.1 / v6.12.0：剧情块（当前场景 / 前情总览 / 分卷 / 事件）不在条目里、也不进体量分布，单独标出来让作者看得到 */
     const storyInj = storyInjectText(readBase());
+    const storySel = storySelectChronicle(readStory());
+    const storyMetaBits = [];
+    if (storySel.counts.l2) storyMetaBits.push('总览 ' + storySel.counts.l2);
+    if (storySel.counts.l1) storyMetaBits.push('分卷 ' + storySel.counts.l1);
+    if (storySel.counts.ev) storyMetaBits.push('事件 ' + storySel.counts.ev);
+    const storyMetaLabel = '场景 / 纪事' + (storyMetaBits.length ? ('（' + storyMetaBits.join(' · ') + '）') : '') + ' · ' + storyInj.length + ' 字';
     const planInj = planContextText(readBase());
     const planInjBlock = '<div class="sjda-injblock" data-sjda-injplan="1"><div class="sjda-injhead">人物长期规划<span class="sjda-injmeta">' + (planInj ? (planInj.trim().length + ' 字 · 仅在场') : '无') + '</span></div>'
       + '<div class="sjda-injbody">' + (planInj
         ? '<div class="sjda-injtip">只取自「当前场景 · 在场」的人物 / 玩家：<b>不在场不注入，动物不加</b>；软背景（可忽略），不要求本轮推进，并附时间线护栏（不得让角色凭空出现、切场或跳过时间）。当前拼出来的内容：</div><pre class="sjda-injtext sjda-injstorytext">' + esc(planInj.trim()) + '</pre>'
         : '<div class="sjda-injtip">当前在场人物没有填写「长期规划 / 规划进展」，本轮不注入。</div>') + '</div></div>';
     const storyBlock = storyInj
-      ? '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">场景 / 纪事 · ' + storyInj.length + ' 字</span></div>'
-        + '<div class="sjda-injbody"><div class="sjda-injtip">当前场景 / 大总结 / 未总结事件会拼进注入原文 <b>&lt;world_auto&gt;</b> 顶部的 <b>【当前场景】</b> / <b>【剧情纪事】</b>（在【玩家】之后、分类条目之前）；<b>不占 20 触发 / 7 跟随配额，也不计入上方「N 条」的条目数</b>，字数计入总字数。当前拼出来的内容：</div>'
+      ? '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">' + esc(storyMetaLabel) + '</span></div>'
+        + '<div class="sjda-injbody"><div class="sjda-injtip">当前场景 / 前情总览 / 分卷总结 / 事件会拼进注入原文 <b>&lt;world_auto&gt;</b> 顶部的 <b>【当前场景】</b> / <b>【剧情纪事】</b>（在【玩家】之后、分类条目之前）；<b>不占 20 触发 / 7 跟随配额，也不计入上方「N 条」的条目数</b>，字数计入总字数。当前拼出来的内容：</div>'
         + '<pre class="sjda-injtext sjda-injstorytext">' + esc(storyInj) + '</pre></div></div>'
       : '<div class="sjda-injblock" data-sjda-injstory="1"><div class="sjda-injhead">剧情注入<span class="sjda-injmeta">无</span></div>'
         + '<div class="sjda-injbody"><div class="sjda-injtip">当前没有可注入的当前场景 / 大总结 / 事件流水（在「剧情」页填写，或副 API 管理员自动记录后，会以 <b>【当前场景】</b> / <b>【剧情纪事】</b> 出现在注入原文 <b>&lt;world_auto&gt;</b> 顶部）。</div></div></div>';

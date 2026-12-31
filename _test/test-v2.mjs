@@ -2560,15 +2560,15 @@ console.log('\n=== 24. 剧情页（v6.0.0 P4）：@ 场景 / @ 事件 / 注入 /
       JSON.stringify({ n: (st5.events || []).length, fb: skipsOf(h).slice(-1) }));
   }
 
-  /* F. 大总结：生成（保留上一版）/ 注入 / 400 字截断 / 重生成 / 清空 / 未总结事件计数 */
+  /* F. 不可变分卷大总结（v6.12.0）：生成独立 L1 分卷 / 500 字上限 / 单卷重生成 / 不再 .slice(-2) 丢卷 */
   {
     const h = mkP4();
-    const longTxt = '甲'.repeat(500);
+    const longTxt = '甲'.repeat(600);
     const cc = mkCC([
       '<world_edit>\n@ 场景｜时间:第三天 傍晚｜地点:钟楼\n@ 事件｜第三天 傍晚｜钟楼｜林知夏拿到半张地图\n@ 事件｜第三天 傍晚｜钟楼｜沈砚决定连夜出城\n</world_edit>',
       longTxt,
-      '第二版总结：两人连夜出城。',
-      '重生成版：两人拿到地图后连夜出城。',
+      '第2卷总结：两人遭遇追兵。',
+      '重生成第2卷：两人绕路甩开追兵。',
     ]);
     h.ctx.ChatCompletionService = cc.svc;
     const r1 = await h.win.__sjdaMgrNow();
@@ -2578,59 +2578,63 @@ console.log('\n=== 24. 剧情页（v6.0.0 P4）：@ 场景 / @ 事件 / 注入 /
     const g1 = await h.win.__sjdaStorySum();
     const s1 = storyOf(h);
     const sum1 = (s1.summaries || [])[0];
-    check('生成大总结：调副 API 模型（规则+上下文），存为新版本（≤400 字截断）、记录覆盖楼层 / eventIds / 模型',
-      g1 && g1.ok === true && (s1.summaries || []).length === 1 && !!sum1 && sum1.text.length === 400 && sum1.eventIds.length === 2
+    check('生成第 1 卷 L1：调副 API 模型（规则+上下文），独立分卷（≤500 字智能截断）、记录 level/seq/childIds/eventIds/楼层/模型',
+      g1 && g1.ok === true && (s1.summaries || []).length === 1 && !!sum1 && sum1.level === 1 && sum1.seq === 1
+      && sum1.text.length === 500 && sum1.childIds.length === 2 && sum1.eventIds.length === 2
       && sum1.fromFloor === '2' && sum1.toFloor === '2' && !!sum1.model,
-      JSON.stringify({ g1: g1 && g1.ok, sum: sum1 && { len: sum1.text.length, ids: sum1.eventIds, from: sum1.fromFloor, to: sum1.toFloor, model: sum1.model } }));
+      JSON.stringify({ g1: g1 && g1.ok, sum: sum1 && { lv: sum1.level, seq: sum1.seq, len: sum1.text.length, ids: sum1.eventIds, from: sum1.fromFloor, to: sum1.toFloor, model: sum1.model } }));
     {
       const m0 = cc.calls[1] || { msgs: [] };
       const sysS = String((m0.msgs[0] || {}).content || ''), usrS = String((m0.msgs[1] || {}).content || '');
-      check('大总结提示词：规则要求只归纳不编造 / ≤400 字 / 只输出正文；上下文含上一版（无）、新增事件、当前场景与任务',
-        /剧情纪要整理员/.test(sysS) && /不编造/.test(sysS) && /400 字以内/.test(sysS) && /只输出大总结正文/.test(sysS)
-        && /【上一版大总结】\n（无）/.test(usrS) && /【之后新增的事件/.test(usrS) && /林知夏拿到半张地图/.test(usrS)
-        && /【当前场景】/.test(usrS) && /【任务】/.test(usrS),
+      check('L1 分卷提示词：命题保真 / 时间锚点 / 与设定库去重 / ≤500 字 / 只输出正文',
+        /剧情分卷纪要员/.test(sysS) && /命题保真/.test(sysS) && /与设定库分工去重/.test(sysS) && /500 字/.test(sysS) && /只输出总结正文/.test(sysS)
+        && /【本卷待归档事件/.test(usrS) && /林知夏拿到半张地图/.test(usrS)
+        && /【当前场景参考】/.test(usrS) && /【任务】/.test(usrS),
         usrS.slice(0, 260));
     }
     {
       const v = autoOnly(h);
-      check('注入：全部事件已总结 → 【剧情纪事】只有大总结、不再列最近事件',
-        v.includes('【剧情纪事】\n大总结：' + sum1.text) && v.indexOf('最近事件：') < 0,
+      check('注入：全部事件已归卷 → 【剧情纪事】含 [第1卷 …] 且不再列最近事件',
+        v.includes('【剧情纪事】\n[第1卷') && v.includes(sum1.text) && v.indexOf('最近事件：') < 0,
         v.slice(v.indexOf('【剧情纪事】'), v.indexOf('【剧情纪事】') + 80));
     }
-    /* 新事件（第 3 楼）→ 注入变成 大总结 + 最近事件 1 条；未总结事件 = 1 */
-    const ccNext = mkCC(['<world_edit>\n@ 事件｜第四天 清晨｜城外官道｜两人遇到追兵\n</world_edit>', '第二版总结：两人连夜出城。', '重生成版：两人拿到地图后连夜出城。']);
+    /* 新事件（第 3 楼）→ 注入变成 [第1卷] + 最近事件 1 条 */
+    const ccNext = mkCC(['<world_edit>\n@ 事件｜第四天 清晨｜城外官道｜两人遇到追兵\n</world_edit>', '第2卷总结：两人遭遇追兵。', '重生成第2卷：两人绕路甩开追兵。']);
     h.ctx.ChatCompletionService = ccNext.svc;
     h.ctx.chat.push({ is_user: false, mes: '第四天清晨，两人在官道上遇到追兵。' });
     const r2 = await h.win.__sjdaMgrNow();
     const s2 = storyOf(h);
-    check('新楼层记事件（第 3 楼）→ 只列总结之后的未总结事件（1 条）',
+    check('新楼层记事件（第 3 楼）→ 注入保留第1卷 + 仅列未归卷事件（1 条）',
       r2 && r2.ok === true && (s2.events || []).length === 3
-      && autoOnly(h).includes('大总结：' + sum1.text)
+      && autoOnly(h).includes('[第1卷')
       && autoOnly(h).includes('最近事件：\n1) [第四天 清晨 · 城外官道] 两人遇到追兵'),
       autoOnly(h).slice(autoOnly(h).indexOf('【剧情纪事】'), autoOnly(h).indexOf('【剧情纪事】') + 260));
-    /* 再生成：追加新版，保留上一版（2 版）；eventIds 并集 3 条 */
+    /* 再生成：仅压缩新事件为第 2 卷（绝不把第 1 卷 eventIds 混进去） */
     const g2 = await h.win.__sjdaStorySum();
     const s3 = storyOf(h);
-    check('再生成大总结：追加新版（保留最近 2 版），新总结 eventIds 含全部 3 条、覆盖到第 3 楼',
+    check('再生成分卷：新增独立第 2 卷（不混压第 1 卷，eventIds 仅含第 3 楼 1 条）',
       g2 && g2.ok === true && (s3.summaries || []).length === 2
-      && s3.summaries[0].text.length === 400 && s3.summaries[1].text === '第二版总结：两人连夜出城。'
-      && s3.summaries[1].eventIds.length === 3 && s3.summaries[1].toFloor === '3',
-      JSON.stringify(s3.summaries.map((x) => ({ t: x.text.slice(0, 20), ids: x.eventIds, f: x.fromFloor, to: x.toFloor }))));
-    check('新总结生效：注入大总结换成第二版、无最近事件', autoOnly(h).includes('【剧情纪事】\n大总结：第二版总结：两人连夜出城。') && !autoOnly(h).includes('最近事件：'), autoOnly(h).slice(autoOnly(h).indexOf('【剧情纪事】')));
-    /* 重生成：以更早版本为底，把最新一版连同新事件重新总结（旧版保留） */
-    const g3 = await h.win.__sjdaStorySum({ regen: true });
+      && s3.summaries[0].seq === 1 && s3.summaries[0].text.length === 500
+      && s3.summaries[1].seq === 2 && s3.summaries[1].text === '第2卷总结：两人遭遇追兵。'
+      && s3.summaries[1].eventIds.length === 1 && s3.summaries[1].fromFloor === '3' && s3.summaries[1].toFloor === '3',
+      JSON.stringify(s3.summaries.map((x) => ({ seq: x.seq, t: x.text.slice(0, 20), ids: x.eventIds, f: x.fromFloor, to: x.toFloor }))));
+    check('两卷同时注入：[第1卷] + [第2卷] 且无最近事件',
+      autoOnly(h).includes('[第1卷') && autoOnly(h).includes('[第2卷') && autoOnly(h).includes('第2卷总结：两人遭遇追兵。') && !autoOnly(h).includes('最近事件：'),
+      autoOnly(h).slice(autoOnly(h).indexOf('【剧情纪事】')));
+    /* 单卷重生成：原地替换第 2 卷，不动第 1 卷 */
+    const g3 = await h.win.__sjdaStorySum({ regen: true, targetId: s3.summaries[1].id });
     const s4 = storyOf(h);
-    check('重生成大总结：替换最新版（仍保留 2 版，前一版是上一次的总结），正文更新为模型新输出',
+    check('单卷重生成：原地更新第 2 卷，第 1 卷完整不变',
       g3 && g3.ok === true && (s4.summaries || []).length === 2
-      && s4.summaries[1].text === '重生成版：两人拿到地图后连夜出城。' && s4.summaries[0].text === '第二版总结：两人连夜出城。',
-      JSON.stringify(s4.summaries.map((x) => x.text.slice(0, 20))));
+      && s4.summaries[0].id === s3.summaries[0].id && s4.summaries[0].text === s3.summaries[0].text
+      && s4.summaries[1].id === s3.summaries[1].id && s4.summaries[1].text === '重生成第2卷：两人绕路甩开追兵。',
+      JSON.stringify(s4.summaries.map((x) => ({ id: x.id, seq: x.seq, t: x.text.slice(0, 20) }))));
     const g4 = await h.win.__sjdaStorySum();
-    check('没有新的未总结事件时点生成 → 不调用模型、提示无新事件（summaries 不变）',
+    check('没有未归卷事件时点生成 → 不调用模型、提示无新事件（summaries 不变）',
       g4 && g4.ok === false && g4.why === 'no_events' && (storyOf(h).summaries || []).length === 2, JSON.stringify(g4));
-    /* 再生成两版以上：只保留最近 2 版 */
-    const ccMore = mkCC(['第三版：' + '乙'.repeat(20)]);
+    /* 再生成第 3 卷：永久保留全部 3 卷，不再 .slice(-2) 丢弃 */
+    const ccMore = mkCC(['第3卷：' + '乙'.repeat(20)]);
     h.ctx.ChatCompletionService = ccMore.svc;
-    /* 制造一条新事件以允许再生成 */
     {
       const stX = storyOf(h);
       stX.events.push({ id: 'evx', floor: '', mkey: '', time: '', place: '', text: '手记事件', at: 1 });
@@ -2638,45 +2642,56 @@ console.log('\n=== 24. 剧情页（v6.0.0 P4）：@ 场景 / @ 事件 / 注入 /
     }
     const g5 = await h.win.__sjdaStorySum();
     const s5 = storyOf(h);
-    check('总结超过 2 版 → 只保留最近 2 版', g5 && g5.ok === true && (s5.summaries || []).length === 2 && s5.summaries[1].text.indexOf('第三版') === 0, JSON.stringify(s5.summaries.map((x) => x.text.slice(0, 10))));
-    /* 删楼 + 大总结 stale：删第 3 楼 → 事件 2 条，但最新总结 eventIds 含第 3 楼事件 id → stale 由 UI 检测（见 UI 测试） */
+    check('超过 2 卷 → 全部永久保留（共 3 卷，不丢弃第 1 卷）',
+      g5 && g5.ok === true && (s5.summaries || []).length === 3 && s5.summaries[2].seq === 3 && s5.summaries[2].text.indexOf('第3卷') === 0,
+      JSON.stringify(s5.summaries.map((x) => ({ seq: x.seq, t: x.text.slice(0, 10) }))));
   }
 
-  /* G. 自动大总结（每 20 轮 · 默认关 · 管理员完成后触发） */
+  /* G. 自动分卷大总结（默认 30 轮 · 默认关 · 副 API 管理员完成后触发） */
   {
     const mkAuto = (autoOn) => {
       const msgs = [{ is_user: true, mes: '开始。' }];
-      for (let i = 0; i < 20; i++) msgs.push({ is_user: false, mes: '第' + (i + 1) + '轮正文。' });
+      for (let i = 0; i < 30; i++) msgs.push({ is_user: false, mes: '第' + (i + 1) + '轮正文。' });
       const h = mkP4(msgs);
-      if (autoOn) h.meta.sjda_story = JSON.stringify({ scene: { time: '', place: '', present: [], note: '', at: 0 }, next: { text: '', at: 0 }, events: [], summaries: [], autoSum: true, autoSumAt: 0 });
+      if (autoOn) h.meta.sjda_story = JSON.stringify({
+        scene: { time: '', place: '', present: [], note: '', at: 0 },
+        next: { text: '', at: 0 },
+        events: [{ id: 'ev_seed', floor: '1', mkey: '', time: '第1天', place: '茶馆', text: '开端事件', at: 1 }],
+        summaries: [],
+        autoSum: true,
+        autoSumAt: 0,
+        sumCfg: { rounds: 30, events: 20, keepRecent: 0, autoL2: true, l2Batch: 4, l2KeepRecent: 2 },
+      });
       return h;
     };
     const hOff = mkAuto(false);
-    const ccOff = mkCC(['<world_edit>\n@ 事件｜第20轮｜钟楼｜拿到地图\n</world_edit>']);
+    const ccOff = mkCC(['<world_edit>\n@ 事件｜第30轮｜钟楼｜拿到地图\n</world_edit>']);
     hOff.ctx.ChatCompletionService = ccOff.svc;
     await hOff.win.__sjdaMgrNow();
     await sleep(80);
-    check('自动大总结默认关：第 20 轮管理员记了事件，也不会自动生成总结（只调用 1 次模型）',
+    check('自动大总结默认关：第 30 轮管理员记了事件，也不会自动生成总结（只调用 1 次模型）',
       (storyOf(hOff).summaries || []).length === 0 && (storyOf(hOff).events || []).length === 1 && ccOff.calls.length === 1,
       JSON.stringify({ sums: (storyOf(hOff).summaries || []).length, calls: ccOff.calls.length }));
 
     const hOn = mkAuto(true);
-    const ccOn = mkCC(['<world_edit>\n@ 事件｜第20轮｜钟楼｜拿到地图\n</world_edit>', '自动总结：第 20 轮拿到地图。']);
+    const ccOn = mkCC(['<world_edit>\n@ 事件｜第30轮｜钟楼｜拿到地图\n</world_edit>', '自动总结：第 30 轮拿到地图。']);
     hOn.ctx.ChatCompletionService = ccOn.svc;
     await hOn.win.__sjdaMgrNow();
     await sleep(120);
     const stOn = storyOf(hOn);
-    check('开启自动大总结：第 20 轮管理员完成后自动调用模型生成总结（第 2 次调用），autoSumAt 记 20',
-      (stOn.summaries || []).length === 1 && stOn.summaries[0].text === '自动总结：第 20 轮拿到地图。'
-      && Number(stOn.autoSumAt) === 20 && ccOn.calls.length === 2,
+    check('开启自动大总结：第 30 轮管理员完成后自动调用模型封卷（第 2 次调用），autoSumAt 记 30',
+      (stOn.summaries || []).length === 1 && stOn.summaries[0].text === '自动总结：第 30 轮拿到地图。'
+      && Number(stOn.autoSumAt) === 30 && ccOn.calls.length === 2,
       JSON.stringify({ sums: (stOn.summaries || []).map((x) => x.text), calls: ccOn.calls.length, at: stOn.autoSumAt }));
-    check('自动总结注入：【剧情纪事】大总结生效', autoOnly(hOn).includes('【剧情纪事】\n大总结：自动总结：第 20 轮拿到地图。'), autoOnly(hOn).slice(autoOnly(hOn).indexOf('【剧情纪事】')));
-    /* 同一轮再跑管理员：autoSumAt 已记 20 → 不再重复触发自动总结 */
+    check('自动总结注入：【剧情纪事】[第1卷 …] 生效',
+      autoOnly(hOn).includes('【剧情纪事】\n[第1卷') && autoOnly(hOn).includes('自动总结：第 30 轮拿到地图。'),
+      autoOnly(hOn).slice(autoOnly(hOn).indexOf('【剧情纪事】')));
+    /* 同一轮再跑管理员：autoSumAt 已记 30 → 不再重复触发自动总结 */
     const ccAgain = mkCC(['<world_edit>\n~ 角色｜林知夏｜年龄:20\n</world_edit>']);
     hOn.ctx.ChatCompletionService = ccAgain.svc;
     await hOn.win.__sjdaMgrNow();
     await sleep(120);
-    check('同一轮（aiN=20）再次管理 → 不重复触发自动总结（只调用 1 次模型）',
+    check('同一轮（aiN=30）再次管理 → 不重复触发自动总结（只调用 1 次模型）',
       ccAgain.calls.length === 1 && (storyOf(hOn).summaries || []).length === 1,
       JSON.stringify({ calls: ccAgain.calls.length, sums: (storyOf(hOn).summaries || []).length }));
   }
@@ -4016,9 +4031,9 @@ console.log('\n=== §37. v6.8.0 下一步剧情与副 API 写入升级 ===');
       JSON.stringify({ r, rels }));
   }
 
-  /* G. 未总结事件满 12 条自动触发大总结（即使非 20 轮） */
+  /* G. 未归卷事件满 20+3 条自动触发分卷大总结（默认留尾 3 条不压，即使非 30 轮） */
   {
-    const evs = Array.from({ length: 12 }, (_, i) => ({
+    const evs = Array.from({ length: 23 }, (_, i) => ({
       id: 'ev_t' + i, floor: String(i + 1), mkey: '', time: '第1天', place: '茶馆', text: '大事编号' + i, at: i + 1,
     }));
     const h = mkMgr68({
@@ -4030,14 +4045,16 @@ console.log('\n=== §37. v6.8.0 下一步剧情与副 API 写入升级 ===');
     });
     const cc = mkCC68([
       '<world_edit></world_edit>\n<story_edit></story_edit>',
-      '这是自动触发的 12 条事件大总结。',
+      '这是自动触发的 20 条事件分卷大总结。',
     ]);
     h.ctx.ChatCompletionService = cc.svc;
     await h.win.__sjdaMgrNow();
     await new Promise((res) => setTimeout(res, 60));
     const st = storyOf68(h);
-    check('v6.8.0 未总结事件满 12 条自动触发大总结（非 20 轮也触发）',
-      cc.calls.length === 2 && (st.summaries || []).length === 1 && /12 条事件大总结/.test(st.summaries[0].text),
+    check('v6.12.0 未归卷事件满 20+3 条自动触发封卷（封存最旧 20 条、留尾 3 条不压）',
+      cc.calls.length === 2 && (st.summaries || []).length === 1
+      && st.summaries[0].childIds.length === 20
+      && /20 条事件分卷大总结/.test(st.summaries[0].text),
       JSON.stringify({ calls: cc.calls.length, sums: st.summaries }));
   }
 

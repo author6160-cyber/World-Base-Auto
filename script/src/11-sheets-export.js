@@ -1778,7 +1778,7 @@
     UI.catId = null; UI.itemId = null; UI.mode = 'read'; UI.expanded = {}; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
     UI.playerEdit = false; playerDraft = null;   // v5.3.2：每次打开面板回到玩家资料页（编辑态草稿不跨开合保留）
     UI.nextDraft = null;                         // v6.7.0：下一步剧情节拍草稿不跨开合保留
-    UI.sumOld = false; UI.sumDone = false;       // v6.0.0 P4：剧情页展开态不跨开合保留
+    UI.sumOld = false; UI.sumDone = false; UI.sumSel = []; // v6.0.0 P4 / v6.12.0：剧情页展开/勾选态不跨开合保留
     maintPreview = null; maintFormErr = '';      // v6.0.0 P5：维护预览不跨开合保留
     /* v5.0.0：默认停在玩家页；本聊天还没有玩家 → 首次自动建（名称取 <user> 名；之后不再自动同步） */
     if (!isLegacyChat() && UI.tab === 'player') ensurePlayerForPanel();
@@ -2049,14 +2049,44 @@
         }
         return;
       }
-      /* v6.0.0 P4 / v6.8.0：自动大总结开关（按聊天存 sjda_story.autoSum；默认关；开启后每 20 轮或未总结满 12 条触发） */
+      /* v6.0.0 P4 / v6.12.0：自动分卷总结开关（按聊天存 sjda_story.autoSum；默认关） */
       if (t.getAttribute('data-sjda-sumauto') != null) {
         const stS = readStory();
+        const cfgS = storySumCfgNorm(stS.sumCfg);
         stS.autoSum = !!t.checked;
         writeStory(stS);
-        toast('info', stS.autoSum
-          ? ('已开启：每 ' + STORY_AUTO_SUM_ROUNDS + ' 轮或未总结满 ' + STORY_AUTO_SUM_EVENTS + ' 条自动生成大总结（副 API 管理员完成后触发）。')
-          : '已关闭自动大总结。');
+        const msgOn = '已开启：每 ' + cfgS.rounds + ' 轮'
+          + (cfgS.events > 0 ? ('或未归卷满 ' + (cfgS.events + cfgS.keepRecent) + ' 条') : '')
+          + '自动封卷'
+          + (cfgS.keepRecent > 0 ? ('（留尾 ' + cfgS.keepRecent + ' 条不压）') : '')
+          + (cfgS.autoL2 ? ('，满 ' + (cfgS.l2Batch + cfgS.l2KeepRecent) + ' 卷自动合总览') : '')
+          + '。';
+        toast('info', stS.autoSum ? msgOn : '已关闭自动分卷总结。');
+        rerender();
+        return;
+      }
+      /* v6.12.0：勾选待合并的 L1 分卷 */
+      if (t.getAttribute('data-sjda-sumsel') != null) {
+        const id = String(t.getAttribute('data-sjda-sumsel') || '');
+        if (!id) return;
+        const cur = Array.isArray(UI.sumSel) ? UI.sumSel.slice() : [];
+        const idx = cur.indexOf(id);
+        if (t.checked) { if (idx < 0) cur.push(id); }
+        else { if (idx >= 0) cur.splice(idx, 1); }
+        UI.sumSel = cur;
+        rerender();
+        return;
+      }
+      /* v6.12.0：分卷与合卷参数变更 */
+      if (t.getAttribute('data-sjda-sumcfg') != null) {
+        const key = String(t.getAttribute('data-sjda-sumcfg') || '');
+        const stS = readStory();
+        const nextCfg = Object.assign({}, storySumCfgNorm(stS.sumCfg));
+        if (key === 'autoL2') nextCfg.autoL2 = !!t.checked;
+        else if (['rounds', 'events', 'keepRecent', 'l2Batch', 'l2KeepRecent'].indexOf(key) >= 0) nextCfg[key] = t.value;
+        stS.sumCfg = storySumCfgNorm(nextCfg);
+        writeStory(stS);
+        rerender();
         return;
       }
       /* v5.1.0 增补：破限 / 预设片段 —— 换预设（默认勾选该预设启用的片段）或单个片段勾选 */
@@ -2461,9 +2491,11 @@
         'data-sjda-evdel':      (v) => eventDel(v),
         'data-sjda-evok':       (v) => eventSheetOk(v),
         'data-sjda-sumgen':     () => storyGenSummary({}),
-        'data-sjda-sumregen':   () => storyGenSummary({ regen: true }),
-        'data-sjda-sumedit':    () => summaryEditSheet(),
-        'data-sjda-sumeditok':  () => summaryEditOk(),
+        'data-sjda-sumregen':   (v) => storyGenSummary({ regen: true, targetId: (v && v !== '1') ? v : '' }),
+        'data-sjda-sumedit':    (v) => summaryEditSheet(v),
+        'data-sjda-sumeditok':  (v) => summaryEditOk(v),
+        'data-sjda-sumdel':     (v) => summaryDelete(v),
+        'data-sjda-summerge':   () => storyMergeL2({ ids: Array.isArray(UI.sumSel) ? UI.sumSel.slice() : [] }),
         'data-sjda-sumclear':   () => summaryClear(),
         'data-sjda-sumold':     () => { UI.sumOld = !UI.sumOld; rerender(); },
         'data-sjda-sumdone':    () => { UI.sumDone = !UI.sumDone; rerender(); },

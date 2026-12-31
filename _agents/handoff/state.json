@@ -8,7 +8,7 @@
       "modelHint": "heavy"
     },
     "worker": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/c256c3fe-78de-429a-8036-e90976616d8b",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/06183079-9ed4-4501-b546-a6a1192f8637",
       "modelHint": "light"
     }
   },
@@ -17,9 +17,9 @@
     "title": "剧情分卷大总结（L1/L2 森林）与事件流水优化（v6.12.0）",
     "docPath": "_docs/方案-v6.12.0-剧情分卷大总结与事件流水优化.md",
     "mode": "planned",
-    "phase": "READY_FOR_DEV",
+    "phase": "READY_FOR_REVIEW",
     "round": 1,
-    "updatedAt": "2026-12-30T23:59:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2026-12-31T00:09:30Z",
+    "updatedBy": "worker"
   }
 }

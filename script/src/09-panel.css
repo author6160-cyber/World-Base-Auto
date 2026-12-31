@@ -301,6 +301,29 @@
 #${PANEL_ID} .sjda-storyevtx{white-space:pre-wrap;}
 #${PANEL_ID} .sjda-storyevdone{opacity:.76;border-left-color:var(--sjda-border-soft);}
 #${PANEL_ID} .sjda-storysum{display:block;}
+#${PANEL_ID} .sjda-vollist{display:flex;flex-direction:column;gap:8px;margin-top:6px;}
+#${PANEL_ID} .sjda-vol{border:1px solid var(--sjda-border);border-radius:10px;padding:9px 11px;background:var(--sjda-bg);box-shadow:var(--sjda-shadow-xs);}
+#${PANEL_ID} .sjda-vol-l2{border-left:3px solid var(--sjda-accent);background:var(--sjda-subtle);}
+#${PANEL_ID} .sjda-vol-broken{border-color:var(--sjda-warn-bd);border-left:3px solid var(--sjda-warn);}
+#${PANEL_ID} .sjda-volhead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px;}
+#${PANEL_ID} .sjda-volchk{margin:0;cursor:pointer;}
+#${PANEL_ID} .sjda-volbadge{display:inline-flex;align-items:center;font-size:11px;font-weight:600;line-height:1.4;padding:1px 7px;border-radius:999px;background:var(--sjda-accent-bg);border:1px solid var(--sjda-accent-bd);color:var(--sjda-accent);}
+#${PANEL_ID} .sjda-volbadge.is-l2{background:var(--sjda-accent);border-color:var(--sjda-accent);color:#fff;}
+#${PANEL_ID} .sjda-volbadge.is-warn{background:var(--sjda-warn-bg);border-color:var(--sjda-warn-bd);color:var(--sjda-warn);}
+#${PANEL_ID} .sjda-volacts{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
+#${PANEL_ID} .sjda-volbody{font-size:13px;line-height:1.65;color:var(--sjda-text);word-break:break-word;white-space:pre-wrap;}
+#${PANEL_ID} .sjda-volmeta{font-size:11.5px;color:var(--sjda-muted);margin-top:4px;line-height:1.45;}
+#${PANEL_ID} .sjda-volfold{border:1px dashed var(--sjda-border);border-radius:9px;padding:6px 9px;background:var(--sjda-subtle);}
+#${PANEL_ID} .sjda-volfold>summary{font-size:12px;font-weight:500;color:var(--sjda-muted);cursor:pointer;user-select:none;}
+#${PANEL_ID} .sjda-volfold[open]>summary{margin-bottom:6px;}
+#${PANEL_ID} .sjda-volsub{margin-top:7px;padding-top:6px;border-top:1px dashed var(--sjda-border);}
+#${PANEL_ID} .sjda-volsub>summary{font-size:11.5px;font-weight:500;color:var(--sjda-muted);cursor:pointer;user-select:none;}
+#${PANEL_ID} .sjda-volsub-item{margin-top:6px;padding:6px 8px;border:1px solid var(--sjda-border-soft);border-radius:7px;background:var(--sjda-bg);}
+#${PANEL_ID} .sjda-volcfg{margin-top:8px;padding-top:6px;border-top:1px dashed var(--sjda-border);}
+#${PANEL_ID} .sjda-volcfg>summary{font-size:12px;font-weight:500;color:var(--sjda-muted);cursor:pointer;user-select:none;}
+#${PANEL_ID} .sjda-volcfg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px 8px;margin-top:6px;}
+#${PANEL_ID} .sjda-volcfg-item{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:var(--sjda-muted);}
+#${PANEL_ID} .sjda-volcfg-item .sjda-input{padding:4px 7px;font-size:12px;}
 #${PANEL_ID} .sjda-scenelist{max-height:200px;overflow:auto;border:1px solid var(--sjda-border);border-radius:8px;padding:6px 10px;margin-bottom:8px;background:var(--sjda-subtle);}
 /* 整库维护预览 */
 #${PANEL_ID} .sjda-maintcats{display:flex;flex-wrap:wrap;gap:6px 12px;margin:4px 0 8px;}

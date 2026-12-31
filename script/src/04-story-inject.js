@@ -210,17 +210,67 @@
     }
     return out.slice(-STORY_SCENE_LOG_MAX);
   }
-  /* v6.0.0 P4：场景 / 事件流水 / 大总结（都在同一个聊天槽 sjda_story，不进 base、不进补丁）。
+  /* v6.12.0：不可变分卷大总结（L0 → L1 分卷 → 可选 L2 合卷森林）与事件流水优化。
    * 事件：{ id, floor, mkey, time, place, text, at }；mkey = weKey(msg) 绑楼层（删楼/编辑/swipe 自动清）。
-   * 大总结：{ id, text, fromFloor, toFloor, eventIds[], at, model }（保留最近 2 版）。 */
+   * 总结：{ id, level(1|2), seq, text, childIds[], eventIds[], fromFloor, toFloor, timeStart, timeEnd, legacy, at, model }。 */
   const STORY_SCENE_FIELDS = ['时间', '地点', '在场', '在场+', '在场-', '备注'];
-  const STORY_EVENT_MAX_INJECT = 8;
-  const STORY_EVENT_TEXT_CLIP = 70;     // 注入里每条事件最多 70 字（超出截断加 …）
-  const STORY_EVENT_TEXT_MAX = 100;     // 存的事件正文上限（给总结用，留足原文）
-  const STORY_SUMMARY_MAX = 400;        // 大总结 ≤400 字
-  const STORY_AUTO_SUM_ROUNDS = 20;     // 自动大总结：每 20 轮
-  const STORY_AUTO_SUM_EVENTS = 12;     // 自动大总结：或未总结事件满 12 条
+  const STORY_EVENT_MAX_INJECT = 24;
+  const STORY_EVENT_INJECT_CHARS = 1600;
+  const STORY_EVENT_TEXT_CLIP = 100;    // 注入里每条事件最多 100 字（优先句末标点收尾）
+  const STORY_EVENT_TEXT_MAX = 140;     // 存的事件正文上限（给总结用，留足原文）
+  const STORY_SUM_L1_SOFT = 350;
+  const STORY_SUM_L1_HARD = 500;
+  const STORY_SUM_L2_SOFT = 550;
+  const STORY_SUM_L2_HARD = 750;
+  const STORY_SUM_MAX_NODES = 200;
+  const STORY_SUM_CFG_DEF = {
+    rounds: 30,       // 5..200：距上次封卷满 N 轮 AI 回复触发自动 L1
+    events: 20,       // 0..100：0=关闭条数兜底；否则未归卷事件满 events + keepRecent 触发自动 L1
+    keepRecent: 3,    // 0..10：自动封卷时留尾不压的最新事件条数
+    autoL2: true,     // 自动 L2 合卷开关（仅 autoSum 开启时随自动流程触发）
+    l2Batch: 4,       // 2..10：每次合并最旧的 N 卷 L1
+    l2KeepRecent: 2,  // 0..6：自动合卷时保留最新 N 卷 L1 不合并
+  };
   function storyNewId(prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
+  function storySmartClip(txt, maxLen) {
+    const s = String(txt == null ? '' : txt).replace(/\r\n?/g, '\n').trim();
+    const lim = Number(maxLen) || 0;
+    if (!lim || s.length <= lim) return s;
+    const minCut = Math.floor(lim * 0.72);
+    for (let i = lim - 1; i >= minCut; i--) {
+      if (/[。！？；\n.!?;]/.test(s[i])) {
+        const clipped = s.slice(0, i + 1).trim();
+        if (clipped) return clipped;
+      }
+    }
+    return s.slice(0, Math.max(1, lim - 1)).trim() + '…';
+  }
+  function storyClampInt(v, def, min, max) {
+    if (v == null || v === '') return def;
+    const n = Math.round(Number(v));
+    if (!Number.isFinite(n)) return def;
+    return Math.max(min, Math.min(max, n));
+  }
+  function storySumCfgNorm(o) {
+    const c = (o && typeof o === 'object' && !Array.isArray(o)) ? o : {};
+    return {
+      rounds: storyClampInt(c.rounds, STORY_SUM_CFG_DEF.rounds, 5, 200),
+      events: storyClampInt(c.events, STORY_SUM_CFG_DEF.events, 0, 100),
+      keepRecent: storyClampInt(c.keepRecent, STORY_SUM_CFG_DEF.keepRecent, 0, 10),
+      autoL2: c.autoL2 === undefined ? STORY_SUM_CFG_DEF.autoL2 : (c.autoL2 === true),
+      l2Batch: storyClampInt(c.l2Batch, STORY_SUM_CFG_DEF.l2Batch, 2, 10),
+      l2KeepRecent: storyClampInt(c.l2KeepRecent, STORY_SUM_CFG_DEF.l2KeepRecent, 0, 6),
+    };
+  }
+  function storySumCfgIsDefault(cfg) {
+    const c = storySumCfgNorm(cfg);
+    return c.rounds === STORY_SUM_CFG_DEF.rounds
+      && c.events === STORY_SUM_CFG_DEF.events
+      && c.keepRecent === STORY_SUM_CFG_DEF.keepRecent
+      && c.autoL2 === STORY_SUM_CFG_DEF.autoL2
+      && c.l2Batch === STORY_SUM_CFG_DEF.l2Batch
+      && c.l2KeepRecent === STORY_SUM_CFG_DEF.l2KeepRecent;
+  }
   function storyEventNorm(e) {
     const o = (e && typeof e === 'object') ? e : {};
     return {
@@ -235,35 +285,82 @@
   }
   function storySumNorm(s) {
     const o = (s && typeof s === 'object') ? s : {};
-    const ids = Array.isArray(o.eventIds) ? Array.from(new Set(o.eventIds.map((x) => String(x || '')).filter(Boolean))) : [];
+    const hasLevel = (Number(o.level) === 1 || Number(o.level) === 2);
+    const level = Number(o.level) === 2 ? 2 : 1;
+    const rawChild = Array.isArray(o.childIds) ? Array.from(new Set(o.childIds.map((x) => String(x || '')).filter(Boolean))) : [];
+    const rawEv = Array.isArray(o.eventIds) ? Array.from(new Set(o.eventIds.map((x) => String(x || '')).filter(Boolean))) : [];
+    const childIds = rawChild.length ? rawChild : (level === 1 ? rawEv.slice() : []);
+    const eventIds = rawEv.length ? rawEv : (level === 1 ? childIds.slice() : []);
+    const legacy = o.legacy === true || (!hasLevel && !rawChild.length && !rawEv.length);
+    const maxLen = level === 2 ? STORY_SUM_L2_HARD : STORY_SUM_L1_HARD;
+    const seqN = Math.round(Number(o.seq) || 0);
     return {
       id: String(o.id || ''),
-      text: String(o.text == null ? '' : o.text).trim().slice(0, STORY_SUMMARY_MAX),
+      level,
+      seq: seqN > 0 ? seqN : 0,
+      text: storySmartClip(o.text, maxLen),
+      childIds,
+      eventIds,
       fromFloor: (o.fromFloor == null || o.fromFloor === '') ? '' : String(o.fromFloor),
       toFloor: (o.toFloor == null || o.toFloor === '') ? '' : String(o.toFloor),
-      eventIds: ids,
+      timeStart: String(o.timeStart == null ? '' : o.timeStart).trim().slice(0, 40),
+      timeEnd: String(o.timeEnd == null ? '' : o.timeEnd).trim().slice(0, 40),
+      legacy: !!legacy,
       at: Number(o.at) || 0,
       model: String(o.model || ''),
     };
   }
+  function storyNormalizeSeqs(arr) {
+    const used1 = new Set(), used2 = new Set();
+    for (const s of arr) {
+      if (s.seq > 0) (s.level === 2 ? used2 : used1).add(s.seq);
+    }
+    let n1 = 1, n2 = 1;
+    for (const s of arr) {
+      if (s.seq > 0) continue;
+      if (s.level === 2) {
+        while (used2.has(n2)) n2++;
+        s.seq = n2++;
+        used2.add(s.seq);
+      } else {
+        while (used1.has(n1)) n1++;
+        s.seq = n1++;
+        used1.add(s.seq);
+      }
+    }
+    return arr;
+  }
+  function storyNextSeq(st, level) {
+    const lv = level === 2 ? 2 : 1;
+    let max = 0;
+    for (const s of ((st && st.summaries) || [])) {
+      if (s && s.level === lv && Number(s.seq) > max) max = Number(s.seq);
+    }
+    return max + 1;
+  }
   const storySlot = kvSlot(STORY_KEY,
-    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0 }),
+    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0, sumCfg: storySumCfgNorm(null) }),
     (o) => {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+      const sums = Array.isArray(o.summaries)
+        ? storyNormalizeSeqs(o.summaries.filter((x) => x && typeof x === 'object').map(storySumNorm).filter((x) => x.text).slice(-STORY_SUM_MAX_NODES))
+        : [];
       return {
         scene: storySceneNorm(o.scene),
         sceneLog: storySceneLogNorm(o.sceneLog),
         next: storyNextNorm(o.next),
         nextLast: storyNextLastNorm(o.nextLast),
         events: Array.isArray(o.events) ? o.events.filter((x) => x && typeof x === 'object').map(storyEventNorm).filter((x) => x.id) : [],
-        summaries: Array.isArray(o.summaries) ? o.summaries.filter((x) => x && typeof x === 'object').map(storySumNorm).filter((x) => x.text).slice(-2) : [],
+        summaries: sums,
         autoSum: o.autoSum === true,
         autoSumAt: Number(o.autoSumAt) || 0,
+        sumCfg: storySumCfgNorm(o.sumCfg),
       };
     },
     (v) => {
       if (!v) return true;
       if (v.autoSum === true) return false;      // 自动大总结开关是配置，开着的聊天不能把槽删掉
+      if (!storySumCfgIsDefault(v.sumCfg)) return false;
       if (String((v.next && v.next.text) || '').trim() || ((v.next && v.next.beats) || []).length) return false;
       if (String((v.nextLast && v.nextLast.text) || '').trim() || ((v.nextLast && v.nextLast.beats) || []).length) return false;
       if ((v.events || []).length || (v.summaries || []).length || (v.sceneLog || []).length) return false;
@@ -305,24 +402,222 @@
     writeStory(st);
     return beats;
   }
-  /* ---- 场景 / 事件 / 大总结 派生与注入 ---- */
-  function storyLatestSummary(st) {
-    const arr = (st && st.summaries) || [];
-    return arr.length ? arr[arr.length - 1] : null;
+  /* ---- 场景 / 事件 / 分卷森林（L1/L2）派生与注入 ---- */
+  function storyBuildIndex(st) {
+    const evs = (st && Array.isArray(st.events)) ? st.events : [];
+    const sums = (st && Array.isArray(st.summaries)) ? st.summaries : [];
+    const evById = new Map();
+    const evIdx = new Map();
+    for (let i = 0; i < evs.length; i++) {
+      const e = evs[i];
+      if (e && e.id) { evById.set(e.id, e); evIdx.set(e.id, i); }
+    }
+    const sumById = new Map();
+    const sumIdx = new Map();
+    for (let i = 0; i < sums.length; i++) {
+      const s = sums[i];
+      if (s && s.id) { sumById.set(s.id, s); sumIdx.set(s.id, i); }
+    }
+    const collectedEvIds = new Set();
+    const collectedL1Ids = new Set();
+    for (const s of sums) {
+      if (!s) continue;
+      if (s.level === 1) {
+        const cids = (Array.isArray(s.childIds) && s.childIds.length) ? s.childIds : (s.eventIds || []);
+        for (const id of cids) if (id) collectedEvIds.add(id);
+      } else if (s.level === 2) {
+        for (const cid of (s.childIds || [])) if (cid) collectedL1Ids.add(cid);
+      }
+    }
+    return { evs, sums, evById, evIdx, sumById, sumIdx, collectedEvIds, collectedL1Ids };
   }
-  function storyUnsummarizedEvents(st, baseSum) {
-    const all = ((st && st.events) || []).slice();
-    const ref = baseSum || storyLatestSummary(st);
-    const cov = {};
-    if (ref && Array.isArray(ref.eventIds)) for (const id of ref.eventIds) cov[id] = 1;
-    return all.filter((e) => e && e.id && !cov[e.id]);
+  function storySumSortKey(node, idx, visited) {
+    const vis = visited || new Set();
+    if (!node || (node.id && vis.has(node.id))) return { ev: 1e9, fl: 1e9, at: Number(node && node.at) || 0, seq: Number(node && node.seq) || 0 };
+    if (node.id) vis.add(node.id);
+    let minEv = 1e9;
+    if (node.level === 2) {
+      for (const cid of (node.childIds || [])) {
+        const child = idx.sumById.get(cid);
+        if (child) {
+          const ck = storySumSortKey(child, idx, vis);
+          if (ck.ev < minEv) minEv = ck.ev;
+        }
+      }
+    } else {
+      const cids = (Array.isArray(node.childIds) && node.childIds.length) ? node.childIds : (node.eventIds || []);
+      for (const id of cids) {
+        if (idx.evIdx.has(id)) {
+          const pos = idx.evIdx.get(id);
+          if (pos < minEv) minEv = pos;
+        }
+      }
+    }
+    const flN = Number(node.fromFloor);
+    return {
+      ev: minEv,
+      fl: (node.fromFloor !== '' && Number.isFinite(flN) && flN > 0) ? flN : 1e9,
+      at: Number(node.at) || 0,
+      seq: Number(node.seq) || 0,
+    };
+  }
+  function storySortSums(list, idx) {
+    return list.slice().sort((a, b) => {
+      const ka = storySumSortKey(a, idx);
+      const kb = storySumSortKey(b, idx);
+      if (ka.ev !== 1e9 && kb.ev !== 1e9 && ka.ev !== kb.ev) return ka.ev - kb.ev;
+      if (ka.fl !== 1e9 && kb.fl !== 1e9 && ka.fl !== kb.fl) return ka.fl - kb.fl;
+      if (ka.at !== kb.at) return ka.at - kb.at;
+      if (ka.seq !== kb.seq) return ka.seq - kb.seq;
+      return (idx.sumIdx.get(a.id) || 0) - (idx.sumIdx.get(b.id) || 0);
+    });
+  }
+  function storyCoveredEventIds(st) {
+    return storyBuildIndex(st).collectedEvIds;
+  }
+  function storyEventVolumeMap(st) {
+    const map = {};
+    for (const s of ((st && st.summaries) || [])) {
+      if (!s || s.level !== 1) continue;
+      const cids = (Array.isArray(s.childIds) && s.childIds.length) ? s.childIds : (s.eventIds || []);
+      for (const id of cids) if (id && !map[id]) map[id] = s.seq || 1;
+    }
+    return map;
+  }
+  function storyUnsummarizedEvents(st) {
+    const idx = storyBuildIndex(st);
+    return idx.evs.filter((e) => e && e.id && !idx.collectedEvIds.has(e.id));
+  }
+  function storyRootSummaries(st) {
+    const idx = storyBuildIndex(st);
+    const roots = idx.sums.filter((s) => s && (s.level === 2 || !idx.collectedL1Ids.has(s.id)));
+    return storySortSums(roots, idx);
+  }
+  function storyLatestSummary(st) {
+    const roots = storyRootSummaries(st);
+    return roots.length ? roots[roots.length - 1] : null;
+  }
+  function storyIsSumIntact(st, node, idxOpt, visitedOpt) {
+    if (!node) return false;
+    if (node.legacy === true) return true;
+    const idx = idxOpt || storyBuildIndex(st);
+    const vis = visitedOpt || new Set();
+    if (node.id) {
+      if (vis.has(node.id)) return false;
+      vis.add(node.id);
+    }
+    if (node.level === 1) {
+      const cids = (Array.isArray(node.childIds) && node.childIds.length) ? node.childIds : (node.eventIds || []);
+      return cids.length > 0 && cids.every((id) => idx.evById.has(id));
+    }
+    if (node.level === 2) {
+      const cids = Array.isArray(node.childIds) ? node.childIds : [];
+      return cids.length > 0 && cids.every((cid) => {
+        const child = idx.sumById.get(cid);
+        return !!child && storyIsSumIntact(st, child, idx, new Set(vis));
+      });
+    }
+    return false;
+  }
+  function storyBrokenSummaryIds(st) {
+    const idx = storyBuildIndex(st);
+    const broken = [];
+    for (const s of idx.sums) {
+      if (s && s.id && !storyIsSumIntact(st, s, idx)) broken.push(s.id);
+    }
+    return broken;
   }
   function storySummaryStale(st) {
-    const last = storyLatestSummary(st);
-    if (!last || !Array.isArray(last.eventIds) || !last.eventIds.length) return false;
-    const have = {};
-    for (const e of (st.events || [])) if (e && e.id) have[e.id] = 1;
-    return last.eventIds.some((id) => !have[id]);
+    return storyBrokenSummaryIds(st).length > 0;
+  }
+  function storySumRangeText(s) {
+    if (!s) return '';
+    const bits = [];
+    if (s.fromFloor || s.toFloor) {
+      const ff = s.fromFloor ? String(s.fromFloor) : '?';
+      const tf = s.toFloor ? String(s.toFloor) : '';
+      bits.push((tf && tf !== ff) ? ('第' + ff + '–' + tf + '楼') : ('第' + ff + '楼'));
+    }
+    if (s.timeStart || s.timeEnd) {
+      const ts = s.timeStart || '';
+      const te = s.timeEnd || '';
+      bits.push((ts && te && ts !== te) ? (ts + '至' + te) : (ts || te));
+    }
+    return bits.join(' · ');
+  }
+  function storyCollectSurvivingEvents(node, idx, outSet, visited) {
+    if (!node || (node.id && visited.has(node.id))) return;
+    if (node.id) visited.add(node.id);
+    if (node.level === 1) {
+      const cids = (Array.isArray(node.childIds) && node.childIds.length) ? node.childIds : (node.eventIds || []);
+      for (const id of cids) if (idx.evById.has(id)) outSet.add(id);
+    } else if (node.level === 2) {
+      for (const cid of (node.childIds || [])) {
+        const child = idx.sumById.get(cid);
+        if (child) storyCollectSurvivingEvents(child, idx, outSet, visited);
+      }
+    }
+  }
+  function storyBudgetEvents(evs) {
+    const out = [];
+    let chars = 0;
+    for (let i = evs.length - 1; i >= 0; i--) {
+      const e = evs[i];
+      const len = storyEventLine(e, 0).length + 1;
+      if (out.length >= STORY_EVENT_MAX_INJECT) break;
+      if (out.length >= 1 && (chars + len) > STORY_EVENT_INJECT_CHARS) break;
+      out.push(e);
+      chars += len;
+    }
+    return out.reverse();
+  }
+  function storySelectChronicle(st) {
+    const idx = storyBuildIndex(st);
+    const roots = storySortSums(idx.sums.filter((s) => s && (s.level === 2 || !idx.collectedL1Ids.has(s.id))), idx);
+    const chosenSums = [];
+    const chosenSumIds = new Set();
+    const degradedEvIds = new Set();
+    function visit(node, visited) {
+      if (!node || !node.id || visited.has(node.id)) return;
+      const nextVis = new Set(visited);
+      nextVis.add(node.id);
+      if (storyIsSumIntact(st, node, idx)) {
+        if (!chosenSumIds.has(node.id)) {
+          chosenSumIds.add(node.id);
+          chosenSums.push(node);
+        }
+        return;
+      }
+      if (node.level === 2) {
+        const cids = Array.isArray(node.childIds) ? node.childIds : [];
+        for (const cid of cids) {
+          const child = idx.sumById.get(cid);
+          if (child) visit(child, nextVis);
+        }
+      } else if (node.level === 1) {
+        storyCollectSurvivingEvents(node, idx, degradedEvIds, new Set());
+      }
+    }
+    for (const r of roots) visit(r, new Set());
+    const orderedSums = storySortSums(chosenSums, idx);
+    const unsummarized = idx.evs.filter((e) => e && e.id && !idx.collectedEvIds.has(e.id));
+    const budgetedUnsum = storyBudgetEvents(unsummarized);
+    const mergedIds = new Set();
+    for (const id of degradedEvIds) mergedIds.add(id);
+    for (const e of budgetedUnsum) mergedIds.add(e.id);
+    const mergedEvents = Array.from(mergedIds)
+      .map((id) => idx.evById.get(id))
+      .filter(Boolean)
+      .sort((a, b) => (idx.evIdx.get(a.id) || 0) - (idx.evIdx.get(b.id) || 0));
+    const l2 = orderedSums.filter((s) => s.level === 2).length;
+    const l1 = orderedSums.filter((s) => s.level === 1).length;
+    return {
+      sums: orderedSums,
+      events: mergedEvents,
+      degradedEventIds: Array.from(degradedEvIds),
+      unsummarized,
+      counts: { l2, l1, ev: mergedEvents.length },
+    };
   }
   function storySceneNames(base, ids) {
     return (ids || []).map((id) => {
@@ -343,16 +638,21 @@
   }
   function storyEventLine(e, idx) {
     const tm = [e.time, e.place].filter(Boolean).join(' · ');
-    let tx = String(e.text || '').replace(/\s+/g, ' ').trim();
-    if (tx.length > STORY_EVENT_TEXT_CLIP) tx = tx.slice(0, STORY_EVENT_TEXT_CLIP - 1) + '…';
+    const tx = storySmartClip(String(e.text || '').replace(/\s+/g, ' ').trim(), STORY_EVENT_TEXT_CLIP);
     return (idx + 1) + ') ' + (tm ? ('[' + tm + '] ') : '') + tx;
   }
   function storyChronicleInject(st) {
-    const last = storyLatestSummary(st);
-    const evs = storyUnsummarizedEvents(st, last).slice(-STORY_EVENT_MAX_INJECT);
+    const sel = storySelectChronicle(st);
     const parts = [];
-    if (last && last.text) parts.push('大总结：' + last.text);
-    if (evs.length) parts.push('最近事件：\n' + evs.map((e, i) => storyEventLine(e, i)).join('\n'));
+    for (const s of sel.sums) {
+      if (!s || !s.text) continue;
+      const range = storySumRangeText(s);
+      const label = (s.level === 2 ? ('前情总览' + (s.seq || 1)) : ('第' + (s.seq || 1) + '卷')) + (range ? (' · ' + range) : '');
+      parts.push('[' + label + '] ' + s.text);
+    }
+    if (sel.events.length) {
+      parts.push('最近事件：\n' + sel.events.map((e, i) => storyEventLine(e, i)).join('\n'));
+    }
     if (!parts.length) return '';
     return '【剧情纪事】\n' + parts.join('\n');
   }
@@ -420,12 +720,22 @@
     let arr = [];
     try { arr = ctx().chat || []; } catch (e) { arr = []; }
     const alive = {};
-    for (const m of arr) if (m && !m.is_user) alive[weKey(m)] = 1;
+    let aiN = 0;
+    for (const m of arr) {
+      if (m && !m.is_user) { alive[weKey(m)] = 1; aiN++; }
+    }
     const st = readStory();
     const before = st.events.length;
     st.events = st.events.filter((e) => !(e && e.mkey && !alive[String(e.mkey)]));
     const scCh = storyPruneDeadSceneLog(st, alive);
-    if (st.events.length !== before || scCh) writeStory(st);
+    let atCh = false;
+    if (!(st.summaries || []).length) {
+      if (Number(st.autoSumAt) !== 0) { st.autoSumAt = 0; atCh = true; }
+    } else if (aiN < Number(st.autoSumAt || 0)) {
+      st.autoSumAt = aiN;
+      atCh = true;
+    }
+    if (st.events.length !== before || scCh || atCh) writeStory(st);
     return before - st.events.length;
   }
   function storyDropFloorKeys(keys) {
@@ -1479,7 +1789,7 @@
     try { closeSheet(); } catch (e) {}
     try {
       UI.itemId = null; UI.catId = null; UI.prefill = null; UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
-      UI.playerEdit = false; UI.nextDraft = null; UI.nextKeepDraft = null; UI.nextPrev = false; UI.mgrDetail = false; UI.sumOld = false; UI.sumDone = false;
+      UI.playerEdit = false; UI.nextDraft = null; UI.nextKeepDraft = null; UI.nextPrev = false; UI.mgrDetail = false; UI.sumOld = false; UI.sumDone = false; UI.sumSel = [];
       playerDraft = null; plotEdit = null;
       maintPreview = null; maintFormErr = '';
       if (typeof rlDlg !== 'undefined') rlDlg = null;

@@ -1945,11 +1945,11 @@ console.log('\n=== 5u. 剧情页 · 当前场景 / 事件流水 / 大总结（�
     const cards = Array.from(P().querySelectorAll('[data-sjda-story] > .sjda-pfcard')).map((c) => c.getAttribute('data-sjda-nextcard') ? 'next' : (c.getAttribute('data-sjda-scenecard') ? 'scene' : (c.getAttribute('data-sjda-sumcard') ? 'sum' : (c.getAttribute('data-sjda-evcard') ? 'ev' : '?'))));
     return cards.join('|') === 'next|scene|sum|ev';
   })());
-  check('空态：场景四栏「未填写」+ 大总结「还没有大总结」+ 事件空提示 + 自动大总结默认未勾选（每 20 轮）',
+  check('空态：场景四栏「未填写」+ 大总结「还没有大总结分卷」+ 事件空提示 + 自动大总结默认未勾选（每 30 轮）',
     Array.from(P().querySelectorAll('[data-sjda-scenecard] .sjda-pfempty')).length === 4
     && !!P().querySelector('[data-sjda-sumempty]') && !!P().querySelector('[data-sjda-evempty]')
     && P().querySelector('[data-sjda-sumauto]') && P().querySelector('[data-sjda-sumauto]').checked === false
-    && /每 20 轮/.test(P().querySelector('[data-sjda-sumcard]').textContent));
+    && /每 30 轮/.test(P().querySelector('[data-sjda-sumcard]').textContent));
   /* 场景浮层：只列 角色·人物（不含玩家 / 动物） */
   click(P().querySelector('[data-sjda-sceneedit]'));
   let sh = P().querySelector('.sjda-sheet');
@@ -1991,8 +1991,8 @@ console.log('\n=== 5u. 剧情页 · 当前场景 / 事件流水 / 大总结（�
   click(P().querySelector('[data-sjda-tab="inj"]'));
   {
     const sb = P().querySelector('[data-sjda-injstory]');
-    check('注入页「剧情注入」块：列出 当前场景 + 【剧情纪事】原文 + 不占配额 / 不计入条目数说明（v6.1.1）',
-      !!sb && /场景 \/ 纪事/.test(sb.textContent) && /【当前场景】/.test(sb.textContent)
+    check('注入页「剧情注入」块：列出 当前场景 + 【剧情纪事】原文 + 事件计数 + 不占配额说明',
+      !!sb && /场景 \/ 纪事/.test(sb.textContent) && /事件 1/.test(sb.textContent) && /【当前场景】/.test(sb.textContent)
       && /【剧情纪事】\n最近事件：\n1\) \[第三天 傍晚 · 城南钟楼\] 林知夏拿到半张地图/.test(sb.textContent)
       && /不占 20 触发 \/ 7 跟随配额/.test(sb.textContent), sb ? sb.textContent.slice(0, 260) : 'no block');
   }
@@ -2004,7 +2004,7 @@ console.log('\n=== 5u. 剧情页 · 当前场景 / 事件流水 / 大总结（�
   click(sh.querySelector('[data-sjda-evok]'));
   stE = JSON.parse(meta.sjda_story || '{}');
   check('改事件：正文更新、id / 时间保留', stE.events[0].id === ev1.id && stE.events[0].text === '林知夏在钟楼拿到半张地图' && stE.events[0].time === '第三天 傍晚');
-  /* 再记一条 + 大总结生成 */
+  /* 再记一条 + 大总结分卷生成 */
   click(P().querySelector('[data-sjda-evnew]'));
   sh = P().querySelector('.sjda-sheet');
   setInput(sh.querySelector('[data-sjda-evt]'), '第三天 深夜');
@@ -2015,75 +2015,74 @@ console.log('\n=== 5u. 剧情页 · 当前场景 / 事件流水 / 大总结（�
   ctx.getChatCompletionModel = () => 'sum-model';
   ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
   ctx.ChatCompletionService = { async processRequest(payload) { sumCalls.push(JSON.parse(JSON.stringify(payload.messages || []))); return { content: '两人在钟楼拿到地图，决定连夜出城。' }; } };
-  check('大总结：未总结事件 2 条；有「生成大总结」按钮（无总结时无「重生成」/「看上一版」）',
-    /未总结事件：2 条/.test(P().querySelector('[data-sjda-sumunsum]').textContent)
-    && !!P().querySelector('[data-sjda-sumgen]') && !P().querySelector('[data-sjda-sumregen]') && !P().querySelector('[data-sjda-sumold]'));
+  check('大总结：未归卷事件 2 条；有「生成本卷总结」按钮（无分卷时无「重生成」）',
+    /未归卷事件：2 条/.test(P().querySelector('[data-sjda-sumunsum]').textContent)
+    && !!P().querySelector('[data-sjda-sumgen]') && !P().querySelector('[data-sjda-sumregen]'));
   setInput(P().querySelector('[data-sjda-sumadd]'), '重点保留钟楼线索');
   click(P().querySelector('[data-sjda-sumgen]'));
   await new Promise((r) => setTimeout(r, 30));
   const stSum = JSON.parse(meta.sjda_story || '{}');
   const sum1 = (stSum.summaries || [])[0];
-  check('点击「生成大总结」：调用副 API 模型（带追加要求）、存为新版本、卡片显示正文 + 覆盖 / 版本 / 模型信息 + 注入【剧情纪事】大总结',
-    sumCalls.length === 1 && !!sum1 && sum1.text === '两人在钟楼拿到地图，决定连夜出城。'
+  check('点击「生成本卷总结」：调用副 API 模型（带追加要求）、存为第 1 卷、卡片显示正文与模型信息 + 注入【剧情纪事】[第1卷 …]',
+    sumCalls.length === 1 && !!sum1 && sum1.seq === 1 && sum1.text === '两人在钟楼拿到地图，决定连夜出城。'
     && /【作者追加要求】\n重点保留钟楼线索/.test(String((sumCalls[0][1] || {}).content || ''))
-    && /两人在钟楼拿到地图/.test(P().querySelector('[data-sjda-sumview]').textContent)
-    && /共 1 版/.test(P().querySelector('[data-sjda-summeta]').textContent)
-    && /【剧情纪事】\n大总结：两人在钟楼拿到地图，决定连夜出城。/.test((injections['sjda_base'] || {}).value || '')
+    && /两人在钟楼拿到地图/.test(P().querySelector('[data-sjda-sumview="1"]').textContent)
+    && /2 条事件/.test(P().querySelector('[data-sjda-summeta="1"]').textContent)
+    && /【剧情纪事】\n\[第1卷[^\]]*\] 两人在钟楼拿到地图，决定连夜出城。/.test((injections['sjda_base'] || {}).value || '')
     && !/最近事件：/.test((injections['sjda_base'] || {}).value || ''),
-    JSON.stringify({ sum: sum1, meta: P().querySelector('[data-sjda-summeta]') && P().querySelector('[data-sjda-summeta]').textContent, inj: (injections['sjda_base'] || {}).value || '' }));
-  check('已总结事件分组：未总结空态 + 「已总结 2 条」折叠（默认收起，点展开可见）',
-    !!P().querySelector('[data-sjda-evempty]') && /已总结 2 条/.test(P().querySelector('[data-sjda-evcard]').textContent)
+    JSON.stringify({ sum: sum1, meta: P().querySelector('[data-sjda-summeta="1"]') && P().querySelector('[data-sjda-summeta="1"]').textContent, inj: (injections['sjda_base'] || {}).value || '' }));
+  check('已归卷事件分组：未归卷空态 + 「已归卷 2 条」折叠（默认收起，点展开可见）',
+    !!P().querySelector('[data-sjda-evempty]') && /已归卷 2 条/.test(P().querySelector('[data-sjda-evcard]').textContent)
     && !P().querySelector('[data-sjda-evdonelist]'));
   click(P().querySelector('[data-sjda-sumdone]'));
-  check('展开已总结事件：列出 2 条、仍在列表里（不物理删除）', !!P().querySelector('[data-sjda-evdonelist]') && /林知夏在钟楼拿到半张地图/.test(P().querySelector('[data-sjda-evdonelist]').textContent));
-  /* 编辑大总结 */
-  click(P().querySelector('[data-sjda-sumedit]'));
+  check('展开已归卷事件：列出 2 条、标注所属卷号第1卷（不物理删除）',
+    !!P().querySelector('[data-sjda-evdonelist]') && /林知夏在钟楼拿到半张地图/.test(P().querySelector('[data-sjda-evdonelist]').textContent)
+    && /第1卷/.test(P().querySelector('[data-sjda-evdonelist]').textContent));
+  /* 编辑分卷总结 */
+  click(P().querySelector('[data-sjda-sumedit="1"]'));
   sh = P().querySelector('.sjda-sheet');
-  check('「编辑大总结」浮层回显正文', !!sh && sh.querySelector('[data-sjda-sumedit-ta]').value === '两人在钟楼拿到地图，决定连夜出城。');
+  check('「编辑第 1 卷」浮层回显正文', !!sh && sh.querySelector('[data-sjda-sumedit-ta]').value === '两人在钟楼拿到地图，决定连夜出城。');
   setInput(sh.querySelector('[data-sjda-sumedit-ta]'), '手改版总结：两人拿到地图，连夜出城。');
   click(sh.querySelector('[data-sjda-sumeditok]'));
-  check('编辑保存：最新版正文更新（模型标注 作者手改）、注入跟着变', (() => {
+  check('编辑保存：本卷正文更新（模型标注 作者手改）、注入跟着变', (() => {
     const s = JSON.parse(meta.sjda_story || '{}');
     const last = s.summaries[s.summaries.length - 1];
     return last.text === '手改版总结：两人拿到地图，连夜出城。' && last.model === '作者手改'
-      && /大总结：手改版总结：两人拿到地图，连夜出城。/.test((injections['sjda_base'] || {}).value || '');
+      && /\[第1卷[^\]]*\] 手改版总结：两人拿到地图，连夜出城。/.test((injections['sjda_base'] || {}).value || '');
   })());
-  /* 新事件（手记）→ 再生成一版 → 看上一版 */
+  /* 新事件（手记）→ 生成第 2 卷（两卷并存，出现合并所选按钮） */
   click(P().querySelector('[data-sjda-evnew]'));
   sh = P().querySelector('.sjda-sheet');
   setInput(sh.querySelector('[data-sjda-evtext]'), '第四天清晨遇到追兵');
   click(sh.querySelector('[data-sjda-evok]'));
-  ctx.ChatCompletionService = { async processRequest() { return { content: '第二版：两人拿到地图出城，途中遇到追兵。' }; } };
+  ctx.ChatCompletionService = { async processRequest() { return { content: '第2卷：途中遇到追兵。' }; } };
   click(P().querySelector('[data-sjda-sumgen]'));
   await new Promise((r) => setTimeout(r, 30));
-  check('再生成一版：保留最近 2 版（共 2 版），出现「看上一版」按钮',
-    (() => { const s = JSON.parse(meta.sjda_story || '{}'); return s.summaries.length === 2 && s.summaries[1].text.indexOf('第二版') === 0; })()
-    && /共 2 版/.test(P().querySelector('[data-sjda-summeta]').textContent) && !!P().querySelector('[data-sjda-sumold]'));
-  click(P().querySelector('[data-sjda-sumold]'));
-  check('看上一版：显示上一版正文（手改版总结）', !!P().querySelector('[data-sjda-sumoldbox]') && /手改版总结：两人拿到地图，连夜出城。/.test(P().querySelector('[data-sjda-sumoldbox]').textContent));
-  click(P().querySelector('[data-sjda-sumold]'));
-  check('收起旧版：旧版框消失', !P().querySelector('[data-sjda-sumoldbox]'));
+  check('生成第 2 卷：两卷并存（第 1 卷保留），根卷数 2 且出现「合并所选为总览」按钮',
+    (() => { const s = JSON.parse(meta.sjda_story || '{}'); return s.summaries.length === 2 && s.summaries[0].seq === 1 && s.summaries[1].seq === 2 && s.summaries[1].text.indexOf('第2卷') === 0; })()
+    && /共 2 个根卷/.test(P().querySelector('[data-sjda-sumunsum]').textContent) && !!P().querySelector('[data-sjda-summerge]'));
   /* 自动开关 */
   const autoEl = P().querySelector('[data-sjda-sumauto]');
   autoEl.checked = true; autoEl.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
-  check('勾选「每 20 轮自动生成大总结」→ 写入 sjda_story.autoSum = true',
-    JSON.parse(meta.sjda_story || '{}').autoSum === true && toastLog.some((t) => /已开启：每 20 轮/.test(t[1])));
+  check('勾选「每 30 轮自动封卷」→ 写入 sjda_story.autoSum = true',
+    JSON.parse(meta.sjda_story || '{}').autoSum === true && toastLog.some((t) => /已开启：每 30 轮/.test(t[1])));
   const autoEl2 = P().querySelector('[data-sjda-sumauto]');
   autoEl2.checked = false; autoEl2.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
   check('取消勾选 → autoSum = false', JSON.parse(meta.sjda_story || '{}').autoSum === false);
-  /* stale 提示：总结引用了已不存在的事件（模拟删楼清事件） */
+  /* stale 提示：分卷引用了已不存在的事件（模拟删楼清事件） */
   {
     const s = JSON.parse(meta.sjda_story || '{}');
+    s.summaries[s.summaries.length - 1].childIds.push('ev-gone');
     s.summaries[s.summaries.length - 1].eventIds.push('ev-gone');
     meta.sjda_story = JSON.stringify(s);
     click(P().querySelector('[data-sjda-tab="cur"]'));
     click(P().querySelector('[data-sjda-tab="story"]'));
-    check('大总结引用了已删除事件 → 显示「可能包含已删除的楼层 / 事件，可重生成」',
+    check('分卷引用了已删除事件 → 显示「已删除的楼层 / 事件」并提示自动降级与重生成',
       !!P().querySelector('[data-sjda-sumstale]') && /已删除的楼层 \/ 事件/.test(P().querySelector('[data-sjda-sumstale]').textContent));
   }
-  /* 清空大总结：事件保留并回到未总结 */
+  /* 清空大总结：事件保留并回到未归卷 */
   click(P().querySelector('[data-sjda-sumclear]'));
-  check('清空大总结：summaries 清空、事件保留（回到未总结 3 条）',
+  check('清空大总结：summaries 清空、事件保留（回到未归卷 3 条）',
     (() => { const s = JSON.parse(meta.sjda_story || '{}'); return !(s.summaries || []).length && (s.events || []).length === 3; })()
     && !!P().querySelector('[data-sjda-sumempty]'));
   /* 删除事件 */
@@ -2337,7 +2336,7 @@ console.log('\n=== 5aa. v6.5.0-P0 UI 回归：大总结编辑弹窗 / 二级切�
   sumTa.value = '改后的总结内容';
   click(sumTa);
   check('P0 大总结编辑弹窗：点击 textarea 不会重开弹窗丢内容', P().querySelector('[data-sjda-sumedit-ta]').value === '改后的总结内容');
-  click(P().querySelector('[data-sjda-sumeditok="1"]'));
+  click(P().querySelector('[data-sjda-sumeditok]'));
   check('P0 大总结编辑弹窗：保存生效', (JSON.parse(meta.sjda_story).summaries[0].text === '改后的总结内容'));
 
   /* 二级下拉切换：不立即写盘，保留共享字段（如外貌/标题） */

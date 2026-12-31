@@ -1679,8 +1679,8 @@
       '  - 「在场」只写「角色 · 人物」条目的标题（多个用 、 隔开）；' + (god ? '上帝模式主角也可写进在场；' : '不要写玩家名字、') + '不要写动物；名字不在条目里的会被忽略并记进反馈；不要为它新建条目。',
       '',
       '【事件流水（@ 事件 行）】',
-      '  - 只记「本轮正文已演出来、且会影响后续剧情」的大事（每轮 0–2 条）：重要相遇 / 约定 / 冲突、获得或失去关键物品 / 线索、离开或到达某地、目标或关系发生转折等；日常寒暄、琐事、复述不记，已记过的不重复记。',
-      '  - 写法：@ 事件｜时间｜地点｜事件内容（一句话写清发生了什么；时间 / 地点照当前场景，不清楚可留空）。',
+      '  - 只记「本轮正文已演出来、且会影响后续剧情」的大事（每轮 0–2 条）：重要相遇 / 约定 / 冲突、获得或失去关键物品 / 线索、离开或到达某地、目标或关系发生转折等；日常寒暄、琐事、复述不记，已记过的不重复记，不把角色猜测或臆想写成已发生事实。',
+      '  - 写法：@ 事件｜时间｜地点｜事件内容（一句话写清已演出结果或明确立下的未了约定；时间栏尽量写明确故事内锚点，正文避免无锚“昨天/明天”；建议 ≤80 字，上限 140 字）。',
       '  - **事件 ≠「历史」条目**：「历史」只记正文没演出来的旧背景 / 旧事；事件记的是正文正在推进的剧情流水。',
       '',
       '【例（只示范格式，不要照抄里面的名字）】',
@@ -1936,7 +1936,19 @@
       if (pNames.length) scBits.push('在场：' + pNames.join('、'));
       if (scM.note) scBits.push('备注：' + scM.note);
       secs.push('【当前场景（@ 场景 行用；只有变化才写，未写的字段保留原值）】\n' + (scBits.length ? scBits.join(' ｜ ') : '（尚未记录）'));
-      const evsM = (stM.events || []).slice(-10);
+      const idxM = storyBuildIndex(stM);
+      const rootsM = storyRootSummaries(stM);
+      let lastIntactM = null;
+      for (let i = rootsM.length - 1; i >= 0; i--) {
+        if (storyIsSumIntact(stM, rootsM[i], idxM)) { lastIntactM = rootsM[i]; break; }
+      }
+      if (lastIntactM && lastIntactM.text) {
+        const lblM = lastIntactM.level === 2 ? ('前情总览' + (lastIntactM.seq || 1)) : ('第' + (lastIntactM.seq || 1) + '卷');
+        const rngM = storySumRangeText(lastIntactM);
+        const tailM = storySmartClip(String(lastIntactM.text || '').slice(-100), 100);
+        secs.push('【上一卷衔接（仅作时间线参考，勿重复记录）】\n[' + lblM + (rngM ? ' · ' + rngM : '') + '] ' + tailM);
+      }
+      const evsM = (stM.events || []).slice(-12);
       const evTxt = evsM.length
         ? evsM.map((e) => '- ' + (e.floor ? ('第' + e.floor + '楼 ') : '') + '[' + [e.time, e.place].filter(Boolean).join(' · ') + '] ' + String(e.text || '').replace(/\s+/g, ' ')).join('\n')
         : '（尚未记录事件）';

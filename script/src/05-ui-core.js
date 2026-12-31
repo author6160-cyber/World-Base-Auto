@@ -180,7 +180,8 @@
     playerEdit: false,         // v5.3.2 玩家页：false = 资料页（查看态）｜true = 编辑模式（配合 playerDraft）
     nextDraft: null,           // v6.7.0 剧情页：下一步剧情节拍草稿（行数组；临时视图态，不落盘）
     sumOld: false,             // v6.0.0 P4 剧情页：大总结「看上一版」是否展开（临时视图态）
-    sumDone: false,            // v6.0.0 P4 剧情页：已总结事件分组是否展开（临时视图态）
+    sumDone: false,            // v6.0.0 P4 剧情页：已归卷事件分组是否展开（临时视图态）
+    sumSel: [],                // v6.12.0 剧情页：手动合卷勾选的 L1 分卷 id（临时视图态）
     subDraft: '',
     parentDraft: '',
     formDraft: null,           // v6.5.0：切换二级下拉时暂存未保存表单字段，避免直接写盘丢字段
@@ -1859,7 +1860,7 @@
       + '<input class="sjda-input" data-sjda-evt="1" value="' + esc(ev ? ev.time : '') + '"></div>'
       + '<div class="sjda-field"><label class="sjda-flabel">地点<span class="sjda-formnote">可留空</span></label>'
       + '<input class="sjda-input" data-sjda-evplace="1" value="' + esc(ev ? ev.place : '') + '"></div>'
-      + '<div class="sjda-field"><label class="sjda-flabel">事件<span class="sjda-freq">*</span><span class="sjda-formnote">一句写清发生了什么（建议 ≤40 字）</span></label>'
+      + '<div class="sjda-field"><label class="sjda-flabel">事件<span class="sjda-freq">*</span><span class="sjda-formnote">一句写清发生了什么（建议 ≤80 字，上限 140 字）</span></label>'
       + '<textarea class="sjda-textarea" data-sjda-evtext="1" rows="3" placeholder="如 林知夏在钟楼顶层拿到半张地图">' + esc(ev ? ev.text : '') + '</textarea></div>'
       + '<div class="sjda-sheeterr" data-sjda-rlerr="1"></div>';
     openSheet({
@@ -1907,28 +1908,34 @@
   function storyEventsCardHtml() {
     const st = readStory();
     const evs = st.events || [];
-    const last = storyLatestSummary(st);
-    const cov = {};
-    if (last && Array.isArray(last.eventIds)) for (const id of last.eventIds) cov[id] = 1;
-    const isDone = (e) => !!cov[e && e.id];
-    const row = (e) => {
+    const cfg = storySumCfgNorm(st.sumCfg);
+    const cov = storyCoveredEventIds(st);
+    const volMap = storyEventVolumeMap(st);
+    const openList = storyUnsummarizedEvents(st);
+    const doneList = evs.filter((e) => e && e.id && cov.has(e.id));
+    const tailIds = new Set();
+    if (st.autoSum && cfg.keepRecent > 0 && openList.length) {
+      for (const e of openList.slice(-cfg.keepRecent)) if (e && e.id) tailIds.add(e.id);
+    }
+    const row = (e, isDone) => {
       const tm = [e.time, e.place].filter(Boolean).join(' · ');
       const fl = e.floor ? '<span class="sjda-pfempty">第 ' + esc(e.floor) + ' 楼</span>' : '';
+      const badge = isDone
+        ? (volMap[e.id] ? '<span class="sjda-pftag">第' + esc(volMap[e.id]) + '卷</span>' : '')
+        : (tailIds.has(e.id) ? '<span class="sjda-pftag">留尾</span>' : '');
       return '<div class="sjda-storyev" data-sjda-ev="' + esc(e.id) + '">'
-        + '<div class="sjda-storyevmain"><span class="sjda-storyevtx">' + (tm ? '[' + esc(tm) + '] ' : '') + esc(e.text) + '</span> ' + fl + '</div>'
+        + '<div class="sjda-storyevmain"><span class="sjda-storyevtx">' + (tm ? '[' + esc(tm) + '] ' : '') + esc(e.text) + '</span> ' + fl + (badge ? ' ' + badge : '') + '</div>'
         + '<div class="sjda-diracts"><button class="sjda-mini" data-sjda-evedit="' + esc(e.id) + '">改</button>'
         + '<button class="sjda-mini sjda-mini-danger" data-sjda-evdel="' + esc(e.id) + '">删</button></div>'
         + '</div>';
     };
-    const openList = evs.filter((e) => !isDone(e));
-    const doneList = evs.filter(isDone);
     const openHtml = openList.length
-      ? openList.slice().reverse().map(row).join('')
-      : '<div class="sjda-formhint" data-sjda-evempty="1">还没有未总结的事件。' + (mgrIsSub() ? '副 API 模式会自动记录；' : '主模式不自动记录，可手动记一条；') + '</div>';
+      ? openList.slice().reverse().map((e) => row(e, false)).join('')
+      : '<div class="sjda-formhint" data-sjda-evempty="1">还没有未归卷的事件。' + (mgrIsSub() ? '副 API 模式会自动记录；' : '主模式不自动记录，可手动记一条；') + '</div>';
     const doneHtml = doneList.length
-      ? '<div class="sjda-subhead" style="margin-top:8px"><span class="sjda-formhint">已总结 ' + doneList.length + ' 条</span>'
+      ? '<div class="sjda-subhead" style="margin-top:8px"><span class="sjda-formhint">已归卷 ' + doneList.length + ' 条</span>'
         + '<span class="sjda-grow"></span><button class="sjda-mini" data-sjda-sumdone="1">' + (UI.sumDone ? '收起' : '展开') + '</button></div>'
-        + (UI.sumDone ? '<div class="sjda-storyevlist sjda-storyevdone" data-sjda-evdonelist="1">' + doneList.slice().reverse().map(row).join('') + '</div>' : '')
+        + (UI.sumDone ? '<div class="sjda-storyevlist sjda-storyevdone" data-sjda-evdonelist="1">' + doneList.slice().reverse().map((e) => row(e, true)).join('') + '</div>' : '')
       : '';
     return '<div class="sjda-pfcard" data-sjda-evcard="1">'
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">事件流水</span><span class="sjda-pftag">最新在上 · 绑楼层</span><span class="sjda-grow"></span>'

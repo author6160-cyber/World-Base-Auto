@@ -1534,6 +1534,7 @@
         if (win && win.__sjdaMgrUndo) win.__sjdaMgrUndo = null;
         if (win && win.__sjdaDirRun) win.__sjdaDirRun = null;
         if (win && win.__sjdaStorySum) win.__sjdaStorySum = null;
+        if (win && win.__sjdaStoryMergeL2) win.__sjdaStoryMergeL2 = null;
         if (win && win.__sjdaMaintPreview) win.__sjdaMaintPreview = null;
         if (win && win.__sjdaMaintApply) win.__sjdaMaintApply = null;
         if (win && win.__sjdaMaintUndo) win.__sjdaMaintUndo = null;
@@ -1597,8 +1598,9 @@
   try { hostWin().__sjdaMgrNow = () => mgrRunFloor(null, { manual: true, force: true }); } catch (e) {}
   try { hostWin().__sjdaMgrUndo = () => mgrUndoFloor(); } catch (e) {}
   try { hostWin().__sjdaDirRun = () => mgrRunDirections(); } catch (e) {}
-  /* v6.0.0 P4 排查/测试入口：__sjdaStorySum() 手动生成大总结（{} = 追加新版；{ regen: true } = 重生成）。 */
+  /* v6.0.0 P4 / v6.12.0 排查/测试入口：__sjdaStorySum() 生成/重生成分卷；__sjdaStoryMergeL2() 合并为 L2 总览。 */
   try { hostWin().__sjdaStorySum = (opts) => storyGenSummary(opts || {}); } catch (e) {}
+  try { hostWin().__sjdaStoryMergeL2 = (opts) => storyMergeL2(opts || {}); } catch (e) {}
   /* v6.0.0 P5 排查/测试入口：__sjdaMaintPreview(form) 生成维护预览；__sjdaMaintApply({del}) 应用预览；__sjdaMaintUndo() 撤销这次维护。 */
   try {
     hostWin().__sjdaMaintPreview = async (form) => {
