@@ -13,13 +13,13 @@
     }
   },
   "currentTask": {
-    "id": "T-007",
-    "title": "人物技能、结构化秘密（含知晓人）与当前场景在场自动唤醒（v6.13.0）",
-    "docPath": "_docs/方案-v6.13.0-人物技能秘密与场景在场唤醒.md",
+    "id": "T-008",
+    "title": "开局冷启动拆解、零LLM本地体检与双条目无损合并、副API漏层补录（v6.14.0）",
+    "docPath": "_docs/方案-v6.14.0-冷启动拆解本地体检合并与漏层补录.md",
     "mode": "planned",
-    "phase": "READY_FOR_REVIEW",
-    "round": 2,
-    "updatedAt": "2026-12-31T03:20:30Z",
-    "updatedBy": "worker"
+    "phase": "READY_FOR_DEV",
+    "round": 1,
+    "updatedAt": "2026-12-31T03:49:00Z",
+    "updatedBy": "planner"
   }
 }
