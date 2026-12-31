@@ -13,13 +13,13 @@
     }
   },
   "currentTask": {
-    "id": "T-010",
-    "title": "用户输入【设定】标签主/副API双端闭环与原生快速回复栏融合（v6.16.0）",
-    "docPath": "_docs/方案-v6.16.0-用户输入设定标签与原生快速回复栏融合.md",
+    "id": "T-011",
+    "title": "机构vs地理防误建四重防线、关系报错标明分类与一键无损迁移（v6.17.0）",
+    "docPath": "_docs/方案-v6.17.0-机构地理防误建与一键迁移纠偏.md",
     "mode": "planned",
-    "phase": "DONE",
-    "round": 2,
-    "updatedAt": "2026-12-31T07:33:00Z",
+    "phase": "READY_FOR_DEV",
+    "round": 1,
+    "updatedAt": "2026-12-31T07:48:00Z",
     "updatedBy": "planner"
   }
 }

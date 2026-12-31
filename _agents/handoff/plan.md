@@ -1,108 +1,91 @@
-# Task T-010: 用户输入 `【设定：…】` 主/副 API 双端闭环 + 原生快速回复栏融合（v6.16.0）
+# Task T-011: 机构 vs 地理防误建四重防线 + 关系报错标明分类 + 反馈卡/体检一键无损迁移（v6.17.0）
 
-> 完整归档方案见：`_docs/方案-v6.16.0-用户输入设定标签与原生快速回复栏融合.md`（基于 `dev` `v6.15.0` 增量演进，不动世界书规则文件与核心数据层）。
+> 完整归档方案见：`_docs/方案-v6.17.0-机构地理防误建与一键迁移纠偏.md`（基于 `dev` `v6.16.0` 增量演进，绝不放宽 `REL_DEFS.affil` 关系模型）。
 
 ## 1. Goal（目标）
-在 `dev` 分支落地 **v6.16.0**，完成两项已确认需求：
-1. **新增用户输入设定标签 `【设定：…】`（兼容 `[设定：…]` / `[设定:...]` / `【设定:...】`，原生支持多行与嵌套括号）**：
-   - 主 API 端将 `【设定：…】` 视同 `<world_auto>` 最高优先级既定事实（「一直如此」），本轮立即照此演绎、冲突自然重释、不演来历、不强行在正文抖出暗设/秘密；支持空设定冷启动；
-   - 副 API 端显式提取用户本楼 `【设定：…】` 并置顶为【本轮作者钦定设定】权威区，唯一破例豁免「正文没写不写」规则，按**方案 A（忠实结构化落库、不擅自脑补，缺必填标「不详」，除非作者明示“其余自补”）**写入 `<world_edit>`；主 API 维护模式 `recordBlock` 同步补齐触发说明；
-   - 历史剥离拦截器（`worldBaseAutoInterceptor`）为 `【设定：…】` 加上**防丢保险**：仅当紧随该用户楼层的 AI 回复已有成功落库补丁（`sjda_ops.patches[key]` 存在且 `!p.worldOff`）时才剥离历史 `【设定：…】`，未入库前暂缓剥离。
-2. **快捷按钮升级为 `【剧情】` + `【设定】` 双按钮组并融入酒馆原生快速回复栏（`#qr--bar`）**：
-   - 当 `#qr--bar` 存在且可见时，直接将紧凑内联组 `#sjda-input-qr-group` 嵌入其可见 `.qr--buttons` 末尾（无 `.qr--buttons` 则直接进 `#qr--bar`），与原生快速回复按钮共享同一行、零额外高度占用；
-   - 挂轻量 `MutationObserver` 自愈守护，原生 QR 重绘清空 `#qr--bar` 或切换显隐时自动无缝恢复；`#qr--bar` 不存在或隐藏时优雅降级为独立条 `#sjda-plot-qr-bar`；卸载/关闭开关干净清理、绝不碰原生 QR 按钮。
+针对真机第 29 楼实测反馈（`霍金斯中学` 被误建进 `地理环境`，导致 `= 克拉克老师｜霍金斯中学｜隶属｜甲称:科学老师` 被挡下），在 `dev` 落地 **v6.17.0** 四重防线：
+1. **事前强防误建（全通道统一口径）**：在常驻写入协议（`books/frag/03-写入格式.md` + `01-schema.js` `CAT_DEFAULT_PROMPTS`）、主 API 动态块（`07-ui-pages.js` `recordBlock`）与副 API 共用模板（`10-subapi.js` `mgrSchemaText` & `mgrSystemPrompt`，同步覆盖副 API 管理员 / 设定方向 / 设定助手 / 开局拆解）明确「有师生/职员/成员编制的机构（学校/医院/警局/公司/教会/宗门等）一律建入 `势力组织` 再用 `位置` 挂地理，不要只建进 `地理环境`」。
+2. **事中报错一眼看懂**：`12-we-engine.js` `weRelKindFor` 与 `04-story-inject.js` `relUpsert` 报错附带双方实际分类（如 `（角色·人物）` / `（地理环境）`），并对 `隶属` 撞 `地理环境`、`位置` 撞双 `地理环境` 追加直击根因的提示。
+3. **事后一键无损纠偏**：在 `02-store.js` 实现纯本地无损迁移 `migrateGeoToOrg`（带地理子节点上提、原上级自动升格为 `位置` 关系、合法关系保留、不兼容旧边入回收站、快照可撤销），并接入反馈卡 **`移至势力组织并重试`** 按钮（点 1 下即完成迁移 + 补建原被挡下的 `隶属` 关系）。
+4. **存量误建零 LLM 扫描**：`08-maint.js` `auditBaseLocal` 新增 `geo_looks_like_org`（`warn`）巡检项，体检弹窗内直接提供 **`移至势力组织`** 一键清理存量误建。
 
 ## 2. Architecture & Key Contracts（硬性契约与红线）
 - **严禁修改的文件（Out of Scope）**：
-  - `books/frag/*.md`、`books/sub/*.md`、`books/skeleton.json`、`books/entries.json`
-  - `桌面编辑器.html`
-  - `script/src/01-schema.js`、`script/src/02-store.js`、`script/src/03-render-player.js`、`script/src/08-maint.js`、`script/src/08b-graph-export.js`、`script/src/09-panel.css`（除非确实不需要改动，尽量不动；若动则严禁反引号/反斜杠）、`script/src/10b-assist.js`、`script/src/11-sheets-export.js`、`script/src/12-we-engine.js`、`script/src/13-templates-boot.js`
+  - `books/frag/01-遵守法则.md`、`books/frag/02-最高铁律.md`、`books/sub/*.md`、`books/skeleton.json`、`books/entries.json`
+  - `index.js`、`style.css`、`桌面编辑器.html`
+  - `script/src/03-render-player.js`、`script/src/05-ui-core.js`、`script/src/08b-graph-export.js`、`script/src/09-panel.css`、`script/src/10b-assist.js`、`script/src/13-templates-boot.js`
+  - **绝不放宽 `REL_DEFS.affil`**（仍严格为 `角色·人物 ↔ 势力组织`）；绝不对 `+ 地理环境` 做硬拦截。
   - **严禁触碰 `main` 分支**；严禁 `git push --force`。
 - **关键契约（务必逐条遵守）**：
-  1. **多行 + 嵌套括号 + 代码保护解析器（`index.js` 与 `04-story-inject.js` 同源纯函数）**：
-     - 跳过围栏代码块（```` ```...``` ````）和行内反引号（`` `...` ``）；
-     - 开标签匹配 `(?:【|\[)\s*(剧情|设定)\s*[:：]`，按对应括号对（`【`/`】` 或 `[`/`]`）做深度计数匹配，遇到对应深度归 0 闭合；到字符串末尾仍未闭合的标签**忽略不吞噬**；
-     - 支持单块多行（含 `\n`）、多块拆分、嵌套同型括号（如 `【设定：林知夏【外号青锋】是城主妹妹】`）。
-  2. **API 向后兼容导出（`index.js`）**：
-     - 保留 `stripPlotDirectives(text)`（仅剥离 `剧情` 标签，原行为 100% 兼容）与 `insertPlotTagAtSelection(value, selStart, selEnd)`（仍插入 `【剧情：】`）；
-     - 新增导出：`extractInputTags(text, kind)`（`kind = 'plot' | 'setting'`，返回去首尾空白的标签内容数组）、`stripInputTags(text, opts)`（`opts = { plot = true, setting = true }`）、`insertInputTagAtSelection(value, selStart, selEnd, label = '剧情')`。
-  3. **历史剥离防丢保险（`index.js` `worldBaseAutoInterceptor`）**：
-     - 必须在 `stripWorldEdit` 浅克隆修改 `chat[i]` **之前**保存 `const origChat = chat.slice()`；
-     - 内部辅助 `floorWeKey(m)` 必须与 `script/src/12-we-engine.js` 的 `weKey(m)` 算法逐字一致（含 `h = ((h * 31) + code) | 0`、`swipe_id`、`s.length` 及可选 `send_date`）；
-     - 对每个 `i < lastUserIdx` 的用户楼层：`stripPlot = true`；扫描 `j > i` 直到遇到下一条 `is_user` 或找到紧随的非用户 AI 楼层 `origAi`，仅当 `patches[floorWeKey(origAi)]` 存在且 `!p.worldOff` 时 `stripSetting = true`，否则 `stripSetting = false`；
-     - 剥离后若 `cleaned.trim() === ''` 则保持原 `m` 不替换（防空 user 消息导致 API 400）；绝不原地改 `m.mes`。
-  4. **副 API 权威直通与 `worldOff` 标记（`10-subapi.js`）**：
-     - `mgrFloorDialogueParts(targetIdx, rounds)` 返回 `authorSettings`（从 `prevUserText` 经 `extractInputTags(..., 'setting')` 提取）；
-     - `mgrSystemPrompt()` 最高原则 1 明确：普通意图/`【剧情：…】` 以 AI 正文落地为准；唯一例外为 `【本轮作者钦定设定】`，无论正文是否写透均须忠实结构化写入 `<world_edit>`（方案 A：不擅自脑补未提细节，缺必填写「不详」，除非作者明示“其余自补”）；仍守锁定/禁整/停用分类红线；
-     - `mgrUserPrompt()` 仅当 `!dirOnly && writeWorld && dParts.authorSettings && dParts.authorSettings.length` 时追加 `【本轮作者钦定设定（来自用户输入【设定：…】· 最高权威 · 必须入库）】` 区块；
-     - `mgrRunFloor()` 写 `o.patches[key]` 时，若 `!writeWorld` 附加 `worldOff: true`。
-  5. **主 API 规则与冷启动（`04-story-inject.js`、`07-ui-pages.js`）**：
-     - `04-story-inject.js` 升级 `PLAY_PLOT_TAG_RULE` 为双标签规则（保留所有既有 `【剧情：…】` 关键词锚点，新增 `【设定：…】` 既定事实/不演来历/不剧透暗设规则与多行说明）；
-     - `injectCore` 检测最新用户楼层（`ctx().chat` 从末尾找最后一条 `is_user`）：`hasUserPlotTag` / `hasUserSettingTag`；当 `hasAnyWorldContent || hasUserPlotTag || hasUserSettingTag` 为真时注入 `playPerspectiveBlock()`；主模式下 `recordBlock(hasAnyWorldContent || goalActive() || hasUserSettingTag)`（空设定且无输入标签时仍严格返回 `''`，零破坏既有空设定测试）；
-     - `07-ui-pages.js` `recordBlock` 补充 1 句说明：若用户输入含 `【设定：…】`，即使正文未写透也须在 `<world_edit>` 中忠实落库。
-  6. **原生 `#qr--bar` 融合与自愈（`index.js`、`style.css`）**：
-     - 按钮元素保留 `data-sjda-insert-plot="1"`（兼容旧选择器）并统一使用 `data-sjda-insert-tag="plot"` / `data-sjda-insert-tag="setting"`；
-     - 判定 `#qr--bar` 可见性兼容真实浏览器与 JSDOM（检查 `hidden`、`aria-hidden="true"`、`style.display === 'none'`、`style.visibility === 'hidden'`、`.displayNone`/`.hidden` 及 `getComputedStyle`）；
-     - 可见时将 `#sjda-input-qr-group` 挂载进 `#qr--bar` 内最后一个可见 `.qr--buttons`（无则直接挂 `#qr--bar`），同时移除可能残留的降级条 `#sjda-plot-qr-bar`；不可见/缺失时移除 `#sjda-input-qr-group` 并降级挂载 `#sjda-plot-qr-bar` 至 `#nonQRFormItems`（或 `#send_form`）之前；
-     - `MutationObserver` 挂于 `#form_sheld`（或挂载宿主），回调 O(1) 检查当前状态是否一致、带重入保护与微任务/定时器合并防抖，原生 QR 清空 `#qr--bar` 或切换显隐时自动自愈；`teardownExtension()` 断开 Observer 并彻底清除两个容器，不碰原生按钮。
+  1. **世界书与 `CAT_DEFAULT_PROMPTS` 严格同源**：
+     - `books/frag/03-写入格式.md` **严禁出现 ASCII 双引号 `"`**（统一用中文引号或无引号），保留 `  地理环境（必填：介绍。可写 位置:方位`、`  势力组织（必填：介绍。可写 类型:...` 前缀及 13 个二级枚举、保留 `- 地理：需要上级时才建上级` 行；
+     - `script/src/01-schema.js` `CAT_DEFAULT_PROMPTS['地理环境']` 与 `CAT_DEFAULT_PROMPTS['势力组织']` 必须与 `node ext/build-ext.mjs` 生成的 `ext/rules.js` 逐字一致；
+     - 修改 `books/frag/03-写入格式.md` 后**必须先后运行 `node books/build.mjs` 和 `node ext/build-ext.mjs`**。
+  2. **关系报错向后兼容**：
+     - 辅助 `relEndLabel(loc)` 返回 `loc.cat + (loc.cat === '角色' && loc.item && loc.item.sub ? ('·' + loc.item.sub) : '')`；
+     - `weRelKindFor` 与 `relUpsert` 报错保留 `不允许「X」关系` 与 `可用：...` 锚点（保证既有正则 `/不允许/`、`/不允许「位置」关系/`、`/不允许「归属」关系/` 100% 通过）；
+     - 特化提示仅针对：`kind === 'affil'` 遇 `角色·人物` + `地理环境`；`kind === 'place'` 遇 `地理环境` + `地理环境`。
+  3. **`migrateGeoToOrg(base, itemId, opts)` 无损契约（`02-store.js`）**：
+     - 守卫检查：条目须在 `地理环境` 下、非关系/非玩家、`it.lock !== true`、`!isCatOff('势力组织')`、且 `势力组织` 下不存在同名条目（重名时返回 `{ ok: false, why: '势力组织下已存在同名条目「...」，请用合并功能处理' }`）；
+     - 保留原 `id`、`title`、`trigger`、`sticky`、`follow`、`on`、`orgLock`；字段转为 `{ '介绍': String((it.fields && it.fields['介绍']) || '').trim() || '不详' }`；
+     - 原 `oldParentId = String(it.parent || '')` 清空 `it.parent`；所有 `parent === it.id` 的地理子条目上提挂至 `oldParentId`（无有效上级则删 `parent`），零悬空 `parent`；
+     - 移出 `地理环境.items`、加入 `势力组织.items`，`sub = opts.sub || guessOrgSubByTitle(it.title)`；
+     - 遍历既有涉及 `it.id` 的关系边：仍满足 `relEndsOk`（如 `about`）原样保留；不再合法的边（如旧 `addr`/`place`）移出关系表并调用 `trashPush` 进回收站（可恢复）；
+     - 若 `oldParentId` 指向有效地理条目，自动 `relUpsert(base, 'place', it.id, oldParentId, oldPosText, '', { dry: true })` 升格为 `位置` 关系；若无有效上级但 `oldPosText` 非空，追加至 `介绍`（`（位置：${oldPosText}）`）防丢信息。
+  4. **反馈卡与体检联动契约（`07-ui-pages.js`、`08-maint.js`、`11-sheets-export.js`）**：
+     - 反馈卡 `fbGeoToOrgTarget(fbItem, base)` 仅在 `fbItem.state === 'open'`、有 `raw`、解析为 `rel` 且意图为 `隶属`（明确 `隶属` 或无类型词带 `甲称`）、`A` 为 `角色·人物`、`B` 在 `地理环境` 且非锁定、且 `势力组织` 未停用且无同名时展示 `移至势力组织并重试`（`data-sjda-fbgeo2org`）；
+     - 两种入口（`fbGeoToOrgAndRetry` 与 `auditMigrateGeoToOrg`）执行前均先调用 `pushSnapshot`（支持撤销），执行后 `writeBase` + `inject()` + `rerender()`；
+     - 所有新增 `data-sjda-*` 按钮必须同步注册到 `11-sheets-export.js` 委托表（杜绝死按钮）。
 
 ## 3. Ordered Steps（执行步骤）
 
-1. **版本升级（`script/src/00-header.js`）**
-   - `VERSION` 升至 `'6.16.0'`（纯 LF）。
+1. **版本递增与常驻协议/默认提示词防误建（`00-header.js`、`books/frag/03-写入格式.md`、`01-schema.js`）**
+   - `script/src/00-header.js`：`VERSION` 升至 `'6.17.0'`。
+   - `books/frag/03-写入格式.md`：更新第 14 行（`地理环境`）与第 16 行（`势力组织`）键行，明确机构 vs 地理归类边界（严禁 ASCII 双引号）。
+   - `script/src/01-schema.js`：同步更新 `CAT_DEFAULT_PROMPTS['地理环境']` 与 `CAT_DEFAULT_PROMPTS['势力组织']`。
 
-2. **扩展层标签引擎、防丢拦截器与 `#qr--bar` 融合（`index.js`、`style.css`）**
-   - 实现 `scanInputTags`、`extractInputTags`、`stripInputTags`、`insertInputTagAtSelection`，保留兼容导出 `stripPlotDirectives` 与 `insertPlotTagAtSelection`。
-   - 升级 `worldBaseAutoInterceptor`：先保存 `origChat = chat.slice()`，实现 `floorWeKey(m)` 与历史 `【设定：…】` 已入库才剥离的防丢保险。
-   - 重构 `mountPlotQuickBar` / `removePlotQuickBar` / `syncPlotQuickBar`：
-     - 支持 `#sjda-input-qr-group`（内嵌可见 `#qr--bar` 同排）与 `#sjda-plot-qr-bar`（降级独立条）双态自动切换；
-     - 内含紧邻两颗按钮：`【剧情】`（`data-sjda-insert-tag="plot" data-sjda-insert-plot="1"`）与 `【设定】`（`data-sjda-insert-tag="setting"`）；
-     - 增加轻量自愈 `MutationObserver`（`ensureQrObserver` / `stopQrObserver`），并在 `CHAT_CHANGED` / `APP_READY` 复检，`teardownExtension()` 断开并清理；
-   - 更新设置抽屉 `plotQuickBtn` 与 `stripOldPlotTags` 文案（保持原设置键名不变）。
-   - `style.css`：新增 `#sjda-input-qr-group` 行内弹性布局样式，并将 `.sjda-plot-qr-btn` 样式同时覆盖 `#sjda-input-qr-group` 与 `#sjda-plot-qr-bar`。
+2. **主 / 副 API 提示词防误建（`07-ui-pages.js`、`10-subapi.js`）**
+   - `script/src/07-ui-pages.js` `recordBlock()`：当 `!isCatOff('势力组织') && !isCatOff('地理环境')` 时，追加 1 行 `机构归类` 防误建提醒。
+   - `script/src/10-subapi.js`：
+     - `mgrSchemaText()` 末尾（当两类均未停用时）追加 `归类边界（防误建）` 说明（自动同步覆盖副 API 管理员、设定方向、设定共创助手 `10b-assist` 与开局冷启动拆解）；
+     - `mgrSystemPrompt()` `【固定关系八种】` 末尾追加 1 句 `隶属` 写入前自查护栏。
 
-3. **主 API 规则、空设定冷启动与提示文案（`script/src/04-story-inject.js`、`script/src/05-ui-core.js`、`script/src/07-ui-pages.js`）**
-   - `04-story-inject.js`：
-     - 新增同源纯函数 `scanInputTags` / `extractInputTags`；
-     - 升级 `PLAY_PLOT_TAG_RULE` 为双标签规则（`【剧情：…】` + `【设定：…】` + 支持多行/多块）；
-     - `injectCore` 支持最新用户消息含 `【剧情：`/`【设定：` 时空设定冷启动注入。
-   - `05-ui-core.js`：`playModeBarHtml()` 底部 `[data-sjda-plottag-hint="1"]` 同步更新为双标签 + 多行提示。
-   - `07-ui-pages.js`：`recordBlock()` 在主 API 写入触发条件中补上「用户输入含 `【设定：…】` 时须忠实落库」。
+3. **关系报错附带双方实际分类与特化指引（`04-story-inject.js`、`12-we-engine.js`）**
+   - `script/src/04-story-inject.js` `relUpsert()` 与 `script/src/12-we-engine.js` `weRelKindFor()`：报错端点附带 `（分类）`（角色带 `·人物`/`·动物`），并对 `affil` 遇 `角色·人物`+`地理环境`、`place` 遇双 `地理环境` 追加直击根因提示。
 
-4. **副 API 权威直通区与 `worldOff` 标记（`script/src/10-subapi.js`）**
-   - `mgrSystemPrompt()` 更新最高原则 1（开出 `【本轮作者钦定设定】` 唯一例外，明确方案 A 忠实结构化落库不擅自脑补）。
-   - `mgrFloorDialogueParts()` 提取 `authorSettings` 并更新 `userHdr` 文案。
-   - `mgrUserPrompt()` 在 `!dirOnly && writeWorld && dParts.authorSettings.length` 时注入置顶高权重区 `【本轮作者钦定设定（来自用户输入【设定：…】· 最高权威 · 必须入库）】`。
-   - `mgrRunFloor()` 写 `o.patches[key]` 时，当 `!writeWorld` 附加 `worldOff: true`。
+4. **无损迁移引擎、反馈卡一键纠偏与本地体检巡检（`02-store.js`、`07-ui-pages.js`、`08-maint.js`、`11-sheets-export.js`）**
+   - `script/src/02-store.js`：实现 `guessOrgSubByTitle(title)` 与 `migrateGeoToOrg(base, itemId, opts)`。
+   - `script/src/07-ui-pages.js`：实现 `fbGeoToOrgTarget(x, base)`、`fbGeoToOrgAndRetry(id)`，并在 `fbCardsHtml()` 为命中项渲染 `移至势力组织并重试`（`data-sjda-fbgeo2org`）按钮。
+   - `script/src/08-maint.js`：在 `auditBaseLocal()` 新增 `geo_looks_like_org`（`warn`）巡检（带纯空间/房间尾缀白名单排除误报），在 `openLocalAuditSheet()` 渲染 `移至势力组织`（`data-sjda-auditgeo2org`）按钮，并实现 `auditMigrateGeoToOrg(itemId)`。
+   - `script/src/11-sheets-export.js`：注册 `'data-sjda-fbgeo2org'` 与 `'data-sjda-auditgeo2org'` 点击事件委托。
 
-5. **构建与回归测试（`ext/build-ext.mjs`、`_test/test-extension.mjs`、`_test/test-v2.mjs`）**
-   - 运行 `node ext/build-ext.mjs` 同步产物与 `manifest.json`（`6.16.0`）。
-   - 更新并扩展 `_test/test-extension.mjs`：
-     - 覆盖多行、多块、嵌套括号、代码反引号/围栏保护的 `extractInputTags` / `stripInputTags` / `stripPlotDirectives` / `insertInputTagAtSelection`（含多行选区包裹）；
-     - 覆盖 `worldBaseAutoInterceptor` 防丢保险：历史 AI 楼层有补丁（且无 `worldOff`）时剥离历史 `【设定：…】`；无补丁或 `worldOff: true` 或无 AI 回复时暂缓剥离；历史 `【剧情：…】` 照常剥离；最新用户楼层两类标签均完整保留；纯标记消息不清空；
-     - 覆盖 `#qr--bar` 融合：可见 `#qr--bar` + `.qr--buttons` 时 `#sjda-input-qr-group` 内嵌同排（含 `【剧情】` + `【设定】` 两颗按钮并排）、点击分别插入/包裹、模拟原生 QR 清空 `#qr--bar` 后 `MutationObserver` 自动自愈恢复、`#qr--bar` 设为 `display:none` 或移除时自动降级为 `#sjda-plot-qr-bar`、开关关闭与卸载后彻底清理且不删原生 QR 按钮。
-   - 扩展 `_test/test-v2.mjs`：
-     - 覆盖 `playPerspectiveText()` 包含 `【设定：…】` 既定事实/不剧透暗设规则；
-     - 覆盖空设定聊天下，普通输入不注入、含 `【设定：…】` 时冷启动注入标签规则（主模式同时注入 `recordBlock`）；
-     - 覆盖副 API `mgrSystemPrompt()`、`mgrFloorDialogueParts()` 与 `mgrUserPrompt()`：含多行/多块 `【设定：…】` 时输出【本轮作者钦定设定】权威区并保留方案 A 忠实落库约束；不含 `【设定：…】` 时不凭空出现该区块；`autoWriteWorld: false` 时不输出该区块且补丁标 `worldOff: true`。
+5. **构建与回归测试（`books/build.mjs`、`ext/build-ext.mjs`、`_test/test-v2.mjs`、`_test/test-ops-tools.mjs`）**
+   - 先运行 `node books/build.mjs`，再运行 `node ext/build-ext.mjs` 同步全部产物与 `manifest.json`（`6.17.0`）。
+   - 在 `_test/test-v2.mjs` 新增 `§41`：
+     - 覆盖 `mgrSchemaText()` / `mgrSystemPrompt()` / `recordBlock()` 含机构归类防误建提示；
+     - 覆盖 `weRelKindFor` 与 `relUpsert` 报错附带双方分类及 `隶属` 撞 `地理环境` / `位置` 撞双 `地理环境` 特化提示；
+     - 覆盖 `guessOrgSubByTitle`、`migrateGeoToOrg` 全分支（保留 ID/触发词、地理子节点上提、原上级转 `位置` 边、原无上级保留方位到介绍、`about` 保留、旧 `addr` 进回收站、锁定拒绝、同名拒绝）；
+     - 覆盖真实复现场景：`克拉克老师（角色·人物）` + `霍金斯中学（地理环境，上级霍金斯镇）` 触发 `隶属` 被挡进反馈 → `fbGeoToOrgTarget` 命中 → `fbGeoToOrgAndRetry` 一键迁移至 `势力组织·学校` + 自动挂 `= 霍金斯中学｜霍金斯镇｜位置` + 补建 `= 克拉克老师｜霍金斯中学｜隶属｜甲称:科学老师` + 关闭反馈卡 + 留快照可撤销。
+   - 在 `_test/test-ops-tools.mjs` 新增用例覆盖 `auditBaseLocal` `geo_looks_like_org`（命中 `霍金斯中学` / `圣玛丽医院`，不误报 `霍金斯镇` / `科学教室` / `中学操场`）及 `auditMigrateGeoToOrg` 一键清理。
 
 ## 4. Verification Commands（验证命令与预期输出）
-- `node ext/build-ext.mjs --check` — 预期：产物与源码一致，`manifest.json` = `6.16.0`，退出码 0。
-- `node books/build.mjs --check` — 预期：世界书产物一致，退出码 0。
-- `node _test/test-drift.mjs` — 预期：0 失败（纯 LF、CSS 闭合无反引号/反斜杠）。
-- `node _test/test-extension.mjs` — 预期：0 失败 0 SKIP。
+- `node books/build.mjs --check` — 预期：世界书产物 = 源，退出码 0。
+- `node ext/build-ext.mjs --check` — 预期：全部产物 = 源，`manifest.json` = `6.17.0`，退出码 0。
+- `node _test/test-worldbook.mjs` — 预期：0 失败（无 ASCII 双引号、体量 ≤ 7000、13 枚举完整）。
+- `node _test/test-cats.mjs` — 预期：0 失败。
+- `node _test/test-drift.mjs` — 预期：0 失败（`CAT_DEFAULT_PROMPTS` 一致、纯 LF）。
+- `node _test/test-ops-tools.mjs` — 预期：0 失败 0 SKIP。
 - `node _test/test-v2.mjs` — 预期：0 失败 0 SKIP。
-- `for f in _test/test-*.mjs; do node "$f" || exit 1; done` — 预期：全仓测试 **0 失败 0 SKIP**。
+- `for f in _test/test-*.mjs; do node "$f" || exit 1; done` — 预期：全仓测试 **0 失败**（注：无 jsdom 环境或 `_test/test-ui-v2.mjs:2652` 既有 `openP` 夹具问题如实注明）。
 
 ## 5. Acceptance Criteria（验收标准）
-- [ ] `【设定：…】`（兼容全/半角括号与冒号）原生支持单行、单块多行、多块拆写与嵌套括号，避开代码块/反引号，未闭合不误吞正文。
-- [ ] 主 API 注入规则清晰区分 `【剧情：…】`（必落地走向）与 `【设定：…】`（既定事实/不演来历/不剧透暗设）；空设定开局含标签可冷启动生效；主模式 `recordBlock` 明确落库触发。
-- [ ] 副 API 显式提取本轮用户输入 `【设定：…】` 置顶为权威区，按方案 A 忠实结构化入库（破例高于「仅认正文」），且不削弱 `【剧情：…】`/普通输入的「正文落地为准」原则与硬锁红线。
-- [ ] `worldBaseAutoInterceptor` 仅在对应 AI 楼层已成功落库（`!p.worldOff`）后才剥离历史 `【设定：…】`，未入库/失败/`worldOff` 时暂缓剥离防丢失，绝不改原聊天记录。
-- [ ] 原生 `#qr--bar` 可见时，`【剧情】` 与 `【设定】` 作为紧凑双按钮组直接融入原生快速回复栏同一行，原生 QR 重绘清空后自动自愈；`#qr--bar` 隐藏或缺失时优雅降级；开关与卸载清理干净零残留。
-- [ ] 严禁修改文件 `git diff` 为零；构建校验、漂移测试与全量测试全部 0 失败 0 SKIP。
+- [ ] 主 API 写入协议（`books/frag/03-写入格式.md`、`01-schema.js`、`07-ui-pages.js`）与副 API 共享模板（`10-subapi.js`，同步覆盖管理员/方向/助手/开局拆解）均清晰写明机构 vs 地理归类边界，且 `test-worldbook` / `test-cats` / `test-drift` 全绿。
+- [ ] `weRelKindFor` 与 `relUpsert` 报错准确附带双方实际分类，并对 `隶属` 撞 `地理环境`、`位置` 撞双 `地理环境` 输出直击根因提示，不破坏既有测试锚点。
+- [ ] `migrateGeoToOrg` 实现纯本地无损迁移（地理子节点上提、原上级转 `位置` 边、不兼容旧边入回收站、锁定/重名守卫），反馈卡「移至势力组织并重试」一键闭环且留快照可撤销。
+- [ ] 零 LLM 本地体检可精准检出 `霍金斯中学` 类存量误建（且不误报房间/操场/城镇）并提供一键「移至势力组织」。
+- [ ] 严禁修改文件 `git diff` 为零；`REL_DEFS.affil` 未放宽；全仓纯 LF，`main` 未触碰。
 
 ## 6. Escalation / Stop Conditions（熔断条件）
 - 同一根因报错连续修复 2 次仍失败；
-- 需要修改禁止清单内的文件（如世界书碎片或核心引擎）或引入第三方依赖；
-- 发现 `MutationObserver` 在 JSDOM 或既有 `test-extension.mjs` 夹具中产生无法收口的重入冲突。
+- 发现修改 `books/frag/03-写入格式.md` 触发 `test-worldbook.mjs` / `test-cats.mjs` 无法协调的硬断言冲突；
+- 需要修改禁止清单内文件或引入外部依赖。
