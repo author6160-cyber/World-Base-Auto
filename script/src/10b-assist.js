@@ -1171,6 +1171,6 @@
     openSheet({
       title: '开局冷启动拆解',
       body,
-      foot: '<button class="sjda-btn" data-sjda-assistopen="1">返回助手</button><button class="sjda-btn sjda-btn-primary" data-sjda-decompgo="1">生成审单提案</button>',
+      foot: '<button class="sjda-btn" data-sjda-assist="1">返回助手</button><button class="sjda-btn sjda-btn-primary" data-sjda-decompgo="1">生成审单提案</button>',
     });
   }

@@ -2670,21 +2670,25 @@
         : '')
       + '<div class="sjda-catchuplist">' + listHtml + '</div>';
   }
+  function catchupFootBtnHtml() {
+    return mgrCatchupState.running
+      ? '<button class="sjda-btn sjda-mini-danger" data-sjda-catchstop="1">停止补录</button>'
+      : '<button class="sjda-btn sjda-btn-primary" data-sjda-catchrun="1">开始按序补录</button>';
+  }
   function paintCatchupSheet() {
     const sh = sheetEl();
     if (!sh) return;
     const body = sh.querySelector('[data-sjda-catchupwrap="1"]');
-    if (!body) return;
-    body.innerHTML = catchupBodyHtml();
+    if (body) body.innerHTML = catchupBodyHtml();
+    const foot = sh.querySelector('[data-sjda-catchupfoot="1"]');
+    if (foot) foot.innerHTML = catchupFootBtnHtml();
   }
   function openCatchupSheet() {
     openSheet({
       title: '副 API 漏层检测与补录',
       body: '<div data-sjda-catchupwrap="1">' + catchupBodyHtml() + '</div>',
       foot: '<button class="sjda-btn" data-sjda-sheetclose="1">关闭</button>'
-        + (mgrCatchupState.running
-          ? '<button class="sjda-btn sjda-mini-danger" data-sjda-catchstop="1">停止补录</button>'
-          : '<button class="sjda-btn sjda-btn-primary" data-sjda-catchrun="1">开始按序补录</button>'),
+        + '<span data-sjda-catchupfoot="1">' + catchupFootBtnHtml() + '</span>',
     });
   }
   async function mgrRunCatchup(indices) {

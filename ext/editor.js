@@ -1103,43 +1103,62 @@ export function bootEditor() {
       }
     }
 
-    // 6. R1–R8 关系边迁移（防自环、去重、刷新标题、place 折叠）
+    // 6. R1–R8 关系边迁移（两遍：先登记未触及 src 的 dst 原边，再迁 src 边；防自环、去重、perPair 冲突、刷新标题、place 折叠）
     const relCat = (work.cats || []).find((c) => c && c.name === REL_CAT_NAME);
     if (relCat && Array.isArray(relCat.items) && relCat.items.length) {
       const seenSigs = new Set();
       const singleUsed = new Set();
-      const keepRels = [];
-      let relChanged = false;
+      const pairUsed = new Set();
+      const untouched = [];
+      const touchedList = [];
       for (let i = 0; i < relCat.items.length; i++) {
         const e = relCat.items[i];
-        if (!e || !e.rel) { keepRels.push(e); continue; }
-        const touched = (e.rel.a === srcId || e.rel.b === srcId);
-        const nr = touched ? Object.assign({}, e.rel, {
+        if (!e || !e.rel) { untouched.push({ e, i, raw: true }); continue; }
+        if (e.rel.a === srcId || e.rel.b === srcId) touchedList.push({ e, i });
+        else untouched.push({ e, i, raw: false });
+      }
+      const keepRels = [];
+      let relChanged = false;
+      const registerEdge = (e, nr) => {
+        seenSigs.add(mergeItemRelSig(nr));
+        if (e.on !== false) {
+          if (nr.kind === 'addr' || nr.kind === 'own' || nr.kind === 'master') singleUsed.add(nr.kind + '|' + nr.a);
+          if (nr.kind === 'affil' || nr.kind === 'about') pairUsed.add(nr.kind + '|' + nr.a + '|' + nr.b);
+        }
+      };
+      // 第一遍：优先保留未触及 srcId 的既有边（确保 dst 原边永远不被 src 边顶掉）
+      for (const rec of untouched) {
+        if (rec.raw) { keepRels.push(rec.e); continue; }
+        registerEdge(rec.e, rec.e.rel);
+        keepRels.push(rec.e);
+      }
+      // 第二遍：迁移触及 srcId 的边（自环 / 重复 / single / perPair 冲突进回收站）
+      for (const rec of touchedList) {
+        const e = rec.e;
+        const nr = Object.assign({}, e.rel, {
           a: e.rel.a === srcId ? dstId : e.rel.a,
           b: e.rel.b === srcId ? dstId : e.rel.b,
-        }) : e.rel;
+        });
         if (nr.a === nr.b) {
           summary.droppedRels++;
           relChanged = true;
-          trashRecs.push({ at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: i, item: JSON.parse(JSON.stringify(e)), group: groupId });
+          trashRecs.push({ at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: rec.i, item: JSON.parse(JSON.stringify(e)), group: groupId });
           continue;
         }
         const sig = mergeItemRelSig(nr);
         const singleKey = (e.on !== false && (nr.kind === 'addr' || nr.kind === 'own' || nr.kind === 'master')) ? (nr.kind + '|' + nr.a) : '';
-        if (seenSigs.has(sig) || (singleKey && singleUsed.has(singleKey))) {
+        const pairKey = (e.on !== false && (nr.kind === 'affil' || nr.kind === 'about')) ? (nr.kind + '|' + nr.a + '|' + nr.b) : '';
+        if (seenSigs.has(sig) || (singleKey && singleUsed.has(singleKey)) || (pairKey && pairUsed.has(pairKey))) {
           summary.droppedRels++;
           relChanged = true;
-          trashRecs.push({ at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: i, item: JSON.parse(JSON.stringify(e)), group: groupId });
+          trashRecs.push({ at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: rec.i, item: JSON.parse(JSON.stringify(e)), group: groupId });
           continue;
         }
-        seenSigs.add(sig);
-        if (singleKey) singleUsed.add(singleKey);
-        if (touched) {
-          e.rel = nr;
-          e.title = relTitle(titleOf(work, nr.a) || '', titleOf(work, nr.b) || '', nr.ab || '', nr.ba || '');
-          summary.migratedRels++;
-          relChanged = true;
-        }
+        registerEdge(e, nr);
+        e.rel = nr;
+        e.title = relTitle(titleOf(work, nr.a) || '', titleOf(work, nr.b) || '', nr.ab || '', nr.ba || '');
+        summary.migratedRels++;
+        relChanged = true;
         keepRels.push(e);
       }
       relCat.items = keepRels;
@@ -12593,21 +12612,25 @@ export function bootEditor() {
         : '')
       + '<div class="sjda-catchuplist">' + listHtml + '</div>';
   }
+  function catchupFootBtnHtml() {
+    return mgrCatchupState.running
+      ? '<button class="sjda-btn sjda-mini-danger" data-sjda-catchstop="1">停止补录</button>'
+      : '<button class="sjda-btn sjda-btn-primary" data-sjda-catchrun="1">开始按序补录</button>';
+  }
   function paintCatchupSheet() {
     const sh = sheetEl();
     if (!sh) return;
     const body = sh.querySelector('[data-sjda-catchupwrap="1"]');
-    if (!body) return;
-    body.innerHTML = catchupBodyHtml();
+    if (body) body.innerHTML = catchupBodyHtml();
+    const foot = sh.querySelector('[data-sjda-catchupfoot="1"]');
+    if (foot) foot.innerHTML = catchupFootBtnHtml();
   }
   function openCatchupSheet() {
     openSheet({
       title: '副 API 漏层检测与补录',
       body: '<div data-sjda-catchupwrap="1">' + catchupBodyHtml() + '</div>',
       foot: '<button class="sjda-btn" data-sjda-sheetclose="1">关闭</button>'
-        + (mgrCatchupState.running
-          ? '<button class="sjda-btn sjda-mini-danger" data-sjda-catchstop="1">停止补录</button>'
-          : '<button class="sjda-btn sjda-btn-primary" data-sjda-catchrun="1">开始按序补录</button>'),
+        + '<span data-sjda-catchupfoot="1">' + catchupFootBtnHtml() + '</span>',
     });
   }
   async function mgrRunCatchup(indices) {
@@ -13832,7 +13855,7 @@ export function bootEditor() {
     openSheet({
       title: '开局冷启动拆解',
       body,
-      foot: '<button class="sjda-btn" data-sjda-assistopen="1">返回助手</button><button class="sjda-btn sjda-btn-primary" data-sjda-decompgo="1">生成审单提案</button>',
+      foot: '<button class="sjda-btn" data-sjda-assist="1">返回助手</button><button class="sjda-btn sjda-btn-primary" data-sjda-decompgo="1">生成审单提案</button>',
     });
   }
   /* ---------- 面板关系操作（v4.0.0：固定关系；prompt 选对象 + 自由称谓）---------- */
@@ -16391,7 +16414,7 @@ export function bootEditor() {
         /* v2.1 提示条上的那一个动作：走的是现成的「套用模板」（有确认 + 套前快照） */
         'data-sjda-papply':     (v) => tplUse(v),
         'data-sjda-fbgoto':     (v) => fbGoto(v),
-        'data-sjda-gotoitem':   (v) => gotoItem(v),
+        'data-sjda-gotoitem':   (v) => { try { if (sheetEl()) closeSheet(); } catch (e) {} gotoItem(v); },
         'data-sjda-weundo':     (v) => weUndoFloor(v),
         'data-sjda-welock':     (v) => weToggleLock(v),
         'data-sjda-fbnew':      (v) => fbNewFrom(v),

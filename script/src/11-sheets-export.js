@@ -2554,7 +2554,7 @@
         /* v2.1 提示条上的那一个动作：走的是现成的「套用模板」（有确认 + 套前快照） */
         'data-sjda-papply':     (v) => tplUse(v),
         'data-sjda-fbgoto':     (v) => fbGoto(v),
-        'data-sjda-gotoitem':   (v) => gotoItem(v),
+        'data-sjda-gotoitem':   (v) => { try { if (sheetEl()) closeSheet(); } catch (e) {} gotoItem(v); },
         'data-sjda-weundo':     (v) => weUndoFloor(v),
         'data-sjda-welock':     (v) => weToggleLock(v),
         'data-sjda-fbnew':      (v) => fbNewFrom(v),

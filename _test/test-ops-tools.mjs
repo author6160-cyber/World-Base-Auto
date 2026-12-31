@@ -12,7 +12,7 @@
  * 跑法： node _test/test-ops-tools.mjs
  * ============================================================ */
 import vm from 'node:vm';
-import { makeHarness, SRC, makeChecker } from './_v2h.mjs';
+import { makeHarness, SRC, makeChecker, trashList } from './_v2h.mjs';
 import { v2Seed, roleSpec, geoSpec } from './_fixtures.mjs';
 
 const { check, done } = makeChecker();
@@ -241,6 +241,91 @@ await (async () => {
   // 测试传入乱序数组 [4, 2] → 仍按升序补录
   const cr = await api.mgrRunCatchup([4, 2]);
   check('mgrRunCatchup 按升序执行且无报错', cr.ok && cr.done === 2 && cr.succeeded === 2 && orderLog[0] === 2 && orderLog[1] === 4, JSON.stringify({ cr, orderLog }));
+})();
+
+// ============================================================
+// 5. Round 2 回归：src 边排在 dst 原边前优先保留 dst + perPair(affil) 去重 + catchup 停止与切聊中止
+// ============================================================
+await (async () => {
+  // 5a. 双条目合并：src 的 addr / affil 边排在 dst 前 → 必须保留 dst 原地址与原职位，冲突边进回收站
+  const h = makeHarness();
+  const api = bootApi(h);
+  const b = JSON.parse(v2Seed([
+    { name: '角色', items: [roleSpec('旧林', {}, { id: 'src1' }), roleSpec('新林', {}, { id: 'dst1' })] },
+    { name: '地理环境', items: [geoSpec('旧城', { 介绍: '旧' }, { id: 'geo_old' }), geoSpec('新城', { 介绍: '新' }, { id: 'geo_new' })] },
+    { name: '势力组织', items: [{ id: 'org1', title: '青云宗', sub: '宗门帮派', fields: { 介绍: '宗门' } }] },
+    {
+      name: '人物关系',
+      items: [
+        { id: 'e_src_addr', title: '旧林—旧城', rel: { kind: 'addr', a: 'src1', b: 'geo_old' } },
+        { id: 'e_dst_addr', title: '新林—新城', rel: { kind: 'addr', a: 'dst1', b: 'geo_new' } },
+        { id: 'e_src_affil', title: '旧林—青云宗', rel: { kind: 'affil', a: 'src1', b: 'org1', ab: '外门弟子' } },
+        { id: 'e_dst_affil', title: '新林—青云宗', rel: { kind: 'affil', a: 'dst1', b: 'org1', ab: '内门长老' } },
+      ],
+    },
+  ]));
+  h.meta.sjda_base = JSON.stringify(b);
+  const mr = api.mergeItems(b, 'src1', 'dst1');
+  check('Round2 mergeItems src在前时合并成功', mr.ok && mr.summary.droppedRels === 2, JSON.stringify(mr.summary));
+  const rels = ((api.readBase().cats.find((c) => c.name === '人物关系') || {}).items) || [];
+  const addrEdges = rels.filter((e) => e.rel.kind === 'addr');
+  const affilEdges = rels.filter((e) => e.rel.kind === 'affil');
+  check('Round2 保留 dst 原 addr 且不留双边', addrEdges.length === 1 && addrEdges[0].rel.b === 'geo_new', JSON.stringify(addrEdges));
+  check('Round2 保留 dst 原 affil(perPair) 职位且不留双边', affilEdges.length === 1 && affilEdges[0].rel.ab === '内门长老', JSON.stringify(affilEdges));
+  check('Round2 被丢弃冲突边已进回收站', trashList(h).some((r) => r.item && r.item.id === 'e_src_addr') && trashList(h).some((r) => r.item && r.item.id === 'e_src_affil'));
+
+  // 5b. mgrStopCatchup：执行第 1 层回调内调用 stop → 不再执行第 2 层
+  const h2 = makeHarness();
+  h2.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4, skipOpeningFloor: true }));
+  h2.ctx.mainApi = 'openai';
+  h2.ctx.getChatCompletionModel = () => 't008-model';
+  h2.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+  let callsStop = 0;
+  let api2 = null;
+  h2.ctx.ChatCompletionService = {
+    async processRequest() {
+      callsStop++;
+      if (callsStop === 1 && api2) api2.mgrStopCatchup();
+      return { content: '<world_edit></world_edit>\n<story_edit></story_edit>' };
+    },
+  };
+  api2 = bootApi(h2);
+  h2.ctx.chat = [
+    { is_user: true, mes: '开始' },
+    { is_user: false, mes: '第一层' },
+    { is_user: true, mes: '继续' },
+    { is_user: false, mes: '第二层' },
+  ];
+  const rStop = await api2.mgrRunCatchup([1, 3]);
+  check('Round2 mgrStopCatchup 中止后续楼层', rStop.stopped === true && rStop.done === 1 && callsStop === 1, JSON.stringify({ rStop, callsStop }));
+
+  // 5c. CHAT_CHANGED：执行第 1 层时切聊 → 不再执行第 2 层
+  const h3 = makeHarness();
+  h3.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 4, skipOpeningFloor: true }));
+  h3.ctx.mainApi = 'openai';
+  h3.ctx.getChatCompletionModel = () => 't008-model';
+  h3.ctx.chatCompletionSettings = { chat_completion_source: 'openai' };
+  let callsChat = 0;
+  h3.ctx.ChatCompletionService = {
+    async processRequest() {
+      callsChat++;
+      if (callsChat === 1) {
+        h3.ctx.chatId = 'other-chat';
+        h3.ctx.chatMetadata = {};
+        (h3.listeners['chat_id_changed'] || []).forEach((cb) => cb());
+      }
+      return { content: '<world_edit></world_edit>\n<story_edit></story_edit>' };
+    },
+  };
+  const api3 = bootApi(h3);
+  h3.ctx.chat = [
+    { is_user: true, mes: '开始' },
+    { is_user: false, mes: '第一层' },
+    { is_user: true, mes: '继续' },
+    { is_user: false, mes: '第二层' },
+  ];
+  const rChat = await api3.mgrRunCatchup([1, 3]);
+  check('Round2 CHAT_CHANGED 中止后续楼层不跨聊', callsChat === 1 && rChat.done === 0 && !api3.mgrCatchupState.running, JSON.stringify({ rChat, callsChat }));
 })();
 
 done();

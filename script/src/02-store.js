@@ -675,43 +675,62 @@
       }
     }
 
-    // 6. R1–R8 关系边迁移（防自环、去重、刷新标题、place 折叠）
+    // 6. R1–R8 关系边迁移（两遍：先登记未触及 src 的 dst 原边，再迁 src 边；防自环、去重、perPair 冲突、刷新标题、place 折叠）
     const relCat = (work.cats || []).find((c) => c && c.name === REL_CAT_NAME);
     if (relCat && Array.isArray(relCat.items) && relCat.items.length) {
       const seenSigs = new Set();
       const singleUsed = new Set();
-      const keepRels = [];
-      let relChanged = false;
+      const pairUsed = new Set();
+      const untouched = [];
+      const touchedList = [];
       for (let i = 0; i < relCat.items.length; i++) {
         const e = relCat.items[i];
-        if (!e || !e.rel) { keepRels.push(e); continue; }
-        const touched = (e.rel.a === srcId || e.rel.b === srcId);
-        const nr = touched ? Object.assign({}, e.rel, {
+        if (!e || !e.rel) { untouched.push({ e, i, raw: true }); continue; }
+        if (e.rel.a === srcId || e.rel.b === srcId) touchedList.push({ e, i });
+        else untouched.push({ e, i, raw: false });
+      }
+      const keepRels = [];
+      let relChanged = false;
+      const registerEdge = (e, nr) => {
+        seenSigs.add(mergeItemRelSig(nr));
+        if (e.on !== false) {
+          if (nr.kind === 'addr' || nr.kind === 'own' || nr.kind === 'master') singleUsed.add(nr.kind + '|' + nr.a);
+          if (nr.kind === 'affil' || nr.kind === 'about') pairUsed.add(nr.kind + '|' + nr.a + '|' + nr.b);
+        }
+      };
+      // 第一遍：优先保留未触及 srcId 的既有边（确保 dst 原边永远不被 src 边顶掉）
+      for (const rec of untouched) {
+        if (rec.raw) { keepRels.push(rec.e); continue; }
+        registerEdge(rec.e, rec.e.rel);
+        keepRels.push(rec.e);
+      }
+      // 第二遍：迁移触及 srcId 的边（自环 / 重复 / single / perPair 冲突进回收站）
+      for (const rec of touchedList) {
+        const e = rec.e;
+        const nr = Object.assign({}, e.rel, {
           a: e.rel.a === srcId ? dstId : e.rel.a,
           b: e.rel.b === srcId ? dstId : e.rel.b,
-        }) : e.rel;
+        });
         if (nr.a === nr.b) {
           summary.droppedRels++;
           relChanged = true;
-          trashRecs.push({ at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: i, item: JSON.parse(JSON.stringify(e)), group: groupId });
+          trashRecs.push({ at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: rec.i, item: JSON.parse(JSON.stringify(e)), group: groupId });
           continue;
         }
         const sig = mergeItemRelSig(nr);
         const singleKey = (e.on !== false && (nr.kind === 'addr' || nr.kind === 'own' || nr.kind === 'master')) ? (nr.kind + '|' + nr.a) : '';
-        if (seenSigs.has(sig) || (singleKey && singleUsed.has(singleKey))) {
+        const pairKey = (e.on !== false && (nr.kind === 'affil' || nr.kind === 'about')) ? (nr.kind + '|' + nr.a + '|' + nr.b) : '';
+        if (seenSigs.has(sig) || (singleKey && singleUsed.has(singleKey)) || (pairKey && pairUsed.has(pairKey))) {
           summary.droppedRels++;
           relChanged = true;
-          trashRecs.push({ at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: i, item: JSON.parse(JSON.stringify(e)), group: groupId });
+          trashRecs.push({ at: Date.now(), kind: 'item', catId: relCat.id, catName: REL_CAT_NAME, idx: rec.i, item: JSON.parse(JSON.stringify(e)), group: groupId });
           continue;
         }
-        seenSigs.add(sig);
-        if (singleKey) singleUsed.add(singleKey);
-        if (touched) {
-          e.rel = nr;
-          e.title = relTitle(titleOf(work, nr.a) || '', titleOf(work, nr.b) || '', nr.ab || '', nr.ba || '');
-          summary.migratedRels++;
-          relChanged = true;
-        }
+        registerEdge(e, nr);
+        e.rel = nr;
+        e.title = relTitle(titleOf(work, nr.a) || '', titleOf(work, nr.b) || '', nr.ab || '', nr.ba || '');
+        summary.migratedRels++;
+        relChanged = true;
         keepRels.push(e);
       }
       relCat.items = keepRels;
