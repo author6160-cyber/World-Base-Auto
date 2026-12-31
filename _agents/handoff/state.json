@@ -13,13 +13,13 @@
     }
   },
   "currentTask": {
-    "id": "T-008",
-    "title": "开局冷启动拆解、零LLM本地体检与双条目无损合并、副API漏层补录（v6.14.0）",
-    "docPath": "_docs/方案-v6.14.0-冷启动拆解本地体检合并与漏层补录.md",
+    "id": "T-009",
+    "title": "分视角关系图谱、编年史导出MD、标准ST世界书导出、续集继承与模板增量Diff回写（v6.15.0）",
+    "docPath": "_docs/方案-v6.15.0-关系图谱编年史导出世界书与续集模板同步.md",
     "mode": "planned",
-    "phase": "DONE",
-    "round": 2,
-    "updatedAt": "2026-12-31T05:47:00Z",
+    "phase": "READY_FOR_DEV",
+    "round": 1,
+    "updatedAt": "2026-12-31T05:51:00Z",
     "updatedBy": "planner"
   }
 }

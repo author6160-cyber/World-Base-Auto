@@ -1,82 +1,91 @@
-# Task T-008: 开局冷启动拆解 + 零 LLM 本地体检/双条目无损合并 + 副 API 漏层补录（v6.14.0）
+# Task T-009: 分视角关系图谱 + 编年史导出 MD + 标准 ST 世界书导出 + 续集继承与模板增量 Diff 回写（v6.15.0）
 
-> 完整归档方案见：`_docs/方案-v6.14.0-冷启动拆解本地体检合并与漏层补录.md`（三期演进路线图第二期，基于 v6.13.0 最终 Schema）。
+> 完整归档方案见：`_docs/方案-v6.15.0-关系图谱编年史导出世界书与续集模板同步.md`（三期演进路线图最后一期，纯可视化、导出与跨聊复用层，零修改注入/协议/世界书）。
 
 ## 1. Goal（目标）
-在 `dev` 分支落地 **v6.14.0**，补齐三大高频效率与运维工具：
-1. **#3 面板内「零 LLM 本地体检」+「双条目无损合并」**：无需调用 API 一键发现重名/疑似重名、过宽触发词、缺必填、悬空关系、`<%` 冲突、孤儿条目与在场未建档；支持将同分类（角色须同二级、禁玩家）双条目无损合并并全量迁移 R1–R8 关系边、地理子节点、秘密 `knowIds`、玩家负债/器物引用与 `scene.present`，旧条目进回收站可还原。
-2. **#2 开局冷启动拆解（复用 `10b-assist.js` 审单流）**：一键读取当前 ST 角色卡（含可选内嵌/绑定世界书，自动跳过插件自身规则书）或粘贴任意设定原文，通过 `10b-assist.js` `create` 权限硬闸门产出 8 类结构化待审核变更单（含技能、秘密与关系），逐项勾选落盘且支持一键撤销。
-3. **#4 副 API「漏层检测与按需区间补录」**：严守不在聊天楼层挂微胶囊红线，在剧情页副 API 状态条与配置页提供按需点开的漏层检测浮层，按楼层升序顺序补录（带快捷选最近 N 楼、实时进度、随时停止与切聊防串写）。
+在 `dev` 分支落地 **v6.15.0**，补齐 #5 与 #6 共五大资产化与可视化能力：
+1. **分视角轻量关系图谱**（新建 `script/src/08b-graph-export.js`）：纯零依赖原生 SVG，严格拆分 **角色 / 势力 / 器物 / 地理树** 4 个独立视角（严守 `废案.md §10` 绝不 8 类混画），支持关键词高亮过滤、点选节点直达编辑（先关浮层再 `gotoItem`）与一键切换本轮强制注入（`toggleForce`）。
+2. **编年史时间轴阅读 & 导出 Markdown**：利用 L1/L2 分卷森林与未归卷事件生成结构化阅读浮层与标准 Markdown 梗概，支持一键复制与保存 `.md` 文件。
+3. **导出标准 SillyTavern 世界书（Lorebook JSON）**：把 8 类条目、触发词、粘性、关系悬挂与可选秘密信息边界/编年史无损导出为标准 ST Lorebook JSON（支持脱离本插件直接导入酒馆）。
+4. **跨聊天「世界线续集继承」**：导出浮层新增可选「前传编年史（续集继承）」，导入新聊天后写入 `sjda_story.summaries` 并标 `legacy: true`（不因无旧楼层被误降级，开局即作为前传记忆注入）。
+5. **模板库「增量 Diff 回写」**：基础模板支持对比当前聊天并分三区（新增条目 / 变更条目 / 新增关系）逐项勾选回写，绝不删除模板既有未改动条目。
 
 ## 2. Architecture & Key Contracts（硬性契约与红线）
 - **严禁修改的文件（Out of Scope）**：
   - `books/frag/*.md`、`books/sub/*.md`、`books/skeleton.json`、`books/entries.json`
   - `桌面编辑器.html`、`index.js`、`style.css`
-  - `script/src/01-schema.js`、`script/src/03-render-player.js`、`script/src/12-we-engine.js`、`script/src/13-templates-boot.js`
+  - `script/src/01-schema.js`、`script/src/02-store.js`、`script/src/03-render-player.js`、`script/src/04-story-inject.js`、`script/src/05-ui-core.js`、`script/src/10-subapi.js`、`script/src/10b-assist.js`、`script/src/12-we-engine.js`
   - **严禁触碰 `main` 分支**；严禁 `git push --force`。
 - **关键契约（务必逐条遵守）**：
   1. **DOM 稳定锚点**：
-     - `[data-sjda-story] > .sjda-pfcard` 必须严格保持 **4 个直接子元素**（补录按钮放进 `.sjda-mgrbar` 内，不新增 `.sjda-pfcard`）；
-     - 主 API 模式下 `[data-sjda-cfgpage]` 内的 `.sjda-mgrpick` 仍严格为 2 个；配置页补录按钮仅在副模式区展示且不复用 `.sjda-mgrpick`；
-     - **严禁**向聊天区消息 DOM 注入任何微胶囊/按钮。
-  2. **双条目合并硬约束（`02-store.js`）**：
-     - 禁止合并玩家条目（`isPlayerItem(src) || isPlayerItem(dst)` 一律返回 `{ ok:false }`）；禁止 `srcId === dstId`；必须同分类；`角色` 分类必须同二级（禁止人物与动物互合）；
-     - 地理合并防成环（若 `src` 是 `dst` 祖先，先将 `dst.parent = src.parent || ''`，再重挂所有 `parent === srcId` 的子节点到 `dstId`）；
-     - 全量迁移：R1–R8 关系边（自环/冲突重复边移入回收站，其余更新端点与 `relTitle`，`place` 边调 `placeNormalize`）、所有人物/玩家 `secrets[].knowIds`（去重排自身）、玩家 `debts[].creditorRef` 与 `items[].relic`、`sjda_story.scene.present`；原 `src` 推入回收站（同 `group`），写盘并 `weMarkBasis()` 建立新基线。
-  3. **开局拆解硬约束（`10b-assist.js`）**：
-     - 强制 `create` 权限档（只允许 `+` / `=` / `%` / `+ 方向`，绝不绕过勾选审单自动写库）；
-     - 读取世界书时必须跳过 `【世界基底（自动）】`；安全裁剪超长原文（角色卡+世界书上限 `14000` 字、粘贴原文上限 `16000` 字）并给出截断提示。
-  4. **漏层补录硬约束（`10-subapi.js`）**：
-     - 自动排除第 0 楼未开局 / `openingDoneKey` 匹配 / 首条正式 AI 回复已有补丁（说明第 0 楼已被首轮并入）的情况；
-     - 严格按楼层下标升序执行 `mgrRunFloor(idx, { manual: true, force: false })`；支持 `stopReq` 中止；`CHAT_CHANGED` 自动中止并清空 `mgrCatchupState` 防跨聊天串写。
-  5. `script/src/09-panel.css`：**严禁反引号（`` ` ``）或反斜杠（`\`）**，所有 `{}` 与 `@media` 闭合；全仓纯 LF。
+     - `[data-sjda-story] > .sjda-pfcard` 保持 4 个直接子元素（`阅读/导出` 按钮放进 `storySummaryCardHtml()` 卡头内）；
+     - 所有浮层内跳转编辑按钮（`data-sjda-gotoitem`）复用既有先关浮层再 `gotoItem` 逻辑；所有底栏按钮必须对应 `11-sheets-export.js` 已注册的委托键，杜绝死按钮！
+  2. **关系图谱分视角铁律（`废案.md §10`）**：
+     - `role` / `org` / `relic` / `geo` 四视角严格隔离，绝不提供「8 类全混画」视图；
+     - 确定性几何布局（零随机抖动、零第三方依赖），点选节点后可直达编辑或切换强注。
+  3. **标准 ST 世界书格式契约**：
+     - `entries` 为 `"0".."N"` 字典对象，每条包含完整 ST 字段（`uid / key / keysecondary / comment / content / constant / selective / order / position / disable / probability / useProbability / depth / sticky / displayIndex` 等）；
+     - 有触发词 → `constant: false, key: trigger`；无触发词 → `constant: true, key: []`；有秘密且勾选 `includeSecrets` 时追加 1 条常驻 `【信息边界】` 条目。
+  4. **续集前传继承契约**：
+     - 导出默认 `exportInc.chronicle = false`（不改变现有常规导出 JSON 结构与测试断言）；勾选后顶层附 `前传编年史` 数组；
+     - 导入新聊天后每条前传卷强制设 `legacy: true`、`childIds: []`、`eventIds: []`，保证 `storyIsSumIntact()` 恒为 `true`，删楼/空楼不误失效。
+  5. **模板增量 Diff 回写契约**：
+     - `diffBaseToTemplate(chatBase, tplBase)` 只产出新增/变更条目与新增关系，**绝不删除**模板中已有条目；
+     - 回写更新已有条目时保留模板原 `id`（不断开模板既有关系边），重映射新条目 `parent` 与 `secrets[].knowIds`，新增关系按语义键对齐两端 ID 后写入；保留模板名称、默认状态与用户绑定。
+  6. `script/src/09-panel.css`：**严禁反引号（`` ` ``）或反斜杠（`\`）**，所有 `{}` 与 `@media` 闭合；全仓纯 LF。
 
 ## 3. Ordered Steps（执行步骤）
 
-1. **版本递增与合并核心（`00-header.js`、`02-store.js`、`04-story-inject.js`）**
-   - `00-header.js`：`VERSION` 升至 `'6.14.0'`。
-   - `02-store.js`：实现 `validateMergePair(base, srcId, dstId)`、`previewMergeItems(base, srcId, dstId, opts)`、`mergeItems(base, srcId, dstId, opts)`（完成字段/触发词/控制项/秘密合并，R1–R8 关系边去重防自环迁移、地理树防环子重挂、全局 `secrets[].knowIds` 替换、玩家 `debts[].creditorRef` & `items[].relic` 替换、回收站同组归档）。
-   - `04-story-inject.js`：新增 `storyReplacePresentId(srcId, dstId)`（替换 `sjda_story.scene.present` 中 `srcId` 并去重）；在 `CHAT_CHANGED` 钩子中中止并重置 `mgrCatchupState`。
+1. **版本递增与新模块注册（`00-header.js`、`ext/build-ext.mjs`）**
+   - `script/src/00-header.js`：`VERSION` 升至 `'6.15.0'`。
+   - `ext/build-ext.mjs`：`EDITOR_MODULES` 在 `'08-maint.js'` 后加入 `'08b-graph-export.js'`。
 
-2. **零 LLM 本地体检与合并浮层（`08-maint.js`）**
-   - 实现 `auditBaseLocal(base, story)`：检测 `dup_exact`、`dup_near`（附 `mergePair`）、`req_missing`、`req_placeholder`、`trigger_broad`（单字与高频虚词）、`trigger_redundant`/`trigger_dup`、`rel_dangling`、`ejs_conflict`、`scene_unmapped`、`orphan_rel`。
-   - 更新 `curHeadHtml(base)`：在 `全部展开` 旁增加 `体检`（`data-sjda-localaudit="1"`）与 `合并`（`data-sjda-mergeopen="1"`）按钮。
-   - 实现 `openLocalAuditSheet()`（按严重级别展示、支持一键 `data-sjda-gotoitem` 定位编辑与 `data-sjda-mergepair` 跳转合并）与 `openMergeSheet(preSrcId, preDstId)`（选分类/源/目标、实时渲染 `previewMergeItems`、确认执行并 `weMarkBasis()` + 刷新）。
+2. **新建 `script/src/08b-graph-export.js`（图谱 + 编年史阅读/导出 MD + 标准 ST 世界书导出 + 前传序列化）**
+   - **分视角关系图谱**：实现 `buildGraphData(base, view, query)`、`renderGraphSvg(data, selId)`、`renderGeoTreeGraphHtml(base, query, selId)`、`openGraphSheet(view)`、`paintGraphSheet()`；支持 4 视角切换、搜索筛选、节点详情卡（定位编辑 + 切换本轮强注 `toggleForce`）。
+   - **编年史阅读与导出 MD**：实现 `storyChronicleToMarkdown(story, base, opts)`、`openChronicleSheet()`、`paintChronicleSheet()`（切换阅读时间轴 / Markdown 原文、复制、保存 `.md`）。
+   - **标准 ST 世界书导出**：实现 `baseToStLorebook(base, opts)`、`openLorebookExportSheet()`、`paintLorebookExportSheet()`（支持 4 个复选框实时重算条数与预览、复制、保存 `.json`）。
+   - **前传编年史序列化与导入**：实现 `exportChroniclePortable(story)` 与 `importChronicleAsPrequel(rawList, merge)`。
 
-3. **开局冷启动拆解（`10b-assist.js`）**
-   - 实现 `assistCollectImportSource(opts)`：支持 `mode: 'card'`（读取当前角色卡 `name/description/personality/scenario/first_mes` + 当前 `chat[0]` + 可选内嵌/绑定世界书并跳过 `【世界基底（自动）】`、14000 字上限截断提示）与 `mode: 'text'`（粘贴原文，16000 字上限）。
-   - 扩展 `assistSend(text, opts)` 支持 `opts.forceCreate` 与 `opts.displayText`（会话气泡显示精简标题而非万字原文，发给模型的是完整拆解 prompt）。
-   - 实现 `assistRunDecompose(opts)` 与 `openDecomposeSheet()`；在共创助手抽屉顶栏与空态增加 `📥 开局拆解`（`data-sjda-assistdecomp="1"`）按钮，生成审单后自动切回助手抽屉滚至待审核变更单。
+3. **入口接入与续集导入导出（`08-maint.js`、`07-ui-pages.js`、`11-sheets-export.js`）**
+   - `08-maint.js`：`curHeadHtml(base)` 在 `合并` 旁增 `图谱` 按钮（`data-sjda-graphopen="1"`）。
+   - `07-ui-pages.js`：`storySummaryCardHtml()` 卡头在 `清空` 左侧增 `阅读/导出` 按钮（`data-sjda-chronicle="1"`）。
+   - `11-sheets-export.js`：
+     - `exportInc` 增 `chronicle: false`；`buildExportText(base)` 在 `exportInc.chronicle` 为真且有根卷时附顶层 `前传编年史`；
+     - `doExport()` 附带勾选区增 `前传编年史（续集继承）`（`data-sjda-expinc="chronicle"`），底栏增 `导出 ST 世界书`（`data-sjda-explorebook="1"`）；
+     - `openSettingsSheet()` 增加 `导出标准 ST 世界书` 入口行（`data-sjda-explorebook="1"`）；
+     - `parseImportEx(text)` 解析可选 `前传编年史` 挂入 `extra.prequel`；`doImport()` 预览提示含前传卷数；`applyImportExtra(extra, merge)` 调用 `importChronicleAsPrequel(extra.prequel, merge)`；
+     - 绑定全部新增事件委托（`graphopen`/`graphview`/`gnode`/`gforce`/图谱搜索框、`chronicle`/`chrnmode`/`chrncopy`/`chrnsave`、`explorebook`/`loreopt`/`lorecopy`/`loresave`、`tpldiff`/`tpldiffsel`/`tpldiffok`）。
 
-4. **副 API 漏层检测与按需区间补录（`10-subapi.js`、`05-ui-core.js`）**
-   - `10-subapi.js`：新增 `mgrCatchupState`、`mgrScanMissingFloors()`、`mgrRunCatchup(indices)`、`mgrStopCatchup()`、`openCatchupSheet()`、`paintCatchupSheet()`；在 `cfgPageHtml()` 副模式区增 `检查漏同步楼层` 按钮（`data-sjda-mgrcatchup="1"`）。
-   - `05-ui-core.js`：在 `storyMgrBarHtml()` 增加紧凑 `补录` 按钮（`data-sjda-mgrcatchup="1"`，漏层数 > 0 时显示 `补录(N)`）。
+4. **模板库增量 Diff 回写（`script/src/13-templates-boot.js`）**
+   - 实现 `diffBaseToTemplate(chatBase, tplBase)`、`applyTemplateIncrementalSync(tplName, sel)`、`openTplDiffSheet(tplName)`。
+   - 在 `doTemplates()` 每条 v2 基础模板的操作区增加 `增量同步…`（`data-sjda-tpldiff="${esc(t.name)}"`）按钮。
 
-5. **事件委托、样式、构建与专项测试（`11-sheets-export.js`、`09-panel.css`、测试）**
-   - `11-sheets-export.js`：绑定全部新增浮层与操作委托（`data-sjda-localaudit`、`data-sjda-mergeopen`、`data-sjda-mergepair`、`data-sjda-mergeok`、源/目标下拉切换重绘预览、`data-sjda-assistdecomp`、拆解模式切换与提交、`data-sjda-mgrcatchup`、漏层快捷全选/最近N楼/开始/停止补录）。
-   - `09-panel.css`：新增体检分级徽标、合并预览对比卡片、拆解来源切换条、补录进度条样式（严禁反引号与反斜杠）。
-   - 运行 `node ext/build-ext.mjs` 同步产物与 `manifest.json`（`6.14.0`）。
-   - 新增纯 Node 专项测试 `_test/test-ops-tools.mjs`（0 `jsdom` 依赖、0 SKIP）完整覆盖：
-     - `auditBaseLocal`（精确重名/疑似重名/单字与高频过宽触发词/缺必填/占位词/悬空关系/`<%` 冲突/在场未建档/孤儿）；
-     - `previewMergeItems` + `mergeItems`（字段补入与拼接、触发词合并含旧名、秘密合并、R1–R8 关系去重与防自环、地理祖先合入后代防环与子重挂、全局 `secrets[].knowIds` 替换、玩家 `creditorRef`/`relic` 替换、`scene.present` 替换、回收站归档、玩家禁合并/人物动物禁互合）；
-     - `assistCollectImportSource`（角色卡提取 + 内嵌/绑定世界书过滤跳过规则书 + 超长截断 + 原文模式）与 `assistRunDecompose` 走 `create` 审单不自动写库；
-     - `mgrScanMissingFloors`（跳过未开局/已并入第 0 楼、识别漏层）与 `mgrRunCatchup`（升序补录、停止中止、切聊中止防串写）。
+5. **样式、构建与专项测试（`09-panel.css`、`_test/test-assets-viz.mjs`）**
+   - `09-panel.css`：新增图谱画布/节点详情卡/视角胶囊、地理树卡片、编年史时间轴阅读卡片、模板 Diff 三区勾选列表样式（**严禁反引号与反斜杠**）。
+   - 运行 `node ext/build-ext.mjs` 同步产物与 `manifest.json`（`6.15.0`）。
+   - 新增纯 Node 专项测试 `_test/test-assets-viz.mjs`（0 `jsdom`、0 SKIP）完整覆盖：
+     - `buildGraphData` 4 视角隔离验证（`role` 不含地理/规则、`org` 含势力与成员/驻地、`relic` 含器物与持有者、`geo` 树层级与统计）、关键词过滤、确定性 SVG 渲染非空；
+     - `storyChronicleToMarkdown` 输出 L2 总览 + 子 L1 展开 + 未归卷事件 + 当前场景；
+     - `baseToStLorebook` 输出标准 ST Lorebook（`constant` / `key` / `sticky` / `disable`、默认跳停用与玩家、勾选包含秘密时追加 `【信息边界】`、勾选包含编年史时追加 `【前情编年史】`）；
+     - 续集继承全链路：`exportChroniclePortable` → 便携 JSON 带 `前传编年史` → `parseImportEx` → `importChronicleAsPrequel` 落库为 `legacy: true` 且 `storyIsSumIntact()` 恒为 `true`、删楼不失效、合并模式去重；
+     - 模板增量 Diff 回写：`diffBaseToTemplate` 检出新增/变更条目与新增关系、`applyTemplateIncrementalSync` 仅回写勾选项、保留模板原未改动条目与原 ID、重映射秘密 `knowIds` 与地理 `parent`、保留模板名与用户绑定。
 
 ## 4. Verification Commands（验证命令与预期输出）
-- `node ext/build-ext.mjs --check` — 产物与源码一致，`manifest.json` = `6.14.0`，退出码 0。
+- `node ext/build-ext.mjs --check` — 产物与源码一致，`manifest.json` = `6.15.0`，退出码 0。
 - `node books/build.mjs --check` — 世界书产物一致，退出码 0。
 - `node _test/test-drift.mjs` — 0 失败（纯 LF、CSS 闭合无反引号/反斜杠）。
-- `node _test/test-ops-tools.mjs` — 新增专项回归全部通过，0 失败 0 SKIP。
+- `node _test/test-assets-viz.mjs` — 新增专项回归全部通过，0 失败 0 SKIP。
 - `for f in _test/test-*.mjs; do node "$f" || exit 1; done` — 全仓测试 **0 失败 0 SKIP**。
 
 ## 5. Acceptance Criteria（验收标准）
-- [ ] 设定页「体检」零 API 消耗即可准确扫出重名/疑似重名、过宽触发词、缺必填、悬空关系、`<%` 冲突与在场未建档，并支持直达编辑/跳转合并。
-- [ ] 「双条目无损合并」拦截玩家与跨类/跨人物动物合并，正确迁移 R1–R8 关系边（去重防自环）、地理子节点（防环）、所有 `secrets[].knowIds`、玩家负债/器物引用与 `scene.present`，旧条目进回收站并建立新基线。
-- [ ] 「开局拆解」支持当前角色卡（+可选绑定世界书且跳过插件规则书）与粘贴原文，走 `10b-assist.js` `create` 审单流人工勾选落盘且支持一键撤销。
-- [ ] 「漏层检测与区间补录」不在聊天楼层挂微胶囊，准确排除未开局/已并入第 0 楼，按楼层升序补录并支持中途停止与切聊中止。
+- [ ] 分视角关系图谱严格按 `role` / `org` / `relic` / `geo` 隔离（不混画 8 类），纯原生 SVG 零依赖，支持搜索高亮、点选节点查看关系并一键定位编辑或切换强注。
+- [ ] 剧情页「阅读/导出」可浏览编年史时间轴并一键复制/保存标准 Markdown 故事梗概。
+- [ ] 「导出 ST 世界书」输出合法标准 SillyTavern 世界书 JSON（正确映射 `key`/`constant`/`sticky`/`disable` 及可选信息边界/编年史），脱离本插件可用。
+- [ ] 导出勾选「前传编年史（续集继承）」后在新聊天导入，前传卷宗以 `legacy: true` 无损落库、不随删楼/空楼失效并正常进入 `【剧情纪事】` 注入。
+- [ ] 基础模板「增量同步…」精准展示新增/变更条目与新增关系，仅回写勾选项、绝不删除模板既有条目，并完整保留模板名称、默认状态与用户绑定。
 - [ ] 严禁修改文件 `git diff` 为零；构建校验、漂移测试与全量测试全部 0 失败通过。
 
 ## 6. Escalation / Stop Conditions（熔断条件）
 - 同一根因报错连续修复 2 次仍失败；
 - 需要修改禁止清单内的文件或引入第三方依赖；
-- 发现既有测试中存在与新增按钮/浮层冲突的隐性 DOM 断言且需架构裁决。
+- 发现既有模板或导出测试存在与新增按钮/选项冲突的隐性断言且需架构裁决。
