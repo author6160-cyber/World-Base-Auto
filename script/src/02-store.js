@@ -1293,7 +1293,7 @@
     const geoCat = base.cats.find((c) => c && c.name === '地理环境');
     let orgCat = base.cats.find((c) => c && c.name === '势力组织');
     if (!orgCat) {
-      orgCat = { id: uid('c'), name: '势力组织', items: [] };
+      orgCat = { id: newId('cat|势力组织'), name: '势力组织', items: [] };
       base.cats.push(orgCat);
     }
     const dup = (orgCat.items || []).find((x) => x && !x.rel && String(x.title || '').trim() === title);

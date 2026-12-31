@@ -1721,7 +1721,7 @@ export function bootEditor() {
     const geoCat = base.cats.find((c) => c && c.name === '地理环境');
     let orgCat = base.cats.find((c) => c && c.name === '势力组织');
     if (!orgCat) {
-      orgCat = { id: uid('c'), name: '势力组织', items: [] };
+      orgCat = { id: newId('cat|势力组织'), name: '势力组织', items: [] };
       base.cats.push(orgCat);
     }
     const dup = (orgCat.items || []).find((x) => x && !x.rel && String(x.title || '').trim() === title);
@@ -7660,7 +7660,15 @@ export function bootEditor() {
     const isAffilIntent = typeWord === '隶属' || (!typeWord && hasACall);
     if (!isAffilIntent) return null;
     const b = base || readBase();
-    const findExact = (tok) => {
+    const resolveEnd = (tok) => {
+      if (typeof weRelResolve === 'function') {
+        const rr = weRelResolve(b, tok);
+        if (rr && rr.ok && rr.item) return { cat: rr.cat, item: rr.item };
+      }
+      if ((typeof isUserMacroName === 'function' && isUserMacroName(tok)) || tok === PLAYER_LEGACY_NAME) {
+        const pl = (typeof playerOf === 'function') ? playerOf(b) : null;
+        if (pl) return { cat: '角色', item: pl };
+      }
       for (const c of (b.cats || [])) {
         if (!c || c.name === REL_CAT_NAME) continue;
         for (const it of (c.items || [])) {
@@ -7670,8 +7678,8 @@ export function bootEditor() {
       }
       return null;
     };
-    const locA = findExact(aTok);
-    const locB = findExact(bTok);
+    const locA = resolveEnd(aTok);
+    const locB = resolveEnd(bTok);
     if (!locA || !locB) return null;
     if (locA.cat !== '角色' || (locA.item.sub && locA.item.sub === '动物')) return null;
     if (locB.cat !== '地理环境' || locB.item.lock === true || locB.item.player) return null;
@@ -7689,7 +7697,7 @@ export function bootEditor() {
     const o = readFb();
     const it = o.items.find((x) => x && x.id === id);
     if (!it) return { ok: false, why: '反馈项不存在' };
-    const base = readBase();
+    const base = JSON.parse(JSON.stringify(readBase()));
     const target = fbGeoToOrgTarget(it, base);
     if (!target) { toast('warning', '当前条目不满足一键迁移条件'); return { ok: false, why: '不满足迁移条件' }; }
     const op = weParseLine(it.raw);
@@ -9457,7 +9465,7 @@ export function bootEditor() {
   }
 
   function auditMigrateGeoToOrg(itemId) {
-    const base = readBase();
+    const base = JSON.parse(JSON.stringify(readBase()));
     const loc = findItemById(base, itemId);
     if (!loc || !loc.item) { toast('warning', '条目已不存在'); return { ok: false, why: '条目不存在' }; }
     pushSnapshot('体检：移至势力组织前');

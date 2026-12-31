@@ -828,7 +828,7 @@
   }
 
   function auditMigrateGeoToOrg(itemId) {
-    const base = readBase();
+    const base = JSON.parse(JSON.stringify(readBase()));
     const loc = findItemById(base, itemId);
     if (!loc || !loc.item) { toast('warning', '条目已不存在'); return { ok: false, why: '条目不存在' }; }
     pushSnapshot('体检：移至势力组织前');

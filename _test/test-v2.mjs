@@ -4986,6 +4986,39 @@ console.log('\n=== 41. v6.17.0：机构vs地理防误建、报错标分类与一
     && trashAfter.some((t) => t && t.kind === 'all')
     && trashAfter.some((t) => t && t.item && t.item.id === 'rel_addr'),
     JSON.stringify({ retOk: ret.ok, hasPlaceEdge, hasAffilEdge, hasAboutEdge, hasOldAddrEdge, fbState: fbAfter && fbAfter.state, trashN: trashAfter.length }));
+
+  // 41.7 Round 2: base.cats 缺少「势力组织」分类时 migrateGeoToOrg 自动补建（newId 而非 uid）
+  const bNoOrg = {
+    v: 2,
+    cats: [
+      { id: 'c_geo', name: '地理环境', items: [{ id: 'g_only_school', title: '霍金斯中学', fields: { '介绍': '公立中学' } }] },
+    ],
+  };
+  const mNoOrg = h.api.migrateGeoToOrg(bNoOrg, 'g_only_school', { dry: true });
+  const createdOrgCat = bNoOrg.cats.find((c) => c && c.name === '势力组织');
+  check('41.7 缺少「势力组织」分类时 migrateGeoToOrg 自动补建并迁移成功',
+    mNoOrg.ok && !!createdOrgCat && typeof createdOrgCat.id === 'string' && createdOrgCat.id.length > 0
+    && createdOrgCat.items.some((x) => x.id === 'g_only_school' && x.sub === '学校'),
+    JSON.stringify({ mNoOrg, createdOrgCatId: createdOrgCat && createdOrgCat.id }));
+
+  // 41.8 Round 2: 玩家改名后的 <user> 宏名 + 地理路径写法命中 fbGeoToOrgTarget
+  const hPath = mkH617();
+  const bPath = JSON.parse(JSON.stringify(hPath.api.readBase()));
+  bPath.cats.find((c) => c.name === '角色').items.push({
+    id: 'p_mike', title: '迈克', sub: '人物', player: true,
+    fields: { '性别': '男', '年龄': '12', '性格': '热心', '种族': '人类', '外貌': '卷发' },
+  });
+  hPath.api.writeBase(bPath);
+  const tgtPath = hPath.api.fbGeoToOrgTarget({
+    id: 'fb_user_path',
+    kind: '挡',
+    title: '未生效的记录',
+    state: 'open',
+    raw: '= <user>｜霍金斯镇 > 霍金斯中学｜隶属｜甲称:学生',
+  }, hPath.api.readBase());
+  check('41.8 fbGeoToOrgTarget 支持 <user> 宏名与地理路径解析',
+    !!tgtPath && tgtPath.itemId === 'g_school' && tgtPath.sub === '学校',
+    JSON.stringify(tgtPath));
 }
 
 console.log('\n----------------------------------------');

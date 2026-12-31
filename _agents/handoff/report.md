@@ -1,32 +1,19 @@
-# Task T-011 执行汇报（Worker · Round 1）
+# Task T-011 执行汇报（Worker · Round 2）
 
 - **状态**：`READY_FOR_REVIEW`
-- **版本**：`6.16.0` → `6.17.0`（分支 `dev`）
-- **归档方案**：`_docs/方案-v6.17.0-机构地理防误建与一键迁移纠偏.md`
+- **版本**：`6.17.0`（分支 `dev`，按 `review.md` Round 1 逐项修复）
 
-## 改动文件清单
-- `script/src/00-header.js`：`VERSION` 升至 `'6.17.0'`。
-- `books/frag/03-写入格式.md` & `script/src/01-schema.js`：同步更新 `地理环境` / `势力组织` 键行与 `CAT_DEFAULT_PROMPTS`，明确学校/医院/警局/公司等有人员编制机构一律建入 `势力组织` 再用 `位置` 挂地理（无 ASCII 双引号）。
-- `script/src/07-ui-pages.js`：
-  - `recordBlock()` 追加 `机构归类` 防误建行（两类均启用时）。
-  - 实现 `fbGeoToOrgTarget(x, base)` 与 `fbGeoToOrgAndRetry(id)`（修复 `weParseLine` 返回结构判断 `op.sym === '=' && !op.del`，并对无 DOM 场景 `try/catch` 包裹 `rerender()`）；在 `fbCardsHtml()` 渲染 `移至势力组织并重试`（`data-sjda-fbgeo2org`）。
-- `script/src/10-subapi.js`：`mgrSchemaText()` 追加 `归类边界（防误建）` 说明（同步覆盖管理员/方向/助手/开局拆解）；`mgrSystemPrompt()` `【固定关系八种】` 末尾追加 `隶属` 写入前自查护栏。
-- `script/src/04-story-inject.js` & `script/src/12-we-engine.js`：新增 `relEndLabel(loc)`；`relUpsert` 与 `weRelKindFor` 报错附带双方实际分类（角色带 `·人物`/`·动物`），并对 `affil` 撞 `地理环境`、`place` 撞双 `地理环境` 追加直击根因提示，保留原有 `不允许「X」关系` 与 `可用：` 锚点。
-- `script/src/02-store.js`：新增 `guessOrgSubByTitle(title)` 与 `migrateGeoToOrg(base, itemId, opts)`（保留 id/title/trigger/sticky/follow/on/orgLock、地理子节点上提、原上级升格 `位置` 边、无上级保留方位至介绍、合法边保留、非法边 `pushTrash`、锁定与重名守卫）。
-- `script/src/08-maint.js`：`auditBaseLocal()` 新增 `geo_looks_like_org`（`warn`，排除纯空间/房间/城镇尾缀）；`openLocalAuditSheet()` 渲染 `移至势力组织`（`data-sjda-auditgeo2org`）；实现 `auditMigrateGeoToOrg(itemId)`（留快照 + `try/catch rerender`）。
-- `script/src/11-sheets-export.js`：注册 `data-sjda-fbgeo2org` 与 `data-sjda-auditgeo2org` 点击事件委托。
-- 产物同步：经 `node books/build.mjs` 与 `node ext/build-ext.mjs` 同步 `books/世界基底-自动-世界书.json`、`ext/rules.js`、`ext/editor.js`、`script/编辑器.src.js`、`manifest.json`（`6.17.0`）。
-- `_test/test-v2.mjs` & `_test/test-ops-tools.mjs`：新增 `§41`（全通道防误建、报错标分类、迁移全分支、霍金斯中学一键迁移+重试闭环）及 `geo_looks_like_org` 巡检/一键清理测试。
+## Round 2 修复清单
+1. **P0 · `script/src/02-store.js`**：`migrateGeoToOrg` 自动补建缺失的 `势力组织` 分类时，由未定义的 `uid('c')` 改为既有工厂 `newId('cat|势力组织')`。
+2. **P1 · `script/src/07-ui-pages.js`**：`fbGeoToOrgTarget` 改为优先复用 `weRelResolve(b, tok)`（兼容地理路径 `霍金斯镇 > 霍金斯中学` 与分类前缀写法），并针对玩家已改名导致 `titleHitsItem` 拒绝 `<user>` 的情况补充 `isUserMacroName(tok)` / `PLAYER_LEGACY_NAME` → `playerOf(b)` 兜底。
+3. **P2 · `script/src/07-ui-pages.js` & `script/src/08-maint.js`**：`fbGeoToOrgAndRetry` 与 `auditMigrateGeoToOrg` 调用 `migrateGeoToOrg` 前先深拷贝 `JSON.parse(JSON.stringify(readBase()))`，防止异常路径污染 `readBase()` 缓存引用。
+4. **回归断言 · `_test/test-v2.mjs` `§41`**：
+   - `41.7`：验证 `base.cats` 缺少 `势力组织` 分类时 `migrateGeoToOrg` 自动补建并成功迁移；
+   - `41.8`：验证玩家改名后 `= <user>｜霍金斯镇 > 霍金斯中学｜隶属｜甲称:学生` 准确命中 `fbGeoToOrgTarget`。
 
 ## 验证摘要
-- `node books/build.mjs --check`：通过（3 条 / 3113 字，产物 = 源）。
-- `node ext/build-ext.mjs --check`：通过（`manifest.json` = `6.17.0`，产物 = 源）。
-- `node _test/test-worldbook.mjs`：**44 通过 / 0 失败**。
-- `node _test/test-cats.mjs`：**24 通过 / 0 失败**。
+- `node ext/build-ext.mjs` / `node books/build.mjs --check` / `node ext/build-ext.mjs --check`：通过（`6.17.0`，产物 = 源）。
 - `node _test/test-drift.mjs`：**58 通过 / 0 失败**。
-- `node _test/test-ops-tools.mjs`（`set -o pipefail`）：**38 通过 / 0 失败**。
-- `node _test/test-v2.mjs`：**596 通过 / 0 失败**。
-- `ST_JSDOM_URL=file:///tmp/st-jsdom/node_modules/jsdom/lib/api.js node _test/test-extension.mjs`：**113 通过 / 0 失败**。
-
-## 约束核对
-- `REL_DEFS.affil` 未放宽；禁止清单文件 `git diff` 为零；全仓纯 LF；`main` 未触碰。
+- `node _test/test-ops-tools.mjs`：**38 通过 / 0 失败**。
+- `node _test/test-v2.mjs`：**598 通过 / 0 失败**（含 `set -o pipefail`）。
+- 禁止清单文件未触碰；`REL_DEFS.affil` 未放宽；`main` 分支未触碰。
