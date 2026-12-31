@@ -2580,7 +2580,8 @@
         },
         'data-sjda-chrnsave':   () => {
           const md = storyChronicleToMarkdown(readStory(), readBase(), chronicleSheetState);
-          saveTextAsFile(md, '世界基底-编年史-' + stamp() + '.md', 'text/markdown;charset=utf-8');
+          const ok = saveTextFile('世界基底-编年史-' + stamp() + '.md', md);
+          toast(ok ? 'success' : 'error', ok ? '已触发下载：编年史 .md。' : '当前浏览器不允许下载，请点「复制 Markdown」手动保存。');
         },
         'data-sjda-explorebook': () => openLorebookExportSheet(),
         'data-sjda-lorecopy':   () => {
@@ -2594,7 +2595,8 @@
           const sh = sheetEl();
           const ta = sh && sh.querySelector('[data-sjda-loretext]');
           const txt = ta ? ta.value : JSON.stringify(baseToStLorebook(readBase(), loreExpOpts), null, 2);
-          saveTextAsFile(txt, '世界基底-ST世界书-' + stamp() + '.json', 'application/json;charset=utf-8');
+          const ok = saveTextFile('世界基底-ST世界书-' + stamp() + '.json', txt);
+          toast(ok ? 'success' : 'error', ok ? '已触发下载：ST 世界书 .json。' : '当前浏览器不允许下载，请点「复制 JSON」手动保存。');
         },
         'data-sjda-tpldiff':    (v) => openTplDiffSheet(v),
         'data-sjda-tpldiffsel': (v) => tplDiffToggleAll(v === 'all'),

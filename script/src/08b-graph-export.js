@@ -32,7 +32,7 @@
   }
   function graphItemSummary(cat, it) {
     const f = (it && it.fields) || {};
-    const keys = ['身份', '定位', '简介', '外貌', '性格', '说明', '特征', '概述', '描述'];
+    const keys = ['介绍', '性格', '外貌', '规则内容', '内容', '历史内容', '体系内容', '技能', '补充'];
     for (const k of keys) {
       const v = String(f[k] || '').trim().replace(/\s+/g, ' ');
       if (v) return graphShortLabel(v, 72);
@@ -731,13 +731,36 @@
     const incoming = [];
     let skipped = 0;
     let seq1 = 1, seq2 = 1;
+    const usedSeq1 = new Set();
+    const usedSeq2 = new Set();
     if (merge) {
       for (const s of existing) {
         if (!s) continue;
-        if (s.level === 2) seq2 = Math.max(seq2, (Number(s.seq) || 0) + 1);
-        else seq1 = Math.max(seq1, (Number(s.seq) || 0) + 1);
+        const sq = Math.round(Number(s.seq) || 0);
+        if (s.level === 2) {
+          if (sq > 0) usedSeq2.add(sq);
+          seq2 = Math.max(seq2, sq + 1);
+        } else {
+          if (sq > 0) usedSeq1.add(sq);
+          seq1 = Math.max(seq1, sq + 1);
+        }
       }
     }
+    const allocSeq = (level, rawSeq) => {
+      const used = level === 2 ? usedSeq2 : usedSeq1;
+      if (rawSeq > 0 && !used.has(rawSeq)) {
+        used.add(rawSeq);
+        if (level === 2) seq2 = Math.max(seq2, rawSeq + 1);
+        else seq1 = Math.max(seq1, rawSeq + 1);
+        return rawSeq;
+      }
+      let next = level === 2 ? seq2 : seq1;
+      while (used.has(next)) next++;
+      used.add(next);
+      if (level === 2) seq2 = next + 1;
+      else seq1 = next + 1;
+      return next;
+    };
     for (const r of rawList) {
       if (!r || typeof r !== 'object') { skipped++; continue; }
       const text = String(r.内容 != null ? r.内容 : (r.text != null ? r.text : '')).trim();
@@ -747,7 +770,7 @@
       seen.add(key);
       const level = Number(r.级别 != null ? r.级别 : r.level) === 2 ? 2 : 1;
       const rawSeq = Math.round(Number(r.卷号 != null ? r.卷号 : r.seq) || 0);
-      const seq = rawSeq > 0 ? rawSeq : (level === 2 ? seq2++ : seq1++);
+      const seq = allocSeq(level, rawSeq);
       incoming.push(storySumNorm({
         id: storyNewId('pre_'),
         level,

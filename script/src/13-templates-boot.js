@@ -582,18 +582,36 @@
   }
 
   /* ---------- v6.15.0 模板库「增量 Diff 回写」（绝不删除模板既有条目） ---------- */
+  function tplNormSticky(v) {
+    if (v == null || v === '') return undefined;
+    const n = Number(v);
+    return isFinite(n) ? n : undefined;
+  }
   function tplCtrlSig(it) {
     const tr = Array.isArray(it && it.trigger) ? it.trigger.map((x) => String(x || '').trim()).filter(Boolean) : [];
+    const st = tplNormSticky(it && it.sticky);
     return JSON.stringify({
       trigger: tr,
-      sticky: Number(it && it.sticky) || 0,
+      sticky: st === undefined ? null : st,
       follow: !!(it && it.follow),
       lock: !!(it && it.lock),
       orgLock: !!(it && it.orgLock),
       on: !(it && it.on === false),
     });
   }
-  function tplItemDiffSummary(chatIt, tplIt) {
+  function tplSecretsSemSig(base, it) {
+    const list = normSecrets(it && it.secrets, it && it.id);
+    if (!list.length) return '';
+    return list.map((s) => {
+      const kKeys = (s.knowIds || []).map((kid) => tplEndSemKey(base, kid) || String(kid)).filter(Boolean).sort();
+      return normSecretTextKey(s.text) + ':' + kKeys.join(',') + ':' + String(s.knowNote || '').trim();
+    }).sort().join('\u0004');
+  }
+  function tplFieldsOnlySig(it) {
+    const f = (it && it.fields) || {};
+    return Object.keys(f).sort().map((k) => k + '=' + String(f[k] == null ? '' : f[k])).join('\u0001');
+  }
+  function tplItemDiffSummary(chatBase, chatIt, tplBase, tplIt) {
     const diffs = [];
     const cf = (chatIt && chatIt.fields) || {};
     const tf = (tplIt && tplIt.fields) || {};
@@ -602,18 +620,23 @@
     if (fChanged.length) diffs.push('字段变化：' + fChanged.slice(0, 4).join('、') + (fChanged.length > 4 ? '等' : ''));
     const ctr = (a, b) => JSON.stringify((a || []).map((x) => String(x || '').trim()).filter(Boolean)) !== JSON.stringify((b || []).map((x) => String(x || '').trim()).filter(Boolean));
     if (ctr(chatIt.trigger, tplIt.trigger)) diffs.push('触发词变化');
-    if ((Number(chatIt.sticky) || 0) !== (Number(tplIt.sticky) || 0)) diffs.push('粘性变化');
+    if (tplNormSticky(chatIt.sticky) !== tplNormSticky(tplIt.sticky)) diffs.push('粘性变化');
     if (!!(chatIt.on === false) !== !!(tplIt.on === false)) diffs.push('启停状态变化');
     if (!!chatIt.follow !== !!tplIt.follow) diffs.push('跟随变化');
     if (!!chatIt.lock !== !!tplIt.lock) diffs.push('锁定变化');
     if (!!chatIt.orgLock !== !!tplIt.orgLock) diffs.push('禁整变化');
-    const cs = normSecrets(chatIt.secrets, chatIt.id).map((s) => normSecretTextKey(s.text) + ':' + (s.knowIds || []).slice().sort().join(',') + ':' + (s.knowNote || '')).sort().join('|');
-    const ts = normSecrets(tplIt.secrets, tplIt.id).map((s) => normSecretTextKey(s.text) + ':' + (s.knowIds || []).slice().sort().join(',') + ':' + (s.knowNote || '')).sort().join('|');
-    if (cs !== ts) diffs.push('秘密变化');
+    if (tplSecretsSemSig(chatBase, chatIt) !== tplSecretsSemSig(tplBase, tplIt)) diffs.push('秘密变化');
     if (isPlayerItem(chatIt) && JSON.stringify(normPlayerExt(chatIt.playerExt)) !== JSON.stringify(normPlayerExt(tplIt.playerExt))) {
       diffs.push('玩家状态变化');
     }
     return diffs.join('；') || '内容有差异';
+  }
+  function tplItemSemChanged(chatBase, chatIt, tplBase, tplIt) {
+    if (tplFieldsOnlySig(chatIt) !== tplFieldsOnlySig(tplIt)) return true;
+    if (tplCtrlSig(chatIt) !== tplCtrlSig(tplIt)) return true;
+    if (tplSecretsSemSig(chatBase, chatIt) !== tplSecretsSemSig(tplBase, tplIt)) return true;
+    if (isPlayerItem(chatIt) && JSON.stringify(normPlayerExt(chatIt.playerExt)) !== JSON.stringify(normPlayerExt(tplIt.playerExt))) return true;
+    return false;
   }
   function tplEndSemKey(base, id) {
     const loc = findItemById(base, id);
@@ -630,7 +653,12 @@
     const k = String(r.kind || '');
     const ab = String(r.ab || '').trim();
     const ba = String(r.ba || '').trim();
-    return [k, ka, kb, ab, ba].join('\u0001');
+    const fwd = [k, ka, kb, ab, ba].join('\u0001');
+    if (k === 'role' || k === 'orgrel') {
+      const rev = [k, kb, ka, ba, ab].join('\u0001');
+      return fwd <= rev ? fwd : rev;
+    }
+    return fwd;
   }
   function diffBaseToTemplate(chatBase, tplBase) {
     const cb = chatBase || { cats: [] };
@@ -653,7 +681,7 @@
         const hit = tplByKey[key];
         if (!hit) {
           addedItems.push({ id: it.id, cat: c.name, sub: String(it.sub || ''), title: String(it.title || ''), key, item: it });
-        } else if (fieldsSig(it) !== fieldsSig(hit.item) || tplCtrlSig(it) !== tplCtrlSig(hit.item)) {
+        } else if (tplItemSemChanged(cb, it, tb, hit.item)) {
           changedItems.push({
             id: it.id,
             tplId: hit.item.id,
@@ -661,7 +689,7 @@
             sub: String(it.sub || ''),
             title: String(it.title || ''),
             key,
-            diffSummary: tplItemDiffSummary(it, hit.item),
+            diffSummary: tplItemDiffSummary(cb, it, tb, hit.item),
             item: it,
           });
         }
@@ -745,17 +773,18 @@
       if (!Array.isArray(srcSecrets) || !srcSecrets.length) return [];
       const dstByTitle = buildIdByTitle(dstBase);
       const dstByKey = buildIdBySemKey(dstBase);
-      return srcSecrets.map((s) => {
+      const mappedList = srcSecrets.map((s) => {
         const knowIds = [];
         for (const kid of (s.knowIds || [])) {
           const sl = findItemById(srcBase, kid);
           if (!sl || !sl.item) continue;
           const sk = isPlayerItem(sl.item) ? 'player' : itemMatchKey(srcBase, sl.cat, sl.item);
           const mapped = dstByKey[sk] || dstByTitle[String(sl.item.title || '').trim()];
-          if (mapped && knowIds.indexOf(mapped) < 0) knowIds.push(mapped);
+          if (mapped && mapped !== targetItemId && knowIds.indexOf(mapped) < 0) knowIds.push(mapped);
         }
         return Object.assign({}, s, { id: s.id || newId(), knowIds });
       }).filter((x) => String(x.text || '').trim());
+      return normSecrets(mappedList, targetItemId);
     };
 
     const geoAdded = [];
@@ -803,7 +832,9 @@
       if (!loc || !loc.item) continue;
       loc.item.fields = JSON.parse(JSON.stringify(u.item.fields || {}));
       loc.item.trigger = Array.isArray(u.item.trigger) ? u.item.trigger.slice() : [];
-      loc.item.sticky = Number(u.item.sticky) || 0;
+      const ns = tplNormSticky(u.item.sticky);
+      if (ns === undefined) delete loc.item.sticky;
+      else loc.item.sticky = ns;
       loc.item.follow = !!u.item.follow;
       loc.item.lock = !!u.item.lock;
       loc.item.orgLock = !!u.item.orgLock;
@@ -818,14 +849,16 @@
     for (const a of diff.addedItems) {
       if (!addSet.has(a.id) || !chatToNewId[a.id]) continue;
       const loc = findItemById(next, chatToNewId[a.id]);
-      if (loc && loc.item && Array.isArray(a.item.secrets) && a.item.secrets.length) {
-        loc.item.secrets = remapSecretsToTarget(a.item.secrets, loc.item.id, chatBase, next);
+      if (loc && loc.item) {
+        const mapped = remapSecretsToTarget(a.item.secrets, loc.item.id, chatBase, next);
+        if (mapped.length) loc.item.secrets = mapped;
+        else delete loc.item.secrets;
       }
     }
     for (const p of updatedPairs) {
-      if (Array.isArray(p.src.secrets)) {
-        p.dst.secrets = remapSecretsToTarget(p.src.secrets, p.dst.id, chatBase, next);
-      }
+      const mapped = remapSecretsToTarget(p.src.secrets, p.dst.id, chatBase, next);
+      if (mapped.length) p.dst.secrets = mapped;
+      else delete p.dst.secrets;
     }
 
     /* 3. 新增关系边（按语义键对齐两端 ID） */

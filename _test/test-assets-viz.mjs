@@ -11,6 +11,7 @@
  *      重映射秘密 knowIds 与地理 parent / 保留模板名与用户绑定）
  * 跑法： node _test/test-assets-viz.mjs
  * ============================================================ */
+import fs from 'node:fs';
 import vm from 'node:vm';
 import { makeHarness, SRC, makeChecker } from './_v2h.mjs';
 import { v2Seed, roleSpec, geoSpec } from './_fixtures.mjs';
@@ -307,6 +308,38 @@ function bootApi(h) {
   check('秘密 knowIds 正确重映射到模板内新 ID', !!shenAfter && linAfter.item.secrets[0].knowIds.includes(shenAfter.id));
   const outerGeo = (afterTpl.base.cats.find((c) => c.name === '地理环境').items || []).find((it) => it.title === '外港');
   check('新增地理条目 parent 正确重映射到模板内云港 ID (t_g1)', !!outerGeo && outerGeo.parent === 't_g1');
+  check('未设 sticky 的条目回写后 sticky 保持 undefined（不污染为 0）', linAfter.item.sticky === undefined);
+
+  // Round 2: 同步后再次 diff 不应因内部 ID 不同误报秘密变化，且无向 role 端点互换不误判新增
+  const swappedChat = api.readBase();
+  const rc = swappedChat.cats.find((c) => c.name === '人物关系');
+  if (rc && rc.items && rc.items.length) {
+    const e = rc.items[0];
+    const tmpA = e.rel.a, tmpAb = e.rel.ab;
+    e.rel.a = e.rel.b; e.rel.b = tmpA;
+    e.rel.ab = e.rel.ba; e.rel.ba = tmpAb;
+  }
+  const diffAfter = api.diffBaseToTemplate(swappedChat, afterTpl.base);
+  check('同秘密同知晓人（内部 ID 不同）不误报变更', diffAfter.changedItems.length === 0);
+  check('无向 role 关系端点互换不误判为新增关系', diffAfter.addedRels.length === 0);
+}
+
+// ============================================================
+// 6. Round 2 专项回归：前传合并卷号防碰撞 + saveTextAsFile 源码守卫
+// ============================================================
+{
+  const h = makeHarness();
+  const api = bootApi(h);
+  const st0 = api.readStory();
+  st0.summaries = [api.storySumNorm({ id: 'ex_1', level: 1, seq: 1, text: '已有第一卷。', childIds: [], eventIds: [], legacy: true })];
+  api.writeStory(st0);
+  const r = api.importChronicleAsPrequel([{ 级别: 1, 卷号: 1, 内容: '新导入的前传卷。' }], true);
+  const sums = api.readStory().summaries;
+  check('合并导入前传时卷号 1 冲突自动顺延为 2', r.added === 1 && sums.length === 2 && sums[1].seq === 2);
+
+  const f11 = fs.readFileSync('script/src/11-sheets-export.js', 'utf8');
+  const f08b = fs.readFileSync('script/src/08b-graph-export.js', 'utf8');
+  check('源码守卫：11-sheets-export.js 与 08b-graph-export.js 不含 saveTextAsFile', !f11.includes('saveTextAsFile') && !f08b.includes('saveTextAsFile'));
 }
 
 done();
