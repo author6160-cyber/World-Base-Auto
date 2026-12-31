@@ -4860,6 +4860,134 @@ console.log('\n=== 40. v6.16.0：【设定：…】主/副API权威直通与空�
     JSON.stringify(patchVals));
 }
 
+console.log('\n=== 41. v6.17.0：机构vs地理防误建、报错标分类与一键无损迁移 ===');
+{
+  const mkH617 = () => {
+    const h = makeHarness();
+    h.meta.sjda_base = JSON.stringify({
+      v: 2,
+      cats: [
+        { id: 'c_role', name: '角色', items: [
+          { id: 'r_clark', title: '克拉克老师', sub: '人物', fields: { '性别': '男', '年龄': '35', '性格': '随和', '种族': '人类', '外貌': '小胡子' } },
+        ] },
+        { id: 'c_geo', name: '地理环境', items: [
+          { id: 'g_town', title: '霍金斯镇', fields: { '介绍': '小镇' } },
+          { id: 'g_school', title: '霍金斯中学', parent: 'g_town', fields: { '介绍': '镇上的公立中学', '位置': '镇东' }, trigger: ['霍金斯中学', '中学'], sticky: 2 },
+          { id: 'g_lab', title: '科学教室', parent: 'g_school', fields: { '介绍': '二楼教室' } },
+          { id: 'g_solo_org', title: '圣玛丽医院', fields: { '介绍': '综合医院', '位置': '城西大道' } },
+          { id: 'g_lock_org', title: '锁定学院', lock: true, fields: { '介绍': '锁定' } },
+          { id: 'g_dup_org', title: '同名公司', fields: { '介绍': '地理误建' } },
+        ] },
+        { id: 'c_org', name: '势力组织', items: [
+          { id: 'o_dup', title: '同名公司', sub: '公司', fields: { '介绍': '已有组织' } },
+        ] },
+        { id: 'c_hist', name: '历史', items: [
+          { id: 'h_fire', title: '十年前火灾', fields: { '历史内容': '火灾' } },
+        ] },
+        { id: 'c_rel', name: '人物关系', items: [
+          { id: 'rel_addr', title: '克拉克老师 ↔ 霍金斯中学', rel: { kind: 'addr', a: 'r_clark', b: 'g_school' } },
+          { id: 'rel_about', title: '十年前火灾 ↔ 霍金斯中学', rel: { kind: 'about', a: 'h_fire', b: 'g_school' } },
+        ] },
+      ],
+    });
+    const patchedSrc = SRC.replace(/\}\)\(\);\s*$/, '\n;globalThis.__t617 = { readBase, writeBase, readFb, writeFb, readTrash, mgrSchemaText, mgrSystemPrompt, recordBlock, weRelKindFor, relUpsert, guessOrgSubByTitle, migrateGeoToOrg, fbGeoToOrgTarget, fbGeoToOrgAndRetry, findItemById };\n})();');
+    const sandbox = { SillyTavern: { getContext: () => h.ctx }, console: { log() {}, warn() {}, error() {} } };
+    sandbox.window = sandbox; sandbox.globalThis = sandbox; sandbox.addEventListener = () => {};
+    new Function('globalThis', 'window', 'document', 'navigator', 'SillyTavern', 'console', patchedSrc)(
+      sandbox, sandbox, undefined, {}, sandbox.SillyTavern, sandbox.console,
+    );
+    h.api = sandbox.__t617;
+    return h;
+  };
+
+  const h = mkH617();
+  // 41.1 提示词防误建全通道覆盖
+  check('41.1 mgrSchemaText / mgrSystemPrompt / recordBlock 含机构归类防误建提示',
+    h.api.mgrSchemaText().includes('归类边界（防误建）')
+    && h.api.mgrSystemPrompt('floor').includes('写入前自查：「隶属」的乙方必须是「势力组织」')
+    && h.api.recordBlock(true).includes('机构归类：学校/医院/警局/公司'),
+    h.api.mgrSchemaText().slice(-120));
+
+  // 41.2 weRelKindFor 与 relUpsert 报错附带双方分类与特化提示
+  const b0 = h.api.readBase();
+  const lClark = h.api.findItemById(b0, 'r_clark');
+  const lSchool = h.api.findItemById(b0, 'g_school');
+  const lTown = h.api.findItemById(b0, 'g_town');
+  const rkAffil = h.api.weRelKindFor(lClark, lSchool, '隶属');
+  check('41.2a weRelKindFor 隶属撞地理环境附带双方分类与迁移指引',
+    rkAffil.why.includes('（角色·人物）') && rkAffil.why.includes('（地理环境）')
+    && rkAffil.why.includes('不允许「隶属」关系') && rkAffil.why.includes('移至势力组织并重试'),
+    rkAffil.why);
+  const rkPlace = h.api.weRelKindFor(lSchool, lTown, '位置');
+  check('41.2b weRelKindFor 位置撞双地理环境提示改用上级',
+    rkPlace.why.includes('两个条目都在「地理环境」') && rkPlace.why.includes('上级:父条目'),
+    rkPlace.why);
+  const ruAffil = h.api.relUpsert(b0, 'affil', 'r_clark', 'g_school', '科学老师', '', { dry: true, noFx: true });
+  check('41.2c relUpsert 报错附带双方分类与机构提示',
+    !ruAffil.ok && ruAffil.why.includes('（角色·人物）') && ruAffil.why.includes('（地理环境）') && ruAffil.why.includes('不允许「隶属」关系'),
+    ruAffil.why);
+
+  // 41.3 guessOrgSubByTitle
+  check('41.3 guessOrgSubByTitle 精准识别学校/医院/警局/公司/默认其他',
+    h.api.guessOrgSubByTitle('霍金斯中学') === '学校'
+    && h.api.guessOrgSubByTitle('圣玛丽医院') === '医院'
+    && h.api.guessOrgSubByTitle('市警局') === '政府机构'
+    && h.api.guessOrgSubByTitle('星辉公司') === '公司'
+    && h.api.guessOrgSubByTitle('无名据点') === '其他');
+
+  // 41.4 migrateGeoToOrg 守卫（锁定 / 同名拒绝）
+  const bGuard = JSON.parse(JSON.stringify(h.api.readBase()));
+  check('41.4 migrateGeoToOrg 拒绝锁定与同名条目',
+    !h.api.migrateGeoToOrg(bGuard, 'g_lock_org').ok
+    && !h.api.migrateGeoToOrg(bGuard, 'g_dup_org').ok
+    && h.api.migrateGeoToOrg(bGuard, 'g_dup_org').why.includes('同名条目'));
+
+  // 41.5 migrateGeoToOrg 无上级条目保留位置信息到介绍
+  const mSolo = h.api.migrateGeoToOrg(bGuard, 'g_solo_org');
+  const soloMoved = h.api.findItemById(bGuard, 'g_solo_org');
+  check('41.5 无上级条目迁移后将原位置文本保留进介绍',
+    mSolo.ok && mSolo.sub === '医院' && soloMoved.cat === '势力组织'
+    && soloMoved.item.fields['介绍'].includes('城西大道'),
+    JSON.stringify({ mSolo, item: soloMoved && soloMoved.item }));
+
+  // 41.6 真实复现闭环：克拉克老师 + 霍金斯中学 反馈卡一键迁移并重试
+  const fb0 = h.api.readFb();
+  fb0.items.push({
+    id: 'fb_hawkins',
+    kind: '挡',
+    title: '未生效的记录',
+    floor: 29,
+    state: 'open',
+    raw: '= 克拉克老师｜霍金斯中学｜隶属｜甲称:科学老师',
+    problem: rkAffil.why,
+  });
+  h.api.writeFb(fb0);
+  const tgt = h.api.fbGeoToOrgTarget(fb0.items[0], h.api.readBase());
+  check('41.6a fbGeoToOrgTarget 命中霍金斯中学并猜中类型学校',
+    !!tgt && tgt.itemId === 'g_school' && tgt.sub === '学校', JSON.stringify(tgt));
+  const ret = h.api.fbGeoToOrgAndRetry('fb_hawkins');
+  const bAfter = h.api.readBase();
+  const movedSchool = h.api.findItemById(bAfter, 'g_school');
+  const liftedLab = h.api.findItemById(bAfter, 'g_lab');
+  const relItemsAfter = (bAfter.cats.find((c) => c.name === '人物关系') || {}).items || [];
+  const hasPlaceEdge = relItemsAfter.some((e) => e && e.rel && e.rel.kind === 'place' && e.rel.a === 'g_school' && e.rel.b === 'g_town');
+  const hasAffilEdge = relItemsAfter.some((e) => e && e.rel && e.rel.kind === 'affil' && e.rel.a === 'r_clark' && e.rel.b === 'g_school' && e.rel.ab === '科学老师');
+  const hasAboutEdge = relItemsAfter.some((e) => e && e.rel && e.rel.kind === 'about' && e.rel.b === 'g_school');
+  const hasOldAddrEdge = relItemsAfter.some((e) => e && e.rel && e.rel.kind === 'addr' && e.rel.b === 'g_school');
+  const fbAfter = h.api.readFb().items.find((x) => x.id === 'fb_hawkins');
+  const trashAfter = h.api.readTrash();
+  check('41.6b fbGeoToOrgAndRetry 一键无损迁移 + 子节点上提 + 原上级升格位置 + 补建隶属 + 旧边入回收站 + 快照可撤销',
+    ret.ok
+    && movedSchool && movedSchool.cat === '势力组织' && movedSchool.item.sub === '学校'
+    && movedSchool.item.sticky === 2 && !movedSchool.item.parent
+    && liftedLab && liftedLab.item.parent === 'g_town'
+    && hasPlaceEdge && hasAffilEdge && hasAboutEdge && !hasOldAddrEdge
+    && fbAfter && fbAfter.state === 'done'
+    && trashAfter.some((t) => t && t.kind === 'all')
+    && trashAfter.some((t) => t && t.item && t.item.id === 'rel_addr'),
+    JSON.stringify({ retOk: ret.ok, hasPlaceEdge, hasAffilEdge, hasAboutEdge, hasOldAddrEdge, fbState: fbAfter && fbAfter.state, trashN: trashAfter.length }));
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

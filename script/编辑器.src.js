@@ -39,7 +39,7 @@
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION = '6.16.0';
+  const VERSION = '6.17.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -152,9 +152,9 @@
   /* v6.0.0 分类提示词：默认提示词 = 03 写入协议里该类键行 + 归属写法行（与 ext/rules.js CAT_DEFAULT_PROMPTS 由 test-drift 守一致） */
   const CAT_DEFAULT_PROMPTS = {
     "世界规则": "世界规则（必填：适用范围、规则内容）",
-    "地理环境": "地理环境（必填：介绍。可写 位置:方位、上级:地名 —— 地理是树，子条目挂上级下）\n地理：需要上级时才建上级；建好上级，就把该挂其下的现有条目用 ~ 地理环境｜子条目｜上级:新上级 移入。",
+    "地理环境": "地理环境（必填：介绍。可写 位置:方位、上级:地名 —— 地理是树，子条目挂上级下；仅纯地域/建筑空间，学校/医院/警局/公司等有人员编制的机构勿只建进地理环境）\n地理：需要上级时才建上级；建好上级，就把该挂其下的现有条目用 ~ 地理环境｜子条目｜上级:新上级 移入。",
     "律法制度": "律法制度（必填：内容、适用范围）",
-    "势力组织": "势力组织（必填：介绍。可写 类型:国家 / 政府机构 / 军队 / 协会 / 宗门帮派 / 教会 / 家族 / 公司 / 学校 / 医院 / 基金会 / 俱乐部 / 其他）",
+    "势力组织": "势力组织（必填：介绍。可写 类型:国家 / 政府机构 / 军队 / 协会 / 宗门帮派 / 教会 / 家族 / 公司 / 学校 / 医院 / 基金会 / 俱乐部 / 其他；凡有师生/职员/成员编制的机构一律建入本类再用 位置 挂地理）",
     "角色": "角色（可写 类别:人物 / 动物。人物必填：性别、年龄、性格、种族、外貌，另有 衣装、技能、爱好、习惯、性癖、补充、当前动作、内心想法。动物必填：性别、种族，另有 年龄、性格、外貌、衣装、习惯、补充、当前动作、内心想法；动物没有技能和性癖）\n衣装：此刻穿着；换装 / 衣着明显变化时 ~ 角色｜名｜衣装:当前穿戴（不写换衣过程，不把衣服写进外貌）。\n技能：事实能力 / 专长 / 境界（只写人物与玩家，无数值等级；动物没有技能）；正文明确展示、习得或变动时 ~ 角色｜名｜技能:…，没写到空着不编造。\n秘密：客观隐藏事实（只写人物与玩家，动物无秘密）；仅在正文明确交代秘密或有人明确得知秘密时写 % 角色名｜秘密内容｜知晓:人1,人2（省略或「仅本人」= 仅本人；追加知晓人用 % 角色名｜关键词｜知晓+:新知晓人）；严禁编造或删除秘密。\n习惯与性癖：习惯 = 长期稳定的日常小习惯 / 癖好，性癖 = 亲密关系里的长期偏好（只写人物与玩家，动物没有性癖）；正文明确写到或新揭示时用 ~ 角色｜名｜习惯:…（或 性癖:…）补写 / 覆盖；没写到就空着，不编造、不每轮复述。\n当前状态：当前动作 = 此刻正在做的事 / 处境（客观可见）；内心想法 = 此刻心里的念头（未必说出口）；都只写当下、二三十字以内，不复述性格。变了才用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖，没变不要每轮复述。",
     "器物": "器物（必填：介绍。可选：特殊功能）",
     "历史": "历史（必填：历史内容）\n「历史」只记正文没演出来的世界背景与旧事（只被暗示的前置旧事、从未交代的背景）；正文已写出的不记。",
@@ -1682,6 +1682,118 @@
       toast('error', '保存失败：' + e.message);
       return false;
     }
+  }
+
+  /* v6.17.0：机构 vs 地理防误建 —— 按标题猜测势力组织二级类型（默认「其他」） */
+  function guessOrgSubByTitle(title) {
+    const t = String(title || '').trim();
+    if (!t) return '其他';
+    if (/(学校|中学|小学|高中|初中|大学|学院|学堂|书院|职校|幼儿园)$/.test(t)) return '学校';
+    if (/(医院|诊所|卫生院|医馆|疗养院|药房)$/.test(t)) return '医院';
+    if (/(警局|警察局|派出所|公安局|消防局|消防队|法院|检察院|市政厅|政府|衙门|署|局)$/.test(t)) return '政府机构';
+    if (/(军|军队|军团|营|团|旅|师|卫队|骑士团|守备队)$/.test(t)) return '军队';
+    if (/(公司|集团|企业|商行|商会|银行|工厂|厂|事务所|工作室|酒店|商场|超市)$/.test(t)) return '公司';
+    if (/(教会|教堂|神殿|寺庙|道观|教廷|修道院)$/.test(t)) return '教会';
+    if (/(宗门|帮派|门派|帮|派|宗|教|阁|楼|谷|殿|堂)$/.test(t)) return '宗门帮派';
+    if (/(家族|世家|氏族)$/.test(t)) return '家族';
+    if (/(基金会)$/.test(t)) return '基金会';
+    if (/(俱乐部|社团)$/.test(t)) return '俱乐部';
+    if (/(协会|联盟|公会|学会|研究所|研究院|实验室)$/.test(t)) return '协会';
+    if (/(帝国|王国|共和国|联邦|公国|王朝)$/.test(t)) return '国家';
+    return '其他';
+  }
+
+  /* v6.17.0：将误建在「地理环境」的机构条目无损迁移到「势力组织」
+   * opts: { sub?, dry? } */
+  function migrateGeoToOrg(base, itemId, opts) {
+    opts = opts || {};
+    if (!base || !Array.isArray(base.cats)) return { ok: false, why: '设定库无效' };
+    if (typeof isCatOff === 'function' && isCatOff('势力组织')) return { ok: false, why: '「势力组织」分类已停用，请先启用' };
+    const loc = findItemById(base, itemId);
+    if (!loc || !loc.item) return { ok: false, why: '条目不存在' };
+    if (loc.cat !== '地理环境') return { ok: false, why: '该条目不在「地理环境」分类中' };
+    const it = loc.item;
+    if (it.rel || it.player) return { ok: false, why: '不能迁移关系或玩家条目' };
+    if (it.lock === true) return { ok: false, why: '条目已锁定，请先解锁再迁移' };
+    const title = String(it.title || '').trim();
+    const geoCat = base.cats.find((c) => c && c.name === '地理环境');
+    let orgCat = base.cats.find((c) => c && c.name === '势力组织');
+    if (!orgCat) {
+      orgCat = { id: uid('c'), name: '势力组织', items: [] };
+      base.cats.push(orgCat);
+    }
+    const dup = (orgCat.items || []).find((x) => x && !x.rel && String(x.title || '').trim() === title);
+    if (dup) return { ok: false, why: '势力组织下已存在同名条目「' + title + '」，请用合并功能处理' };
+
+    const oldParentId = String(it.parent || '');
+    const oldPosText = String((it.fields && it.fields['位置']) || '').trim();
+    let intro = String((it.fields && it.fields['介绍']) || '').trim() || '不详';
+    const validParent = oldParentId
+      ? ((geoCat && geoCat.items) || []).find((x) => x && !x.rel && x.id === oldParentId && x.id !== it.id)
+      : null;
+
+    // 1. 地理子节点上提，避免悬空 parent
+    let liftedChildren = 0;
+    for (const ch of ((geoCat && geoCat.items) || [])) {
+      if (!ch || ch.rel || ch.id === it.id) continue;
+      if (String(ch.parent || '') === it.id) {
+        if (validParent) ch.parent = validParent.id;
+        else delete ch.parent;
+        liftedChildren++;
+      }
+    }
+
+    // 2. 迁移本体（保留 id / title / trigger / sticky / follow / on / orgLock）
+    const geoIdx = geoCat.items.indexOf(it);
+    if (geoIdx >= 0) geoCat.items.splice(geoIdx, 1);
+    delete it.parent;
+    const sub = String(opts.sub || '').trim() || guessOrgSubByTitle(title);
+    it.sub = sub;
+    if (!validParent && oldPosText && intro.indexOf(oldPosText) < 0) {
+      intro += '（位置：' + oldPosText + '）';
+    }
+    it.fields = { '介绍': intro };
+    orgCat.items.push(it);
+
+    // 3. 校验已有关系边：仍合法保留，不再合法移入回收站（可撤销/恢复）
+    const relCat = base.cats.find((c) => c && c.name === REL_CAT_NAME);
+    let droppedRels = 0;
+    if (relCat && Array.isArray(relCat.items)) {
+      for (let i = relCat.items.length - 1; i >= 0; i--) {
+        const e = relCat.items[i];
+        if (!e || !e.rel) continue;
+        if (e.rel.a !== it.id && e.rel.b !== it.id) continue;
+        const la = findItemById(base, e.rel.a);
+        const lb = findItemById(base, e.rel.b);
+        if (!la || !lb || !relEndsOk(e.rel.kind, la, lb)) {
+          relCat.items.splice(i, 1);
+          droppedRels++;
+          if (!opts.dry) {
+            try {
+              pushTrash({ at: Date.now(), kind: 'item', catId: relCat.id, catName: relCat.name, idx: i, item: JSON.parse(JSON.stringify(e)) });
+            } catch (err) {}
+          }
+        }
+      }
+    }
+
+    // 4. 原有效上级自动升格为「位置」关系边
+    let promotedPlace = false;
+    if (validParent && typeof relUpsert === 'function') {
+      const rp = relUpsert(base, 'place', it.id, validParent.id, oldPosText, '', { dry: true, noFx: true });
+      promotedPlace = !!(rp && rp.ok);
+    }
+
+    return {
+      ok: true,
+      id: it.id,
+      title,
+      sub,
+      liftedChildren,
+      droppedRels,
+      promotedPlace,
+      keptPosInIntro: !validParent && !!oldPosText,
+    };
   }
 
   /* ---------- 2. 把设定渲染成注入文本（v2：字段模板 + 地理树 + 固定关系） ---------- */
@@ -3593,6 +3705,12 @@
 
   /* 建 / 更新一条固定关系。返回 { ok, id?, why?, created?, updated?, existed? }。
    * opts: { dry, noFx, id }（dry/noFx 时不写回收站、不进反馈） */
+  function relEndLabel(loc) {
+    if (!loc) return '未知';
+    const cat = String(loc.cat || '');
+    const sub = (cat === '角色' && loc.item && loc.item.sub) ? String(loc.item.sub) : '';
+    return sub ? (cat + '·' + sub) : cat;
+  }
   function relUpsert(base, kind, aId, bId, ab, ba, opts) {
     opts = opts || {};
     const def = REL_DEFS[kind];
@@ -3602,7 +3720,14 @@
     const la = findItemById(base, aId), lb = findItemById(base, bId);
     if (!la || !lb) return { ok: false, why: '关系端点条目不存在' };
     if (!relEndsOk(kind, la, lb)) {
-      return { ok: false, why: '「' + String(la.item.title || '') + '」与「' + String(lb.item.title || '') + '」之间不允许「' + def.label + '」关系（可用：' + relAllowedHint(la, lb) + '）' };
+      const catA = relEndLabel(la), catB = relEndLabel(lb);
+      let extra = '';
+      if (kind === 'affil' && la.cat === '角色' && lb.cat === '地理环境') {
+        extra = '；目标在「地理环境」，学校/医院/公司等机构需放「势力组织」才可挂「隶属」';
+      } else if (kind === 'place' && la.cat === '地理环境' && lb.cat === '地理环境') {
+        extra = '；两个条目都在「地理环境」，纯上下级请改用 ~ 地理环境｜子条目｜上级:父条目，机构则先移至「势力组织」';
+      }
+      return { ok: false, why: '「' + String(la.item.title || '') + '」（' + catA + '）与「' + String(lb.item.title || '') + '」（' + catB + '）之间不允许「' + def.label + '」关系（可用：' + relAllowedHint(la, lb) + '）' + extra };
     }
     let x = String(ab == null ? '' : ab).trim();
     let y = String(ba == null ? '' : ba).trim();
@@ -7352,6 +7477,11 @@
       const acts = [];
       /* 未生效的记录：解析规则补强后，原样再跑一次 —— 不让用户手抄那一大段。
        * 只有存了完整原文的项才给这个按钮（老数据没有 raw，点了也建不出整条）。 */
+      const geoTarget = (!resolved && typeof fbGeoToOrgTarget === 'function') ? fbGeoToOrgTarget(x, base) : null;
+      if (geoTarget) {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbgeo2org="' + esc(x.id) + '"'
+          + ' title="将「' + esc(geoTarget.title) + '」无损移至「势力组织·' + esc(geoTarget.sub) + '」并重试建立隶属关系">移至势力组织并重试</button>');
+      }
       if (!resolved && x.raw && String(x.title || '') === '未生效的记录') {
         acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbretry="' + esc(x.id) + '"'
           + ' title="用补好的解析规则把原文再跑一次">重试</button>');
@@ -7504,6 +7634,85 @@
     } else {
       toast('warning', '重扫了 ' + ops.length + ' 行，一条都没过 —— 看下方原因。');
     }
+  }
+
+  function fbGeoToOrgTarget(x, base) {
+    if (!x || (x.state && x.state !== 'open')) return null;
+    if (String(x.title || '') !== '未生效的记录' || !x.raw) return null;
+    if (typeof isCatOff === 'function' && isCatOff('势力组织')) return null;
+    const op = (typeof weParseLine === 'function') ? weParseLine(x.raw) : null;
+    if (!op || op.sym !== '=' || op.del || !Array.isArray(op.parts) || op.parts.length < 2) return null;
+    const aTok = String(op.parts[0] || '').trim();
+    const bTok = String(op.parts[1] || '').trim();
+    if (!aTok || !bTok) return null;
+    const rest = op.parts.slice(2).map((s) => String(s == null ? '' : s).trim()).filter(Boolean);
+    let typeWord = '';
+    let hasACall = false;
+    for (const seg of rest) {
+      const kv = (typeof weKV === 'function') ? weKV(seg) : null;
+      if (kv && /^(甲称|称谓)$/.test(kv.k)) { hasACall = true; continue; }
+      if (kv && /^(乙称)$/.test(kv.k)) continue;
+      if (kv && /^(类型|关系)$/.test(kv.k)) { typeWord = kv.v; continue; }
+      if (!typeWord) typeWord = seg;
+    }
+    const isAffilIntent = typeWord === '隶属' || (!typeWord && hasACall);
+    if (!isAffilIntent) return null;
+    const b = base || readBase();
+    const findExact = (tok) => {
+      for (const c of (b.cats || [])) {
+        if (!c || c.name === REL_CAT_NAME) continue;
+        for (const it of (c.items || [])) {
+          if (!it || it.rel) continue;
+          if (String(it.title || '').trim() === tok) return { cat: c.name, item: it };
+        }
+      }
+      return null;
+    };
+    const locA = findExact(aTok);
+    const locB = findExact(bTok);
+    if (!locA || !locB) return null;
+    if (locA.cat !== '角色' || (locA.item.sub && locA.item.sub === '动物')) return null;
+    if (locB.cat !== '地理环境' || locB.item.lock === true || locB.item.player) return null;
+    const orgCat = (b.cats || []).find((c) => c && c.name === '势力组织');
+    const bTitle = String(locB.item.title || '').trim();
+    if (orgCat && (orgCat.items || []).some((it) => it && !it.rel && String(it.title || '').trim() === bTitle)) return null;
+    return {
+      itemId: locB.item.id,
+      title: bTitle,
+      sub: (typeof guessOrgSubByTitle === 'function') ? guessOrgSubByTitle(bTitle) : '其他',
+    };
+  }
+
+  function fbGeoToOrgAndRetry(id) {
+    const o = readFb();
+    const it = o.items.find((x) => x && x.id === id);
+    if (!it) return { ok: false, why: '反馈项不存在' };
+    const base = readBase();
+    const target = fbGeoToOrgTarget(it, base);
+    if (!target) { toast('warning', '当前条目不满足一键迁移条件'); return { ok: false, why: '不满足迁移条件' }; }
+    const op = weParseLine(it.raw);
+    if (!op) { toast('warning', '原文解析失败'); return { ok: false, why: '原文解析失败' }; }
+    pushSnapshot('移至势力组织并重试前');
+    const mRes = migrateGeoToOrg(base, target.itemId);
+    if (!mRes.ok) { toast('warning', mRes.why || '迁移失败'); return mRes; }
+    const aRes = weApply([op], { allowAdd: true, manual: true, base, dry: true, fbMkey: it.mkey, floor: it.floor });
+    writeBase(base);
+    if (aRes && aRes.done && aRes.done.length) {
+      it.state = 'done';
+      o.items = o.items.filter((x) => x === it || !(x && x.state === 'open' && String(x.raw || '') === String(it.raw || '')));
+      writeFb(o);
+      try { inject(); } catch (e) {}
+      try { rerender(); } catch (e) {}
+      toast('success', '已迁移「' + mRes.title + '」至势力组织·' + mRes.sub + '并建立隶属关系');
+      return { ok: true, migrate: mRes, retry: aRes };
+    }
+    const why = (aRes && aRes.skip && aRes.skip[0] && aRes.skip[0].why) || '关系重试未生效';
+    it.problem = why + ' ｜ 原文：' + String(it.raw).slice(0, 120);
+    writeFb(o);
+    try { inject(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    toast('warning', '已迁移至势力组织，但关系重试未生效：' + why);
+    return { ok: false, migrate: mRes, retry: aRes, why };
   }
 
   function fbRetry(id) {
@@ -7852,6 +8061,7 @@
       firstLine,
       relExs.length ? ('关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：' + relExs.join('；') + '。') : '',
       (!isCatOff('势力组织') && !isCatOff('地理环境')) ? '位置只挂最具体一处（有下级就别再挂上级）；多校区各一条、甲称写校区名。' : '',
+      (!isCatOff('势力组织') && !isCatOff('地理环境')) ? '机构归类：学校/医院/警局/公司/教会/宗门等有师生/职员/成员编制的机构一律建入「势力组织」再用 位置 挂地理，不要只建进「地理环境」。' : '',
       !isCatOff('地理环境') ? '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。' : '',
       '· 本轮最多 ' + cap + ' 条新增（字段键照常驻协议；正文写明的照抄，不许用「不详」盖掉已有值；+ 只新建，改已有用 ~）；'
         + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 ' + WE_MAX_NEW + ' 条）；改、关系、删、提问不限')
@@ -9219,9 +9429,47 @@
       push('info', 'orphan_rel', '无关系孤儿条目（' + orphans.length + ' 条）',
         orphans.slice(0, 8).join('、') + (orphans.length > 8 ? ' 等' : ''));
     }
+    // 9. 地理条目疑似机构误建（学校/医院/警局/公司等）
+    const GEO_ORG_RE = /(中学|小学|高中|初中|大学|学院|学校|学堂|书院|医院|诊所|卫生院|警局|警察局|派出所|公安局|消防局|消防队|法院|检察院|公司|集团|工厂|银行|教会|教堂|宗门|帮派|门派|协会|俱乐部|基金会|电视台|报社|图书馆|博物馆|实验室|研究所|研究院)$/;
+    const GEO_SPACE_EXCLUDE_RE = /(教室|操场|宿舍|食堂|走廊|门口|大门|广场|街|路|巷|桥|公园|山|河|湖|海|镇|村|城|区|楼道|楼顶|天台|停车场|球场|礼堂|体育馆|病房|急诊室|办公室|大厅|校门|院门|分校区|校区)$/;
+    if (!isCatOff('势力组织') && !isCatOff('地理环境')) {
+      const geoCatAudit = (b.cats || []).find((c) => c && c.name === '地理环境');
+      const orgCatAudit = (b.cats || []).find((c) => c && c.name === '势力组织');
+      const orgNames = new Set(((orgCatAudit && orgCatAudit.items) || []).filter((x) => x && !x.rel).map((x) => String(x.title || '').trim()));
+      for (const it of ((geoCatAudit && geoCatAudit.items) || [])) {
+        if (!it || it.rel || it.player || it.lock === true || !isItemOn(it)) continue;
+        const t = String(it.title || '').trim();
+        if (!t || orgNames.has(t)) continue;
+        if (GEO_SPACE_EXCLUDE_RE.test(t)) continue;
+        if (GEO_ORG_RE.test(t)) {
+          const guessSub = (typeof guessOrgSubByTitle === 'function') ? guessOrgSubByTitle(t) : '其他';
+          push('warn', 'geo_looks_like_org', '疑似机构误建在地理：' + t,
+            '学校/医院/警局/公司等机构宜归入「势力组织·' + guessSub + '」，才可挂「隶属」关系（迁移后原上级自动转为位置关系）',
+            { itemId: it.id, geoToOrg: true });
+        }
+      }
+    }
     const counts = { error: 0, warn: 0, info: 0 };
     for (const x of items) if (counts[x.level] != null) counts[x.level]++;
     return { items, counts };
+  }
+
+  function auditMigrateGeoToOrg(itemId) {
+    const base = readBase();
+    const loc = findItemById(base, itemId);
+    if (!loc || !loc.item) { toast('warning', '条目已不存在'); return { ok: false, why: '条目不存在' }; }
+    pushSnapshot('体检：移至势力组织前');
+    const res = migrateGeoToOrg(base, itemId);
+    if (!res.ok) {
+      toast('warning', res.why || '迁移失败');
+      return res;
+    }
+    writeBase(base);
+    try { inject(); } catch (e) {}
+    try { openLocalAuditSheet(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    toast('success', '已将「' + res.title + '」移至势力组织·' + res.sub + (res.promotedPlace ? '（原上级已转为位置关系）' : ''));
+    return res;
   }
 
   function openLocalAuditSheet() {
@@ -9231,6 +9479,9 @@
     const lvlLabel = { error: '严重', warn: '警告', info: '提示' };
     const rows = sorted.map((x) => {
       const acts = [];
+      if (x.geoToOrg && x.itemId) {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-auditgeo2org="' + esc(x.itemId) + '">移至势力组织</button>');
+      }
       if (x.mergePair && x.mergePair.length === 2) {
         acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-mergepair="' + esc(x.mergePair[0] + '|' + x.mergePair[1]) + '">去合并</button>');
       }
@@ -12440,6 +12691,9 @@
       }
       for (const ln of promptLines(d.name)) out.push(ln);
     }
+    if (!isCatOff('势力组织') && !isCatOff('地理环境')) {
+      out.push('  归类边界（防误建）：学校 / 医院 / 警局 / 公司 / 教会 / 宗门等有师生、职员或成员编制的机构一律建入「势力组织」，需要地理归属时再用 = 机构｜地点｜位置 挂到「地理环境」；不要只建进「地理环境」，否则无法挂「隶属」关系。');
+    }
     return out.join('\n');
   }
   function mgrSystemPrompt(task) {
@@ -12516,6 +12770,7 @@
       '  关联：= 历史｜人物/势力组织/地理环境｜关联  （多个目标用英文逗号隔开）',
       '  解除：- = 甲｜乙｜关系类型',
       '  器物不能与器物连；世界规则 / 律法制度 / 力量体系不参与关系。',
+      '  写入前自查：「隶属」的乙方必须是「势力组织」；若目标机构在「地理环境」，请先改建/提醒迁入「势力组织」再用「位置」挂地理。',
       '',
       '【触发词整理（原整理功能合并进来）】',
       '  - 触发词是正文里真会出现的叫法 / 别名（2–20 字，不用虚词 / 代词，不要与其他条目的标题完全相同）。',
@@ -17429,6 +17684,8 @@
         'data-sjda-weundo':     (v) => weUndoFloor(v),
         'data-sjda-welock':     (v) => weToggleLock(v),
         'data-sjda-fbnew':      (v) => fbNewFrom(v),
+        'data-sjda-fbgeo2org':  (v) => fbGeoToOrgAndRetry(v),
+        'data-sjda-auditgeo2org': (v) => auditMigrateGeoToOrg(v),
         'data-sjda-fbretry':    (v) => fbRetry(v),
         'data-sjda-fbrescan':   () => fbRescanLast(),
         'data-sjda-fbdone':     (v) => fbMark(v, 'done'),
@@ -18899,7 +19156,14 @@
     if (relEndsOk(kind, locB, locA)) {
       return { why: both() + '之间「' + tw + '」方向反了：把「甲」写在前面（甲称:X 表示甲是乙的X；如 = 角色｜势力｜甲称:学生）' };
     }
-    return { why: both() + '之间不允许「' + tw + '」关系；可用：' + relAllowedHint(locA, locB) };
+    const catA = relEndLabel(locA), catB = relEndLabel(locB);
+    let extra = '';
+    if (kind === 'affil' && ((locA.cat === '角色' && locB.cat === '地理环境') || (locB.cat === '角色' && locA.cat === '地理环境'))) {
+      extra = '；目标在「地理环境」，学校/医院/公司等机构需放「势力组织」才可挂「隶属」（可点反馈卡「移至势力组织并重试」）';
+    } else if (kind === 'place' && locA.cat === '地理环境' && locB.cat === '地理环境') {
+      extra = '；两个条目都在「地理环境」，纯上下级请改用 ~ 地理环境｜子条目｜上级:父条目，机构则先移至「势力组织」';
+    }
+    return { why: '「' + na + '」（' + catA + '）与「' + nb + '」（' + catB + '）之间不允许「' + tw + '」关系；可用：' + relAllowedHint(locA, locB) + extra };
   }
 
   /* `=` 行：建固定关系（多目标仅「关联」支持逗号分隔）。 */

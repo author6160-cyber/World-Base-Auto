@@ -1123,6 +1123,12 @@
 
   /* 建 / 更新一条固定关系。返回 { ok, id?, why?, created?, updated?, existed? }。
    * opts: { dry, noFx, id }（dry/noFx 时不写回收站、不进反馈） */
+  function relEndLabel(loc) {
+    if (!loc) return '未知';
+    const cat = String(loc.cat || '');
+    const sub = (cat === '角色' && loc.item && loc.item.sub) ? String(loc.item.sub) : '';
+    return sub ? (cat + '·' + sub) : cat;
+  }
   function relUpsert(base, kind, aId, bId, ab, ba, opts) {
     opts = opts || {};
     const def = REL_DEFS[kind];
@@ -1132,7 +1138,14 @@
     const la = findItemById(base, aId), lb = findItemById(base, bId);
     if (!la || !lb) return { ok: false, why: '关系端点条目不存在' };
     if (!relEndsOk(kind, la, lb)) {
-      return { ok: false, why: '「' + String(la.item.title || '') + '」与「' + String(lb.item.title || '') + '」之间不允许「' + def.label + '」关系（可用：' + relAllowedHint(la, lb) + '）' };
+      const catA = relEndLabel(la), catB = relEndLabel(lb);
+      let extra = '';
+      if (kind === 'affil' && la.cat === '角色' && lb.cat === '地理环境') {
+        extra = '；目标在「地理环境」，学校/医院/公司等机构需放「势力组织」才可挂「隶属」';
+      } else if (kind === 'place' && la.cat === '地理环境' && lb.cat === '地理环境') {
+        extra = '；两个条目都在「地理环境」，纯上下级请改用 ~ 地理环境｜子条目｜上级:父条目，机构则先移至「势力组织」';
+      }
+      return { ok: false, why: '「' + String(la.item.title || '') + '」（' + catA + '）与「' + String(lb.item.title || '') + '」（' + catB + '）之间不允许「' + def.label + '」关系（可用：' + relAllowedHint(la, lb) + '）' + extra };
     }
     let x = String(ab == null ? '' : ab).trim();
     let y = String(ba == null ? '' : ba).trim();

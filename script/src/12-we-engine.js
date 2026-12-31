@@ -1147,7 +1147,14 @@
     if (relEndsOk(kind, locB, locA)) {
       return { why: both() + '之间「' + tw + '」方向反了：把「甲」写在前面（甲称:X 表示甲是乙的X；如 = 角色｜势力｜甲称:学生）' };
     }
-    return { why: both() + '之间不允许「' + tw + '」关系；可用：' + relAllowedHint(locA, locB) };
+    const catA = relEndLabel(locA), catB = relEndLabel(locB);
+    let extra = '';
+    if (kind === 'affil' && ((locA.cat === '角色' && locB.cat === '地理环境') || (locB.cat === '角色' && locA.cat === '地理环境'))) {
+      extra = '；目标在「地理环境」，学校/医院/公司等机构需放「势力组织」才可挂「隶属」（可点反馈卡「移至势力组织并重试」）';
+    } else if (kind === 'place' && locA.cat === '地理环境' && locB.cat === '地理环境') {
+      extra = '；两个条目都在「地理环境」，纯上下级请改用 ~ 地理环境｜子条目｜上级:父条目，机构则先移至「势力组织」';
+    }
+    return { why: '「' + na + '」（' + catA + '）与「' + nb + '」（' + catB + '）之间不允许「' + tw + '」关系；可用：' + relAllowedHint(locA, locB) + extra };
   }
 
   /* `=` 行：建固定关系（多目标仅「关联」支持逗号分隔）。 */

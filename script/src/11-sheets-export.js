@@ -2630,6 +2630,8 @@
         'data-sjda-weundo':     (v) => weUndoFloor(v),
         'data-sjda-welock':     (v) => weToggleLock(v),
         'data-sjda-fbnew':      (v) => fbNewFrom(v),
+        'data-sjda-fbgeo2org':  (v) => fbGeoToOrgAndRetry(v),
+        'data-sjda-auditgeo2org': (v) => auditMigrateGeoToOrg(v),
         'data-sjda-fbretry':    (v) => fbRetry(v),
         'data-sjda-fbrescan':   () => fbRescanLast(),
         'data-sjda-fbdone':     (v) => fbMark(v, 'done'),

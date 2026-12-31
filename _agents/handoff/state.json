@@ -17,9 +17,9 @@
     "title": "机构vs地理防误建四重防线、关系报错标明分类与一键无损迁移（v6.17.0）",
     "docPath": "_docs/方案-v6.17.0-机构地理防误建与一键迁移纠偏.md",
     "mode": "planned",
-    "phase": "READY_FOR_DEV",
+    "phase": "READY_FOR_REVIEW",
     "round": 1,
-    "updatedAt": "2026-12-31T07:48:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2026-12-31T07:57:00Z",
+    "updatedBy": "worker"
   }
 }
