@@ -816,6 +816,59 @@ console.log('\n=== 10. v6.10.0：stripPlotDirectives / insertPlotTagAtSelection 
         reqGuard[4].mes === '头3【设定：未入库保留】尾3', JSON.stringify(reqGuard[4].mes));
       check('防丢保险：最新用户楼层保留【设定】与【剧情】',
         reqGuard[6].mes === '最新【设定：当前保留】【剧情：当前剧情】', JSON.stringify(reqGuard[6].mes));
+
+      // Round 2: JSON 字符串形态 sjda_ops（真机 kvSlot.write 存储格式）
+      cMock.chatMetadata.sjda_ops = JSON.stringify({
+        patches: {
+          [weKeyTest(aiSynced)]: { lines: ['+ 角色｜林知夏'] },
+          [weKeyTest(aiWorldOff)]: { lines: [], worldOff: true },
+        },
+      });
+      const reqStr = [
+        { is_user: true, mes: '头S【设定：字符串已入库】尾S' },
+        aiSynced,
+        { is_user: true, mes: '头W【设定：字符串worldOff】尾W' },
+        aiWorldOff,
+        { is_user: true, mes: '最新S【设定：保留】' },
+      ];
+      await extMod.worldBaseAutoInterceptor(reqStr, 0, () => {}, 'normal');
+      check('防丢保险（R2）：JSON 字符串 sjda_ops 下已入库【设定：…】正常剥离且 worldOff 暂缓',
+        reqStr[0].mes === '头S尾S' && reqStr[2].mes === '头W【设定：字符串worldOff】尾W',
+        JSON.stringify([reqStr[0].mes, reqStr[2].mes]));
+
+      // Round 2: 面板手改封存 basis（patches 被清空但 basis.n 与 last/mgrLast 已记录）继续剥离
+      cMock.chatMetadata.sjda_ops = JSON.stringify({
+        basis: { n: 2 },
+        patches: {},
+        last: { mesId: 1 },
+      });
+      const reqSealed = [
+        { is_user: true, mes: '头B【设定：封存前已入库】尾B' },
+        aiUnsynced,
+        { is_user: true, mes: '头U【设定：封存后未入库】尾U' },
+        { is_user: false, mes: '新AI未入库' },
+        { is_user: true, mes: '最新B【设定：保留】' },
+      ];
+      await extMod.worldBaseAutoInterceptor(reqSealed, 0, () => {}, 'normal');
+      check('防丢保险（R2）：面板编辑封存 basis 后旧楼层继续剥离，新未入库楼层暂缓',
+        reqSealed[0].mes === '头B尾B' && reqSealed[2].mes === '头U【设定：封存后未入库】尾U',
+        JSON.stringify([reqSealed[0].mes, reqSealed[2].mes]));
+
+      // Round 2: 首次初始化空 basis（无 last / mgrLast，maxRecIdx = -1）不误剥离
+      cMock.chatMetadata.sjda_ops = JSON.stringify({
+        basis: { n: 4 },
+        patches: {},
+      });
+      const reqInitBasis = [
+        { is_user: true, mes: '头I【设定：初始空basis暂缓】尾I' },
+        aiUnsynced,
+        { is_user: true, mes: '最新I【设定：保留】' },
+      ];
+      await extMod.worldBaseAutoInterceptor(reqInitBasis, 0, () => {}, 'normal');
+      check('防丢保险（R2）：无 last/mgrLast 的初始空 basis 不误剥离历史【设定：…】',
+        reqInitBasis[0].mes === '头I【设定：初始空basis暂缓】尾I',
+        JSON.stringify(reqInitBasis[0].mes));
+
       extMod.teardownExtension();
     }
 

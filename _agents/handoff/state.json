@@ -17,9 +17,9 @@
     "title": "用户输入【设定】标签主/副API双端闭环与原生快速回复栏融合（v6.16.0）",
     "docPath": "_docs/方案-v6.16.0-用户输入设定标签与原生快速回复栏融合.md",
     "mode": "planned",
-    "phase": "CHANGES_REQUESTED",
+    "phase": "READY_FOR_REVIEW",
     "round": 2,
-    "updatedAt": "2026-12-31T07:29:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2026-12-31T07:31:00Z",
+    "updatedBy": "worker"
   }
 }

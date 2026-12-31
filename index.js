@@ -1434,10 +1434,17 @@ export async function worldBaseAutoInterceptor(chat, contextSize, abort, type) {
       if (chat[i] && chat[i].is_user) { lastUserIdx = i; break; }
     }
     let patches = {};
+    let basisN = -1;
+    let maxRecIdx = -1;
     try {
       const c = getCtx();
-      const ops = c && c.chatMetadata && c.chatMetadata.sjda_ops;
+      const rawOps = c && c.chatMetadata && c.chatMetadata.sjda_ops;
+      const ops = typeof rawOps === 'string' ? JSON.parse(rawOps) : rawOps;
       if (ops && ops.patches && typeof ops.patches === 'object') patches = ops.patches;
+      if (ops && ops.basis && Number.isFinite(Number(ops.basis.n))) basisN = Number(ops.basis.n);
+      const lastMesId = (ops && ops.last && ops.last.mesId != null && Number.isFinite(Number(ops.last.mesId))) ? Number(ops.last.mesId) : -1;
+      const mgrLastIdx = (ops && ops.mgrLast && ops.mgrLast.floor != null && Number.isFinite(Number(ops.mgrLast.floor))) ? (Number(ops.mgrLast.floor) - 1) : -1;
+      maxRecIdx = Math.max(lastMesId, mgrLastIdx);
     } catch (e) {}
     if (lastUserIdx > 0) {
       for (let i = 0; i < lastUserIdx; i++) {
@@ -1449,7 +1456,9 @@ export async function worldBaseAutoInterceptor(chat, contextSize, abort, type) {
           if (!nxt) continue;
           if (nxt.is_user) break;
           const p = patches[floorWeKey(nxt)];
-          stripSetting = !!(p && !p.worldOff);
+          if (p) stripSetting = !p.worldOff;
+          else if (j < basisN && j <= maxRecIdx) stripSetting = true;
+          else stripSetting = false;
           break;
         }
         const cleaned = stripInputTags(m.mes, { plot: true, setting: stripSetting });
@@ -1564,6 +1573,7 @@ function bindDisplayHooks() {
     ensureMessageFormatterHook();
     clearLegacyRuleSlots();
     hideAllRenderedMessages();
+    try { syncPlotQuickBar(); } catch (e) {}
     refreshSettingsDrawer();
   };
   const onStream = (streamedText) => {
@@ -1787,8 +1797,16 @@ function ensureQrObserver(doc) {
     || (typeof MutationObserver === 'function' ? MutationObserver : null);
   if (!MO) return;
   try {
-    qrObserver = new MO(() => {
+    qrObserver = new MO((records) => {
       if (!extActive || qrSyncBusy) return;
+      const nonQr = doc.getElementById('nonQRFormItems');
+      if (nonQr && Array.isArray(records) && records.length > 0) {
+        const allInsideNonQr = records.every((rec) => {
+          const t = rec && rec.target;
+          return t && (t === nonQr || (typeof nonQr.contains === 'function' && nonQr.contains(t)));
+        });
+        if (allInsideNonQr) return;
+      }
       scheduleQrResync();
     });
     qrObserver.observe(host, {
