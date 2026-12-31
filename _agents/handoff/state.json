@@ -4,7 +4,7 @@
   "storage": "remote_git",
   "roles": {
     "planner": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/e0c8e814-02be-4d9f-949d-7a21b58ebb84",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/a44dfe74-75c5-4339-b52d-eeea0bf086c4",
       "modelHint": "heavy"
     },
     "worker": {
@@ -13,13 +13,13 @@
     }
   },
   "currentTask": {
-    "id": "T-005",
-    "title": "前端 UI 整体优化（现代精致极简）与悬浮球入口（v6.11.0）",
-    "docPath": "_docs/方案-v6.11.0-前端UI整体优化与悬浮球入口.md",
+    "id": "T-006",
+    "title": "剧情分卷大总结（L1/L2 森林）与事件流水优化（v6.12.0）",
+    "docPath": "_docs/方案-v6.12.0-剧情分卷大总结与事件流水优化.md",
     "mode": "planned",
-    "phase": "DONE",
-    "round": 2,
-    "updatedAt": "2026-12-30T13:23:00Z",
+    "phase": "READY_FOR_DEV",
+    "round": 1,
+    "updatedAt": "2026-12-30T23:59:00Z",
     "updatedBy": "planner"
   }
 }

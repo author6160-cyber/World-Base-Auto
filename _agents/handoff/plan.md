@@ -1,87 +1,84 @@
-# Task T-005: 前端 UI 整体优化（现代精致极简）与悬浮球入口（v6.11.0）
+# Task T-006: 剧情分卷大总结（L1/L2 森林）与事件流水优化（v6.12.0）
 
-> 完整归档方案见：`_docs/方案-v6.11.0-前端UI整体优化与悬浮球入口.md`（与本任务单同步；所有视觉方向与边界契约已锁定，请严格按步骤落地并跑通全量测试）。
+> 完整归档方案见：`_docs/方案-v6.12.0-剧情分卷大总结与事件流水优化.md`（与本任务单同步；用户已拍板 **1.A 可选二级合卷 L2** + **2 默认 30 轮 / 20 条兜底 / 留尾 3 条可调** + **3 自动大总结默认关**）。
 
 ## 1. Goal（目标）
-在 `dev` 分支落地 **v6.11.0**（纯前端展示升级 + 悬浮球入口，**绝对不触碰后台功能、数据结构、规则文本与注入逻辑**）：
-1. **整体前端 UI 优化（现代精致极简 · 1.A + 2.A）**：
-   - 深度重构 `script/src/09-panel.css`（统一浅/深双主题 Tokens、清理重复规则冲突、修复桌面端输入框 `16px` 比例失衡、升级 Toggle Switch / Segmented Control / 细滚动条 / `:focus-visible` / 行内 `code` / 轻动效）；
-   - 轻量精修 7 个主页面、通用浮层、副 API 助手与整库维护的展示层 HTML（玩家页金钱 3 列 KPI 指标卡、配置页卡片分组、设定页 3×2 窄屏工具网格、剧情页状态条语义分级、地理树层级引导线、设置抽屉卡片行、清理散落内联 `style=`）。
-2. **新增可拖拽贴边悬浮球入口（`index.js` + `style.css`）**：
-   - 挂载 `#sjda-fab` 圆形悬浮球（默认右下角、可拖拽自由移动、松手自动吸附左右边缘、纵向比例持久化、位移 `< 6px` 才判定点击打开面板）；
-   - 酒馆扩展抽屉新增 `floatingBall`（默认开启）开关，卸载/停用彻底清理节点与全局事件监听；保留原魔棒菜单与扩展抽屉入口不变；同步精修 `style.css` 宿主抽屉与快捷条样式。
+在 `dev` 分支落地 **v6.12.0**，彻底解决大总结「滚雪球重复压缩失真」「400 字硬截断」「压缩断崖」与事件流水「超过 8 条蒸发记忆黑洞」问题：
+1. **不可变分卷归档（L0 → L1）**：废除「旧总结 + 新事件」混压与 `.slice(-2)` 丢弃；每次仅将未归卷连续事件压缩为独立 L1 分卷并永久保存，自动封卷默认留尾最新 3 条事件不压。
+2. **可选二级合卷（L1 → L2）**：默认开启 `autoL2`——未归属 L2 的完好根 L1 攒满 `4 + 2 = 6` 卷时，自动把最旧 4 卷合为 1 条 L2 总览，**原 L1 完整保留可展开**；支持关闭自动 L2 及手动勾选连续分卷合并。
+3. **森林选择 + 无痛局部降级**：借鉴柏宝书 `selectViewNodes`，删楼/删事件仅让受损分卷降级为其存活子事件，其余完好分卷与旁支 L1 不受影响；支持单卷编辑 / 单卷重生成 / 删卷不删事件。
+4. **事件流水升级 + 保真压缩 Prompt + 旧档兼容**：放宽事件上限并消除 8 条截断黑洞；L1/L2 分层保真提示词并与设定库静态内容分工去重；老聊天旧版总结平滑兼容为第 1 卷。
 
 ## 2. Architecture & Key Contracts（硬性契约与红线）
 - **严禁修改的文件（Out of Scope）**：
-  - `script/src/01-schema.js`、`02-store.js`、`03-render-player.js`、`04-story-inject.js`、`12-we-engine.js`、`13-templates-boot.js`
   - `books/frag/*.md`、`books/sub/*.md`、`books/skeleton.json`、`books/entries.json`
-  - `桌面编辑器.html`；**严禁触碰 `main` 分支**。
-- **不可破坏的测试锚点（务必逐条核对）**：
-  1. 保留全部既有 `data-sjda-*` 属性、既有 `.sjda-*` 类名与交互事件，**不改任何业务逻辑**。
-  2. 玩家页：`[data-sjda-player]` 的 `firstElementChild` 必须仍是 `[data-sjda-playmodebar="1"]`；3 颗 `[data-sjda-playmode]` 按钮文本必须精确为 `玩家模式` / `观察模式` / `上帝模式`（禁插图标字符）；`input[data-sjda-playcausal="1"]` 保留且上帝模式隐藏；`[data-sjda-pfield="金钱"]` 的 3 列 KPI 卡片 `.textContent` 必须继续匹配 `/资产合计\s*<金额>/`、`/负债合计\s*<金额>/`、`/净资产\s*<金额>/`。
-  3. 剧情页：`[data-sjda-story] > .sjda-pfcard` 必须保持为 **4 个直接子元素**（`next` / `scene` / `sum` / `ev`），不得外包额外 div。
-  4. 配置页：主 API 模式下 `[data-sjda-cfgpage]` 内 `.sjda-mgrpick` 数量必须**严格等于 2**（且含 `input[type="radio"]` 与 `span`）。
-  5. `09-panel.css`：**严禁反引号（`` ` ``）或反斜杠（`\`）**；必须保留 `.sjda-catcfgrow`、`.sjda-catcfghead`、`.sjda-trashmain`、`.sjda-forcebadge`、`.sjda-tplold`、`.sjda-nextbeat`；所有 `{}` 与 `@media` 严格平衡闭合；移动端（`max-width: 640px`）输入框保持 `16px` 且面板高度保持 `var(--sjda-h, 100%)`。
-  6. 全仓纯 LF（严禁 CRLF）。
+  - `桌面编辑器.html`、`index.js`、`style.css`
+  - `script/src/01-schema.js`、`02-store.js`、`08-maint.js`、`10b-assist.js`、`12-we-engine.js`
+  - **严禁触碰 `main` 分支**；严禁 `git push --force`。
+- **关键契约（务必逐条遵守）**：
+  1. `sjda_story` 槽键名不变；取消 `summaries.slice(-2)` 丢弃，旧版无 `level/childIds` 的总结条目自动向上兼容为 `level: 1`（无 `eventIds` 时标 `legacy: true` 视作完好原子卷）。
+  2. `autoSum` 严格默认 `false`；`sumCfg` 默认 `{ rounds: 30, events: 20, keepRecent: 3, autoL2: true, l2Batch: 4, l2KeepRecent: 2 }`。
+  3. **自动 L1 触发严格公式**：`unsum = storyUnsummarizedEvents(st)`，`sealable = cfg.keepRecent > 0 ? unsum.slice(0, Math.max(0, unsum.length - cfg.keepRecent)) : unsum`。当 `st.autoSum && sealable.length >= 1` 时：
+     - 轮数到达：`deltaRounds = aiN - Math.min(st.autoSumAt, aiN) >= cfg.rounds` → 封存 `sealable`；
+     - 或条数兜底：`cfg.events > 0 && unsum.length >= cfg.events + cfg.keepRecent` → 封存最旧 `cfg.events` 条；
+     - 同一 `aiN` 仅触发一次（`st.autoSumAt === aiN` 幂等防重）；手动/自动封卷均更新 `st.autoSumAt = aiN`；`storyPruneDeadEvents()` 中若 `aiN < st.autoSumAt` 则钳制回 `aiN`。
+  4. **DOM 稳定锚点**：`[data-sjda-story] > .sjda-pfcard` 必须严格保持 **4 个直接子元素**（`next` / `scene` / `sum` / `ev`）；保留 `data-sjda-sumcard`、`data-sjda-sumview`、`data-sjda-summeta`、`data-sjda-sumstale`（含「已删除的楼层 / 事件」文案）、`data-sjda-sumempty`、`data-sjda-sumadd`、`data-sjda-sumgen`、`data-sjda-sumregen`、`data-sjda-sumedit`、`data-sjda-sumedit-ta`、`data-sjda-sumeditok`、`data-sjda-sumclear`、`data-sjda-sumunsum`、`data-sjda-sumauto`、`data-sjda-sumdone`。其中 `summaryEditSheet(id)` 在 `id` 为空或 `'1'` 时默认编辑最新根总结。
+  5. `script/src/09-panel.css`：**严禁反引号（`` ` ``）或反斜杠（`\`）**，所有 `{}` 与 `@media` 严格闭合；全仓纯 LF。
 
 ## 3. Ordered Steps（执行步骤）
 
 1. **版本递增（`script/src/00-header.js`）**
-   - 将 `VERSION` 升至 `'6.11.0'`。
+   - 将 `VERSION` 升至 `'6.12.0'`。
 
-2. **设计系统与全站面板样式深度重构（`script/src/09-panel.css`）**
-   - 补全现代精致极简双主题 Tokens（`--sjda-elevated`、`--sjda-r-sm/md/lg`、`--sjda-shadow-xs/sm`、`--sjda-ring`、`--sjda-ease`），精调浅/深双主题对比度。
-   - 彻底清理重复覆盖冲突：统一 `.sjda-relrow`、`.sjda-pickhint`、`.sjda-itemrelacts`、`.sjda-geofields`。
-   - 桌面端 `.sjda-input` / `.sjda-textarea` 改为 `13.5px`（仅 `@media (max-width:640px)` 保留 `16px`）；补齐行内 `code` 胶囊样式、细滚动条、`:focus-visible` 光环、按钮 `:active` 轻按压、浮层淡入微缩放（配合 `prefers-reduced-motion: reduce`）。
-   - 控件质感升级：`.sjda-playcausal input[type="checkbox"]` 升级为纯 CSS Toggle Switch 外观；`.sjda-playmode-row` 升级为 Segmented Control 分段容器；`.sjda-mgrpick:has(input:checked)` 高亮选中边框与柔底色。
-   - 补齐并精修：顶栏 `.sjda-head` / `.sjda-actions` 按钮高度与圆角统一、7 Tab 导航激活态、金钱 3 列 KPI（`.sjda-kpi-grid` / `.sjda-kpi` / `.sjda-kpi-k` / `.sjda-kpi-v`）、设定页工具栏桌面 6 列 / 手机 3×2 网格、条目卡键值排版与地理树层级引导线（`.sjda-georow` 嵌套线）、剧情页副 API 状态条状态修饰（`.is-running` / `.is-err` / `.is-ok` / `.is-idle`）与时间线节拍卡、注入页渐进体量条与 `tabular-nums`、配置页 `.sjda-cfgcard` 卡片组、副 API 助手气泡/提案卡/diff 色标、整库维护 diff 高亮、设置浮层卡片行。
+2. **分卷数据模型、森林选择与局部降级（`script/src/04-story-inject.js`）**
+   - 更新常量：`STORY_EVENT_TEXT_MAX = 140`、`STORY_EVENT_TEXT_CLIP = 100`、`STORY_EVENT_MAX_INJECT = 24`、`STORY_EVENT_INJECT_CHARS = 1600`、`STORY_SUM_L1_SOFT = 350`、`STORY_SUM_L1_HARD = 500`、`STORY_SUM_L2_SOFT = 550`、`STORY_SUM_L2_HARD = 750`、`STORY_SUM_CFG_DEF`。
+   - 新增 `storySmartClip(txt, maxLen)`（优先按 `。！？；\n` 句末截断）、`storySumCfgNorm(o)`，升级 `storySumNorm(s)` 与 `storySlot`（支持 `level / seq / childIds / eventIds / timeStart / timeEnd / legacy` 与 `sumCfg`，移除 `.slice(-2)`，老数据无缝归一）。
+   - 实现森林派生与选择算法：
+     - `storyCoveredEventIds(st)`、`storyUnsummarizedEvents(st)`（基于全部 L1 的 `childIds`，不再只看最后一版）；
+     - `storyIsSumIntact(st, node)`、`storyBrokenSummaryIds(st)`、`storySummaryStale(st)`；
+     - `storySelectChronicle(st)`（最小拆解：完好 L2 → 整体注入；受损 L2 → 拆回完好子 L1 + 受损子 L1 降级为存活 L0；完好根 L1 → 整体注入；受损根 L1 → 降级为存活 L0；再合并未归卷 L0 并应用 24 条 / 1600 字安全预算）。
+   - 更新 `storyChronicleInject(st)` 按 `[前情总览N · 范围]` / `[第N卷 · 范围]` + `最近事件：` 渲染；更新 `storyEventLine(e, idx)` 使用 `storySmartClip`。
+   - 在 `storyPruneDeadEvents()` 中钳制 `st.autoSumAt`（删楼导致 `aiN < st.autoSumAt` 时回落），并在删楼/会话切换重置 `UI` 临时勾选状态（如 `UI.sumSel = []`）。
 
-3. **轻量展示层 HTML 精修（仅改展示包装与语义 class，严禁动任何逻辑/事件）**
-   - **`script/src/05-ui-core.js`**：
-     - `playModeBarHtml()`：混写提示加语义类 `.sjda-plothint`；保持 `[data-sjda-playmodebar]` 首子位置、3 颗按钮纯文本与 `data-sjda-playcausal`。
-     - `playerProfileHtml()`：有 `baseCur` 时将金钱汇总改渲染为 `.sjda-kpi-grid` 3 列指标卡（每格保持 `资产合计` / `负债合计` / `净资产` + 空格 + 格式化金额，负净资产加 `.is-neg`），折算说明放下方 `.sjda-kpi-sub`。
-     - `geoTreeHtml()`：给 `depth > 0` 的 `.sjda-georow` 添加 `.sjda-georow-sub`（用于绘制柔和树形引导线）。
-     - `storyMgrBarHtml()`：按当前运行态/错误态/成功态/等待态为 `.sjda-mgrbar` 添加 `is-running` / `is-err` / `is-ok` / `is-idle` 语义类。
-     - `storyPageHtml()`：清理多余内联 `style=`，**保持 4 个直子 `.sjda-pfcard` 结构与顺序完全不变**。
-   - **`script/src/07-ui-pages.js`**：
-     - `buildPanelHtml()` / `dirListHtml()` / `fbPageHtml()` / `injPageHtml()` / `curToolbarHtml()`：清理散落内联 `style=`，为关键展示块补齐语义类（不增删任何 `data-sjda-*` 与按钮功能）。
-   - **`script/src/10-subapi.js`**：
-     - 仅修改 `cfgPageHtml()`（L2534–2575）：用 `.sjda-cfgcard` 分组包装「维护模式与副 API 开关」区和「模型 / 破限」区，清理内联 `style=`；确保主 API 模式下 `.sjda-mgrpick` 严格为 2 个。
-   - **`script/src/10b-assist.js`、`script/src/11-sheets-export.js`、`script/src/08-maint.js`**：
-     - `openSettingsSheet()`（`11-sheets-export.js`）：将 4 个设置项整理为带内置副说明的卡片行列表（保留原 `data-sjda-tplbkp` / `data-sjda-trash` / `data-sjda-diaglog` / `data-sjda-pswitch`）；
-     - `assistBodyHtml()` / `assistProposalCardHtml()`（`10b-assist.js`）与 `openMaint*`（`08-maint.js`）：仅做少量展示 class 对齐与内联 `style=` 清理，绝不触碰任何业务状态与逻辑。
+3. **L1/L2 生成、单卷重生成、合卷、编辑与剧情卷宗 UI（`script/src/07-ui-pages.js`）**
+   - 拆分两套保真提示词：`mgrSummaryL1SystemPrompt` / `mgrSummaryL1UserPrompt`（仅压本卷事件 + 1 行上一卷衔接锚点 + 与设定库去重 + 命题/时间保真）与 `mgrSummaryL2SystemPrompt` / `mgrSummaryL2UserPrompt`（仅压连续 L1，聚焦阶段变化与持续后果）。
+   - 升级 `storyGenSummary(opts)`：
+     - 支持常规封卷（手动默认全压未归卷，支持 `opts.keepRecent`）、自动封卷（`auto: true`，使用 `sealable` 留尾）、单卷重生成（`regen: true, targetId` 原地更新该卷）。
+     - 封卷后写入 `seq / childIds / eventIds / fromFloor / toFloor / timeStart / timeEnd` 并更新 `st.autoSumAt = curAiCount()`。
+   - 新增 `storyMergeL2(opts)` 与 `storyMaybeAutoMergeL2()`（满 `l2Batch + l2KeepRecent` 完好根 L1 时自动合并最旧 `l2Batch` 卷为 L2，保留原 L1）。
+   - 升级 `storyMaybeAutoSummary()` 实现 30 轮增量 / 20 条兜底 / 留尾 3 条，并在自动 L1 成功后串联调用 `storyMaybeAutoMergeL2()`。
+   - 新增 `summaryDelete(id)`（仅删该总结节点，保留底层事件/子 L1），升级 `summaryEditSheet(id)` / `summaryEditOk(id)`（支持指定卷，`id` 为空/`'1'` 默认最新根卷），升级 `summaryClear()`（重置 `autoSumAt = 0`）。
+   - 升级 `storySummaryCardHtml()` 为「剧情卷宗」：展示根卷列表（最新 2 卷默认展开，更早卷与 L2 原 L1 折叠可查）、受损卷黄条警告与单卷重生成、手动勾选连续 L1 合并为 L2、未归卷计数与距上次封卷轮数、自动开关（默认关）+ 折叠参数区（`rounds / events / keepRecent / autoL2 / l2Batch / l2KeepRecent`）。
+   - 更新 `injPageHtml()` 中 `storyBlock` 头部 meta 细化展示命中总览数 / 分卷数 / 事件数与字数。
 
-4. **新增悬浮球入口与宿主样式优化（`index.js`、`style.css`）**
-   - **`index.js`**（绝不触碰拦截器、隐藏逻辑与世界书同步）：
-     - `DEFAULT_SETTINGS` 新增 `floatingBall: true`；扩展设置抽屉新增 `data-sjda-exts-opt="floatingBall"` 开关行；
-     - 导出纯函数 `clampFloatingBallPos(x, y, vw, vh, size = 44)`（返回 `{ x, y, side: 'left' | 'right', yRatio }`，左右 10px 贴边、顶 56px / 底 76px 安全钳制，矮视口自动退回安全范围）；
-     - 实现 `mountFloatingBall()` / `removeFloatingBall()` / `syncFloatingBall()`：挂载 `#sjda-fab`（原生 `<button>` + 极简内联 SVG 图标），支持鼠标/触屏 Pointer 拖拽、位移 `< 6px` 判定点击调用 `editorHandle.openPanel()`（未启动先兜底启动）、松手贴边吸附并持久化 `{ side, yRatio }` 至 `localStorage['sjda_fab_pos']`、`window.resize` 节流重定位；
-     - 在 `syncModules()`、`APP_READY` 调用 `syncFloatingBall()`；在 `teardownExtension()` 调用 `removeFloatingBall()` 彻底卸载 DOM 与全局监听。
-   - **`style.css`**：
-     - 新增 `#sjda-fab` 完整样式（`z-index: 2147482000`、44px/手机 42px 圆形现代青绿渐变、微投影、`.is-dragging` 态、hover/focus-visible 反馈、`touch-action: none`）；
-     - 同步精修 `#sjda-ext-settings` 抽屉卡片/开关行与 `#sjda-plot-qr-bar` 快捷按钮质感（兼容酒馆深/浅宿主主题）。
+4. **事件流水 UI、副 API 提示词、事件委托与样式（`05-ui-core.js`、`10-subapi.js`、`11-sheets-export.js`、`13-templates-boot.js`、`09-panel.css`）**
+   - **`script/src/05-ui-core.js`**：`UI` 新增 `sumSel: []`；`storyEventsCardHtml()` 改用 `storyUnsummarizedEvents(st)` 区分未归卷与已归卷，未归卷中最新 `keepRecent` 条（开启 `autoSum` 且 `keepRecent > 0` 时）标 `留尾`，已归卷区标注所属卷号（如 `第1卷`）；更新 `openEventSheet()` 字数提示为 ≤80 字（上限 140）。
+   - **`script/src/10-subapi.js`**：增强 `@ 事件` 提示词（时间锚点、不把猜测写事实）；管理员上下文在 `【最近事件】` 前追加 1 行 `【上一卷衔接】`（最新完好总结的卷号/时间与末段预览），最近事件参考窗口扩至 12 条。
+   - **`script/src/11-sheets-export.js`**：注册新增事件委托（`data-sjda-sumdel`、`data-sjda-summerge`、`data-sjda-sumsel`、`data-sjda-sumcfg` 表单变更、`data-sjda-sumauto` 提示文案同步新默认值、`data-sjda-sumedit`/`data-sjda-sumregen` 透传卷 id）；面板开合时重置 `UI.sumSel = []`。
+   - **`script/src/13-templates-boot.js`**：保留 `hostWin().__sjdaStorySum = (opts) => storyGenSummary(opts || {})`，补充暴露 `hostWin().__sjdaStoryMergeL2 = (opts) => storyMergeL2(opts || {})` 便于自动化测试直接验证合卷。
+   - **`script/src/09-panel.css`**：新增卷宗卡片、L2 徽标、受损警示、子卷折叠、参数配置格样式（严禁反引号与反斜杠）。
 
-5. **构建与回归测试**
-   - 运行 `node ext/build-ext.mjs` 同步产物与 `manifest.json`（`6.11.0`）。
-   - 在 `_test/test-extension.mjs` 补充悬浮球回归测试：`clampFloatingBallPos` 吸附与边界钳制、默认挂载 `#sjda-fab`、点击打开面板、`floatingBall` / `enableWorldBase` 开关联动隐藏/恢复、`teardownExtension()` 清理 DOM。
-   - 在 `_test/test-drift.mjs` 补一条新核心样式类守卫（如 `.sjda-kpi-grid` / `.sjda-cfgcard` / `#sjda-fab` 存在性校验）。
-   - 运行全量验证命令与 `_test/render-panel.mjs` 静态预览检查（不要把 `_test/_preview/` 临时生成目录提交进 Git）。
+5. **构建、适配既有测试并新增分卷专项回归**
+   - 运行 `node ext/build-ext.mjs` 同步生成产物与 `manifest.json`（`6.12.0`）。
+   - 更新 `_test/test-v2.mjs`（24F/G 与 v6.8.0 G）与 `_test/test-ui-v2.mjs`（5u 与 P0 sumedit）以契合不可变分卷与新默认阈值（同时保留对核心交互和 P0 编辑弹窗防冲突的覆盖）。
+   - 新增 `_test/test-story-volumes.mjs`，完整验证：不可变分卷不混压、无 `.slice(-2)` 丢卷、留尾 3 条防断崖、消除 8 条黑洞（18 条未归卷全注入）、自动与手动 L2 合卷且保留原 L1、删楼局部降级（L1 降级 + L2 拆解）、单卷重生成/编辑/删卷、旧版存档兼容、30 轮增量防重触发、`events=0` 纯轮数模式、句末智能截断。
+   - 跑通全量验证命令，确认无残留临时文件。
 
 ## 4. Verification Commands（验证命令与预期输出）
-- `node ext/build-ext.mjs --check` — 全部产物 = 源，`manifest.json` = `6.11.0`，退出码 0。
+- `node ext/build-ext.mjs --check` — 全部产物与源码一致，`manifest.json` = `6.12.0`，退出码 0。
 - `node books/build.mjs --check` — 世界书产物一致，退出码 0。
-- `node _test/test-drift.mjs` — 0 失败（纯 LF、CSS 括号与 `@media` 闭合、无反引号/反斜杠、无回潮）。
-- `for f in _test/test-*.mjs; do node "$f" || exit 1; done` — 全部 26 支测试 **0 失败 0 SKIP**。
-- `node _test/render-panel.mjs` — 正常生成预览无报错（检查完后清理未跟踪的 `_test/_preview/` 或确认被 `.gitignore` 忽略）。
+- `node _test/test-drift.mjs` — 0 失败（纯 LF、CSS 括号与 `@media` 闭合、无反引号/反斜杠）。
+- `node _test/test-story-volumes.mjs` — 新增分卷大总结专项测试全部通过，0 失败 0 SKIP。
+- `for f in _test/test-*.mjs; do node "$f" || exit 1; done` — 全仓全部测试（含新增）**0 失败 0 SKIP**。
 
 ## 5. Acceptance Criteria（验收标准）
-- [ ] 全插件 7 页、浮层、副 API 助手与宿主抽屉完成现代精致极简视觉重构，深浅双主题和谐，桌面/手机（360px/390px/740px）无溢出、无布局突变。
-- [ ] `09-panel.css` 无重复覆盖冲突（`.sjda-relrow` / `.sjda-pickhint` / `.sjda-itemrelacts` / `.sjda-geofields` 已统一），桌面输入框字号合理、移动端保持 `16px`，零反引号/反斜杠。
-- [ ] 悬浮球 `#sjda-fab` 默认挂载、支持拖拽贴边吸附与位置持久化、单击直达面板（拖拽不误触）、可在扩展抽屉开关隐显、卸载彻底清理；魔棒菜单入口不受影响。
-- [ ] 严禁修改的后台/逻辑/注入/规则/桌面编辑器文件 `git diff` 为零改动。
-- [ ] 全量构建校验、漂移守卫与 26 支自动化测试（含新增悬浮球回归）全部 0 失败；全仓纯 LF；未触碰 `main`。
+- [ ] 大总结彻底改为不可变分卷（L1）保存，不再把旧大总结与新事件混压，不再 `.slice(-2)` 丢弃历史卷。
+- [ ] 支持自动 L2 合卷（默认满 4+2 卷触发、保留原 L1 可查看、可开关）与手动勾选连续分卷合并，支持删卷不删事件/子卷。
+- [ ] 自动触发默认关闭；开启后默认按「距上次封卷满 30 轮 AI 回复 / 未归卷满 20 条兜底 / 留尾 3 条不压」执行，参数面板可调，`events=0` 可关闭条数兜底。
+- [ ] 彻底消除事件流水 8 条截断黑洞；删楼后仅受损分卷在注入时自动降级为存活子事件，其余完好卷不受影响，且支持单卷重生成。
+- [ ] 老聊天旧版 `sjda_story` 存档零报错平滑兼容；严禁修改文件 `git diff` 为零；构建校验、漂移测试与全量测试全部通过。
 
 ## 6. Escalation / Stop Conditions（熔断条件）
 - 同一根因报错连续修复 2 次仍失败；
-- 发现改动展示层 HTML 会触发既有测试不可调和的 DOM 冲突且无法通过保持契约解决；
-- 需要修改后台逻辑、注入模块或引入计划外第三方依赖。
+- 需要修改禁止清单内的文件或引入第三方依赖；
+- 发现既有测试中存在与新契约无法直接对齐的隐性依赖且需要架构裁决。
