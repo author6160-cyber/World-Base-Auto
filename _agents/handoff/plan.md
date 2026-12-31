@@ -1,91 +1,108 @@
-# Task T-009: 分视角关系图谱 + 编年史导出 MD + 标准 ST 世界书导出 + 续集继承与模板增量 Diff 回写（v6.15.0）
+# Task T-010: 用户输入 `【设定：…】` 主/副 API 双端闭环 + 原生快速回复栏融合（v6.16.0）
 
-> 完整归档方案见：`_docs/方案-v6.15.0-关系图谱编年史导出世界书与续集模板同步.md`（三期演进路线图最后一期，纯可视化、导出与跨聊复用层，零修改注入/协议/世界书）。
+> 完整归档方案见：`_docs/方案-v6.16.0-用户输入设定标签与原生快速回复栏融合.md`（基于 `dev` `v6.15.0` 增量演进，不动世界书规则文件与核心数据层）。
 
 ## 1. Goal（目标）
-在 `dev` 分支落地 **v6.15.0**，补齐 #5 与 #6 共五大资产化与可视化能力：
-1. **分视角轻量关系图谱**（新建 `script/src/08b-graph-export.js`）：纯零依赖原生 SVG，严格拆分 **角色 / 势力 / 器物 / 地理树** 4 个独立视角（严守 `废案.md §10` 绝不 8 类混画），支持关键词高亮过滤、点选节点直达编辑（先关浮层再 `gotoItem`）与一键切换本轮强制注入（`toggleForce`）。
-2. **编年史时间轴阅读 & 导出 Markdown**：利用 L1/L2 分卷森林与未归卷事件生成结构化阅读浮层与标准 Markdown 梗概，支持一键复制与保存 `.md` 文件。
-3. **导出标准 SillyTavern 世界书（Lorebook JSON）**：把 8 类条目、触发词、粘性、关系悬挂与可选秘密信息边界/编年史无损导出为标准 ST Lorebook JSON（支持脱离本插件直接导入酒馆）。
-4. **跨聊天「世界线续集继承」**：导出浮层新增可选「前传编年史（续集继承）」，导入新聊天后写入 `sjda_story.summaries` 并标 `legacy: true`（不因无旧楼层被误降级，开局即作为前传记忆注入）。
-5. **模板库「增量 Diff 回写」**：基础模板支持对比当前聊天并分三区（新增条目 / 变更条目 / 新增关系）逐项勾选回写，绝不删除模板既有未改动条目。
+在 `dev` 分支落地 **v6.16.0**，完成两项已确认需求：
+1. **新增用户输入设定标签 `【设定：…】`（兼容 `[设定：…]` / `[设定:...]` / `【设定:...】`，原生支持多行与嵌套括号）**：
+   - 主 API 端将 `【设定：…】` 视同 `<world_auto>` 最高优先级既定事实（「一直如此」），本轮立即照此演绎、冲突自然重释、不演来历、不强行在正文抖出暗设/秘密；支持空设定冷启动；
+   - 副 API 端显式提取用户本楼 `【设定：…】` 并置顶为【本轮作者钦定设定】权威区，唯一破例豁免「正文没写不写」规则，按**方案 A（忠实结构化落库、不擅自脑补，缺必填标「不详」，除非作者明示“其余自补”）**写入 `<world_edit>`；主 API 维护模式 `recordBlock` 同步补齐触发说明；
+   - 历史剥离拦截器（`worldBaseAutoInterceptor`）为 `【设定：…】` 加上**防丢保险**：仅当紧随该用户楼层的 AI 回复已有成功落库补丁（`sjda_ops.patches[key]` 存在且 `!p.worldOff`）时才剥离历史 `【设定：…】`，未入库前暂缓剥离。
+2. **快捷按钮升级为 `【剧情】` + `【设定】` 双按钮组并融入酒馆原生快速回复栏（`#qr--bar`）**：
+   - 当 `#qr--bar` 存在且可见时，直接将紧凑内联组 `#sjda-input-qr-group` 嵌入其可见 `.qr--buttons` 末尾（无 `.qr--buttons` 则直接进 `#qr--bar`），与原生快速回复按钮共享同一行、零额外高度占用；
+   - 挂轻量 `MutationObserver` 自愈守护，原生 QR 重绘清空 `#qr--bar` 或切换显隐时自动无缝恢复；`#qr--bar` 不存在或隐藏时优雅降级为独立条 `#sjda-plot-qr-bar`；卸载/关闭开关干净清理、绝不碰原生 QR 按钮。
 
 ## 2. Architecture & Key Contracts（硬性契约与红线）
 - **严禁修改的文件（Out of Scope）**：
   - `books/frag/*.md`、`books/sub/*.md`、`books/skeleton.json`、`books/entries.json`
-  - `桌面编辑器.html`、`index.js`、`style.css`
-  - `script/src/01-schema.js`、`script/src/02-store.js`、`script/src/03-render-player.js`、`script/src/04-story-inject.js`、`script/src/05-ui-core.js`、`script/src/10-subapi.js`、`script/src/10b-assist.js`、`script/src/12-we-engine.js`
+  - `桌面编辑器.html`
+  - `script/src/01-schema.js`、`script/src/02-store.js`、`script/src/03-render-player.js`、`script/src/08-maint.js`、`script/src/08b-graph-export.js`、`script/src/09-panel.css`（除非确实不需要改动，尽量不动；若动则严禁反引号/反斜杠）、`script/src/10b-assist.js`、`script/src/11-sheets-export.js`、`script/src/12-we-engine.js`、`script/src/13-templates-boot.js`
   - **严禁触碰 `main` 分支**；严禁 `git push --force`。
 - **关键契约（务必逐条遵守）**：
-  1. **DOM 稳定锚点**：
-     - `[data-sjda-story] > .sjda-pfcard` 保持 4 个直接子元素（`阅读/导出` 按钮放进 `storySummaryCardHtml()` 卡头内）；
-     - 所有浮层内跳转编辑按钮（`data-sjda-gotoitem`）复用既有先关浮层再 `gotoItem` 逻辑；所有底栏按钮必须对应 `11-sheets-export.js` 已注册的委托键，杜绝死按钮！
-  2. **关系图谱分视角铁律（`废案.md §10`）**：
-     - `role` / `org` / `relic` / `geo` 四视角严格隔离，绝不提供「8 类全混画」视图；
-     - 确定性几何布局（零随机抖动、零第三方依赖），点选节点后可直达编辑或切换强注。
-  3. **标准 ST 世界书格式契约**：
-     - `entries` 为 `"0".."N"` 字典对象，每条包含完整 ST 字段（`uid / key / keysecondary / comment / content / constant / selective / order / position / disable / probability / useProbability / depth / sticky / displayIndex` 等）；
-     - 有触发词 → `constant: false, key: trigger`；无触发词 → `constant: true, key: []`；有秘密且勾选 `includeSecrets` 时追加 1 条常驻 `【信息边界】` 条目。
-  4. **续集前传继承契约**：
-     - 导出默认 `exportInc.chronicle = false`（不改变现有常规导出 JSON 结构与测试断言）；勾选后顶层附 `前传编年史` 数组；
-     - 导入新聊天后每条前传卷强制设 `legacy: true`、`childIds: []`、`eventIds: []`，保证 `storyIsSumIntact()` 恒为 `true`，删楼/空楼不误失效。
-  5. **模板增量 Diff 回写契约**：
-     - `diffBaseToTemplate(chatBase, tplBase)` 只产出新增/变更条目与新增关系，**绝不删除**模板中已有条目；
-     - 回写更新已有条目时保留模板原 `id`（不断开模板既有关系边），重映射新条目 `parent` 与 `secrets[].knowIds`，新增关系按语义键对齐两端 ID 后写入；保留模板名称、默认状态与用户绑定。
-  6. `script/src/09-panel.css`：**严禁反引号（`` ` ``）或反斜杠（`\`）**，所有 `{}` 与 `@media` 闭合；全仓纯 LF。
+  1. **多行 + 嵌套括号 + 代码保护解析器（`index.js` 与 `04-story-inject.js` 同源纯函数）**：
+     - 跳过围栏代码块（```` ```...``` ````）和行内反引号（`` `...` ``）；
+     - 开标签匹配 `(?:【|\[)\s*(剧情|设定)\s*[:：]`，按对应括号对（`【`/`】` 或 `[`/`]`）做深度计数匹配，遇到对应深度归 0 闭合；到字符串末尾仍未闭合的标签**忽略不吞噬**；
+     - 支持单块多行（含 `\n`）、多块拆分、嵌套同型括号（如 `【设定：林知夏【外号青锋】是城主妹妹】`）。
+  2. **API 向后兼容导出（`index.js`）**：
+     - 保留 `stripPlotDirectives(text)`（仅剥离 `剧情` 标签，原行为 100% 兼容）与 `insertPlotTagAtSelection(value, selStart, selEnd)`（仍插入 `【剧情：】`）；
+     - 新增导出：`extractInputTags(text, kind)`（`kind = 'plot' | 'setting'`，返回去首尾空白的标签内容数组）、`stripInputTags(text, opts)`（`opts = { plot = true, setting = true }`）、`insertInputTagAtSelection(value, selStart, selEnd, label = '剧情')`。
+  3. **历史剥离防丢保险（`index.js` `worldBaseAutoInterceptor`）**：
+     - 必须在 `stripWorldEdit` 浅克隆修改 `chat[i]` **之前**保存 `const origChat = chat.slice()`；
+     - 内部辅助 `floorWeKey(m)` 必须与 `script/src/12-we-engine.js` 的 `weKey(m)` 算法逐字一致（含 `h = ((h * 31) + code) | 0`、`swipe_id`、`s.length` 及可选 `send_date`）；
+     - 对每个 `i < lastUserIdx` 的用户楼层：`stripPlot = true`；扫描 `j > i` 直到遇到下一条 `is_user` 或找到紧随的非用户 AI 楼层 `origAi`，仅当 `patches[floorWeKey(origAi)]` 存在且 `!p.worldOff` 时 `stripSetting = true`，否则 `stripSetting = false`；
+     - 剥离后若 `cleaned.trim() === ''` 则保持原 `m` 不替换（防空 user 消息导致 API 400）；绝不原地改 `m.mes`。
+  4. **副 API 权威直通与 `worldOff` 标记（`10-subapi.js`）**：
+     - `mgrFloorDialogueParts(targetIdx, rounds)` 返回 `authorSettings`（从 `prevUserText` 经 `extractInputTags(..., 'setting')` 提取）；
+     - `mgrSystemPrompt()` 最高原则 1 明确：普通意图/`【剧情：…】` 以 AI 正文落地为准；唯一例外为 `【本轮作者钦定设定】`，无论正文是否写透均须忠实结构化写入 `<world_edit>`（方案 A：不擅自脑补未提细节，缺必填写「不详」，除非作者明示“其余自补”）；仍守锁定/禁整/停用分类红线；
+     - `mgrUserPrompt()` 仅当 `!dirOnly && writeWorld && dParts.authorSettings && dParts.authorSettings.length` 时追加 `【本轮作者钦定设定（来自用户输入【设定：…】· 最高权威 · 必须入库）】` 区块；
+     - `mgrRunFloor()` 写 `o.patches[key]` 时，若 `!writeWorld` 附加 `worldOff: true`。
+  5. **主 API 规则与冷启动（`04-story-inject.js`、`07-ui-pages.js`）**：
+     - `04-story-inject.js` 升级 `PLAY_PLOT_TAG_RULE` 为双标签规则（保留所有既有 `【剧情：…】` 关键词锚点，新增 `【设定：…】` 既定事实/不演来历/不剧透暗设规则与多行说明）；
+     - `injectCore` 检测最新用户楼层（`ctx().chat` 从末尾找最后一条 `is_user`）：`hasUserPlotTag` / `hasUserSettingTag`；当 `hasAnyWorldContent || hasUserPlotTag || hasUserSettingTag` 为真时注入 `playPerspectiveBlock()`；主模式下 `recordBlock(hasAnyWorldContent || goalActive() || hasUserSettingTag)`（空设定且无输入标签时仍严格返回 `''`，零破坏既有空设定测试）；
+     - `07-ui-pages.js` `recordBlock` 补充 1 句说明：若用户输入含 `【设定：…】`，即使正文未写透也须在 `<world_edit>` 中忠实落库。
+  6. **原生 `#qr--bar` 融合与自愈（`index.js`、`style.css`）**：
+     - 按钮元素保留 `data-sjda-insert-plot="1"`（兼容旧选择器）并统一使用 `data-sjda-insert-tag="plot"` / `data-sjda-insert-tag="setting"`；
+     - 判定 `#qr--bar` 可见性兼容真实浏览器与 JSDOM（检查 `hidden`、`aria-hidden="true"`、`style.display === 'none'`、`style.visibility === 'hidden'`、`.displayNone`/`.hidden` 及 `getComputedStyle`）；
+     - 可见时将 `#sjda-input-qr-group` 挂载进 `#qr--bar` 内最后一个可见 `.qr--buttons`（无则直接挂 `#qr--bar`），同时移除可能残留的降级条 `#sjda-plot-qr-bar`；不可见/缺失时移除 `#sjda-input-qr-group` 并降级挂载 `#sjda-plot-qr-bar` 至 `#nonQRFormItems`（或 `#send_form`）之前；
+     - `MutationObserver` 挂于 `#form_sheld`（或挂载宿主），回调 O(1) 检查当前状态是否一致、带重入保护与微任务/定时器合并防抖，原生 QR 清空 `#qr--bar` 或切换显隐时自动自愈；`teardownExtension()` 断开 Observer 并彻底清除两个容器，不碰原生按钮。
 
 ## 3. Ordered Steps（执行步骤）
 
-1. **版本递增与新模块注册（`00-header.js`、`ext/build-ext.mjs`）**
-   - `script/src/00-header.js`：`VERSION` 升至 `'6.15.0'`。
-   - `ext/build-ext.mjs`：`EDITOR_MODULES` 在 `'08-maint.js'` 后加入 `'08b-graph-export.js'`。
+1. **版本升级（`script/src/00-header.js`）**
+   - `VERSION` 升至 `'6.16.0'`（纯 LF）。
 
-2. **新建 `script/src/08b-graph-export.js`（图谱 + 编年史阅读/导出 MD + 标准 ST 世界书导出 + 前传序列化）**
-   - **分视角关系图谱**：实现 `buildGraphData(base, view, query)`、`renderGraphSvg(data, selId)`、`renderGeoTreeGraphHtml(base, query, selId)`、`openGraphSheet(view)`、`paintGraphSheet()`；支持 4 视角切换、搜索筛选、节点详情卡（定位编辑 + 切换本轮强注 `toggleForce`）。
-   - **编年史阅读与导出 MD**：实现 `storyChronicleToMarkdown(story, base, opts)`、`openChronicleSheet()`、`paintChronicleSheet()`（切换阅读时间轴 / Markdown 原文、复制、保存 `.md`）。
-   - **标准 ST 世界书导出**：实现 `baseToStLorebook(base, opts)`、`openLorebookExportSheet()`、`paintLorebookExportSheet()`（支持 4 个复选框实时重算条数与预览、复制、保存 `.json`）。
-   - **前传编年史序列化与导入**：实现 `exportChroniclePortable(story)` 与 `importChronicleAsPrequel(rawList, merge)`。
+2. **扩展层标签引擎、防丢拦截器与 `#qr--bar` 融合（`index.js`、`style.css`）**
+   - 实现 `scanInputTags`、`extractInputTags`、`stripInputTags`、`insertInputTagAtSelection`，保留兼容导出 `stripPlotDirectives` 与 `insertPlotTagAtSelection`。
+   - 升级 `worldBaseAutoInterceptor`：先保存 `origChat = chat.slice()`，实现 `floorWeKey(m)` 与历史 `【设定：…】` 已入库才剥离的防丢保险。
+   - 重构 `mountPlotQuickBar` / `removePlotQuickBar` / `syncPlotQuickBar`：
+     - 支持 `#sjda-input-qr-group`（内嵌可见 `#qr--bar` 同排）与 `#sjda-plot-qr-bar`（降级独立条）双态自动切换；
+     - 内含紧邻两颗按钮：`【剧情】`（`data-sjda-insert-tag="plot" data-sjda-insert-plot="1"`）与 `【设定】`（`data-sjda-insert-tag="setting"`）；
+     - 增加轻量自愈 `MutationObserver`（`ensureQrObserver` / `stopQrObserver`），并在 `CHAT_CHANGED` / `APP_READY` 复检，`teardownExtension()` 断开并清理；
+   - 更新设置抽屉 `plotQuickBtn` 与 `stripOldPlotTags` 文案（保持原设置键名不变）。
+   - `style.css`：新增 `#sjda-input-qr-group` 行内弹性布局样式，并将 `.sjda-plot-qr-btn` 样式同时覆盖 `#sjda-input-qr-group` 与 `#sjda-plot-qr-bar`。
 
-3. **入口接入与续集导入导出（`08-maint.js`、`07-ui-pages.js`、`11-sheets-export.js`）**
-   - `08-maint.js`：`curHeadHtml(base)` 在 `合并` 旁增 `图谱` 按钮（`data-sjda-graphopen="1"`）。
-   - `07-ui-pages.js`：`storySummaryCardHtml()` 卡头在 `清空` 左侧增 `阅读/导出` 按钮（`data-sjda-chronicle="1"`）。
-   - `11-sheets-export.js`：
-     - `exportInc` 增 `chronicle: false`；`buildExportText(base)` 在 `exportInc.chronicle` 为真且有根卷时附顶层 `前传编年史`；
-     - `doExport()` 附带勾选区增 `前传编年史（续集继承）`（`data-sjda-expinc="chronicle"`），底栏增 `导出 ST 世界书`（`data-sjda-explorebook="1"`）；
-     - `openSettingsSheet()` 增加 `导出标准 ST 世界书` 入口行（`data-sjda-explorebook="1"`）；
-     - `parseImportEx(text)` 解析可选 `前传编年史` 挂入 `extra.prequel`；`doImport()` 预览提示含前传卷数；`applyImportExtra(extra, merge)` 调用 `importChronicleAsPrequel(extra.prequel, merge)`；
-     - 绑定全部新增事件委托（`graphopen`/`graphview`/`gnode`/`gforce`/图谱搜索框、`chronicle`/`chrnmode`/`chrncopy`/`chrnsave`、`explorebook`/`loreopt`/`lorecopy`/`loresave`、`tpldiff`/`tpldiffsel`/`tpldiffok`）。
+3. **主 API 规则、空设定冷启动与提示文案（`script/src/04-story-inject.js`、`script/src/05-ui-core.js`、`script/src/07-ui-pages.js`）**
+   - `04-story-inject.js`：
+     - 新增同源纯函数 `scanInputTags` / `extractInputTags`；
+     - 升级 `PLAY_PLOT_TAG_RULE` 为双标签规则（`【剧情：…】` + `【设定：…】` + 支持多行/多块）；
+     - `injectCore` 支持最新用户消息含 `【剧情：`/`【设定：` 时空设定冷启动注入。
+   - `05-ui-core.js`：`playModeBarHtml()` 底部 `[data-sjda-plottag-hint="1"]` 同步更新为双标签 + 多行提示。
+   - `07-ui-pages.js`：`recordBlock()` 在主 API 写入触发条件中补上「用户输入含 `【设定：…】` 时须忠实落库」。
 
-4. **模板库增量 Diff 回写（`script/src/13-templates-boot.js`）**
-   - 实现 `diffBaseToTemplate(chatBase, tplBase)`、`applyTemplateIncrementalSync(tplName, sel)`、`openTplDiffSheet(tplName)`。
-   - 在 `doTemplates()` 每条 v2 基础模板的操作区增加 `增量同步…`（`data-sjda-tpldiff="${esc(t.name)}"`）按钮。
+4. **副 API 权威直通区与 `worldOff` 标记（`script/src/10-subapi.js`）**
+   - `mgrSystemPrompt()` 更新最高原则 1（开出 `【本轮作者钦定设定】` 唯一例外，明确方案 A 忠实结构化落库不擅自脑补）。
+   - `mgrFloorDialogueParts()` 提取 `authorSettings` 并更新 `userHdr` 文案。
+   - `mgrUserPrompt()` 在 `!dirOnly && writeWorld && dParts.authorSettings.length` 时注入置顶高权重区 `【本轮作者钦定设定（来自用户输入【设定：…】· 最高权威 · 必须入库）】`。
+   - `mgrRunFloor()` 写 `o.patches[key]` 时，当 `!writeWorld` 附加 `worldOff: true`。
 
-5. **样式、构建与专项测试（`09-panel.css`、`_test/test-assets-viz.mjs`）**
-   - `09-panel.css`：新增图谱画布/节点详情卡/视角胶囊、地理树卡片、编年史时间轴阅读卡片、模板 Diff 三区勾选列表样式（**严禁反引号与反斜杠**）。
-   - 运行 `node ext/build-ext.mjs` 同步产物与 `manifest.json`（`6.15.0`）。
-   - 新增纯 Node 专项测试 `_test/test-assets-viz.mjs`（0 `jsdom`、0 SKIP）完整覆盖：
-     - `buildGraphData` 4 视角隔离验证（`role` 不含地理/规则、`org` 含势力与成员/驻地、`relic` 含器物与持有者、`geo` 树层级与统计）、关键词过滤、确定性 SVG 渲染非空；
-     - `storyChronicleToMarkdown` 输出 L2 总览 + 子 L1 展开 + 未归卷事件 + 当前场景；
-     - `baseToStLorebook` 输出标准 ST Lorebook（`constant` / `key` / `sticky` / `disable`、默认跳停用与玩家、勾选包含秘密时追加 `【信息边界】`、勾选包含编年史时追加 `【前情编年史】`）；
-     - 续集继承全链路：`exportChroniclePortable` → 便携 JSON 带 `前传编年史` → `parseImportEx` → `importChronicleAsPrequel` 落库为 `legacy: true` 且 `storyIsSumIntact()` 恒为 `true`、删楼不失效、合并模式去重；
-     - 模板增量 Diff 回写：`diffBaseToTemplate` 检出新增/变更条目与新增关系、`applyTemplateIncrementalSync` 仅回写勾选项、保留模板原未改动条目与原 ID、重映射秘密 `knowIds` 与地理 `parent`、保留模板名与用户绑定。
+5. **构建与回归测试（`ext/build-ext.mjs`、`_test/test-extension.mjs`、`_test/test-v2.mjs`）**
+   - 运行 `node ext/build-ext.mjs` 同步产物与 `manifest.json`（`6.16.0`）。
+   - 更新并扩展 `_test/test-extension.mjs`：
+     - 覆盖多行、多块、嵌套括号、代码反引号/围栏保护的 `extractInputTags` / `stripInputTags` / `stripPlotDirectives` / `insertInputTagAtSelection`（含多行选区包裹）；
+     - 覆盖 `worldBaseAutoInterceptor` 防丢保险：历史 AI 楼层有补丁（且无 `worldOff`）时剥离历史 `【设定：…】`；无补丁或 `worldOff: true` 或无 AI 回复时暂缓剥离；历史 `【剧情：…】` 照常剥离；最新用户楼层两类标签均完整保留；纯标记消息不清空；
+     - 覆盖 `#qr--bar` 融合：可见 `#qr--bar` + `.qr--buttons` 时 `#sjda-input-qr-group` 内嵌同排（含 `【剧情】` + `【设定】` 两颗按钮并排）、点击分别插入/包裹、模拟原生 QR 清空 `#qr--bar` 后 `MutationObserver` 自动自愈恢复、`#qr--bar` 设为 `display:none` 或移除时自动降级为 `#sjda-plot-qr-bar`、开关关闭与卸载后彻底清理且不删原生 QR 按钮。
+   - 扩展 `_test/test-v2.mjs`：
+     - 覆盖 `playPerspectiveText()` 包含 `【设定：…】` 既定事实/不剧透暗设规则；
+     - 覆盖空设定聊天下，普通输入不注入、含 `【设定：…】` 时冷启动注入标签规则（主模式同时注入 `recordBlock`）；
+     - 覆盖副 API `mgrSystemPrompt()`、`mgrFloorDialogueParts()` 与 `mgrUserPrompt()`：含多行/多块 `【设定：…】` 时输出【本轮作者钦定设定】权威区并保留方案 A 忠实落库约束；不含 `【设定：…】` 时不凭空出现该区块；`autoWriteWorld: false` 时不输出该区块且补丁标 `worldOff: true`。
 
 ## 4. Verification Commands（验证命令与预期输出）
-- `node ext/build-ext.mjs --check` — 产物与源码一致，`manifest.json` = `6.15.0`，退出码 0。
-- `node books/build.mjs --check` — 世界书产物一致，退出码 0。
-- `node _test/test-drift.mjs` — 0 失败（纯 LF、CSS 闭合无反引号/反斜杠）。
-- `node _test/test-assets-viz.mjs` — 新增专项回归全部通过，0 失败 0 SKIP。
-- `for f in _test/test-*.mjs; do node "$f" || exit 1; done` — 全仓测试 **0 失败 0 SKIP**。
+- `node ext/build-ext.mjs --check` — 预期：产物与源码一致，`manifest.json` = `6.16.0`，退出码 0。
+- `node books/build.mjs --check` — 预期：世界书产物一致，退出码 0。
+- `node _test/test-drift.mjs` — 预期：0 失败（纯 LF、CSS 闭合无反引号/反斜杠）。
+- `node _test/test-extension.mjs` — 预期：0 失败 0 SKIP。
+- `node _test/test-v2.mjs` — 预期：0 失败 0 SKIP。
+- `for f in _test/test-*.mjs; do node "$f" || exit 1; done` — 预期：全仓测试 **0 失败 0 SKIP**。
 
 ## 5. Acceptance Criteria（验收标准）
-- [ ] 分视角关系图谱严格按 `role` / `org` / `relic` / `geo` 隔离（不混画 8 类），纯原生 SVG 零依赖，支持搜索高亮、点选节点查看关系并一键定位编辑或切换强注。
-- [ ] 剧情页「阅读/导出」可浏览编年史时间轴并一键复制/保存标准 Markdown 故事梗概。
-- [ ] 「导出 ST 世界书」输出合法标准 SillyTavern 世界书 JSON（正确映射 `key`/`constant`/`sticky`/`disable` 及可选信息边界/编年史），脱离本插件可用。
-- [ ] 导出勾选「前传编年史（续集继承）」后在新聊天导入，前传卷宗以 `legacy: true` 无损落库、不随删楼/空楼失效并正常进入 `【剧情纪事】` 注入。
-- [ ] 基础模板「增量同步…」精准展示新增/变更条目与新增关系，仅回写勾选项、绝不删除模板既有条目，并完整保留模板名称、默认状态与用户绑定。
-- [ ] 严禁修改文件 `git diff` 为零；构建校验、漂移测试与全量测试全部 0 失败通过。
+- [ ] `【设定：…】`（兼容全/半角括号与冒号）原生支持单行、单块多行、多块拆写与嵌套括号，避开代码块/反引号，未闭合不误吞正文。
+- [ ] 主 API 注入规则清晰区分 `【剧情：…】`（必落地走向）与 `【设定：…】`（既定事实/不演来历/不剧透暗设）；空设定开局含标签可冷启动生效；主模式 `recordBlock` 明确落库触发。
+- [ ] 副 API 显式提取本轮用户输入 `【设定：…】` 置顶为权威区，按方案 A 忠实结构化入库（破例高于「仅认正文」），且不削弱 `【剧情：…】`/普通输入的「正文落地为准」原则与硬锁红线。
+- [ ] `worldBaseAutoInterceptor` 仅在对应 AI 楼层已成功落库（`!p.worldOff`）后才剥离历史 `【设定：…】`，未入库/失败/`worldOff` 时暂缓剥离防丢失，绝不改原聊天记录。
+- [ ] 原生 `#qr--bar` 可见时，`【剧情】` 与 `【设定】` 作为紧凑双按钮组直接融入原生快速回复栏同一行，原生 QR 重绘清空后自动自愈；`#qr--bar` 隐藏或缺失时优雅降级；开关与卸载清理干净零残留。
+- [ ] 严禁修改文件 `git diff` 为零；构建校验、漂移测试与全量测试全部 0 失败 0 SKIP。
 
 ## 6. Escalation / Stop Conditions（熔断条件）
 - 同一根因报错连续修复 2 次仍失败；
-- 需要修改禁止清单内的文件或引入第三方依赖；
-- 发现既有模板或导出测试存在与新增按钮/选项冲突的隐性断言且需架构裁决。
+- 需要修改禁止清单内的文件（如世界书碎片或核心引擎）或引入第三方依赖；
+- 发现 `MutationObserver` 在 JSDOM 或既有 `test-extension.mjs` 夹具中产生无法收口的重入冲突。

@@ -3,19 +3,19 @@
 > 规范见 [_agents/PROTOCOL.md](./PROTOCOL.md)。本文件严格控制在 **40 行以内**，每次 `wip` 提交顺手更新；合回 `main` 前重置为空闲状态并清理 `_agents/handoff/`。
 
 - **活跃分支**：dev（`main` 禁推；严禁触碰 `main`）
-- **当前目标**：三期演进路线图（T-007 v6.13.0 → T-008 v6.14.0 → T-009 v6.15.0）全部收官
-- **当前状态**：**DONE · v6.15.0（T-009 Round 2 复验通过 APPROVED，待用户酒馆 `dev` 分支真机实测）**；`VERSION` / `manifest.json` = **6.15.0**
+- **当前目标**：**T-010（v6.16.0）** 用户输入新增 `【设定：…】`（多行支持 + 主/副 API 权威直通闭环 + 防丢剥离保险）并将 `【剧情】`/`【设定】` 双按钮融入原生快速回复栏 `#qr--bar`
+- **当前状态**：**READY_FOR_DEV · T-010（Round 1，待轻模型 Worker 接单开发）**；当前已落地版本 `6.15.0` → 目标 `6.16.0`
 - **最近更新**：2026-12-31
 
-## 已完成（三期演进汇总）
-- `2ee3a50` → `895ed44`：**T-007（v6.13.0）** 人物/玩家「技能」+ 结构化「秘密（含知晓人 + 防透视 + `%` 协议）」+ #1 当前场景自动唤醒（`test-skill-secret-wake` 33/0）
-- `64e093b` → `a92e499`：**T-008（v6.14.0）** #2 角色卡/世界书/原文开局拆解审单 + #3 零 LLM 本地体检与双条目无损合并 + #4 副 API 漏层检测与区间补录（`test-ops-tools` 36/0）
-- `512d40f` → `3034bfe` → `cc11324`：**T-009（v6.15.0）** #5 分视角关系图谱（SVG）+ 编年史阅读/导出 MD + 标准 ST 世界书导出 + #6 续集前传继承与模板增量 Diff 回写（`test-assets-viz` 42/0、`test-drift` 58/0）
-- 本轮：Planner Round 2 复验通过（`APPROVED / DONE`）
+## 已完成（关键里程碑）
+- `2ee3a50` → `a8da71f`：三期演进（v6.13.0–v6.15.0，T-007/T-008/T-009）全线验收通过（`APPROVED`）
+- 本轮：Planner 完成 T-010 方案归档（`_docs/方案-v6.16.0-用户输入设定标签与原生快速回复栏融合.md`）与执行任务单（`_agents/handoff/plan.md`）
 
 ## 下一步最小动作（Next Action）
-1. 用户可在酒馆 `dev` 分支点「更新（Update）」一站式真机实测 v6.13.0–v6.15.0 全部新功能（技能/秘密/在场唤醒、体检/合并/开局拆解/漏层补录、图谱/编年史导出/ST 世界书导出/续集继承/模板增量同步）。
-2. 如实测发现小 Bug 或文案/UI 微调，可直接找轻模型 Worker 快速直修；如确认稳定需合入 `main`（当前 `main` 禁推），请明确指示解禁后再归零交接单并常规合入。
+1. 轻模型 Worker 执行 `node _agents/scripts/relay.mjs status` 对齐 `origin/dev`，读取 `_agents/handoff/plan.md` 与归档方案，按 Step 1–5 落地 v6.16.0（`00-header.js` / `index.js` / `style.css` / `04-story-inject.js` / `05-ui-core.js` / `07-ui-pages.js` / `10-subapi.js` + 构建与单测）。
+2. 全量验证命令：`node ext/build-ext.mjs --check`、`node books/build.mjs --check`、`node _test/test-drift.mjs` 与 `for f in _test/test-*.mjs; do node "$f" || exit 1; done`，全部 0 失败后写 `report.md` 并推送 `checkpoint` 交回 Planner 验收。
 
 ## 已拍板决策与避坑（勿推翻）
-- 红线：全仓纯 LF；`09-panel.css` 禁反引号/反斜杠；严禁向聊天楼层挂微胶囊；关系图谱严格分视角不混画 8 类；严禁对 `dev` force-push；`main` 禁推。
+- 副 API 落库采用**方案 A**（忠实结构化落库、不擅自脑补，缺必填写「不详」，除非作者明示“其余自补”）；`【设定：…】` 与 `【剧情：…】` 均原生支持多行、多块与嵌套括号。
+- 历史 `【设定：…】` 剥离须先校验对应 AI 楼层已成功落库（`sjda_ops.patches[key]` 存在且 `!p.worldOff`）；`【剧情】` 与 `【设定】` 两颗按钮紧邻并排，优先嵌入可见 `#qr--bar` 同排并挂轻量自愈 Observer。
+- 红线：全仓纯 LF；不动世界书 `books/` 与禁止清单文件；严禁对 `dev` force-push；`main` 禁推。

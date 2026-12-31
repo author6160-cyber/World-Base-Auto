@@ -4,7 +4,7 @@
   "storage": "remote_git",
   "roles": {
     "planner": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/dd0fea79-0e5e-4705-bb84-445720fd6cc1",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/a9913f4d-5f23-4e21-a4c6-cc56475ddd8c",
       "modelHint": "heavy"
     },
     "worker": {
@@ -13,13 +13,13 @@
     }
   },
   "currentTask": {
-    "id": "T-009",
-    "title": "分视角关系图谱、编年史导出MD、标准ST世界书导出、续集继承与模板增量Diff回写（v6.15.0）",
-    "docPath": "_docs/方案-v6.15.0-关系图谱编年史导出世界书与续集模板同步.md",
+    "id": "T-010",
+    "title": "用户输入【设定】标签主/副API双端闭环与原生快速回复栏融合（v6.16.0）",
+    "docPath": "_docs/方案-v6.16.0-用户输入设定标签与原生快速回复栏融合.md",
     "mode": "planned",
-    "phase": "DONE",
-    "round": 2,
-    "updatedAt": "2026-12-31T06:10:00Z",
+    "phase": "READY_FOR_DEV",
+    "round": 1,
+    "updatedAt": "2026-12-31T07:10:00Z",
     "updatedBy": "planner"
   }
 }
