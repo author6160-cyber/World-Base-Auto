@@ -3,19 +3,19 @@
 > 规范见 [_agents/PROTOCOL.md](./PROTOCOL.md)。本文件严格控制在 **40 行以内**，每次 `wip` 提交顺手更新；合回 `main` 前重置为空闲状态并清理 `_agents/handoff/`。
 
 - **活跃分支**：dev（`main` 禁推；严禁触碰 `main`）
-- **当前目标**：Task **T-006（v6.12.0）**——剧情分卷大总结（不可变 L1 分卷 + 可选 L2 合卷森林 + 无痛局部降级）与事件流水优化（消除 8 条截断黑洞、留尾防断崖、保真压缩 Prompt）
-- **当前状态**：**DONE · v6.12.0（T-006 Round 2 复验通过 APPROVED，待用户酒馆 `dev` 分支真机实测）**；`VERSION` / `manifest.json` = **6.12.0**；`test-drift` 57/0、`test-story-volumes` 13/0、`test-v2` 579/0
+- **当前目标**：Task **T-007（v6.13.0）**——人物 & 玩家「技能」字段 + 结构化「秘密（含知晓人 + 防透视信息边界 + `%` 协议回退）」+「当前场景在场自动唤醒（`scene.present` + `scene.place`）」
+- **当前状态**：**READY_FOR_DEV · T-007（Round 1，待轻模型 Worker 接单开发）**；三期路线图（T-007/T-008/T-009）与详细方案已归档至 `_docs/方案-v6.13.0-人物技能秘密与场景在场唤醒.md`
 - **最近更新**：2026-12-31
 
 ## 已完成（近期 commit）
-- `1983307`：T-006（v6.12.0）方案规划完成（归档于 `_docs/方案-v6.12.0-剧情分卷大总结与事件流水优化.md`）
-- `be11be7` → `2b15394` → `5fd6871`：T-006 Round 1 实现 → Round 1 验收发现 5 项缺陷 → Round 2 全部修复并补齐 L2 过时/拦截与失败重试回归
-- 本轮：Planner Round 2 复验通过（`APPROVED / DONE`）
+- `8531616`：T-006（v6.12.0）剧情分卷大总结（L1/L2 森林）与事件流水优化复验通过（`APPROVED / DONE`）
+- 本轮：Planner 完成三期路线图（#1–#6 + 技能/秘密）拆期，并立项输出 T-007（v6.13.0）任务单 `_agents/handoff/plan.md`
 
 ## 下一步最小动作（Next Action）
-1. 用户可在酒馆 `dev` 分支直接点「更新（Update）」真机体验 v6.12.0（重点核验剧情页「大总结 · 剧情卷宗」分卷保存、自动开关与参数面板、留尾徽标、L2 合卷展开回溯及注入预览层级计数）。
-2. 如需对文案/参数/UI 细节微调，可直接找轻模型 Worker 快速直修；如需合入 `main`（当前 `main` 禁推），请明确指示后再操作。
+1. 轻模型 Worker 切入后执行 `node _agents/scripts/relay.mjs status` 拉齐 `dev`，完整阅读 `_agents/handoff/plan.md` 与 `_docs/方案-v6.13.0-人物技能秘密与场景在场唤醒.md`。
+2. 按 Step 1–6 顺序开发并运行 `node ext/build-ext.mjs --check`、`node books/build.mjs --check`、`node _test/test-drift.mjs`、新增 `_test/test-skill-secret-wake.mjs` 及全量 `_test/test-*.mjs`，完成后写 `report.md` 并推 `checkpoint` 交 Planner 验收。
 
 ## 已拍板决策与避坑（勿推翻）
-- 用户拍板：**1.A 开启可选二级合卷 L2**（默认满 4+2 卷合并最旧 4 卷，原 L1 全保留可查看，支持关闭及手动合卷）+ **2 默认每 30 轮 / 20 条兜底 / 自动留尾 3 条不压**（三项可调，`events=0` 仅按轮数）+ **3 自动总结默认关**。
-- 红线：不改 `books/*`、`桌面编辑器.html`、`index.js`、`style.css`、`01/02/08/10b/12`；`09-panel.css` 禁反引号/反斜杠；全仓纯 LF；严禁对 `dev` force-push；`main` 禁推。
+- 三期拆期：T-007（v6.13.0 技能/秘密 + #1 场景自动唤醒）→ T-008（v6.14.0 #2 开局拆解 + #3 本地体检/合并 + #4 漏层补录）→ T-009（v6.15.0 #5 图谱/编年史导出/标准世界书导出 + #6 续集继承/模板回写）。
+- 技能/秘密红线：仅限 `角色·人物` 与 `玩家`（动物无此两项）；`技能` 排在 `衣装` 后、`爱好` 前（纯文字无数值）；`秘密` 仅作认知隔离防全知透视，绝不加阶段/倒计时/揭晓门槛，且无秘密时零护栏开销。
+- 禁改清单：`books/sub/*`、`books/skeleton.json`、`books/entries.json`、`index.js`、`style.css`、`08-maint.js`、`13-templates-boot.js`；`09-panel.css` 禁反引号/反斜杠；全仓纯 LF；`main` 禁推。

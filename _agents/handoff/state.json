@@ -4,7 +4,7 @@
   "storage": "remote_git",
   "roles": {
     "planner": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/a44dfe74-75c5-4339-b52d-eeea0bf086c4",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/dd0fea79-0e5e-4705-bb84-445720fd6cc1",
       "modelHint": "heavy"
     },
     "worker": {
@@ -13,13 +13,13 @@
     }
   },
   "currentTask": {
-    "id": "T-006",
-    "title": "剧情分卷大总结（L1/L2 森林）与事件流水优化（v6.12.0）",
-    "docPath": "_docs/方案-v6.12.0-剧情分卷大总结与事件流水优化.md",
+    "id": "T-007",
+    "title": "人物技能、结构化秘密（含知晓人）与当前场景在场自动唤醒（v6.13.0）",
+    "docPath": "_docs/方案-v6.13.0-人物技能秘密与场景在场唤醒.md",
     "mode": "planned",
-    "phase": "DONE",
-    "round": 2,
-    "updatedAt": "2026-12-31T00:48:00Z",
+    "phase": "READY_FOR_DEV",
+    "round": 1,
+    "updatedAt": "2026-12-31T02:58:00Z",
     "updatedBy": "planner"
   }
 }
