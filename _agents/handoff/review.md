@@ -1,16 +1,17 @@
-# Review — T-013（v6.19.0 第二期 Token 预算分级压缩、动态规则瘦身与高频体验打磨 · Round 2 终验）
+# Review — T-014（v6.20.0 第三期工程防退化基建、单源共享与模块拆薄、桌面端退役 · Round 1 一次通过）
 
 - **verdict**: `APPROVED`
-- **round**: `2`
-- **reviewedCommit**: `993e40f`
-- **终验结论**：Round 1 指出的全部 3 处小 Bug 均已精准修复并补齐回归断言，全部构建守卫与测试 0 失败，准予结项（`DONE`）。
+- **round**: `1`
+- **reviewedCommit**: `5883d6e`
+- **终验结论**：全部 5 项交付（3A-1/3A-2/3A-3/3B/4B）一次精准落地、零缺陷零回归，全部构建守卫与测试 0 失败，准予结项（`DONE`）。
 
 ## 逐项复核结果
-1. **脱敏日志字段修复（`script/src/11-sheets-export.js:1624-1632`）**：已按 `k` 准确分支输出 `r`（`f/n/ok/sk`）、`i`（`n/chars/goal`）、`w`（脱敏 `warn=`）；`§43.4` 新增断言验证 `chars=1234`、`n=5`、`goal=1` 且零泄漏 `隐藏名ZZZ`。
-2. **重绘同步筛选类（`script/src/10-subapi.js:53`）**：`rerender()` 已同步 `!!(searchQuery || (typeof quickFilter !== 'undefined' && quickFilter))` 到 `.sjda-searching`。
-3. **无参体检兜底（`script/src/08-maint.js:829`）**：第 10 项 `perm_heavy` 已改为遍历 `b.cats`，`test-ops-tools` 新增无参调用断言通过。
-4. **验证与红线核对**：
-   - `ext/build-ext.mjs --check`（`6.19.0`）、`books/build.mjs --check` 全绿；
-   - `test-drift` 58/0、`test-worldbook` 44/0、`test-cats` 24/0、`test-ops-tools` **42/0**、`test-v2` **623/0**；
-   - `audit-injection.mjs`：动态规则 **730 → 397 字（-45.6%）**，`<world_auto>` 与副 API 模式零退化；
-   - 禁改清单文件 `git diff` 为零，`09-panel.css` 无反引号/反斜杠且括号平衡，全仓纯 LF，`main` 未触碰。
+1. **3A-1 单源共享模块（`ext/shared.js`）**：零 `import`、顶层具名导出、自动内联注入编辑器产物；`index.js` 导入并保持全部 8 个公开导出（`EXPORTS_OK: true`）；`01-schema.js` 与 `04-story-inject.js` 重复实现已彻底移除。
+2. **3A-2 巨型模块无损拆薄**：`10-subapi.js` 精确拆为 `09b-panel-actions.js`（284 行）+ `10-subapi-org.js`（1182 行）+ `10a-subapi-mgr.js`（1416 行）并删除旧文件；`11-sheets-export.js` 精确拆出 `11b-panel-events.js`（1101 行），零丢行、零行为偏移。
+3. **3A-3 构建统一与版本联动**：`ext/build-ext.mjs` 导出 `buildRulesArtifacts` + `isMain` 守卫 + `manifest.json`/`package.json` 版本同步校验；`books/build.mjs` 直接复用。
+4. **3B 统一测试入口与 CI**：`_test/run-all.mjs`（支持 `--strict` 零 SKIP 门禁）、极简 `package.json`（含 `jsdom`）、`.github/workflows/ci.yml`（Node 22 严格门禁）配置规范无误。
+5. **4B 桌面端退役**：`桌面编辑器.html` 与 `_test/test-desktop.mjs` 已删除，`_test/test-drift.mjs` 升级至 72/0（含退役反回潮与 v6.20.0 工程化守卫），`经验库/废案.md` 新增 §17 归档。
+6. **验证与红线核对**：
+   - `node _test/run-all.mjs`：**19 PASS / 12 SKIP / 0 FAIL**（**1049 断言通过 / 0 失败**）；
+   - `node _test/audit-injection.mjs`：与 v6.19.0 基准逐字一致（动态规则 397 字，0 退化）；
+   - 禁改清单文件 `git diff` 为零，无 `node_modules/` 入仓，全仓纯 LF，`main` 未触碰。
