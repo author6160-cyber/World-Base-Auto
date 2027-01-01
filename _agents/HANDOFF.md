@@ -4,17 +4,17 @@
 
 - **活跃分支**：dev（`main` 禁推；严禁触碰 `main`）
 - **当前目标**：T-012（v6.18.0）成熟期优化第一期——长局性能与稳定性治理（2A 滚动基线压缩 + `readBaseStableSig`、2B 副 API FIFO 队列/指数退避/`metaRef0` 修复/悬浮球红点、2C `activeBase` O(N) 索引 + 流式节流与增量 DOM 清洗）
-- **当前状态**：**READY_FOR_REVIEW · T-012 Round 3（Worker 已修复 Round 2 review 全部 3 处收尾缺陷，待 Planner 终验）**；当前代码版本 **`6.18.0`**
+- **当前状态**：**DONE · v6.18.0（T-012 Round 3 终验通过 APPROVED）**；`VERSION` / `manifest.json` = **`6.18.0`**
 - **最近更新**：2027-01-01
 
 ## 已完成（近期里程碑）
-- `ebc919f` → `3e9350c`：**T-012 Round 1/2** 完成 2A/2B/2C 与 Round 1 缺陷修复（`616/0`）
-- `1ecc2b5`：Planner Round 2 复验提出 3 处收尾缺陷（`CHANGES_REQUESTED`）
-- 本轮：**T-012 Round 3** 完成全部 3 处收尾修复（`startChatObserver` 纯删短路、`mgrAfterMessage` 严格 FIFO、`test-extension.mjs 14.1` 真实首启回放 + `42.5e`/`42.10a` 守卫），`test-v2` **616 通过 / 0 失败**
+- `5036917` → `ebc919f` → `c302f57` → `3e9350c` → `1ecc2b5` → `e4fbd80`：**T-012（v6.18.0）** 第一期长局性能与稳定性治理全部落地并通过 Round 3 终验（`test-v2` 616/0、`test-ops-tools` 38/0、`test-worldbook` 44/0、`test-drift` 58/0、`audit-injection` 0 退化）
+- 本轮：Planner 终验通过（`APPROVED / DONE`），四期优化工程已完成 1/4
 
 ## 下一步最小动作（Next Action）
-1. 切回重模型 Planner 会话发送「验收」，完成 T-012 Round 3 终验（`APPROVED / DONE`）。
+1. 可在酒馆 `dev` 分支点「更新（Update）」真机实测 v6.18.0；或直接通知 Planner 开启**第二期 `T-013`（v6.19.0）规划**：`<world_auto>` 零配置分级软预算 + 常驻大户体检、`recordBlock` 与 `03-写入格式.md` 去重瘦身、面板快捷筛选胶囊与一键脱敏排障报告。
+2. 如实测遇到小 Bug/微调可直接找轻模型 Worker 快速直修。
 
 ## 已拍板决策与避坑（勿推翻）
-- 用户拍板：四期优化工程推进（第一期性能稳定性 → 第二期 Token 预算与体检 → 第三期工程化基建+桌面端退役 → 第四期文档精简与发版）；`桌面编辑器.html` 第三期正式退役。
-- 红线：零改 `books/**`、`08-maint.js`、`README.md`、`桌面编辑器.html` 及未授权模块；严守 `废案.md §12`；全仓纯 LF；严禁对 `dev` force-push；`main` 禁推。
+- 四期优化路线图（`_docs/方案-v6.18.0-长局性能稳定性优化与四期路线图.md`）：第一期 `v6.18.0`（已完成）→ 第二期 `v6.19.0`（Token 预算与高频体验）→ 第三期 `v6.20.0`（工程化基建 + 正式退役 `桌面编辑器.html`）→ 第四期 `v6.21.0`（文档精简与 `dev → main` 稳定发版）。
+- 红线：严守 `废案.md §12`；全仓纯 LF；严禁对 `dev` force-push；`main` 禁推（未经明确解禁不得触碰）。
