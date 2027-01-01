@@ -5212,13 +5212,13 @@ console.log('\n=== 42. v6.18.0：长局性能与稳定性治理（2A / 2B / 2C�
       JSON.stringify(qBusy));
     h.api.mgrClearQueue();
 
-    // 42.5e: 防抖窗口内连续到达两层 AI 回复（不等 500ms）→ 前一层自动入队不丢失
+    // 42.5e: 防抖窗口内连续到达两层 AI 回复（不等 500ms）→ 保持楼层 1 先跑、楼层 2 入队（严格 FIFO）
     h.api.setBusy(false);
     h.api.mgrAfterMessage({ idx: 1, delayMs: 500 });
     h.api.mgrAfterMessage({ idx: 2, delayMs: 500 });
     const qDeb = h.api.getQueueState();
-    check('42.5e 防抖窗口内新楼层到达时前一层自动入队不丢失',
-      qDeb.len === 1 && qDeb.keys.includes(h.api.weKey(h.ctx.chat[1])),
+    check('42.5e 防抖窗口内新楼层到达时新楼层入队且保留原更早楼层定时器（严格 FIFO）',
+      qDeb.len === 1 && qDeb.keys.includes(h.api.weKey(h.ctx.chat[2])),
       JSON.stringify(qDeb));
     h.api.mgrClearQueue();
 
@@ -5383,6 +5383,8 @@ console.log('\n=== 42. v6.18.0：长局性能与稳定性治理（2A / 2B / 2C�
       && /WE_OPEN_RE\.test\(probeText\)/.test(idxSrc)
       && /dirtyObsIds/.test(idxSrc)
       && /rec\.removedNodes\s*&&\s*rec\.removedNodes\.length/.test(idxSrc)
+      && /if\s*\(!isStreamingNow\s*&&\s*!obsNeedFull\s*&&\s*!dirtyObsIds\.size\)\s*return;/.test(idxSrc)
+      && !/if\s*\(needFull\s*\|\|\s*!ids\.length\)/.test(idxSrc)
       && regPos > 0 && syncPos > 0 && regPos < syncPos
       && /globalThis\.__sjdaSyncFabBadge\s*=\s*null/.test(idxSrc)
       && /let fabBadgeState\s*=/.test(idxSrc)

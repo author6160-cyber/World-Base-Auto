@@ -987,9 +987,16 @@ console.log('\n=== 14. v6.18.0：红点延迟挂载回放、流式快筛节流�
       { is_user: true, mes: 'hello world' },
       { is_user: false, mes: '正文<world_edit>+ 角色｜甲</world_edit>' },
     ];
+    const store14 = new Map([['sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 6 })]]);
     const stCtx = {
       chat: chatArr,
-      chatMetadata: {},
+      chatMetadata: {
+        sjda_ops: JSON.stringify({ v: 2, mgrLast: { floor: 2, at: 1, err: '网关超时 504' } }),
+      },
+      accountStorage: {
+        getItem: (k) => (store14.has(k) ? store14.get(k) : null),
+        setItem: (k, v) => { store14.set(k, v); },
+      },
       extensionSettings: { world_base_auto: { enableWorldBase: true, builtinHide: true, floatingBall: true, builtinWorldInfo: false } },
       event_types: {
         STREAM_TOKEN_RECEIVED: 'stream',
@@ -1013,13 +1020,12 @@ console.log('\n=== 14. v6.18.0：红点延迟挂载回放、流式快筛节流�
     globalThis.window = dom14.window;
     globalThis.MutationObserver = MockMO;
 
-    // 14.1 先在 #sjda-fab 未挂载时设置红点，再激活挂载后应自动回放 .has-err 与 title
-    extMod.syncFloatingBallBadge(true, '网关超时 504');
-    check('14.1a 未挂载时 syncFloatingBallBadge 安全返回 false 且缓存状态',
+    // 14.1 副模式首启时 chatMetadata.sjda_ops 已含 mgrLast.err：bootAfterChatReady() 先缓存红点，随后挂载 #sjda-fab 自动回放
+    check('14.1a activate 前 #sjda-fab 尚未挂载',
       !dom14.window.document.getElementById('sjda-fab'));
     extMod.activate();
     const fabBtn = dom14.window.document.getElementById('sjda-fab');
-    check('14.1b 延迟挂载 #sjda-fab 后自动回放 .has-err 红点与失败摘要 title',
+    check('14.1b activate() 后挂载的 #sjda-fab 自动回放 .has-err 红点与失败摘要 title',
       !!fabBtn && fabBtn.classList.contains('has-err') && /504/.test(String(fabBtn.getAttribute('title') || '')),
       fabBtn ? `${fabBtn.className} | ${fabBtn.getAttribute('title')}` : 'no-fab');
     extMod.syncFloatingBallBadge(false, '');

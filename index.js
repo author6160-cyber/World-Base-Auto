@@ -1723,6 +1723,7 @@ function startChatObserver() {
     } else if (!isStreamingNow) {
       obsNeedFull = true;
     }
+    if (!isStreamingNow && !obsNeedFull && !dirtyObsIds.size) return;
     if (obsScheduled) return;
     obsScheduled = true;
     setTimeout(() => {
@@ -1739,10 +1740,11 @@ function startChatObserver() {
         hideOneMessageDisplay(arr.length - 1, { streaming: true });
         return;
       }
-      if (needFull || !ids.length) {
+      if (needFull) {
         hideAllRenderedMessages();
         return;
       }
+      if (!ids.length) return;
       for (const id of ids) {
         const num = Number(id);
         hideOneMessageDisplay(Number.isFinite(num) ? num : id, { streaming: false });

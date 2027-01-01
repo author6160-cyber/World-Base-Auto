@@ -13788,7 +13788,8 @@
     }
     if (mgrTimer) {
       if (mgrTimerFloorKey && curKey && mgrTimerFloorKey !== curKey && mgrTimerFloorIdx >= 0) {
-        mgrEnqueueFloor(mgrTimerFloorIdx);
+        if (valid) mgrEnqueueFloor(id);
+        return;
       }
       clearTimeout(mgrTimer);
       mgrTimer = null;
