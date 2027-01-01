@@ -26,6 +26,7 @@
     if (el && el.remove) el.remove();
     removePickInput();  // 别把临时 file input 留在宿主页面上
     searchQuery = '';   // 搜索词同理：临时意图，关面板就丢（重开不该还停在上次的搜索结果里）
+    if (typeof quickFilter !== 'undefined') quickFilter = '';
     flushPersist();   // 关面板 = 一次自然的"我改完了"节点 → 把待写的一次性结清
   }
 

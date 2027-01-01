@@ -1914,6 +1914,9 @@
         if (win && win.__sjdaMgrRunFloor) win.__sjdaMgrRunFloor = null;
         if (win && win.__sjdaSyncFabErrBadge) win.__sjdaSyncFabErrBadge = null;
         if (win && win.__sjdaReadBaseStableSig) win.__sjdaReadBaseStableSig = null;
+        if (win && win.__sjdaDiagReport) win.__sjdaDiagReport = null;
+        if (win && win.__sjdaLastInjectLod) win.__sjdaLastInjectLod = null;
+        if (win && win.__sjdaAuditToTrig) win.__sjdaAuditToTrig = null;
       } catch (e) {}
       try {
         if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
@@ -1996,6 +1999,10 @@
   try { hostWin().__sjdaMgrRunFloor = (idx, opts) => mgrRunFloor(idx, opts || {}); } catch (e) {}
   try { hostWin().__sjdaSyncFabErrBadge = () => syncFabErrBadge(); } catch (e) {}
   try { hostWin().__sjdaReadBaseStableSig = () => readBaseStableSig(); } catch (e) {}
+  /* v6.19.0 排查/测试入口：脱敏报告 / 最近 LOD 档位 / 体检一键转标题触发 */
+  try { hostWin().__sjdaDiagReport = () => diagSanitizedReport(); } catch (e) {}
+  try { hostWin().__sjdaLastInjectLod = () => Object.assign({}, lastInjectLod); } catch (e) {}
+  try { hostWin().__sjdaAuditToTrig = (id) => auditConvertToTitleTrigger(id); } catch (e) {}
   try { mgrSyncModeGlobal(); } catch (e) {}
 
   refreshButton();

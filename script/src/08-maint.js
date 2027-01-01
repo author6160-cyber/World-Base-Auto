@@ -822,9 +822,60 @@
         }
       }
     }
+    /* v6.19.0（1A）：常驻大户巡检（排除世界规则/律法制度/力量体系/关系/停用/玩家/已有触发词） */
+    const LAW_SKIP = ['世界规则', '律法制度', '力量体系'];
+    const permCandidates = [];
+    let permTotal = 0;
+    for (const c of ((base && base.cats) || [])) {
+      if (!c || c.name === REL_CAT_NAME || LAW_SKIP.indexOf(String(c.name || '')) >= 0) continue;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel || isPlayerItem(it) || !isItemOn(it)) continue;
+        const tr = Array.isArray(it.trigger) ? it.trigger.filter((x) => String(x || '').trim()) : [];
+        if (tr.length) continue;
+        const chars = itemCharCount(c.name, it);
+        permTotal += chars;
+        permCandidates.push({ id: it.id, title: String(it.title || '（未命名）').trim(), cat: c.name, chars, locked: it.lock === true });
+      }
+    }
+    const maxPerm = permCandidates.reduce((m, x) => Math.max(m, x.chars), 0);
+    if (permTotal >= 800 || maxPerm >= 220) {
+      permCandidates.sort((a, b) => b.chars - a.chars);
+      for (const p of permCandidates.slice(0, 5)) {
+        if (p.chars < 180) break;
+        push('info', 'perm_heavy',
+          '常驻大户：' + p.title + '（约 ' + p.chars + ' 字）',
+          '未填触发词导致每轮固定注入；若无需每轮在场，可一键转为按标题触发以省 Token',
+          { itemId: p.id, toTitleTrig: !p.locked });
+      }
+    }
     const counts = { error: 0, warn: 0, info: 0 };
     for (const x of items) if (counts[x.level] != null) counts[x.level]++;
     return { items, counts };
+  }
+
+  function auditConvertToTitleTrigger(itemId) {
+    const base = JSON.parse(JSON.stringify(readBase()));
+    const loc = findItemById(base, itemId);
+    if (!loc || !loc.item || loc.cat === REL_CAT_NAME || loc.item.rel) {
+      toast('warning', '条目已不存在');
+      return { ok: false, why: '条目不存在' };
+    }
+    const it = loc.item;
+    if (isPlayerItem(it)) { toast('warning', '玩家条目不支持转标题触发'); return { ok: false, why: '玩家条目' }; }
+    if (it.lock === true) { toast('warning', '已锁定条目请先解锁再操作'); return { ok: false, why: '已锁定' }; }
+    const title = String(it.title || '').trim();
+    if (!title) { toast('warning', '条目标题为空，无法转为标题触发'); return { ok: false, why: '标题为空' }; }
+    const tr = Array.isArray(it.trigger) ? it.trigger.filter((x) => String(x || '').trim()) : [];
+    if (tr.length) { toast('info', '「' + title + '」已有触发词，无需转换'); return { ok: false, why: '已有触发词' }; }
+    pushSnapshot('体检：常驻转标题触发前');
+    it.trigger = [title];
+    if (it.sticky == null) it.sticky = 2;
+    writeBase(base);
+    try { inject(); } catch (e) {}
+    try { openLocalAuditSheet(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    toast('success', '已将「' + title + '」转为按标题触发（粘性 ' + it.sticky + '）');
+    return { ok: true, title, trigger: it.trigger, sticky: it.sticky };
   }
 
   function auditMigrateGeoToOrg(itemId) {
@@ -852,6 +903,9 @@
     const lvlLabel = { error: '严重', warn: '警告', info: '提示' };
     const rows = sorted.map((x) => {
       const acts = [];
+      if (x.toTitleTrig && x.itemId) {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-audittotrig="' + esc(x.itemId) + '">转标题触发</button>');
+      }
       if (x.geoToOrg && x.itemId) {
         acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-auditgeo2org="' + esc(x.itemId) + '">移至势力组织</button>');
       }

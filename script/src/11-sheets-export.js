@@ -1559,11 +1559,87 @@
     }).join('');
     return head + '<div class="sjda-loglist">' + rows + '</div>';
   }
+  /* v6.19.0（4C）：一键脱敏排障报告 —— 仅输出版本/模式/统计/LOD/ops概览/体检分级/脱敏日志摘要，
+   * 严禁包含任何条目标题、字段正文、秘密正文、玩家名/资料或原始 e.d / e.s。 */
+  function diagSanitizeErrText(s) {
+    return String(s || '')
+      .replace(/[「“"][^」”"]*[」”"]/g, '「*」')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 100);
+  }
+  function diagSanitizedReport() {
+    const base = readBase();
+    const o = readOps();
+    const lines = [
+      '=== 世界基底（自动）脱敏排障报告 ===',
+      '版本：v' + VERSION + ' ｜ Schema：v' + SCHEMA_VER,
+      '维护模式：' + (mgrIsSub() ? '副 API 接管' : '主 API 写入') + ' ｜ 叙事视角：' + readPlayMode(),
+      '聊天楼层数：' + chatLen(),
+    ];
+    let permCnt = 0, trigCnt = 0, lockCnt = 0, secretCnt = 0, relCnt = 0;
+    const catParts = [];
+    for (const c of ((base && base.cats) || [])) {
+      if (!c) continue;
+      if (c.name === REL_CAT_NAME) {
+        relCnt += (c.items || []).filter((x) => x && x.rel).length;
+        continue;
+      }
+      let onN = 0, offN = 0;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel || it.player) continue;
+        if (it.on === false) offN++; else onN++;
+        const tr = Array.isArray(it.trigger) ? it.trigger.filter((x) => String(x || '').trim()) : [];
+        if (tr.length) trigCnt++; else permCnt++;
+        if (it.lock === true) lockCnt++;
+        if (Array.isArray(it.secrets)) secretCnt += it.secrets.length;
+      }
+      catParts.push(String(c.name || '?') + ':' + onN + (offN ? '/' + offN + '停' : ''));
+    }
+    lines.push('分类计数（启用/停用）：' + (catParts.join(' ｜ ') || '空'));
+    lines.push('汇总：常驻=' + permCnt + ' ｜ 触发=' + trigCnt + ' ｜ 关系=' + relCnt + ' ｜ 锁定=' + lockCnt + ' ｜ 秘密=' + secretCnt);
+    const lod = (typeof lastInjectLod !== 'undefined' && lastInjectLod) ? lastInjectLod : { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+    lines.push('最近注入 LOD：L' + (lod.level || 0) + '（原始 ' + (lod.rawLen || 0) + ' 字 → 最终 ' + (lod.finalLen || 0) + ' 字，节省 ' + (lod.saved || 0) + ' 字）');
+    const qLen = (typeof mgrQueue !== 'undefined' && Array.isArray(mgrQueue)) ? mgrQueue.length : 0;
+    const ml = o && o.mgrLast;
+    lines.push('sjda_ops：basis=' + (o && o.basis ? '有' : '无')
+      + ' ｜ patches=' + Object.keys((o && o.patches) || {}).length
+      + ' ｜ dirPatches=' + Object.keys((o && o.dirPatches) || {}).length
+      + ' ｜ org=' + (Array.isArray(o && o.org) ? o.org.length : 0)
+      + ' ｜ mgrQueue=' + qLen);
+    if (ml) {
+      lines.push('最近副 API：楼层=' + (ml.floor || 0) + ' ｜ 生效=' + (ml.n || 0) + ' ｜ 跳过=' + (ml.skipN || 0)
+        + (ml.err ? (' ｜ 错误=' + diagSanitizeErrText(ml.err)) : ' ｜ 错误=无'));
+    }
+    try {
+      const aud = auditBaseLocal(base, readStory());
+      lines.push('本地体检：严重=' + aud.counts.error + ' ｜ 警告=' + aud.counts.warn + ' ｜ 提示=' + aud.counts.info);
+    } catch (e) {}
+    const dObj = readDiag();
+    const logs = (Array.isArray(dObj) ? dObj : ((dObj && Array.isArray(dObj.list)) ? dObj.list : [])).slice(-10);
+    lines.push('最近日志摘要（' + logs.length + ' 条，已脱敏）：');
+    for (const e of logs) {
+      const dt = new Date(Number(e && e.t) || 0);
+      const ts = isNaN(dt.getTime()) ? '--:--' : (String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0'));
+      const k = String((e && e.k) || '?');
+      const brief = k === 'r'
+        ? ('f=' + (e.f || 0) + ' n=' + (e.n || 0) + ' ok=' + (e.ok || 0) + ' sk=' + (e.sk || 0))
+        : ('len=' + (e.len || 0));
+      lines.push('- [' + ts + '] [' + k + '] ' + brief);
+    }
+    return lines.join('\n');
+  }
+  function diagCopySanitized() {
+    const ok = copyText(diagSanitizedReport());
+    toast(ok ? 'success' : 'warning', ok ? '脱敏排障报告已复制，不含正文与隐私。' : '复制失败：当前环境不支持剪贴板。');
+  }
+
   function openDiagLogSheet() {
     openSheet({
       title: '诊断日志',
       body: diagSheetBodyHtml(),
-      foot: '<button class="sjda-btn" data-sjda-logcopy="1">复制日志</button>'
+      foot: '<button class="sjda-btn sjda-btn-ai" data-sjda-logreport="1">复制脱敏报告</button>'
+        + '<button class="sjda-btn" data-sjda-logcopy="1">复制日志</button>'
         + '<button class="sjda-btn" data-sjda-logexport="1">保存为文件</button>'
         + '<button class="sjda-btn" data-sjda-logclear="1" style="color:var(--sjda-danger)">清空</button>'
         + '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
@@ -2028,10 +2104,10 @@
       if (v === searchQuery) return;
       searchQuery = v;
       const clr = root.querySelector('[data-sjda-searchclear]');
-      if (clr) { if (searchQuery) clr.removeAttribute('hidden'); else clr.setAttribute('hidden', 'hidden'); }
+      if (clr) { if (searchQuery || quickFilter) clr.removeAttribute('hidden'); else clr.setAttribute('hidden', 'hidden'); }
       /* 选择栏在 body 之外、不会被重绘，所以用**类**控制显隐（不删节点）：
        * 删了它，refreshSelBar 会找不到容器；而搜索时本来也不该显示"勾选"这条栏。 */
-      if (root.classList) root.classList.toggle('sjda-searching', !!searchQuery);
+      if (root.classList) root.classList.toggle('sjda-searching', !!(searchQuery || quickFilter));
       rerenderBody();
     });
 
@@ -2459,6 +2535,7 @@
         'data-sjda-sheetok':    () => doImportCommit(false),
         'data-sjda-sheetmerge': () => doImportCommit(true),
         'data-sjda-diaglog':    () => openDiagLogSheet(),
+        'data-sjda-logreport':  () => diagCopySanitized(),
         'data-sjda-logcopy':    () => diagCopy(),
         'data-sjda-logexport':  () => diagExport(),
         'data-sjda-logclear':   () => {
@@ -2632,6 +2709,23 @@
         'data-sjda-fbnew':      (v) => fbNewFrom(v),
         'data-sjda-fbgeo2org':  (v) => fbGeoToOrgAndRetry(v),
         'data-sjda-auditgeo2org': (v) => auditMigrateGeoToOrg(v),
+        'data-sjda-audittotrig':  (v) => auditConvertToTitleTrigger(v),
+        'data-sjda-qfilter': (v) => {
+          const fk = String(v || '');
+          quickFilter = (quickFilter === fk) ? '' : fk;
+          const root = panelRoot();
+          if (root) {
+            if (root.querySelectorAll) {
+              Array.from(root.querySelectorAll('[data-sjda-qfilter]')).forEach((el) => {
+                if (el.classList) el.classList.toggle('on', el.getAttribute('data-sjda-qfilter') === quickFilter);
+              });
+            }
+            const clr = root.querySelector('[data-sjda-searchclear]');
+            if (clr) { if (searchQuery || quickFilter) clr.removeAttribute('hidden'); else clr.setAttribute('hidden', 'hidden'); }
+            if (root.classList) root.classList.toggle('sjda-searching', !!(searchQuery || quickFilter));
+          }
+          rerenderBody();
+        },
         'data-sjda-fbretry':    (v) => fbRetry(v),
         'data-sjda-fbrescan':   () => fbRescanLast(),
         'data-sjda-fbdone':     (v) => fbMark(v, 'done'),
@@ -2656,6 +2750,7 @@
           UI.itemId = null;
           UI.prefill = null;
           searchQuery = '';             // 搜索是「当前设定」页的临时状态，切走就清
+          quickFilter = '';             // v6.19.0：快捷筛选同步清空
           plotEdit = null;              // 切页时退出方向的编辑态，避免下次进来停在半截表单
           UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
           if (nx === 'player') ensurePlayerForPanel();   // v5.0.0：首次进玩家页自动建
@@ -2676,7 +2771,7 @@
         'data-sjda-itemtoggle': (v) => toggleItem(v),
         'data-sjda-forceitem':  (v) => toggleForce(v),   // v5.3.3：本轮强制注入（再点取消）
         'data-sjda-canceledit': () => { UI.itemId = null; UI.prefill = null; UI.parentDraft = ''; UI.subDraft = ''; UI.formDraft = null; rerender({ top: true }); },
-        'data-sjda-searchclear': () => { searchQuery = ''; rerender({ top: true }); },
+        'data-sjda-searchclear': () => { searchQuery = ''; quickFilter = ''; rerender({ top: true }); },
         'data-sjda-restoretrash': (v) => {
           const r = restoreTrash(parseInt(v, 10));
           paintTrashSheet();          // v1.12：记录在浮层里，恢复后要重绘浮层（面板同步 rerender）

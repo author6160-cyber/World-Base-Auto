@@ -188,14 +188,61 @@
   };
   /* 当前该渲染哪一屏。**唯一的分派依据**（render 与 typing-view 都读它）。 */
   function viewOf() {
-    if (searchQuery.trim()) return 'search';
+    if (searchQuery.trim() || quickFilter) return 'search';
     /* v1.9.0：没有"分类页"了 —— 分类在总览里展开，所以只剩 总览 / 单条编辑 / 搜索 三种屏。 */
     return (UI.itemId !== null) ? 'item' : 'overview';
   }
-  /* 搜索词（v1.6.3）。**刻意只是模块级状态**，不写 chatMetadata：
+  /* 搜索词（v1.6.3）与快捷筛选胶囊（v6.19.0）。**刻意只是模块级状态**，不写 chatMetadata：
    * 它是"我现在想找点什么"的临时意图，不是数据；写进聊天会留下看不见的残留。
-   * 关面板即清空（与 polishSel 同一条纪律）。 */
+   * 关面板/切 tab/切聊天即清空。 */
   let searchQuery = '';
+  let quickFilter = '';
+  const QUICK_FILTERS = [
+    { k: 'active', label: '本轮注入' },
+    { k: 'lock', label: '已锁定' },
+    { k: 'secret', label: '有秘密' },
+    { k: 'off', label: '已停用' },
+  ];
+  function quickFilterLabel(k) {
+    const f = QUICK_FILTERS.find((x) => x.k === k);
+    return f ? f.label : '';
+  }
+  function quickFilterActiveIdSet() {
+    const set = new Set();
+    try {
+      const ab = activeBase();
+      for (const c of ((ab && ab.cats) || [])) {
+        for (const it of (c.items || [])) {
+          if (it && !it.rel && !it.player && it.id != null) set.add(it.id);
+        }
+      }
+    } catch (e) {}
+    return set;
+  }
+  function matchQuickFilter(it, filterKey, activeSet) {
+    if (!filterKey) return true;
+    if (filterKey === 'active') return !!(activeSet && activeSet.has(it.id));
+    if (filterKey === 'lock') return it.lock === true;
+    if (filterKey === 'secret') return Array.isArray(it.secrets) && it.secrets.length > 0;
+    if (filterKey === 'off') return it.on === false;
+    return true;
+  }
+  function quickFilterCounts(base) {
+    const counts = { total: 0, active: 0, lock: 0, secret: 0, off: 0 };
+    const activeSet = quickFilterActiveIdSet();
+    for (const c of ((base && base.cats) || [])) {
+      if (!c || c.name === REL_CAT_NAME) continue;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel || it.player) continue;
+        counts.total++;
+        if (activeSet.has(it.id)) counts.active++;
+        if (it.lock === true) counts.lock++;
+        if (Array.isArray(it.secrets) && it.secrets.length > 0) counts.secret++;
+        if (it.on === false) counts.off++;
+      }
+    }
+    return counts;
+  }
   /* 分类行的「展开详情」（全部标题 + 排序 / 删分类）。默认收起 —— 总览要一眼看全 7 个分类。
    * 与条目的 UI.expanded 同构：临时视图态，不落盘。 */
   let pickInputEl = null;    // 「选择文件」用的 <input type=file>（挂在宿主 document 上，用完即弃）
@@ -207,12 +254,17 @@
 
   function searchBarHtml() {
     const q = searchQuery;
+    const base = readBase();
+    const fc = quickFilterCounts(base);
+    const chips = fc.total > 0
+      ? `<div class="sjda-qfilters">${QUICK_FILTERS.map((f) => `<button class="sjda-qchip${quickFilter === f.k ? ' on' : ''}" data-sjda-qfilter="${f.k}">${f.label} <span class="sjda-qcnt">${fc[f.k]}</span></button>`).join('')}</div>`
+      : '';
     return `
       <div class="sjda-search">
         <input class="sjda-searchinput" data-sjda-search="1" type="search" autocomplete="off" enterkeyhint="search"
                placeholder="搜索设定（标题 / 字段 / 触发词 / 分类）" value="${esc(q)}">
-        <button class="sjda-mini" data-sjda-searchclear="1"${q ? '' : ' hidden'}>清除</button>
-      </div>`;
+        <button class="sjda-mini" data-sjda-searchclear="1"${(q || quickFilter) ? '' : ' hidden'}>清除</button>
+      </div>${chips}`;
   }
 
   /* 把命中的片段包成 <mark>：先按原文切片、再逐段 esc。 */
@@ -308,9 +360,11 @@
     return out;
   }
 
-  function searchResultsHtml(base, rawQ) {
+  function searchResultsHtml(base, rawQ, filterKey) {
     const q = String(rawQ == null ? '' : rawQ).trim();
     const ql = q.toLowerCase();
+    const fk = (filterKey == null ? quickFilter : String(filterKey || ''));
+    const activeSet = fk === 'active' ? quickFilterActiveIdSet() : null;
     const rows = [];
     let total = 0;
     for (const c of (base.cats || [])) {
@@ -318,22 +372,31 @@
       const catHit = !!ql && String(c.name || '').toLowerCase().indexOf(ql) >= 0;
       for (const it of (c.items || [])) {
         if (!it || it.rel || it.player) continue;
+        if (fk && !matchQuickFilter(it, fk, activeSet)) continue;
+        if (!ql) {
+          total++;
+          rows.push({ catId: c.id, catName: c.name, path: catPathLabel(base, c.name, it), item: it, hitTitle: false, hitBody: false, hitTrig: false, catHit: false });
+          continue;
+        }
         const title = String(it.title == null ? '' : it.title);
         const body = fieldsText(it, c.name, it.sub);
         const trig = Array.isArray(it.trigger) ? it.trigger.join(' ') : '';
-        const hitTitle = !!ql && title.toLowerCase().indexOf(ql) >= 0;
-        const hitBody = !!ql && body.toLowerCase().indexOf(ql) >= 0;
-        const hitTrig = !!ql && trig.toLowerCase().indexOf(ql) >= 0;
+        const hitTitle = title.toLowerCase().indexOf(ql) >= 0;
+        const hitBody = body.toLowerCase().indexOf(ql) >= 0;
+        const hitTrig = trig.toLowerCase().indexOf(ql) >= 0;
         if (!catHit && !hitTitle && !hitBody && !hitTrig) continue;
         total++;
         rows.push({ catId: c.id, catName: c.name, path: catPathLabel(base, c.name, it), item: it, hitTitle, hitBody, hitTrig, catHit });
       }
     }
     rows.sort((a, b) => (b.hitTitle ? 1 : 0) - (a.hitTitle ? 1 : 0));
+    const fl = quickFilterLabel(fk);
     if (!total) {
+      const desc = (fk && q) ? `「<b>${esc(fl)}</b>」且匹配「<b>${esc(q)}</b>」`
+        : (fk ? `「<b>${esc(fl)}</b>」` : `匹配「<b>${esc(q)}</b>」`);
       return `
-      <div class="sjda-empty">没有匹配「<b>${esc(q)}</b>」的条目。<br>
-      试试更短的词。搜索范围是<b>标题 / 字段内容 / 触发词 / 分类名</b>（不做同义或拼音匹配）。</div>`;
+      <div class="sjda-empty">没有${desc}的条目。<br>
+      <button class="sjda-mini" data-sjda-searchclear="1" style="margin-top:6px">清除筛选</button></div>`;
     }
     const shown = rows.slice(0, SEARCH_MAX);
     const list = shown.map((r) => {
@@ -351,10 +414,11 @@
         ${sn.text ? `<div class="sjda-sbody">${sn.cutHead ? '…' : ''}${hlText(sn.text, r.hitBody ? q : '')}${sn.cutTail ? '…' : ''}</div>` : ''}
       </div>`;
     }).join('');
+    const tagHint = fl ? ` · 筛选：<b>${esc(fl)}</b>` : '';
     return `
-    <div class="sjda-searchsum">找到 <b>${total}</b> 条${total > shown.length
+    <div class="sjda-searchsum">找到 <b>${total}</b> 条${tagHint}${total > shown.length
       ? '（只显示前 ' + shown.length + ' 条，请把词写具体些）' : ''}
-      <button class="sjda-mini" data-sjda-searchclear="1">清除搜索</button></div>
+      <button class="sjda-mini" data-sjda-searchclear="1">${q && fk ? '清除筛选' : (fk ? '清除筛选' : '清除搜索')}</button></div>
     <div class="sjda-srows">${list}</div>`;
   }
 
@@ -895,7 +959,7 @@
     if (UI.tab === 'inj') return injPageHtml();
     if (UI.tab === 'dirs') return dirsPageHtml();
     const v = viewOf();
-    if (v === 'search') return searchResultsHtml(base, searchQuery);
+    if (v === 'search') return searchResultsHtml(base, searchQuery, quickFilter);
     if (v === 'item') return itemFormHtml(base);
     return personaNoticeHtml() + curToolbarHtml() + curHeadHtml(base) + catsOverviewHtml(base);
   }

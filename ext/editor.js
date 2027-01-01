@@ -35,13 +35,13 @@
  * 安装：酒馆助手 → 脚本库 → 新建脚本 → 粘贴本文件 → 启用；
  *       并导入同目录《世界基底-自动-世界书.json》。
  * ============================================================ */
-export const EDITOR_VERSION = '6.18.0';
+export const EDITOR_VERSION = '6.19.0';
 export function bootEditor() {
   'use strict';
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION = '6.18.0';
+  const VERSION = '6.19.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -2064,8 +2064,15 @@ export function bootEditor() {
   }
   const INFO_BOUNDARY_LINE = '【信息边界】标有「知晓人」的秘密仅所列对象知情；未列在场角色严禁凭空识破、借机试探或脱口而出，除非正文自然发生揭露。';
 
+  /* v6.19.0（1A）：零配置分级软预算（静默 LOD）。仅当 coreText 传入 opts.budget > 0 且超限时生效；
+   * 常规中小库与副 API 管理员/导出路径零变化。关系行与秘密行永不裁减。 */
+  const WORLD_BUDGET_SOFT = 5000;
+  const LOD_DROP_L1 = ['补充', '习惯', '性癖', '爱好', '衣装', '特殊功能'];
+  const LOD_CLIP_L2_KEYS = ['外貌', '介绍', '历史内容', '技能'];
+  const LOD_CLIP_L2_LEN = 80;
+
   /* 单条的注入行（缩进由 depth 决定；地理树按层递归）。 */
-  function itemRenderLines(it, cat, sub, full, R, hang, depth, stat) {
+  function itemRenderLines(it, cat, sub, full, R, hang, depth, stat, lodOpts) {
     if (!it || !isItemOn(it)) return [];
     const ind = '  '.repeat(depth || 0);
     const cont = ind + '  ';
@@ -2076,12 +2083,19 @@ export function bootEditor() {
       if (anc.length) head += '（所在：' + anc.map((x) => String(x.title || '').trim()).join(' > ') + '）';
     }
     const lines = [ind + head];
+    const isProtected = !!(lodOpts && lodOpts.protectedIds && lodOpts.protectedIds.has(it.id));
+    const lodLevel = (!lodOpts || !lodOpts.level || isProtected) ? 0 : lodOpts.level;
     const fs = fieldsOf(cat, sub);
     for (const f of fs) {
       if (PLAN_FIELD_KEYS.indexOf(f.k) >= 0) continue;     // v6.6.0：长期规划 / 规划进展不进普通条目正文（只在【人物长期规划 · 背景】块里按在场注入）
+      if (lodLevel >= 1 && f.t !== 'rel' && LOD_DROP_L1.indexOf(f.k) >= 0) continue;
       let val = f.t === 'rel' ? relFieldValue(it, f, { rel: R }) : String((it.fields || {})[f.k] == null ? '' : it.fields[f.k]);
       val = val.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
       if (!val) continue;                  // 空字段（可空）整行省略
+      if (lodLevel >= 2 && f.t !== 'rel' && LOD_CLIP_L2_KEYS.indexOf(f.k) >= 0) {
+        const flat = val.replace(/\s+/g, ' ').trim();
+        if (flat.length > LOD_CLIP_L2_LEN) val = flat.slice(0, LOD_CLIP_L2_LEN) + '…';
+      }
       const parts = val.split('\n');
       lines.push(cont + f.k + '：' + parts[0]);
       for (let i = 1; i < parts.length; i++) lines.push(cont + '  ' + parts[i]);
@@ -2110,7 +2124,7 @@ export function bootEditor() {
   }
 
   /* 地理环境：按父子关系缩进输出（祖先链由 activeBase 补齐，所以命中节点一定能在场）。 */
-  function renderGeoLines(c, full, R, hang) {
+  function renderGeoLines(c, full, R, hang, stat, lodOpts) {
     const items = (c.items || []).filter(isItemOn);
     const byId = {};
     for (const it of items) byId[it.id] = it;
@@ -2126,7 +2140,7 @@ export function bootEditor() {
     const walk = (it, depth) => {
       if (seen[it.id]) return;
       seen[it.id] = 1;
-      out.push(...itemRenderLines(it, '地理环境', '', full, R, hang, Math.min(depth, 6)));
+      out.push(...itemRenderLines(it, '地理环境', '', full, R, hang, Math.min(depth, 6), stat, lodOpts));
       for (const ch of (children[it.id] || [])) walk(ch, depth + 1);
     };
     for (const r of roots) walk(r, 0);
@@ -2534,22 +2548,50 @@ export function bootEditor() {
   }
   /* 注入正文（核心）：【玩家】块置顶 + 设定正文（预览 / 统计 / 真正注入共用）。
    * withHowto=false：不带【玩家维护】尾行（副模式主 AI 注入用；管理员上下文保持 true）。 */
-  function coreText(base, full, withHowto, withStory, keepPlayerInGod) {
+  function coreText(base, full, withHowto, withStory, keepPlayerInGod, opts) {
     const fb = full || base;
     const rctx = renderCtx(fb);                    // v6.5.0：relIndex 只建一次（玩家块 / 正文共用）
-    const stat = { secrets: 0 };
-    const ptext = playerBlockText(fb, withHowto, keepPlayerInGod, rctx.rel, stat);
-    /* v6.0.0 P4：注入布局 <world_auto> 内顺序 = 【玩家】 → 【当前场景】 → 【剧情纪事】 → 8 类条目。
-     * withStory=false（管理员上下文）：场景 / 事件另用独立小节给出，不混进「设定正文」。 */
-    const stext = (withStory === false) ? '' : storyInjectText(fb);
-    const body = renderText(base, rctx, stat);
-    const parts = [ptext, stext, body].filter(Boolean);
-    if (stat.secrets > 0) parts.push(INFO_BOUNDARY_LINE);
-    return parts.join('\n\n');
+    const renderAt = (level) => {
+      const stat = { secrets: 0 };
+      const ptext = playerBlockText(fb, withHowto, keepPlayerInGod, rctx.rel, stat);
+      /* v6.0.0 P4：注入布局 <world_auto> 内顺序 = 【玩家】 → 【当前场景】 → 【剧情纪事】 → 8 类条目。
+       * withStory=false（管理员上下文）：场景 / 事件另用独立小节给出，不混进「设定正文」。 */
+      const stext = (withStory === false) ? '' : storyInjectText(fb);
+      const lodOpts = (level > 0 && opts) ? { level, protectedIds: opts.protectedIds } : null;
+      const body = renderText(base, rctx, stat, lodOpts);
+      const parts = [ptext, stext, body].filter(Boolean);
+      if (stat.secrets > 0) parts.push(INFO_BOUNDARY_LINE);
+      return parts.join('\n\n');
+    };
+    const fullOut = renderAt(0);
+    const budget = (opts && Number(opts.budget) > 0) ? Number(opts.budget) : 0;
+    if (!budget || fullOut.length <= budget) {
+      if (opts && opts.statOut) {
+        opts.statOut.level = 0; opts.statOut.rawLen = fullOut.length; opts.statOut.finalLen = fullOut.length; opts.statOut.saved = 0;
+      }
+      return fullOut;
+    }
+    const out1 = renderAt(1);
+    let finalOut = out1.length <= fullOut.length ? out1 : fullOut;
+    let usedLevel = out1.length < fullOut.length ? 1 : 0;
+    if (finalOut.length > budget) {
+      const out2 = renderAt(2);
+      if (out2.length < finalOut.length) {
+        finalOut = out2;
+        usedLevel = 2;
+      }
+    }
+    if (opts && opts.statOut) {
+      opts.statOut.level = usedLevel;
+      opts.statOut.rawLen = fullOut.length;
+      opts.statOut.finalLen = finalOut.length;
+      opts.statOut.saved = Math.max(0, fullOut.length - finalOut.length);
+    }
+    return finalOut;
   }
 
   /* 注入正文（v2）：按 CAT_DEFS 顺序；有二级的按「分类 · 二级」分组；每条必带标题名。 */
-  function renderText(base, ctx, stat) {
+  function renderText(base, ctx, stat, lodOpts) {
     const full = (ctx && ctx.full) || base;
     const R = (ctx && ctx.rel) || relIndex(full);
     if (!R.nameMap) {
@@ -2567,7 +2609,7 @@ export function bootEditor() {
       const c = (base.cats || []).find((x) => x.name === def.name);
       if (!c || !c.items || !c.items.length) continue;
       if (def.tree) {
-        const lines = renderGeoLines(c, full, R, hang);
+        const lines = renderGeoLines(c, full, R, hang, stat, lodOpts);
         if (lines.length) blocks.push('【' + def.name + '】\n' + lines.join('\n'));
         continue;
       }
@@ -2578,14 +2620,14 @@ export function bootEditor() {
             if (isPlayerItem(it) && !godPlayer) continue;          // 玩家单独走【玩家】块（上帝模式改为普通条目渲染）
             const isub = String(it.sub || def.defaultSub || def.subs[0]);
             if (isub !== sub) continue;
-            lines.push(...itemRenderLines(it, def.name, sub, full, R, hang, 0, stat));
+            lines.push(...itemRenderLines(it, def.name, sub, full, R, hang, 0, stat, lodOpts));
           }
           if (lines.length) blocks.push('【' + def.name + ' · ' + sub + '】\n' + lines.join('\n'));
         }
         continue;
       }
       const lines = [];
-      for (const it of c.items) { if (isPlayerItem(it) && !godPlayer) continue; lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0, stat)); }
+      for (const it of c.items) { if (isPlayerItem(it) && !godPlayer) continue; lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0, stat, lodOpts)); }
       if (lines.length) blocks.push('【' + def.name + '】\n' + lines.join('\n'));
     }
     return blocks.join('\n\n');
@@ -4137,13 +4179,46 @@ export function bootEditor() {
     return { v: 2, cats };
   }
 
+  /* v6.19.0（1A）：最近一次注入的静默 LOD 统计（不落盘）与核心保真集合 */
+  let lastInjectLod = { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+  function buildInjectProtectedIds(full, hits) {
+    const set = new Set();
+    try { set.add(PLAYER_ID); } catch (e) {}
+    try { for (const id of activeForceIds(full)) set.add(id); } catch (e) {}
+    try { for (const id of activeSceneWakeIds(full)) set.add(id); } catch (e) {}
+    const LAW_CATS = ['世界规则', '律法制度', '力量体系'];
+    for (const c of ((full && full.cats) || [])) {
+      if (!c || LAW_CATS.indexOf(String(c.name || '')) < 0) continue;
+      for (const it of (c.items || [])) if (it && it.id != null) set.add(it.id);
+    }
+    if (hits && typeof hits === 'object') {
+      const ranked = Object.keys(hits)
+        .filter((id) => typeof hits[id] === 'number' && hits[id] >= 0)
+        .sort((a, b) => hits[b] - hits[a]);
+      for (let i = 0; i < Math.min(6, ranked.length); i++) set.add(ranked[i]);
+    }
+    return set;
+  }
+
   // 真正会注入的完整文本（预览与注入共用，保证所见即所得）
-  function injectBody(baseOverride) {
+  function injectBody(baseOverride, budgetOverride) {
     const full = readBase();
-    if (!full || !(full.cats || []).length) return '';
+    if (!full || !(full.cats || []).length) {
+      lastInjectLod = { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+      return '';
+    }
     const base = baseOverride || full;
+    const budget = (budgetOverride != null && Number(budgetOverride) >= 0) ? Number(budgetOverride) : WORLD_BUDGET_SOFT;
+    const statOut = { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+    const protectedIds = buildInjectProtectedIds(full, (typeof readHits === 'function' ? readHits() : null));
     // v5.0.0：【玩家】块置顶 + 设定正文；v5.2.0 副模式主 AI 只写正文 → 不带【玩家维护】行
-    const text = coreText(base, full, !mgrIsSub());
+    const text = coreText(base, full, !mgrIsSub(), undefined, undefined, { budget, protectedIds, statOut });
+    lastInjectLod = {
+      level: statOut.level || 0,
+      rawLen: statOut.rawLen || text.length,
+      finalLen: statOut.finalLen || text.length,
+      saved: statOut.saved || 0,
+    };
     if (!text) return '';                 // 空设定（且无玩家）→ 注入空串，不污染上下文
     return BEGIN + '\n' + text + '\n' + END;
   }
@@ -4460,7 +4535,7 @@ export function bootEditor() {
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
     if (mgrIsSub()) return body + nextBlk + planBlk + playBlk;
     /* v3.1.1 / v6.16.0：有设定方向在跟踪或用户输入含【设定：…】时，即使当前没有可注入的设定正文也要注入 <world_edit_rule>。 */
-    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive() || hasUserSettingTag) + playBlk;
+    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive() || hasUserSettingTag, { hasUserSettingTag }) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
@@ -4615,6 +4690,7 @@ export function bootEditor() {
       if (typeof orgSchedTimer !== 'undefined' && orgSchedTimer) { try { clearTimeout(orgSchedTimer); } catch (e) {} orgSchedTimer = null; }
       if (typeof mgrClearQueue === 'function') mgrClearQueue();
       searchQuery = '';
+      if (typeof quickFilter !== 'undefined') quickFilter = '';
     } catch (e) {}
     // 切到新聊天：本聊天为空 → 按当前用户绑定的模板（或默认模板）带入一份副本
     if (!applyTemplateIfEmpty()) seedIfEmpty();
@@ -4867,14 +4943,61 @@ export function bootEditor() {
   };
   /* 当前该渲染哪一屏。**唯一的分派依据**（render 与 typing-view 都读它）。 */
   function viewOf() {
-    if (searchQuery.trim()) return 'search';
+    if (searchQuery.trim() || quickFilter) return 'search';
     /* v1.9.0：没有"分类页"了 —— 分类在总览里展开，所以只剩 总览 / 单条编辑 / 搜索 三种屏。 */
     return (UI.itemId !== null) ? 'item' : 'overview';
   }
-  /* 搜索词（v1.6.3）。**刻意只是模块级状态**，不写 chatMetadata：
+  /* 搜索词（v1.6.3）与快捷筛选胶囊（v6.19.0）。**刻意只是模块级状态**，不写 chatMetadata：
    * 它是"我现在想找点什么"的临时意图，不是数据；写进聊天会留下看不见的残留。
-   * 关面板即清空（与 polishSel 同一条纪律）。 */
+   * 关面板/切 tab/切聊天即清空。 */
   let searchQuery = '';
+  let quickFilter = '';
+  const QUICK_FILTERS = [
+    { k: 'active', label: '本轮注入' },
+    { k: 'lock', label: '已锁定' },
+    { k: 'secret', label: '有秘密' },
+    { k: 'off', label: '已停用' },
+  ];
+  function quickFilterLabel(k) {
+    const f = QUICK_FILTERS.find((x) => x.k === k);
+    return f ? f.label : '';
+  }
+  function quickFilterActiveIdSet() {
+    const set = new Set();
+    try {
+      const ab = activeBase();
+      for (const c of ((ab && ab.cats) || [])) {
+        for (const it of (c.items || [])) {
+          if (it && !it.rel && !it.player && it.id != null) set.add(it.id);
+        }
+      }
+    } catch (e) {}
+    return set;
+  }
+  function matchQuickFilter(it, filterKey, activeSet) {
+    if (!filterKey) return true;
+    if (filterKey === 'active') return !!(activeSet && activeSet.has(it.id));
+    if (filterKey === 'lock') return it.lock === true;
+    if (filterKey === 'secret') return Array.isArray(it.secrets) && it.secrets.length > 0;
+    if (filterKey === 'off') return it.on === false;
+    return true;
+  }
+  function quickFilterCounts(base) {
+    const counts = { total: 0, active: 0, lock: 0, secret: 0, off: 0 };
+    const activeSet = quickFilterActiveIdSet();
+    for (const c of ((base && base.cats) || [])) {
+      if (!c || c.name === REL_CAT_NAME) continue;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel || it.player) continue;
+        counts.total++;
+        if (activeSet.has(it.id)) counts.active++;
+        if (it.lock === true) counts.lock++;
+        if (Array.isArray(it.secrets) && it.secrets.length > 0) counts.secret++;
+        if (it.on === false) counts.off++;
+      }
+    }
+    return counts;
+  }
   /* 分类行的「展开详情」（全部标题 + 排序 / 删分类）。默认收起 —— 总览要一眼看全 7 个分类。
    * 与条目的 UI.expanded 同构：临时视图态，不落盘。 */
   let pickInputEl = null;    // 「选择文件」用的 <input type=file>（挂在宿主 document 上，用完即弃）
@@ -4886,12 +5009,17 @@ export function bootEditor() {
 
   function searchBarHtml() {
     const q = searchQuery;
+    const base = readBase();
+    const fc = quickFilterCounts(base);
+    const chips = fc.total > 0
+      ? `<div class="sjda-qfilters">${QUICK_FILTERS.map((f) => `<button class="sjda-qchip${quickFilter === f.k ? ' on' : ''}" data-sjda-qfilter="${f.k}">${f.label} <span class="sjda-qcnt">${fc[f.k]}</span></button>`).join('')}</div>`
+      : '';
     return `
       <div class="sjda-search">
         <input class="sjda-searchinput" data-sjda-search="1" type="search" autocomplete="off" enterkeyhint="search"
                placeholder="搜索设定（标题 / 字段 / 触发词 / 分类）" value="${esc(q)}">
-        <button class="sjda-mini" data-sjda-searchclear="1"${q ? '' : ' hidden'}>清除</button>
-      </div>`;
+        <button class="sjda-mini" data-sjda-searchclear="1"${(q || quickFilter) ? '' : ' hidden'}>清除</button>
+      </div>${chips}`;
   }
 
   /* 把命中的片段包成 <mark>：先按原文切片、再逐段 esc。 */
@@ -4987,9 +5115,11 @@ export function bootEditor() {
     return out;
   }
 
-  function searchResultsHtml(base, rawQ) {
+  function searchResultsHtml(base, rawQ, filterKey) {
     const q = String(rawQ == null ? '' : rawQ).trim();
     const ql = q.toLowerCase();
+    const fk = (filterKey == null ? quickFilter : String(filterKey || ''));
+    const activeSet = fk === 'active' ? quickFilterActiveIdSet() : null;
     const rows = [];
     let total = 0;
     for (const c of (base.cats || [])) {
@@ -4997,22 +5127,31 @@ export function bootEditor() {
       const catHit = !!ql && String(c.name || '').toLowerCase().indexOf(ql) >= 0;
       for (const it of (c.items || [])) {
         if (!it || it.rel || it.player) continue;
+        if (fk && !matchQuickFilter(it, fk, activeSet)) continue;
+        if (!ql) {
+          total++;
+          rows.push({ catId: c.id, catName: c.name, path: catPathLabel(base, c.name, it), item: it, hitTitle: false, hitBody: false, hitTrig: false, catHit: false });
+          continue;
+        }
         const title = String(it.title == null ? '' : it.title);
         const body = fieldsText(it, c.name, it.sub);
         const trig = Array.isArray(it.trigger) ? it.trigger.join(' ') : '';
-        const hitTitle = !!ql && title.toLowerCase().indexOf(ql) >= 0;
-        const hitBody = !!ql && body.toLowerCase().indexOf(ql) >= 0;
-        const hitTrig = !!ql && trig.toLowerCase().indexOf(ql) >= 0;
+        const hitTitle = title.toLowerCase().indexOf(ql) >= 0;
+        const hitBody = body.toLowerCase().indexOf(ql) >= 0;
+        const hitTrig = trig.toLowerCase().indexOf(ql) >= 0;
         if (!catHit && !hitTitle && !hitBody && !hitTrig) continue;
         total++;
         rows.push({ catId: c.id, catName: c.name, path: catPathLabel(base, c.name, it), item: it, hitTitle, hitBody, hitTrig, catHit });
       }
     }
     rows.sort((a, b) => (b.hitTitle ? 1 : 0) - (a.hitTitle ? 1 : 0));
+    const fl = quickFilterLabel(fk);
     if (!total) {
+      const desc = (fk && q) ? `「<b>${esc(fl)}</b>」且匹配「<b>${esc(q)}</b>」`
+        : (fk ? `「<b>${esc(fl)}</b>」` : `匹配「<b>${esc(q)}</b>」`);
       return `
-      <div class="sjda-empty">没有匹配「<b>${esc(q)}</b>」的条目。<br>
-      试试更短的词。搜索范围是<b>标题 / 字段内容 / 触发词 / 分类名</b>（不做同义或拼音匹配）。</div>`;
+      <div class="sjda-empty">没有${desc}的条目。<br>
+      <button class="sjda-mini" data-sjda-searchclear="1" style="margin-top:6px">清除筛选</button></div>`;
     }
     const shown = rows.slice(0, SEARCH_MAX);
     const list = shown.map((r) => {
@@ -5030,10 +5169,11 @@ export function bootEditor() {
         ${sn.text ? `<div class="sjda-sbody">${sn.cutHead ? '…' : ''}${hlText(sn.text, r.hitBody ? q : '')}${sn.cutTail ? '…' : ''}</div>` : ''}
       </div>`;
     }).join('');
+    const tagHint = fl ? ` · 筛选：<b>${esc(fl)}</b>` : '';
     return `
-    <div class="sjda-searchsum">找到 <b>${total}</b> 条${total > shown.length
+    <div class="sjda-searchsum">找到 <b>${total}</b> 条${tagHint}${total > shown.length
       ? '（只显示前 ' + shown.length + ' 条，请把词写具体些）' : ''}
-      <button class="sjda-mini" data-sjda-searchclear="1">清除搜索</button></div>
+      <button class="sjda-mini" data-sjda-searchclear="1">${q && fk ? '清除筛选' : (fk ? '清除筛选' : '清除搜索')}</button></div>
     <div class="sjda-srows">${list}</div>`;
   }
 
@@ -5574,7 +5714,7 @@ export function bootEditor() {
     if (UI.tab === 'inj') return injPageHtml();
     if (UI.tab === 'dirs') return dirsPageHtml();
     const v = viewOf();
-    if (v === 'search') return searchResultsHtml(base, searchQuery);
+    if (v === 'search') return searchResultsHtml(base, searchQuery, quickFilter);
     if (v === 'item') return itemFormHtml(base);
     return personaNoticeHtml() + curToolbarHtml() + curHeadHtml(base) + catsOverviewHtml(base);
   }
@@ -8052,44 +8192,34 @@ export function bootEditor() {
    * 写法遵循项目里验证过的四条：祈使句 + 触发器（三种情况）+ 完成态（区块在正文最后）
    * + 一行示例（示例才照抄；只给行格式模型会自造标签）。
    */
-  function recordBlock(hasBody) {
+  function recordBlock(hasBody, opts) {
     /* 空设定不注入：没有条目时 AI 也没有可改的东西，规则只会白占体量。 */
     if (!hasBody) return '';
     const allowAdd = goalActive();
     const cap = allowAdd ? WE_MAX_NEW : WE_BASE_NEW;
-    /* 动态块只负责「轮到这一步了 + 本轮变量 + 历史例外 / 关系短示例 / 地理归位」；
-     * 键表、完整示例、关系规范表、历史口径都在常驻世界书「写入协议」里（不重复键表）。
-     * 示例全部用中性名（沈砚 / 林知夏 / 青锋剑 / 青龙会 / 三年前的大火 / 北京），
-     * 不用分类名当占位（防模型照抄 `= 角色｜角色｜…`）。 */
+    const hasSettingTag = (opts && typeof opts.hasUserSettingTag === 'boolean')
+      ? opts.hasUserSettingTag
+      : (extractInputTags(latestUserMessageText(), 'setting').length > 0);
+    /* v6.19.0（1B）：动态块去重瘦身 —— 键表/全量示例/动作定义交由常驻世界书承担，
+     * depth 1 只留高信号动态提醒与高危护栏，常规无方向回合 <= 460 字。 */
     const firstLine = allowAdd
-      ? '【这轮写完后，最后一步】**本轮有「设定方向」在跟踪（见 <setting_goal>）—— 必须按它更新设定后再写 <world_edit>**：'
-        + '缺的用 + 新建（本轮最多 ' + cap + ' 条），要改的用 ~ 改写；'
-        + '**即使正文没有出现新名字 / 没有变化，也必须在正文最末写 <world_edit>**。'
-        + '若正文另有新名字 / 已有条目的新信息（把「不详」补成正文写明的值、处境变化），照常一并记录（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史。'
-        + '若用户输入含 `【设定：…】`，即使正文未写透也须在 `<world_edit>` 中忠实落库（不擅自脑补未提细节，缺必填标「不详」）。'
-        + '符号照抄常驻协议、别自造。'
-      : '【这轮写完后，最后一步】这一轮出现新名字、已有条目有了新信息（把「不详」补成正文写明的值，或处境变了）、或上一轮记的和正文对不上时，'
-        + '按常驻的「设定写入协议」在正文最末写 <world_edit> 区块（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；'
-        + '正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史；'
-        + '若用户输入含 `【设定：…】`，即使正文未写透也须在 `<world_edit>` 中忠实落库（不擅自脑补未提细节，缺必填标「不详」）；'
-        + '**都没有就不写**，符号照抄常驻协议、别自造。';
+      ? '【这轮写完后，最后一步】**本轮有「设定方向」（见 <setting_goal>），必须写 <world_edit>**：缺的 + 新建（本轮最多 ' + cap + ' 条新增），改已有条目用 ~（把「不详」补成正文写明的值）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖。'
+      : '【这轮写完后，最后一步】有新名字、已有条目新信息（把「不详」补成正文写明的值/处境变化）、旧事暗示或与上轮不符时，在正文最末写 <world_edit>（改已有条目用 ~）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖；**都没有就不写**。';
     /* v6.5.0：遵守 isCatOff() —— 停用分类不出现在示例 / 关系提示里 */
     const relExs = [];
     if (!isCatOff('角色')) relExs.push('= 沈砚｜林知夏｜甲称:同学｜乙称:同桌');
-    if (!isCatOff('角色') && !isCatOff('地理环境')) relExs.push('= 林知夏｜北京｜常住地址');
-    if (!isCatOff('器物') && !isCatOff('角色')) relExs.push('= 青锋剑｜林知夏｜归属');
-    if (!isCatOff('角色') && !isCatOff('势力组织')) relExs.push('= 林知夏｜青龙会｜甲称:学生');
     if (!isCatOff('势力组织') && !isCatOff('地理环境')) relExs.push('= 青藤中学｜北京｜位置｜甲称:主校区');
-    if (!isCatOff('历史') && !isCatOff('角色')) relExs.push('= 三年前的大火｜林知夏｜关联');
+    else if (!isCatOff('角色') && !isCatOff('地理环境')) relExs.push('= 林知夏｜北京｜常住地址');
+    else if (!isCatOff('器物') && !isCatOff('角色')) relExs.push('= 青锋剑｜林知夏｜归属');
     const lines = [
       '<world_edit_rule>',
       firstLine,
-      relExs.length ? ('关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：' + relExs.join('；') + '。') : '',
-      (!isCatOff('势力组织') && !isCatOff('地理环境')) ? '位置只挂最具体一处（有下级就别再挂上级）；多校区各一条、甲称写校区名。' : '',
+      relExs.length ? ('关系用 = 行（甲称:X＝甲是乙的X）：' + relExs.join('；') + '。') : '',
+      (!isCatOff('势力组织') && !isCatOff('地理环境')) ? '位置只挂最具体一处。' : '',
       (!isCatOff('势力组织') && !isCatOff('地理环境')) ? '机构归类：学校/医院/警局/公司/教会/宗门等有师生/职员/成员编制的机构一律建入「势力组织」再用 位置 挂地理，不要只建进「地理环境」。' : '',
-      !isCatOff('地理环境') ? '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。' : '',
-      '· 本轮最多 ' + cap + ' 条新增（字段键照常驻协议；正文写明的照抄，不许用「不详」盖掉已有值；+ 只新建，改已有用 ~）；'
-        + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 ' + WE_MAX_NEW + ' 条）；改、关系、删、提问不限')
+      hasSettingTag ? '· 用户本轮含 `【设定：…】`，即使正文未写透也须在 `<world_edit>` 忠实落库（不脑补，缺必填标「不详」）。' : '',
+      '· 本轮最多 ' + cap + ' 条新增（正文写明的照抄，不许用「不详」盖掉已有值；+ 只新建，改已有用 ~）'
+        + (allowAdd ? '；改/关系/方向达成不占额度' : '（有方向时放宽到 ' + WE_MAX_NEW + ' 条）；改/关系/删/提问不限')
         + '。',
       '</world_edit_rule>',
     ].filter(Boolean);
@@ -9474,9 +9604,60 @@ export function bootEditor() {
         }
       }
     }
+    /* v6.19.0（1A）：常驻大户巡检（排除世界规则/律法制度/力量体系/关系/停用/玩家/已有触发词） */
+    const LAW_SKIP = ['世界规则', '律法制度', '力量体系'];
+    const permCandidates = [];
+    let permTotal = 0;
+    for (const c of ((base && base.cats) || [])) {
+      if (!c || c.name === REL_CAT_NAME || LAW_SKIP.indexOf(String(c.name || '')) >= 0) continue;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel || isPlayerItem(it) || !isItemOn(it)) continue;
+        const tr = Array.isArray(it.trigger) ? it.trigger.filter((x) => String(x || '').trim()) : [];
+        if (tr.length) continue;
+        const chars = itemCharCount(c.name, it);
+        permTotal += chars;
+        permCandidates.push({ id: it.id, title: String(it.title || '（未命名）').trim(), cat: c.name, chars, locked: it.lock === true });
+      }
+    }
+    const maxPerm = permCandidates.reduce((m, x) => Math.max(m, x.chars), 0);
+    if (permTotal >= 800 || maxPerm >= 220) {
+      permCandidates.sort((a, b) => b.chars - a.chars);
+      for (const p of permCandidates.slice(0, 5)) {
+        if (p.chars < 180) break;
+        push('info', 'perm_heavy',
+          '常驻大户：' + p.title + '（约 ' + p.chars + ' 字）',
+          '未填触发词导致每轮固定注入；若无需每轮在场，可一键转为按标题触发以省 Token',
+          { itemId: p.id, toTitleTrig: !p.locked });
+      }
+    }
     const counts = { error: 0, warn: 0, info: 0 };
     for (const x of items) if (counts[x.level] != null) counts[x.level]++;
     return { items, counts };
+  }
+
+  function auditConvertToTitleTrigger(itemId) {
+    const base = JSON.parse(JSON.stringify(readBase()));
+    const loc = findItemById(base, itemId);
+    if (!loc || !loc.item || loc.cat === REL_CAT_NAME || loc.item.rel) {
+      toast('warning', '条目已不存在');
+      return { ok: false, why: '条目不存在' };
+    }
+    const it = loc.item;
+    if (isPlayerItem(it)) { toast('warning', '玩家条目不支持转标题触发'); return { ok: false, why: '玩家条目' }; }
+    if (it.lock === true) { toast('warning', '已锁定条目请先解锁再操作'); return { ok: false, why: '已锁定' }; }
+    const title = String(it.title || '').trim();
+    if (!title) { toast('warning', '条目标题为空，无法转为标题触发'); return { ok: false, why: '标题为空' }; }
+    const tr = Array.isArray(it.trigger) ? it.trigger.filter((x) => String(x || '').trim()) : [];
+    if (tr.length) { toast('info', '「' + title + '」已有触发词，无需转换'); return { ok: false, why: '已有触发词' }; }
+    pushSnapshot('体检：常驻转标题触发前');
+    it.trigger = [title];
+    if (it.sticky == null) it.sticky = 2;
+    writeBase(base);
+    try { inject(); } catch (e) {}
+    try { openLocalAuditSheet(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    toast('success', '已将「' + title + '」转为按标题触发（粘性 ' + it.sticky + '）');
+    return { ok: true, title, trigger: it.trigger, sticky: it.sticky };
   }
 
   function auditMigrateGeoToOrg(itemId) {
@@ -9504,6 +9685,9 @@ export function bootEditor() {
     const lvlLabel = { error: '严重', warn: '警告', info: '提示' };
     const rows = sorted.map((x) => {
       const acts = [];
+      if (x.toTitleTrig && x.itemId) {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-audittotrig="' + esc(x.itemId) + '">转标题触发</button>');
+      }
       if (x.geoToOrg && x.itemId) {
         acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-auditgeo2org="' + esc(x.itemId) + '">移至势力组织</button>');
       }
@@ -11141,6 +11325,11 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-tpldiff-row{display:flex;align-items:flex-start;gap:7px;padding:6px 8px;border:1px solid var(--sjda-border);border-radius:8px;margin-bottom:4px;background:var(--sjda-bg);cursor:pointer;font-size:12.5px;}
 #${PANEL_ID} .sjda-tpldiff-row input{margin-top:2px;flex:0 0 auto;accent-color:var(--sjda-accent);}
 #${PANEL_ID} .sjda-tpldiff-sub{font-size:11.5px;color:var(--sjda-muted);margin-top:2px;}
+#${PANEL_ID} .sjda-qfilters{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px;}
+#${PANEL_ID} .sjda-qchip{font-size:11.5px;line-height:1.2;padding:4px 9px;border-radius:999px;border:1px solid var(--sjda-border);background:var(--sjda-bg);color:var(--sjda-text-2);cursor:pointer;display:inline-flex;align-items:center;gap:4px;}
+#${PANEL_ID} .sjda-qchip:hover{border-color:var(--sjda-accent-bd);color:var(--sjda-text);}
+#${PANEL_ID} .sjda-qchip.on{background:var(--sjda-accent-soft);border-color:var(--sjda-accent);color:var(--sjda-accent);font-weight:600;}
+#${PANEL_ID} .sjda-qcnt{font-size:10.5px;opacity:.75;}
 @media (prefers-reduced-motion:reduce){
   #${PANEL_ID} .sjda-box,#${PANEL_ID} .sjda-sheetbox{animation:none;}
   #${PANEL_ID} *{transition-duration:0s!important;}
@@ -11174,6 +11363,7 @@ export function bootEditor() {
     if (el && el.remove) el.remove();
     removePickInput();  // 别把临时 file input 留在宿主页面上
     searchQuery = '';   // 搜索词同理：临时意图，关面板就丢（重开不该还停在上次的搜索结果里）
+    if (typeof quickFilter !== 'undefined') quickFilter = '';
     flushPersist();   // 关面板 = 一次自然的"我改完了"节点 → 把待写的一次性结清
   }
 
@@ -16764,11 +16954,87 @@ export function bootEditor() {
     }).join('');
     return head + '<div class="sjda-loglist">' + rows + '</div>';
   }
+  /* v6.19.0（4C）：一键脱敏排障报告 —— 仅输出版本/模式/统计/LOD/ops概览/体检分级/脱敏日志摘要，
+   * 严禁包含任何条目标题、字段正文、秘密正文、玩家名/资料或原始 e.d / e.s。 */
+  function diagSanitizeErrText(s) {
+    return String(s || '')
+      .replace(/[「“"][^」”"]*[」”"]/g, '「*」')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 100);
+  }
+  function diagSanitizedReport() {
+    const base = readBase();
+    const o = readOps();
+    const lines = [
+      '=== 世界基底（自动）脱敏排障报告 ===',
+      '版本：v' + VERSION + ' ｜ Schema：v' + SCHEMA_VER,
+      '维护模式：' + (mgrIsSub() ? '副 API 接管' : '主 API 写入') + ' ｜ 叙事视角：' + readPlayMode(),
+      '聊天楼层数：' + chatLen(),
+    ];
+    let permCnt = 0, trigCnt = 0, lockCnt = 0, secretCnt = 0, relCnt = 0;
+    const catParts = [];
+    for (const c of ((base && base.cats) || [])) {
+      if (!c) continue;
+      if (c.name === REL_CAT_NAME) {
+        relCnt += (c.items || []).filter((x) => x && x.rel).length;
+        continue;
+      }
+      let onN = 0, offN = 0;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel || it.player) continue;
+        if (it.on === false) offN++; else onN++;
+        const tr = Array.isArray(it.trigger) ? it.trigger.filter((x) => String(x || '').trim()) : [];
+        if (tr.length) trigCnt++; else permCnt++;
+        if (it.lock === true) lockCnt++;
+        if (Array.isArray(it.secrets)) secretCnt += it.secrets.length;
+      }
+      catParts.push(String(c.name || '?') + ':' + onN + (offN ? '/' + offN + '停' : ''));
+    }
+    lines.push('分类计数（启用/停用）：' + (catParts.join(' ｜ ') || '空'));
+    lines.push('汇总：常驻=' + permCnt + ' ｜ 触发=' + trigCnt + ' ｜ 关系=' + relCnt + ' ｜ 锁定=' + lockCnt + ' ｜ 秘密=' + secretCnt);
+    const lod = (typeof lastInjectLod !== 'undefined' && lastInjectLod) ? lastInjectLod : { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+    lines.push('最近注入 LOD：L' + (lod.level || 0) + '（原始 ' + (lod.rawLen || 0) + ' 字 → 最终 ' + (lod.finalLen || 0) + ' 字，节省 ' + (lod.saved || 0) + ' 字）');
+    const qLen = (typeof mgrQueue !== 'undefined' && Array.isArray(mgrQueue)) ? mgrQueue.length : 0;
+    const ml = o && o.mgrLast;
+    lines.push('sjda_ops：basis=' + (o && o.basis ? '有' : '无')
+      + ' ｜ patches=' + Object.keys((o && o.patches) || {}).length
+      + ' ｜ dirPatches=' + Object.keys((o && o.dirPatches) || {}).length
+      + ' ｜ org=' + (Array.isArray(o && o.org) ? o.org.length : 0)
+      + ' ｜ mgrQueue=' + qLen);
+    if (ml) {
+      lines.push('最近副 API：楼层=' + (ml.floor || 0) + ' ｜ 生效=' + (ml.n || 0) + ' ｜ 跳过=' + (ml.skipN || 0)
+        + (ml.err ? (' ｜ 错误=' + diagSanitizeErrText(ml.err)) : ' ｜ 错误=无'));
+    }
+    try {
+      const aud = auditBaseLocal(base, readStory());
+      lines.push('本地体检：严重=' + aud.counts.error + ' ｜ 警告=' + aud.counts.warn + ' ｜ 提示=' + aud.counts.info);
+    } catch (e) {}
+    const dObj = readDiag();
+    const logs = (Array.isArray(dObj) ? dObj : ((dObj && Array.isArray(dObj.list)) ? dObj.list : [])).slice(-10);
+    lines.push('最近日志摘要（' + logs.length + ' 条，已脱敏）：');
+    for (const e of logs) {
+      const dt = new Date(Number(e && e.t) || 0);
+      const ts = isNaN(dt.getTime()) ? '--:--' : (String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0'));
+      const k = String((e && e.k) || '?');
+      const brief = k === 'r'
+        ? ('f=' + (e.f || 0) + ' n=' + (e.n || 0) + ' ok=' + (e.ok || 0) + ' sk=' + (e.sk || 0))
+        : ('len=' + (e.len || 0));
+      lines.push('- [' + ts + '] [' + k + '] ' + brief);
+    }
+    return lines.join('\n');
+  }
+  function diagCopySanitized() {
+    const ok = copyText(diagSanitizedReport());
+    toast(ok ? 'success' : 'warning', ok ? '脱敏排障报告已复制，不含正文与隐私。' : '复制失败：当前环境不支持剪贴板。');
+  }
+
   function openDiagLogSheet() {
     openSheet({
       title: '诊断日志',
       body: diagSheetBodyHtml(),
-      foot: '<button class="sjda-btn" data-sjda-logcopy="1">复制日志</button>'
+      foot: '<button class="sjda-btn sjda-btn-ai" data-sjda-logreport="1">复制脱敏报告</button>'
+        + '<button class="sjda-btn" data-sjda-logcopy="1">复制日志</button>'
         + '<button class="sjda-btn" data-sjda-logexport="1">保存为文件</button>'
         + '<button class="sjda-btn" data-sjda-logclear="1" style="color:var(--sjda-danger)">清空</button>'
         + '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
@@ -17233,10 +17499,10 @@ export function bootEditor() {
       if (v === searchQuery) return;
       searchQuery = v;
       const clr = root.querySelector('[data-sjda-searchclear]');
-      if (clr) { if (searchQuery) clr.removeAttribute('hidden'); else clr.setAttribute('hidden', 'hidden'); }
+      if (clr) { if (searchQuery || quickFilter) clr.removeAttribute('hidden'); else clr.setAttribute('hidden', 'hidden'); }
       /* 选择栏在 body 之外、不会被重绘，所以用**类**控制显隐（不删节点）：
        * 删了它，refreshSelBar 会找不到容器；而搜索时本来也不该显示"勾选"这条栏。 */
-      if (root.classList) root.classList.toggle('sjda-searching', !!searchQuery);
+      if (root.classList) root.classList.toggle('sjda-searching', !!(searchQuery || quickFilter));
       rerenderBody();
     });
 
@@ -17664,6 +17930,7 @@ export function bootEditor() {
         'data-sjda-sheetok':    () => doImportCommit(false),
         'data-sjda-sheetmerge': () => doImportCommit(true),
         'data-sjda-diaglog':    () => openDiagLogSheet(),
+        'data-sjda-logreport':  () => diagCopySanitized(),
         'data-sjda-logcopy':    () => diagCopy(),
         'data-sjda-logexport':  () => diagExport(),
         'data-sjda-logclear':   () => {
@@ -17837,6 +18104,23 @@ export function bootEditor() {
         'data-sjda-fbnew':      (v) => fbNewFrom(v),
         'data-sjda-fbgeo2org':  (v) => fbGeoToOrgAndRetry(v),
         'data-sjda-auditgeo2org': (v) => auditMigrateGeoToOrg(v),
+        'data-sjda-audittotrig':  (v) => auditConvertToTitleTrigger(v),
+        'data-sjda-qfilter': (v) => {
+          const fk = String(v || '');
+          quickFilter = (quickFilter === fk) ? '' : fk;
+          const root = panelRoot();
+          if (root) {
+            if (root.querySelectorAll) {
+              Array.from(root.querySelectorAll('[data-sjda-qfilter]')).forEach((el) => {
+                if (el.classList) el.classList.toggle('on', el.getAttribute('data-sjda-qfilter') === quickFilter);
+              });
+            }
+            const clr = root.querySelector('[data-sjda-searchclear]');
+            if (clr) { if (searchQuery || quickFilter) clr.removeAttribute('hidden'); else clr.setAttribute('hidden', 'hidden'); }
+            if (root.classList) root.classList.toggle('sjda-searching', !!(searchQuery || quickFilter));
+          }
+          rerenderBody();
+        },
         'data-sjda-fbretry':    (v) => fbRetry(v),
         'data-sjda-fbrescan':   () => fbRescanLast(),
         'data-sjda-fbdone':     (v) => fbMark(v, 'done'),
@@ -17861,6 +18145,7 @@ export function bootEditor() {
           UI.itemId = null;
           UI.prefill = null;
           searchQuery = '';             // 搜索是「当前设定」页的临时状态，切走就清
+          quickFilter = '';             // v6.19.0：快捷筛选同步清空
           plotEdit = null;              // 切页时退出方向的编辑态，避免下次进来停在半截表单
           UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
           if (nx === 'player') ensurePlayerForPanel();   // v5.0.0：首次进玩家页自动建
@@ -17881,7 +18166,7 @@ export function bootEditor() {
         'data-sjda-itemtoggle': (v) => toggleItem(v),
         'data-sjda-forceitem':  (v) => toggleForce(v),   // v5.3.3：本轮强制注入（再点取消）
         'data-sjda-canceledit': () => { UI.itemId = null; UI.prefill = null; UI.parentDraft = ''; UI.subDraft = ''; UI.formDraft = null; rerender({ top: true }); },
-        'data-sjda-searchclear': () => { searchQuery = ''; rerender({ top: true }); },
+        'data-sjda-searchclear': () => { searchQuery = ''; quickFilter = ''; rerender({ top: true }); },
         'data-sjda-restoretrash': (v) => {
           const r = restoreTrash(parseInt(v, 10));
           paintTrashSheet();          // v1.12：记录在浮层里，恢复后要重绘浮层（面板同步 rerender）
@@ -22140,6 +22425,9 @@ export function bootEditor() {
         if (win && win.__sjdaMgrRunFloor) win.__sjdaMgrRunFloor = null;
         if (win && win.__sjdaSyncFabErrBadge) win.__sjdaSyncFabErrBadge = null;
         if (win && win.__sjdaReadBaseStableSig) win.__sjdaReadBaseStableSig = null;
+        if (win && win.__sjdaDiagReport) win.__sjdaDiagReport = null;
+        if (win && win.__sjdaLastInjectLod) win.__sjdaLastInjectLod = null;
+        if (win && win.__sjdaAuditToTrig) win.__sjdaAuditToTrig = null;
       } catch (e) {}
       try {
         if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
@@ -22222,6 +22510,10 @@ export function bootEditor() {
   try { hostWin().__sjdaMgrRunFloor = (idx, opts) => mgrRunFloor(idx, opts || {}); } catch (e) {}
   try { hostWin().__sjdaSyncFabErrBadge = () => syncFabErrBadge(); } catch (e) {}
   try { hostWin().__sjdaReadBaseStableSig = () => readBaseStableSig(); } catch (e) {}
+  /* v6.19.0 排查/测试入口：脱敏报告 / 最近 LOD 档位 / 体检一键转标题触发 */
+  try { hostWin().__sjdaDiagReport = () => diagSanitizedReport(); } catch (e) {}
+  try { hostWin().__sjdaLastInjectLod = () => Object.assign({}, lastInjectLod); } catch (e) {}
+  try { hostWin().__sjdaAuditToTrig = (id) => auditConvertToTitleTrigger(id); } catch (e) {}
   try { mgrSyncModeGlobal(); } catch (e) {}
 
   refreshButton();

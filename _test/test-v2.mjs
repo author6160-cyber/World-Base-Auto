@@ -5423,6 +5423,158 @@ console.log('\n=== 42. v6.18.0：长局性能与稳定性治理（2A / 2B / 2C�
   }
 }
 
+console.log('\n=== 43. v6.19.0：Token 预算分级压缩、动态规则瘦身与高频体验打磨 ===');
+{
+  const mkH619 = (baseInit, opts = {}) => {
+    const h = makeHarness();
+    h.meta.sjda_base = JSON.stringify(baseInit);
+    const patchedSrc = SRC.replace(
+      /\}\)\(\);\s*$/,
+      '\n;globalThis.__t619 = { readBase, writeBase, readOps, writeOps, coreText, injectBody, recordBlock, searchResultsHtml, quickFilterCounts, diagSanitizedReport, diagPush, lastInjectLod: () => lastInjectLod, setGoal: (txt) => writeGoals({ list: txt ? [{ id: "g1", text: txt, state: "open", done: false }] : [] }), setCatOff: (cat, off) => { const cc = readCatsCfg(); cc.cats = cc.cats || {}; if (off) cc.cats[cat] = { off: true }; else delete cc.cats[cat]; writeCatsCfg(cc); }, readSnaps: () => readSnaps().list };\n})();',
+    );
+    const sandbox = {
+      SillyTavern: { getContext: () => h.ctx },
+      console: { log() {}, warn() {}, error() {} },
+      setTimeout,
+      clearTimeout,
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    sandbox.addEventListener = () => {};
+    sandbox.removeEventListener = () => {};
+    new Function('globalThis', 'window', 'document', 'navigator', 'SillyTavern', 'console', 'setTimeout', 'clearTimeout', patchedSrc)(
+      sandbox, sandbox, undefined, {}, sandbox.SillyTavern, sandbox.console, setTimeout, clearTimeout,
+    );
+    h.api = sandbox.__t619;
+    return h;
+  };
+
+  // 43.1 ~ 43.3: 1A 静默 LOD（低于软预算不变 / 超限 L1+L2 分级降级 / 保真集合 + 关系行 + 秘密边界完整保留 / 无 opts 时全量不受影响）
+  {
+    const longText = '这是一段用于测试二级静默截断的超长描写内容。'.repeat(12); // > 200 字
+    const baseLod = {
+      v: 2,
+      cats: [
+        { id: 'c_role', name: '角色', items: [
+          { id: 'player', title: '玩家甲', sub: '人物', player: true, fields: { '性别': '男', '年龄': '20', '性格': '沉稳', '种族': '人类', '外貌': longText, '补充': '玩家补充细节不能删' } },
+          { id: 'r_keep', title: '核心角色', sub: '人物', fields: { '性别': '女', '年龄': '22', '性格': '果决', '种族': '人类', '外貌': longText, '补充': '核心补充细节不能删', '爱好': '练剑' } },
+          { id: 'r_drop', title: '次要角色', sub: '人物', fields: { '性别': '男', '年龄': '30', '性格': '普通', '种族': '人类', '外貌': longText, '补充': '次要补充细节应该被L1折掉', '习惯': '喝酒', '爱好': '下棋', '衣装': '灰袍' },
+            secrets: [{ id: 's1', text: '他是前朝密探', knowers: ['r_keep'], show: true }] },
+        ] },
+        { id: 'c_law', name: '世界规则', items: [
+          { id: 'w_rule', title: '魔力守恒', fields: { '规则内容': '一切施法必须付出等价代价', '补充': '世界规则补充必须保真' } },
+        ] },
+        { id: 'c_rel', name: '人物关系', items: [
+          { id: 'rel_1', title: '核心角色 ↔ 次要角色', rel: { kind: 'role', a: 'r_keep', b: 'r_drop', ab: '旧识', ba: '眼线' } },
+        ] },
+      ],
+    };
+    const h = mkH619(baseLod);
+    const fullB = h.api.readBase();
+    const outNoBudget = h.api.coreText(fullB, fullB, true, true, false);
+    const statBig = {};
+    const outUnder = h.api.coreText(fullB, fullB, true, true, false, { budget: 99999, protectedIds: new Set(['player', 'r_keep', 'w_rule']), statOut: statBig });
+    check('43.1a 低于软预算时输出与无 opts 100% 逐字一致且 lodLevel=0',
+      outUnder === outNoBudget && statBig.level === 0 && statBig.saved === 0,
+      JSON.stringify(statBig));
+
+    const statL2 = {};
+    const outOver = h.api.coreText(fullB, fullB, true, true, false, { budget: 400, protectedIds: new Set(['player', 'r_keep', 'w_rule']), statOut: statL2 });
+    const l2Checks = {
+      lv2: statL2.level === 2,
+      saved: statL2.saved > 0,
+      noDropSupp: !outOver.includes('次要补充细节应该被L1折掉'),
+      noDropCoat: !outOver.includes('灰袍'),
+      hasKeepSupp: outOver.includes('核心补充细节不能删'),
+      hasRule: outOver.includes('魔力守恒'),
+      hasSecret: outOver.includes('他是前朝密探'),
+      hasRel: outOver.includes('旧识'),
+      hasBoundary: outOver.includes('【信息边界】'),
+      hasClip: outOver.includes('…'),
+    };
+    check('43.1b 超限时触发静默 LOD：折叠次要字段、截断次要长正文至80字，保真核心/玩家/规则/关系行/秘密边界',
+      Object.values(l2Checks).every(Boolean),
+      JSON.stringify({ statL2, l2Checks }));
+
+    const outSubFull = h.api.coreText(fullB, fullB, true, false, false);
+    check('43.1c 副 API 管理员路径（未传 opts）100% 全量不受 LOD 影响',
+      outSubFull.includes('次要补充细节应该被L1折掉') && outSubFull.includes(longText.slice(0, 120)));
+  }
+
+  // 43.2: 1B recordBlock() 去重瘦身（常规无方向 <= 460，保留锚点，按需【设定：…】）
+  {
+    const h = mkH619({ v: 2, cats: [{ id: 'c1', name: '角色', items: [] }, { id: 'c2', name: '势力组织', items: [] }, { id: 'c3', name: '地理环境', items: [] }] });
+    h.ctx.chat = [{ is_user: true, mes: '普通对话内容' }];
+    const rbNormal = h.api.recordBlock(true);
+    const rbWithTag = h.api.recordBlock(true, { hasUserSettingTag: true });
+    h.api.setGoal('新增一个码头');
+    const rbGoal = h.api.recordBlock(true);
+    h.api.setGoal('');
+    h.api.setCatOff('势力组织', true);
+    const rbOrgOff = h.api.recordBlock(true);
+    check('43.2a 常规无方向 recordBlock(true) 压降至 <= 460 字且不含【设定：…】提醒',
+      rbNormal.length <= 460 && rbNormal.length < Math.floor(730 * 0.65)
+      && rbNormal.includes('<world_edit_rule>') && rbNormal.includes('</world_edit_rule>')
+      && rbNormal.includes('本轮最多 3 条新增') && rbNormal.includes('放宽到 5 条')
+      && rbNormal.includes('机构归类：学校/医院/警局/公司')
+      && !rbNormal.includes('【设定：…】'),
+      'len=' + rbNormal.length);
+    check('43.2b 含【设定】标签时按需注入提醒；有方向含本轮最多 5 条新增；停用势力时隐藏机构归类',
+      rbWithTag.includes('【设定：…】')
+      && rbGoal.includes('本轮最多 5 条新增')
+      && !rbOrgOff.includes('机构归类'),
+      JSON.stringify({ tagLen: rbWithTag.length, goalLen: rbGoal.length }));
+  }
+
+  // 43.3: 4C 快捷筛选胶囊（4 态 + 搜索词 AND 组合）
+  {
+    const baseFilter = {
+      v: 2,
+      cats: [
+        { id: 'c_role', name: '角色', items: [
+          { id: 'r_act', title: '在场甲', sub: '人物', fields: { '性别': '男', '年龄': '20', '性格': '好', '种族': '人', '外貌': '普通' } },
+          { id: 'r_lck', title: '锁定乙', sub: '人物', lock: true, trigger: ['锁定乙'], fields: { '性别': '女', '年龄': '20', '性格': '好', '种族': '人', '外貌': '普通' } },
+          { id: 'r_sec', title: '秘密丙', sub: '人物', trigger: ['秘密丙'], fields: { '性别': '男', '年龄': '20', '性格': '好', '种族': '人', '外貌': '普通' },
+            secrets: [{ id: 'sc1', text: '绝密身份内容XYZ', knowers: [] }] },
+          { id: 'r_off', title: '停用丁', sub: '人物', on: false, fields: { '性别': '女', '年龄': '20', '性格': '好', '种族': '人', '外貌': '普通' } },
+        ] },
+      ],
+    };
+    const h = mkH619(baseFilter);
+    const b = h.api.readBase();
+    const fc = h.api.quickFilterCounts(b);
+    const htmlLock = h.api.searchResultsHtml(b, '', 'lock');
+    const htmlSec = h.api.searchResultsHtml(b, '', 'secret');
+    const htmlOff = h.api.searchResultsHtml(b, '', 'off');
+    const htmlAnd = h.api.searchResultsHtml(b, '锁定', 'lock');
+    const htmlMiss = h.api.searchResultsHtml(b, '秘密', 'lock');
+    const htmlAndPlain = htmlAnd.replace(/<[^>]+>/g, '');
+    const c433 = {
+      counts: fc.lock === 1 && fc.secret === 1 && fc.off === 1 && fc.active >= 1,
+      lockOk: htmlLock.includes('锁定乙') && !htmlLock.includes('秘密丙'),
+      secOk: htmlSec.includes('秘密丙') && !htmlSec.includes('锁定乙'),
+      offOk: htmlOff.includes('停用丁'),
+      andOk: htmlAndPlain.includes('锁定乙'),
+      missOk: htmlMiss.includes('没有'),
+    };
+    check('43.3 快捷筛选胶囊统计与 4 态/AND 组合筛选准确',
+      Object.values(c433).every(Boolean),
+      JSON.stringify({ fc, c433 }));
+
+    // 43.4: 4C 脱敏排障报告严格零隐私泄漏
+    const o = h.api.readOps();
+    o.mgrLast = { floor: 3, n: 1, skipN: 0, err: '条目「绝密角色名ABC」解析失败' };
+    h.api.writeOps(o);
+    h.api.diagPush({ k: 'r', f: 3, n: 1, ok: 1, sk: 0, d: ['隐私明细不可出现DEF'], s: [{ r: '原始行GHI', w: '原因JKL' }] });
+    const rep = h.api.diagSanitizedReport();
+    check('43.4 diagSanitizedReport 含版本/模式/统计/LOD/体检且严禁泄漏标题/秘密/正文/原始日志明细',
+      rep.includes('v6.19.0') && rep.includes('本地体检：') && rep.includes('最近注入 LOD：') && rep.includes('sjda_ops：')
+      && !rep.includes('锁定乙') && !rep.includes('秘密丙') && !rep.includes('绝密身份内容XYZ')
+      && !rep.includes('绝密角色名ABC') && !rep.includes('隐私明细不可出现DEF') && !rep.includes('原始行GHI'),
+      rep);
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

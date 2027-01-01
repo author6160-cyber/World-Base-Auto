@@ -17,9 +17,9 @@
     "title": "第二期优化：Token预算分级压缩、动态规则瘦身与高频体验打磨（v6.19.0）",
     "docPath": "_docs/方案-v6.19.0-Token预算分级压缩与高频体验打磨.md",
     "mode": "planned",
-    "phase": "READY_FOR_DEV",
+    "phase": "READY_FOR_REVIEW",
     "round": 1,
-    "updatedAt": "2027-01-01T09:36:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2027-01-01T09:46:00Z",
+    "updatedBy": "worker"
   }
 }

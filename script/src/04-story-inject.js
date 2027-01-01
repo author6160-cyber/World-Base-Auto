@@ -1544,13 +1544,46 @@
     return { v: 2, cats };
   }
 
+  /* v6.19.0（1A）：最近一次注入的静默 LOD 统计（不落盘）与核心保真集合 */
+  let lastInjectLod = { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+  function buildInjectProtectedIds(full, hits) {
+    const set = new Set();
+    try { set.add(PLAYER_ID); } catch (e) {}
+    try { for (const id of activeForceIds(full)) set.add(id); } catch (e) {}
+    try { for (const id of activeSceneWakeIds(full)) set.add(id); } catch (e) {}
+    const LAW_CATS = ['世界规则', '律法制度', '力量体系'];
+    for (const c of ((full && full.cats) || [])) {
+      if (!c || LAW_CATS.indexOf(String(c.name || '')) < 0) continue;
+      for (const it of (c.items || [])) if (it && it.id != null) set.add(it.id);
+    }
+    if (hits && typeof hits === 'object') {
+      const ranked = Object.keys(hits)
+        .filter((id) => typeof hits[id] === 'number' && hits[id] >= 0)
+        .sort((a, b) => hits[b] - hits[a]);
+      for (let i = 0; i < Math.min(6, ranked.length); i++) set.add(ranked[i]);
+    }
+    return set;
+  }
+
   // 真正会注入的完整文本（预览与注入共用，保证所见即所得）
-  function injectBody(baseOverride) {
+  function injectBody(baseOverride, budgetOverride) {
     const full = readBase();
-    if (!full || !(full.cats || []).length) return '';
+    if (!full || !(full.cats || []).length) {
+      lastInjectLod = { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+      return '';
+    }
     const base = baseOverride || full;
+    const budget = (budgetOverride != null && Number(budgetOverride) >= 0) ? Number(budgetOverride) : WORLD_BUDGET_SOFT;
+    const statOut = { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+    const protectedIds = buildInjectProtectedIds(full, (typeof readHits === 'function' ? readHits() : null));
     // v5.0.0：【玩家】块置顶 + 设定正文；v5.2.0 副模式主 AI 只写正文 → 不带【玩家维护】行
-    const text = coreText(base, full, !mgrIsSub());
+    const text = coreText(base, full, !mgrIsSub(), undefined, undefined, { budget, protectedIds, statOut });
+    lastInjectLod = {
+      level: statOut.level || 0,
+      rawLen: statOut.rawLen || text.length,
+      finalLen: statOut.finalLen || text.length,
+      saved: statOut.saved || 0,
+    };
     if (!text) return '';                 // 空设定（且无玩家）→ 注入空串，不污染上下文
     return BEGIN + '\n' + text + '\n' + END;
   }
@@ -1867,7 +1900,7 @@
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
     if (mgrIsSub()) return body + nextBlk + planBlk + playBlk;
     /* v3.1.1 / v6.16.0：有设定方向在跟踪或用户输入含【设定：…】时，即使当前没有可注入的设定正文也要注入 <world_edit_rule>。 */
-    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive() || hasUserSettingTag) + playBlk;
+    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive() || hasUserSettingTag, { hasUserSettingTag }) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
@@ -2022,6 +2055,7 @@
       if (typeof orgSchedTimer !== 'undefined' && orgSchedTimer) { try { clearTimeout(orgSchedTimer); } catch (e) {} orgSchedTimer = null; }
       if (typeof mgrClearQueue === 'function') mgrClearQueue();
       searchQuery = '';
+      if (typeof quickFilter !== 'undefined') quickFilter = '';
     } catch (e) {}
     // 切到新聊天：本聊天为空 → 按当前用户绑定的模板（或默认模板）带入一份副本
     if (!applyTemplateIfEmpty()) seedIfEmpty();
