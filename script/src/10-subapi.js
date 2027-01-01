@@ -1145,17 +1145,44 @@
       throw new Error('当前酒馆没有可用的对话接口（ChatCompletionService / generateRaw 均不可用）');
     };
 
-    try {
-      return await orgWithTimeout(callOnce, timeoutMs, extSignal);
-    } catch (e1) {
-      if (extSignal && extSignal.aborted) throw e1;
-      if (!orgIsTransientErr(e1)) throw e1;
-      await new Promise((r) => setTimeout(r, 800));
+    const ORG_RETRY_DELAYS = [1000, 2500];
+    const delays = Array.isArray(opts.retryDelays)
+      ? opts.retryDelays.map((d) => Math.max(0, Number(d) || 0))
+      : ORG_RETRY_DELAYS;
+    const waitAbortable = (ms) => new Promise((resolve, reject) => {
       if (extSignal && extSignal.aborted) {
-        const ae = new Error('请求已取消'); ae.name = 'AbortError'; throw ae;
+        const ae = new Error('请求已取消'); ae.name = 'AbortError'; reject(ae); return;
       }
-      return await orgWithTimeout(callOnce, timeoutMs, extSignal);
+      if (!(ms > 0)) { resolve(); return; }
+      let t = null;
+      const onAb = () => {
+        if (t != null) { clearTimeout(t); t = null; }
+        const ae = new Error('请求已取消'); ae.name = 'AbortError'; reject(ae);
+      };
+      if (extSignal && typeof extSignal.addEventListener === 'function') {
+        extSignal.addEventListener('abort', onAb, { once: true });
+      }
+      t = setTimeout(() => {
+        t = null;
+        if (extSignal && typeof extSignal.removeEventListener === 'function') {
+          try { extSignal.removeEventListener('abort', onAb); } catch (e) {}
+        }
+        resolve();
+      }, ms);
+    });
+    let lastErr = null;
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        return await orgWithTimeout(callOnce, timeoutMs, extSignal);
+      } catch (e) {
+        lastErr = e;
+        if (extSignal && extSignal.aborted) throw e;
+        if (!orgIsTransientErr(e)) throw e;
+        if (attempt >= delays.length) throw e;
+        await waitAbortable(delays[attempt]);
+      }
     }
+    throw lastErr;
   }
 
   /* 跑一次整理。mode='manual' 忽略开关/轮数；自动模式由 orgAfterMessage 调度。 */
@@ -1452,11 +1479,70 @@
   const MGR_MAX_ROUNDS = 20;
   const MGR_DELAY_MS = 500;
   const MGR_SWIPE_DELAY_MS = 1600;
+  const MGR_QUEUE_MAX = 12;
   let mgrBusy = false;
-  let mgrPending = false;
+  let mgrQueue = [];
+  let mgrDrainTimer = null;
   let mgrTimer = null;
   let mgrModeEpoch = 0;
   let mgrRunning = null;
+
+  /* v6.18.0（2B）：复用悬浮球极简红点反馈副 API 失败（严守废案 §12，不增额外 UI 控件） */
+  function syncFabErrBadge() {
+    try {
+      const fn = (typeof globalThis !== 'undefined' && typeof globalThis.__sjdaSyncFabBadge === 'function')
+        ? globalThis.__sjdaSyncFabBadge
+        : (hostWin() && typeof hostWin().__sjdaSyncFabBadge === 'function' ? hostWin().__sjdaSyncFabBadge : null);
+      if (!fn) return false;
+      if (!mgrIsSub()) { fn(false, ''); return false; }
+      const last = readOps().mgrLast;
+      const err = (last && last.err) ? String(last.err).trim() : '';
+      fn(!!err, err);
+      return !!err;
+    } catch (e) { return false; }
+  }
+  function mgrClearQueue() {
+    mgrQueue.length = 0;
+    if (mgrDrainTimer) { clearTimeout(mgrDrainTimer); mgrDrainTimer = null; }
+  }
+  function mgrEnqueueFloor(idx) {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    if (!Array.isArray(arr) || !arr.length) return false;
+    const id = (idx == null) ? mgrLastAiIdx() : Number(idx);
+    if (!(id >= 0 && id < arr.length) || !arr[id] || arr[id].is_user) return false;
+    const key = weKey(arr[id]);
+    try { const o = readOps(); if (o && o.patches && o.patches[key]) return false; } catch (e) {}
+    if (mgrQueue.some((it) => it.key === key)) return false;
+    while (mgrQueue.length >= MGR_QUEUE_MAX) mgrQueue.shift();
+    mgrQueue.push({ key, idx: id, chatKey: orgChatKey(), metaRef: meta() });
+    return true;
+  }
+  function mgrDrainQueue() {
+    if (mgrDrainTimer) return;
+    if (!mgrIsSub() || mgrBusy || orgBusy || (typeof maintBusy !== 'undefined' && maintBusy)) return;
+    if (!mgrQueue.length) return;
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    let nextIdx = -1;
+    while (mgrQueue.length) {
+      const it = mgrQueue.shift();
+      if (!mgrSameChat(it.chatKey, it.metaRef)) continue;
+      let liveIdx = -1;
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i] && !arr[i].is_user && weKey(arr[i]) === it.key) { liveIdx = i; break; }
+      }
+      if (liveIdx < 0) continue; // 楼层已删或已编辑，自动跳过
+      try { const o = readOps(); if (o && o.patches && o.patches[it.key]) continue; } catch (e) {}
+      nextIdx = liveIdx;
+      break;
+    }
+    if (nextIdx < 0) return;
+    mgrDrainTimer = setTimeout(() => {
+      mgrDrainTimer = null;
+      try { mgrRunFloor(nextIdx, { manual: false }); } catch (e) {}
+    }, 200);
+  }
 
   function mgrIsOpeningOnly(arr, id) {
     return Number(id) === 0 && Array.isArray(arr) && !!(arr[0] && !arr[0].is_user) && !arr.some((m) => m && m.is_user);
@@ -1518,8 +1604,10 @@
     const prev = mgrCfg().mode;
     if (prev === mode) return mode;
     mgrModeEpoch++;
+    mgrClearQueue();
     mgrCfgSave({ mode });
     mgrSyncModeGlobal();
+    syncFabErrBadge();
     /* 切模式就「以当前设定为新基线」：旧模式留下的楼层补丁 / 整理批次不再参与重放，避免两套维护者混在一起 */
     try {
       const o = readOps();
@@ -2174,9 +2262,9 @@
     opts = opts || {};
     const manual = !!opts.manual;
     if (!mgrIsSub()) { if (manual) toast('warning', '当前是「主 API 写入」模式；切到副 API 接管后才用管理员。'); return { ok: false, why: 'not_sub' }; }
-    if (orgBusy) { if (manual) toast('info', '正在整理，稍等…'); return { ok: false, why: 'busy' }; }
-    if (typeof maintBusy !== 'undefined' && maintBusy) { if (manual) toast('info', '正在整库维护，稍等…'); return { ok: false, why: 'busy' }; }
-    if (mgrBusy) { mgrPending = true; if (manual) toast('info', '正在管理，稍等…'); return { ok: false, why: 'busy' }; }
+    if (orgBusy) { if (manual) toast('info', '正在整理，稍等…'); else mgrEnqueueFloor(idx); return { ok: false, why: 'busy' }; }
+    if (typeof maintBusy !== 'undefined' && maintBusy) { if (manual) toast('info', '正在整库维护，稍等…'); else mgrEnqueueFloor(idx); return { ok: false, why: 'busy' }; }
+    if (mgrBusy) { if (manual) toast('info', '正在管理，稍等…'); else mgrEnqueueFloor(idx); return { ok: false, why: 'busy' }; }
     if (isLegacyChat()) { if (manual) toast('warning', '旧结构（只读）不参与副 API 管理。'); return { ok: false, why: 'legacy' }; }
     let arr = [];
     try { arr = ctx().chat || []; } catch (e) { arr = []; }
@@ -2223,7 +2311,7 @@
         forcedBase = baseNext;
       }
       if (o0.basis && !forcedBase) weAdoptExternal(o0, id);
-      const baseSig0 = weStable(normBase(readBase()));
+      const baseSig0 = readBaseStableSig();
       const sceneAt0 = Number((readStory().scene || {}).at) || 0;
       let rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt('floor', id, forcedBase || null));
       if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) { log('[副API管理] 模式已切换，丢弃本次结果'); return { ok: false, why: 'mode_changed' }; }
@@ -2249,12 +2337,13 @@
         const err = '返回里没有 <world_edit> / <story_edit> 区块（' + String(rawTxt || '').slice(0, 80).replace(/\s+/g, ' ') + '）';
         o.mgrLast = { floor: id + 1, at: Date.now(), n: 0, worldN: 0, storyN: 0, sceneCh: false, evN: 0, skipN: 0, raw: 0, model: orgModelLabel(), err, briefs: [], skips: [] };
         writeOps(o);
+        syncFabErrBadge();
         log('[副API管理] 失败：' + err);
         if (manual) toast('warning', '副 API 管理失败：' + err);
         return { ok: false, why: err };
       }
       const curBaseNow = normBase(readBase());
-      const baseEditedWhileWaiting = weStable(curBaseNow) !== baseSig0;
+      const baseEditedWhileWaiting = readBaseStableSig() !== baseSig0;
       const sceneEditedWhileWaiting = (Number((readStory().scene || {}).at) || 0) !== sceneAt0;
       const st = forcedBase ? { base: forcedBase } : (weRebuild(id, o) || { base: normBase(JSON.parse(JSON.stringify(curBaseNow))) });
       /* v5.3.4：同一层重跑 → 先清掉这层上次留下的反馈 */
@@ -2351,7 +2440,9 @@
         raw: ops.length, model: orgModelLabel(), err: '',
         briefs: briefs.slice(0, 8), skips: skipBriefs,
       };
+      try { weCompactOps(o, arr); } catch (e) {}
       writeOps(o);
+      syncFabErrBadge();
       mgrRecordSkips(r, msg, id);
       try {
         if (ops.length || r.changed || storyN || nSkip) {
@@ -2378,6 +2469,7 @@
         const oe = readOps();
         oe.mgrLast = { floor: id + 1, at: Date.now(), n: 0, worldN: 0, storyN: 0, sceneCh: false, evN: 0, skipN: 0, raw: 0, model: orgModelLabel(), err: msgErr, briefs: [], skips: [] };
         writeOps(oe);
+        syncFabErrBadge();
       } catch (e2) {}
       warn('[副API管理] 失败：' + msgErr);
       if (manual) toast('warning', '副 API 管理失败：' + msgErr);
@@ -2386,10 +2478,7 @@
       mgrBusy = false;
       mgrRunning = null;
       try { if (panelRoot()) rerender(); } catch (e) {}
-      if (mgrPending) {
-        mgrPending = false;
-        setTimeout(() => { try { mgrAfterMessage(); } catch (e) {} }, 200);
-      }
+      mgrDrainQueue();
     }
   }
   /* v5.2.0 优化 4：「设定方向 · 立即执行」—— 用户拍板（设定方向走副 API 会晚一轮）。
@@ -2411,6 +2500,7 @@
     const anchorKey = anchorMsg ? weKey(anchorMsg) : '';
     mgrBusy = true;
     const chatKey0 = orgChatKey();
+    const metaRef0 = meta();
     const modeEpoch0 = mgrModeEpoch;
     try {
       const o0 = readOps();
@@ -2428,8 +2518,8 @@
       /* 等待期间若设定被手动改动（基线与当前不一致）→ 丢弃结果，避免覆盖用户手改 */
       if (o.basis) {
         const stChk = weRebuild(chatLen(), o);
-        let curBase = null; try { curBase = normBase(readBase()); } catch (e) { curBase = null; }
-        if (!stChk || !curBase || weStable(stChk.base) !== weStable(curBase)) {
+        let curBaseSig = ''; try { curBaseSig = readBaseStableSig(); } catch (e) { curBaseSig = ''; }
+        if (!stChk || !curBaseSig || weStable(stChk.base) !== curBaseSig) {
           const err0 = '设定在等待期间被修改，已丢弃本次方向执行结果';
           o.dirLast = { at: Date.now(), n: 0, skipN: 0, raw: 0, model: orgModelLabel(), err: err0 };
           writeOps(o);
@@ -2518,10 +2608,7 @@
       return { ok: false, why: msgErr };
     } finally {
       mgrBusy = false;
-      if (mgrPending) {
-        mgrPending = false;
-        setTimeout(() => { try { mgrAfterMessage(); } catch (e) {} }, 200);
-      }
+      mgrDrainQueue();
     }
   }
   function mgrAfterMessage(opts) {

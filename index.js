@@ -1090,6 +1090,11 @@ function clearPendingHideTimers() {
     try { clearTimeout(tid); } catch (e) {}
   }
   pendingHideTimers.clear();
+  if (streamHideTimer) {
+    try { clearTimeout(streamHideTimer); } catch (e) {}
+    streamHideTimer = null;
+  }
+  streamHidePending = null;
 }
 
 function scheduleHidePass(mesId, delays = [60, 250]) {
@@ -1521,6 +1526,11 @@ let editorHandle = null;
 const extHooked = [];
 let chatObserver = null;
 let obsScheduled = false;
+const STREAM_HIDE_THROTTLE_MS = 80;
+let streamHideTimer = null;
+let streamHidePending = null;
+const dirtyObsIds = new Set();
+let obsNeedFull = false;
 
 function hookExt(eventName, cb, opts = {}) {
   try {
@@ -1558,18 +1568,29 @@ function bindDisplayHooks() {
     if (mesId != null) hideOneMessageDisplay(mesId, { streaming: false });
     else hideAllRenderedMessages();
   };
+  const clearStreamThrottle = () => {
+    if (streamHideTimer) {
+      try { clearTimeout(streamHideTimer); } catch (e) {}
+      streamHideTimer = null;
+    }
+    streamHidePending = null;
+  };
   const onFinalMsg = (mesId) => {
     isStreamingNow = false;
+    clearStreamThrottle();
     onMsg(mesId);
     scheduleHidePass(mesId, [60, 250]);
   };
   const onGenEnd = () => {
     isStreamingNow = false;
+    clearStreamThrottle();
     hideAllRenderedMessages();
     scheduleHidePass(null, [60, 250]);
   };
   const onChat = () => {
     isStreamingNow = false;
+    clearStreamThrottle();
+    try { syncFloatingBallBadge(false, ''); } catch (e) {}
     ensureMessageFormatterHook();
     clearLegacyRuleSlots();
     hideAllRenderedMessages();
@@ -1579,14 +1600,21 @@ function bindDisplayHooks() {
   const onStream = (streamedText) => {
     isStreamingNow = true;
     const c = ctx();
-    if (Array.isArray(c.chat) && c.chat.length) {
-      const mid = c.chat.length - 1;
-      hideOneMessageDisplay(mid, {
-        streaming: true,
-        overrideMes: (typeof streamedText === 'string' && streamedText) ? streamedText : null,
-      });
-      scheduleHidePass(mid, [25]);
-    }
+    const arr = (c && Array.isArray(c.chat)) ? c.chat : [];
+    if (!arr.length) return;
+    const mid = arr.length - 1;
+    const hasStr = (typeof streamedText === 'string' && streamedText);
+    const probeText = hasStr ? streamedText : String((arr[mid] && arr[mid].mes) || '');
+    if (!WE_OPEN_RE.test(probeText)) return;
+    streamHidePending = { mid, overrideMes: hasStr ? streamedText : null };
+    if (streamHideTimer) return;
+    streamHideTimer = setTimeout(() => {
+      streamHideTimer = null;
+      const p = streamHidePending;
+      streamHidePending = null;
+      if (!p || !extActive || !isBuiltinHideOn()) return;
+      hideOneMessageDisplay(p.mid, { streaming: true, overrideMes: p.overrideMes });
+    }, STREAM_HIDE_THROTTLE_MS);
   };
 
   hookExt('CHARACTER_MESSAGE_RENDERED', onFinalMsg, { makeLast: true });
@@ -1632,6 +1660,26 @@ function stopChatObserver() {
     chatObserver = null;
   }
   obsScheduled = false;
+  dirtyObsIds.clear();
+  obsNeedFull = false;
+}
+
+function collectMesIdFromNode(node, chatEl) {
+  if (!node) return null;
+  const el = (node.nodeType === 1) ? node : node.parentElement;
+  if (!el || el === chatEl) return null;
+  if (typeof el.getAttribute === 'function') {
+    const own = el.getAttribute('mesid');
+    if (own != null && own !== '') return own;
+  }
+  if (typeof el.closest === 'function') {
+    const mes = el.closest('.mes[mesid]');
+    if (mes && typeof mes.getAttribute === 'function') {
+      const id = mes.getAttribute('mesid');
+      if (id != null && id !== '') return id;
+    }
+  }
+  return null;
 }
 
 function startChatObserver() {
@@ -1642,11 +1690,42 @@ function startChatObserver() {
   const chatEl = doc.getElementById('chat');
   if (!chatEl) return;
 
-  chatObserver = new MO(() => {
-    if (!isBuiltinHideOn() || obsScheduled) return;
+  chatObserver = new MO((records) => {
+    if (!isBuiltinHideOn()) return;
+    if (!isStreamingNow && Array.isArray(records) && records.length) {
+      for (const rec of records) {
+        if (!rec) continue;
+        let matched = false;
+        const tid = collectMesIdFromNode(rec.target, chatEl);
+        if (tid != null) { dirtyObsIds.add(String(tid)); matched = true; }
+        if (rec.addedNodes && rec.addedNodes.length) {
+          for (const an of rec.addedNodes) {
+            const aid = collectMesIdFromNode(an, chatEl);
+            if (aid != null) { dirtyObsIds.add(String(aid)); matched = true; }
+            else if (an && an.nodeType === 1 && typeof an.querySelectorAll === 'function') {
+              const nested = an.querySelectorAll('.mes[mesid]');
+              if (nested && nested.length) {
+                for (const mEl of nested) {
+                  const nid = mEl.getAttribute && mEl.getAttribute('mesid');
+                  if (nid != null && nid !== '') { dirtyObsIds.add(String(nid)); matched = true; }
+                }
+              }
+            }
+          }
+        }
+        if (!matched) obsNeedFull = true;
+      }
+    } else if (!isStreamingNow) {
+      obsNeedFull = true;
+    }
+    if (obsScheduled) return;
     obsScheduled = true;
     setTimeout(() => {
       obsScheduled = false;
+      const needFull = obsNeedFull;
+      const ids = Array.from(dirtyObsIds);
+      dirtyObsIds.clear();
+      obsNeedFull = false;
       if (!extActive || !isBuiltinHideOn()) return;
       /* v6.5.0：流式生成时只节流处理末条消息（避免每个 token 都全量扫全部楼层 DOM） */
       const c = ctx();
@@ -1655,7 +1734,14 @@ function startChatObserver() {
         hideOneMessageDisplay(arr.length - 1, { streaming: true });
         return;
       }
-      hideAllRenderedMessages();
+      if (needFull || !ids.length) {
+        hideAllRenderedMessages();
+        return;
+      }
+      for (const id of ids) {
+        const num = Number(id);
+        hideOneMessageDisplay(Number.isFinite(num) ? num : id, { streaming: false });
+      }
     }, 30);
   });
   try {
@@ -2129,6 +2215,25 @@ function mountFloatingBall() {
   return true;
 }
 
+const FAB_DEFAULT_TITLE = '打开世界基底（自动）面板（可拖拽贴边）';
+export function syncFloatingBallBadge(hasErr, tip) {
+  const doc = getChatDocument();
+  if (!doc || typeof doc.getElementById !== 'function') return false;
+  const btn = doc.getElementById(FLOATING_BALL_ID);
+  if (!btn) return false;
+  const err = !!hasErr;
+  if (btn.classList && typeof btn.classList.toggle === 'function') {
+    btn.classList.toggle('has-err', err);
+  }
+  const shortTip = err ? String(tip || '').replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+  const nextTitle = err
+    ? (FAB_DEFAULT_TITLE + '｜副 API 最近执行失败' + (shortTip ? '：' + shortTip : ''))
+    : FAB_DEFAULT_TITLE;
+  if (typeof btn.setAttribute === 'function') btn.setAttribute('title', nextTitle);
+  else btn.title = nextTitle;
+  return err;
+}
+
 function removeFloatingBall() {
   if (typeof fabCleanup === 'function') {
     try { fabCleanup(); } catch (e) {}
@@ -2377,6 +2482,7 @@ export function activate() {
   syncModules();
   mountSettingsDrawer();
   globalThis.__sjdaExtApplyMode = applyMaintainModeRuntime;
+  globalThis.__sjdaSyncFabBadge = syncFloatingBallBadge;
   globalThis.__worldBaseAutoExt = {
     version: editorHandle ? editorHandle.version : EDITOR_VERSION,
     rulesMode: () => rulesMode,
@@ -2414,6 +2520,8 @@ export function teardownExtension() {
   hideDiag.hookHits = 0; hideDiag.last = null;
   stopChatObserver();
   globalThis.__sjdaExtBuiltinHide = false;
+  try { syncFloatingBallBadge(false, ''); } catch (e) {}
+  globalThis.__sjdaSyncFabBadge = null;
   unhookExtAll();
   clearLegacyRuleSlots();
   if (editorHandle) {

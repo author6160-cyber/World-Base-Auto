@@ -821,8 +821,8 @@
    *   旧结构**只读、不注入、不解析、不写**（全入口门挡）。 */
   /* v6.5.0：base 读取缓存（按 chatMetadata 引用 + 原始串命中）—— 一次 inject / 面板渲染内
    * 多次 readBase() 不再重复 JSON.parse + normBase（大库时是主要耗时）。写入与切聊天时清空。 */
-  let baseInfoCache = { metaRef: null, raw: undefined, info: null };
-  function resetBaseInfoCache() { baseInfoCache = { metaRef: null, raw: undefined, info: null }; }
+  let baseInfoCache = { metaRef: null, raw: undefined, info: null, stableSig: null };
+  function resetBaseInfoCache() { baseInfoCache = { metaRef: null, raw: undefined, info: null, stableSig: null }; }
   function readBaseInfo() {
     try {
       const m = meta();
@@ -838,7 +838,7 @@
           info = { legacy: true, empty: false, base: emptyBase(), raw: obj };
         }
       }
-      baseInfoCache = { metaRef: m, raw: raw, info: info };
+      baseInfoCache = { metaRef: m, raw: raw, info: info, stableSig: null };
       return info;
     } catch (e) {
       let text = '';
@@ -850,6 +850,15 @@
   function readBase() {
     const info = readBaseInfo();
     return info.legacy ? emptyBase() : info.base;
+  }
+  /* v6.18.0（2A）：当前 readBase() 的 weStable 签名懒缓存（绑定 metaRef + raw 守卫，外部改写必失效）。 */
+  function readBaseStableSig() {
+    const info = readBaseInfo();
+    if (baseInfoCache.info === info && typeof baseInfoCache.stableSig === 'string') return baseInfoCache.stableSig;
+    const b = info.legacy ? emptyBase() : info.base;
+    const sig = weStable(b);
+    if (baseInfoCache.info === info) baseInfoCache.stableSig = sig;
+    return sig;
   }
   /* 旧结构原文（旧版导出 / 快照 / 导入替换前备份用）—— 绝不归一、绝不覆盖 */
   function readRawLegacy() {

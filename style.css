@@ -160,6 +160,21 @@
   box-shadow: 0 12px 28px rgba(10, 60, 46, 0.48), 0 4px 10px rgba(0, 0, 0, 0.24);
 }
 
+/* v6.18.0（2B）：副 API 最近一次执行失败时的极简红点提示（纯 CSS，零额外 DOM 节点） */
+#sjda-fab.has-err::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e05252;
+  border: 1.5px solid rgba(25, 22, 32, 0.92);
+  pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(224, 82, 82, 0.35);
+}
+
 #sjda-fab svg {
   width: 21px;
   height: 21px;

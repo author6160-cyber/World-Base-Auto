@@ -8,7 +8,7 @@
       "modelHint": "heavy"
     },
     "worker": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/e54a0f69-7c4f-424e-99e6-39b7866d8c02",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/f10ebc6c-9f00-4e8b-838f-3aca869a2164",
       "modelHint": "light"
     }
   },
@@ -17,9 +17,9 @@
     "title": "第一期长局性能与稳定性治理：滚动基线压缩、副API排队与退避重试、热路径索引与增量DOM隐藏（v6.18.0）",
     "docPath": "_docs/方案-v6.18.0-长局性能稳定性优化与四期路线图.md",
     "mode": "planned",
-    "phase": "READY_FOR_DEV",
+    "phase": "READY_FOR_REVIEW",
     "round": 1,
-    "updatedAt": "2027-01-01T08:00:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2027-01-01T08:52:10Z",
+    "updatedBy": "worker"
   }
 }

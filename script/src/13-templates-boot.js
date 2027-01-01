@@ -1845,6 +1845,7 @@
       if (bootToastTimer) { clearTimeout(bootToastTimer); bootToastTimer = null; }
       if (orgSchedTimer) { clearTimeout(orgSchedTimer); orgSchedTimer = null; }
       if (typeof mgrTimer !== 'undefined' && mgrTimer) { clearTimeout(mgrTimer); mgrTimer = null; }
+      if (typeof mgrClearQueue === 'function') mgrClearQueue();
       if (typeof assistAbortCtrl !== 'undefined' && assistAbortCtrl) { try { assistAbortCtrl.abort(); } catch (e2) {} assistAbortCtrl = null; }
       if (typeof assistBusy !== 'undefined') assistBusy = false;
       if (typeof maintAbortCtrl !== 'undefined' && maintAbortCtrl) { try { maintAbortCtrl.abort(); } catch (e2) {} maintAbortCtrl = null; }
@@ -1907,6 +1908,12 @@
         if (win && win.__sjdaAssistSetPerm) win.__sjdaAssistSetPerm = null;
         if (win && win.__sjdaAssistState) win.__sjdaAssistState = null;
         if (win && win.__sjdaAssistOpen) win.__sjdaAssistOpen = null;
+        if (win && win.__sjdaWeCompact) win.__sjdaWeCompact = null;
+        if (win && win.__sjdaMgrQueueState) win.__sjdaMgrQueueState = null;
+        if (win && win.__sjdaMgrCallModel) win.__sjdaMgrCallModel = null;
+        if (win && win.__sjdaMgrRunFloor) win.__sjdaMgrRunFloor = null;
+        if (win && win.__sjdaSyncFabErrBadge) win.__sjdaSyncFabErrBadge = null;
+        if (win && win.__sjdaReadBaseStableSig) win.__sjdaReadBaseStableSig = null;
       } catch (e) {}
       try {
         if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
@@ -1982,6 +1989,13 @@
   try { hostWin().__sjdaAssistSetPerm = (p) => assistSetPerm(p); } catch (e) {}
   try { hostWin().__sjdaAssistState = () => ({ chat: assistReadChat(), snap: assistReadSnap(), busy: assistBusy, err: assistLastErr, checks: assistChecks }); } catch (e) {}
   try { hostWin().__sjdaAssistOpen = (entry) => openAssistSheet(entry); } catch (e) {}
+  /* v6.18.0 排查/测试入口：滚动压缩 / 副 API 队列与退避 / 红点同步 / 稳定签名缓存 */
+  try { hostWin().__sjdaWeCompact = (opts) => { const o = readOps(); let arr = []; try { arr = ctx().chat || []; } catch (e) {} const res = weCompactOps(o, arr, opts || {}); if (res && res.compacted) writeOps(o); return res; }; } catch (e) {}
+  try { hostWin().__sjdaMgrQueueState = () => ({ busy: mgrBusy, len: mgrQueue.length, keys: mgrQueue.map((x) => x.key), idxs: mgrQueue.map((x) => x.idx) }); } catch (e) {}
+  try { hostWin().__sjdaMgrCallModel = (sys, user, opts) => orgCallModel(sys, user, opts || {}); } catch (e) {}
+  try { hostWin().__sjdaMgrRunFloor = (idx, opts) => mgrRunFloor(idx, opts || {}); } catch (e) {}
+  try { hostWin().__sjdaSyncFabErrBadge = () => syncFabErrBadge(); } catch (e) {}
+  try { hostWin().__sjdaReadBaseStableSig = () => readBaseStableSig(); } catch (e) {}
   try { mgrSyncModeGlobal(); } catch (e) {}
 
   refreshButton();

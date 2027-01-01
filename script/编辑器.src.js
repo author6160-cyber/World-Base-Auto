@@ -39,7 +39,7 @@
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION = '6.17.0';
+  const VERSION = '6.18.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -1247,8 +1247,8 @@
    *   旧结构**只读、不注入、不解析、不写**（全入口门挡）。 */
   /* v6.5.0：base 读取缓存（按 chatMetadata 引用 + 原始串命中）—— 一次 inject / 面板渲染内
    * 多次 readBase() 不再重复 JSON.parse + normBase（大库时是主要耗时）。写入与切聊天时清空。 */
-  let baseInfoCache = { metaRef: null, raw: undefined, info: null };
-  function resetBaseInfoCache() { baseInfoCache = { metaRef: null, raw: undefined, info: null }; }
+  let baseInfoCache = { metaRef: null, raw: undefined, info: null, stableSig: null };
+  function resetBaseInfoCache() { baseInfoCache = { metaRef: null, raw: undefined, info: null, stableSig: null }; }
   function readBaseInfo() {
     try {
       const m = meta();
@@ -1264,7 +1264,7 @@
           info = { legacy: true, empty: false, base: emptyBase(), raw: obj };
         }
       }
-      baseInfoCache = { metaRef: m, raw: raw, info: info };
+      baseInfoCache = { metaRef: m, raw: raw, info: info, stableSig: null };
       return info;
     } catch (e) {
       let text = '';
@@ -1276,6 +1276,15 @@
   function readBase() {
     const info = readBaseInfo();
     return info.legacy ? emptyBase() : info.base;
+  }
+  /* v6.18.0（2A）：当前 readBase() 的 weStable 签名懒缓存（绑定 metaRef + raw 守卫，外部改写必失效）。 */
+  function readBaseStableSig() {
+    const info = readBaseInfo();
+    if (baseInfoCache.info === info && typeof baseInfoCache.stableSig === 'string') return baseInfoCache.stableSig;
+    const b = info.legacy ? emptyBase() : info.base;
+    const sig = weStable(b);
+    if (baseInfoCache.info === info) baseInfoCache.stableSig = sig;
+    return sig;
   }
   /* 旧结构原文（旧版导出 / 快照 / 导入替换前备份用）—— 绝不归一、绝不覆盖 */
   function readRawLegacy() {
@@ -3978,7 +3987,16 @@
     let left = MAX_INJECT_HIT;
     const keep = {};
     const cats = (base.cats || []).map((c) => ({ id: c.id, name: c.name, items: [] }));
-    const ciOf = (item) => (base.cats || []).findIndex((c) => (c.items || []).indexOf(item) >= 0);
+    /* v6.18.0（2C）：单次构建 id -> { cat, item, ci } 索引，消除强注/场景/跟随/历史连带中的 O(N²) 线性扫描 */
+    const locById = Object.create(null);
+    (base.cats || []).forEach((c, ci) => {
+      const catName = String(c.name == null ? '' : c.name);
+      for (const it of (c.items || [])) {
+        if (it && it.id != null && !(it.id in locById)) {
+          locById[it.id] = { cat: catName, item: it, ci: ci };
+        }
+      }
+    });
 
     /* v5.3.3 强制注入：本轮作者点名的条目（不占 20 条触发配额、不写 hits；停用 / 已删自动作废）。 */
     const forcedIds = activeForceIds(base);
@@ -4015,11 +4033,10 @@
     /* 强注补齐：触发词没命中 / 被 20 条截掉的强制条目，在这里直接进注入（不占任何配额）。 */
     for (const id of forcedIds) {
       if (keep[id]) continue;
-      const oi = findItemById(base, id);
+      const oi = locById[id];
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
-      const ci = ciOf(oi.item);
-      if (ci < 0 || ci >= cats.length) continue;
-      cats[ci].items.push(oi.item);
+      if (oi.ci < 0 || oi.ci >= cats.length) continue;
+      cats[oi.ci].items.push(oi.item);
       keep[id] = 1;
     }
 
@@ -4028,11 +4045,10 @@
     const sceneWokeIds = activeSceneWakeIds(base);
     for (const id of sceneWokeIds) {
       if (keep[id]) continue;
-      const oi = findItemById(base, id);
+      const oi = locById[id];
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
-      const ci = ciOf(oi.item);
-      if (ci < 0 || ci >= cats.length) continue;
-      cats[ci].items.push(oi.item);
+      if (oi.ci < 0 || oi.ci >= cats.length) continue;
+      cats[oi.ci].items.push(oi.item);
       keep[id] = 1;
     }
 
@@ -4056,12 +4072,12 @@
       const activeId = aOn ? a : b;
       const other = aOn ? b : a;
       if (!other || keep[other]) continue;
-      const oi = findItemById(base, other);
+      const oi = locById[other];
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
       let followOk = oi.item.follow === true;    // 手动勾「跟随关系」
       if (!followOk && oi.cat === '器物' && r.rel.kind === 'own') {
         /* 器物隐式跟随：归属端是普通人物（非玩家）才成立 */
-        const act = findItemById(base, activeId);
+        const act = locById[activeId];
         if (act && act.cat === '角色' && String(act.item.sub || '') === '人物' && !isPlayerItem(act.item)) followOk = true;
       }
       if (!followOk) continue;
@@ -4072,19 +4088,17 @@
     for (const id of woke) {
       if (wokeLeft <= 0) break;
       if (keep[id]) continue;
-      const oi = findItemById(base, id);
-      if (!oi) continue;
-      const ci = ciOf(oi.item);
-      if (ci < 0) continue;
-      cats[ci].items.push(oi.item);
+      const oi = locById[id];
+      if (!oi || oi.ci < 0) continue;
+      cats[oi.ci].items.push(oi.item);
       keep[id] = 1; wokeLeft--;
     }
 
     const addItem = (it) => {
       if (!it || keep[it.id] || !isItemOn(it)) return;
-      const ci = ciOf(it);
-      if (ci < 0) return;
-      cats[ci].items.push(it);
+      const loc = locById[it.id];
+      if (!loc || loc.ci < 0) return;
+      cats[loc.ci].items.push(it);
       keep[it.id] = 1;
     };
     const addGeoAncestors = (it) => {
@@ -4110,7 +4124,7 @@
       for (const it of (c.items || [])) {
         if (!it || !histInit[it.id]) continue;
         for (const t of (R.aboutOf[it.id] || [])) {
-          const loc = findItemById(base, t.id);
+          const loc = locById[t.id];
           if (!loc || !isItemOn(loc.item)) continue;
           addItem(loc.item);
           if (loc.cat === '地理环境') addGeoAncestors(loc.item);
@@ -4597,12 +4611,13 @@
       if (typeof maintBusy !== 'undefined') maintBusy = false;
       if (typeof mgrTimer !== 'undefined' && mgrTimer) { try { clearTimeout(mgrTimer); } catch (e) {} mgrTimer = null; }
       if (typeof orgSchedTimer !== 'undefined' && orgSchedTimer) { try { clearTimeout(orgSchedTimer); } catch (e) {} orgSchedTimer = null; }
-      if (typeof mgrPending !== 'undefined') mgrPending = false;
+      if (typeof mgrClearQueue === 'function') mgrClearQueue();
       searchQuery = '';
     } catch (e) {}
     // 切到新聊天：本聊天为空 → 按当前用户绑定的模板（或默认模板）带入一份副本
     if (!applyTemplateIfEmpty()) seedIfEmpty();
     applyCatsRuntime();     // v6.0.0：按新聊天的分类配置重算主模式 03 内容
+    try { if (typeof syncFabErrBadge === 'function') syncFabErrBadge(); } catch (e) {}
     inject(); refreshButton();
     try { if (panelRoot()) rerender({ top: true }); } catch (e) {}
   });
@@ -12276,17 +12291,44 @@
       throw new Error('当前酒馆没有可用的对话接口（ChatCompletionService / generateRaw 均不可用）');
     };
 
-    try {
-      return await orgWithTimeout(callOnce, timeoutMs, extSignal);
-    } catch (e1) {
-      if (extSignal && extSignal.aborted) throw e1;
-      if (!orgIsTransientErr(e1)) throw e1;
-      await new Promise((r) => setTimeout(r, 800));
+    const ORG_RETRY_DELAYS = [1000, 2500];
+    const delays = Array.isArray(opts.retryDelays)
+      ? opts.retryDelays.map((d) => Math.max(0, Number(d) || 0))
+      : ORG_RETRY_DELAYS;
+    const waitAbortable = (ms) => new Promise((resolve, reject) => {
       if (extSignal && extSignal.aborted) {
-        const ae = new Error('请求已取消'); ae.name = 'AbortError'; throw ae;
+        const ae = new Error('请求已取消'); ae.name = 'AbortError'; reject(ae); return;
       }
-      return await orgWithTimeout(callOnce, timeoutMs, extSignal);
+      if (!(ms > 0)) { resolve(); return; }
+      let t = null;
+      const onAb = () => {
+        if (t != null) { clearTimeout(t); t = null; }
+        const ae = new Error('请求已取消'); ae.name = 'AbortError'; reject(ae);
+      };
+      if (extSignal && typeof extSignal.addEventListener === 'function') {
+        extSignal.addEventListener('abort', onAb, { once: true });
+      }
+      t = setTimeout(() => {
+        t = null;
+        if (extSignal && typeof extSignal.removeEventListener === 'function') {
+          try { extSignal.removeEventListener('abort', onAb); } catch (e) {}
+        }
+        resolve();
+      }, ms);
+    });
+    let lastErr = null;
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        return await orgWithTimeout(callOnce, timeoutMs, extSignal);
+      } catch (e) {
+        lastErr = e;
+        if (extSignal && extSignal.aborted) throw e;
+        if (!orgIsTransientErr(e)) throw e;
+        if (attempt >= delays.length) throw e;
+        await waitAbortable(delays[attempt]);
+      }
     }
+    throw lastErr;
   }
 
   /* 跑一次整理。mode='manual' 忽略开关/轮数；自动模式由 orgAfterMessage 调度。 */
@@ -12583,11 +12625,70 @@
   const MGR_MAX_ROUNDS = 20;
   const MGR_DELAY_MS = 500;
   const MGR_SWIPE_DELAY_MS = 1600;
+  const MGR_QUEUE_MAX = 12;
   let mgrBusy = false;
-  let mgrPending = false;
+  let mgrQueue = [];
+  let mgrDrainTimer = null;
   let mgrTimer = null;
   let mgrModeEpoch = 0;
   let mgrRunning = null;
+
+  /* v6.18.0（2B）：复用悬浮球极简红点反馈副 API 失败（严守废案 §12，不增额外 UI 控件） */
+  function syncFabErrBadge() {
+    try {
+      const fn = (typeof globalThis !== 'undefined' && typeof globalThis.__sjdaSyncFabBadge === 'function')
+        ? globalThis.__sjdaSyncFabBadge
+        : (hostWin() && typeof hostWin().__sjdaSyncFabBadge === 'function' ? hostWin().__sjdaSyncFabBadge : null);
+      if (!fn) return false;
+      if (!mgrIsSub()) { fn(false, ''); return false; }
+      const last = readOps().mgrLast;
+      const err = (last && last.err) ? String(last.err).trim() : '';
+      fn(!!err, err);
+      return !!err;
+    } catch (e) { return false; }
+  }
+  function mgrClearQueue() {
+    mgrQueue.length = 0;
+    if (mgrDrainTimer) { clearTimeout(mgrDrainTimer); mgrDrainTimer = null; }
+  }
+  function mgrEnqueueFloor(idx) {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    if (!Array.isArray(arr) || !arr.length) return false;
+    const id = (idx == null) ? mgrLastAiIdx() : Number(idx);
+    if (!(id >= 0 && id < arr.length) || !arr[id] || arr[id].is_user) return false;
+    const key = weKey(arr[id]);
+    try { const o = readOps(); if (o && o.patches && o.patches[key]) return false; } catch (e) {}
+    if (mgrQueue.some((it) => it.key === key)) return false;
+    while (mgrQueue.length >= MGR_QUEUE_MAX) mgrQueue.shift();
+    mgrQueue.push({ key, idx: id, chatKey: orgChatKey(), metaRef: meta() });
+    return true;
+  }
+  function mgrDrainQueue() {
+    if (mgrDrainTimer) return;
+    if (!mgrIsSub() || mgrBusy || orgBusy || (typeof maintBusy !== 'undefined' && maintBusy)) return;
+    if (!mgrQueue.length) return;
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    let nextIdx = -1;
+    while (mgrQueue.length) {
+      const it = mgrQueue.shift();
+      if (!mgrSameChat(it.chatKey, it.metaRef)) continue;
+      let liveIdx = -1;
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i] && !arr[i].is_user && weKey(arr[i]) === it.key) { liveIdx = i; break; }
+      }
+      if (liveIdx < 0) continue; // 楼层已删或已编辑，自动跳过
+      try { const o = readOps(); if (o && o.patches && o.patches[it.key]) continue; } catch (e) {}
+      nextIdx = liveIdx;
+      break;
+    }
+    if (nextIdx < 0) return;
+    mgrDrainTimer = setTimeout(() => {
+      mgrDrainTimer = null;
+      try { mgrRunFloor(nextIdx, { manual: false }); } catch (e) {}
+    }, 200);
+  }
 
   function mgrIsOpeningOnly(arr, id) {
     return Number(id) === 0 && Array.isArray(arr) && !!(arr[0] && !arr[0].is_user) && !arr.some((m) => m && m.is_user);
@@ -12649,8 +12750,10 @@
     const prev = mgrCfg().mode;
     if (prev === mode) return mode;
     mgrModeEpoch++;
+    mgrClearQueue();
     mgrCfgSave({ mode });
     mgrSyncModeGlobal();
+    syncFabErrBadge();
     /* 切模式就「以当前设定为新基线」：旧模式留下的楼层补丁 / 整理批次不再参与重放，避免两套维护者混在一起 */
     try {
       const o = readOps();
@@ -13305,9 +13408,9 @@
     opts = opts || {};
     const manual = !!opts.manual;
     if (!mgrIsSub()) { if (manual) toast('warning', '当前是「主 API 写入」模式；切到副 API 接管后才用管理员。'); return { ok: false, why: 'not_sub' }; }
-    if (orgBusy) { if (manual) toast('info', '正在整理，稍等…'); return { ok: false, why: 'busy' }; }
-    if (typeof maintBusy !== 'undefined' && maintBusy) { if (manual) toast('info', '正在整库维护，稍等…'); return { ok: false, why: 'busy' }; }
-    if (mgrBusy) { mgrPending = true; if (manual) toast('info', '正在管理，稍等…'); return { ok: false, why: 'busy' }; }
+    if (orgBusy) { if (manual) toast('info', '正在整理，稍等…'); else mgrEnqueueFloor(idx); return { ok: false, why: 'busy' }; }
+    if (typeof maintBusy !== 'undefined' && maintBusy) { if (manual) toast('info', '正在整库维护，稍等…'); else mgrEnqueueFloor(idx); return { ok: false, why: 'busy' }; }
+    if (mgrBusy) { if (manual) toast('info', '正在管理，稍等…'); else mgrEnqueueFloor(idx); return { ok: false, why: 'busy' }; }
     if (isLegacyChat()) { if (manual) toast('warning', '旧结构（只读）不参与副 API 管理。'); return { ok: false, why: 'legacy' }; }
     let arr = [];
     try { arr = ctx().chat || []; } catch (e) { arr = []; }
@@ -13354,7 +13457,7 @@
         forcedBase = baseNext;
       }
       if (o0.basis && !forcedBase) weAdoptExternal(o0, id);
-      const baseSig0 = weStable(normBase(readBase()));
+      const baseSig0 = readBaseStableSig();
       const sceneAt0 = Number((readStory().scene || {}).at) || 0;
       let rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt('floor', id, forcedBase || null));
       if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) { log('[副API管理] 模式已切换，丢弃本次结果'); return { ok: false, why: 'mode_changed' }; }
@@ -13380,12 +13483,13 @@
         const err = '返回里没有 <world_edit> / <story_edit> 区块（' + String(rawTxt || '').slice(0, 80).replace(/\s+/g, ' ') + '）';
         o.mgrLast = { floor: id + 1, at: Date.now(), n: 0, worldN: 0, storyN: 0, sceneCh: false, evN: 0, skipN: 0, raw: 0, model: orgModelLabel(), err, briefs: [], skips: [] };
         writeOps(o);
+        syncFabErrBadge();
         log('[副API管理] 失败：' + err);
         if (manual) toast('warning', '副 API 管理失败：' + err);
         return { ok: false, why: err };
       }
       const curBaseNow = normBase(readBase());
-      const baseEditedWhileWaiting = weStable(curBaseNow) !== baseSig0;
+      const baseEditedWhileWaiting = readBaseStableSig() !== baseSig0;
       const sceneEditedWhileWaiting = (Number((readStory().scene || {}).at) || 0) !== sceneAt0;
       const st = forcedBase ? { base: forcedBase } : (weRebuild(id, o) || { base: normBase(JSON.parse(JSON.stringify(curBaseNow))) });
       /* v5.3.4：同一层重跑 → 先清掉这层上次留下的反馈 */
@@ -13482,7 +13586,9 @@
         raw: ops.length, model: orgModelLabel(), err: '',
         briefs: briefs.slice(0, 8), skips: skipBriefs,
       };
+      try { weCompactOps(o, arr); } catch (e) {}
       writeOps(o);
+      syncFabErrBadge();
       mgrRecordSkips(r, msg, id);
       try {
         if (ops.length || r.changed || storyN || nSkip) {
@@ -13509,6 +13615,7 @@
         const oe = readOps();
         oe.mgrLast = { floor: id + 1, at: Date.now(), n: 0, worldN: 0, storyN: 0, sceneCh: false, evN: 0, skipN: 0, raw: 0, model: orgModelLabel(), err: msgErr, briefs: [], skips: [] };
         writeOps(oe);
+        syncFabErrBadge();
       } catch (e2) {}
       warn('[副API管理] 失败：' + msgErr);
       if (manual) toast('warning', '副 API 管理失败：' + msgErr);
@@ -13517,10 +13624,7 @@
       mgrBusy = false;
       mgrRunning = null;
       try { if (panelRoot()) rerender(); } catch (e) {}
-      if (mgrPending) {
-        mgrPending = false;
-        setTimeout(() => { try { mgrAfterMessage(); } catch (e) {} }, 200);
-      }
+      mgrDrainQueue();
     }
   }
   /* v5.2.0 优化 4：「设定方向 · 立即执行」—— 用户拍板（设定方向走副 API 会晚一轮）。
@@ -13542,6 +13646,7 @@
     const anchorKey = anchorMsg ? weKey(anchorMsg) : '';
     mgrBusy = true;
     const chatKey0 = orgChatKey();
+    const metaRef0 = meta();
     const modeEpoch0 = mgrModeEpoch;
     try {
       const o0 = readOps();
@@ -13559,8 +13664,8 @@
       /* 等待期间若设定被手动改动（基线与当前不一致）→ 丢弃结果，避免覆盖用户手改 */
       if (o.basis) {
         const stChk = weRebuild(chatLen(), o);
-        let curBase = null; try { curBase = normBase(readBase()); } catch (e) { curBase = null; }
-        if (!stChk || !curBase || weStable(stChk.base) !== weStable(curBase)) {
+        let curBaseSig = ''; try { curBaseSig = readBaseStableSig(); } catch (e) { curBaseSig = ''; }
+        if (!stChk || !curBaseSig || weStable(stChk.base) !== curBaseSig) {
           const err0 = '设定在等待期间被修改，已丢弃本次方向执行结果';
           o.dirLast = { at: Date.now(), n: 0, skipN: 0, raw: 0, model: orgModelLabel(), err: err0 };
           writeOps(o);
@@ -13649,10 +13754,7 @@
       return { ok: false, why: msgErr };
     } finally {
       mgrBusy = false;
-      if (mgrPending) {
-        mgrPending = false;
-        setTimeout(() => { try { mgrAfterMessage(); } catch (e) {} }, 200);
-      }
+      mgrDrainQueue();
     }
   }
   function mgrAfterMessage(opts) {
@@ -19740,6 +19842,55 @@
     try { return JSON.stringify(walk(v)); } catch (e) { return ''; }
   }
 
+  /* v6.18.0（2A）：事件溯源滚动基线压缩（Rolling Compaction）。
+   * 存活有补丁的非用户楼层数超过 trigger（默认 40）时，将早期补丁折叠进 o.basis，
+   * 仅保留最后 keep（默认 20）个有补丁楼层的 patches/dirPatches 供删楼/swipe 回退。
+   * 存在活跃 o.org（自动整理批次）时跳过，以免破坏撤销链。 */
+  const WE_COMPACT_TRIGGER = 40;
+  const WE_COMPACT_KEEP = 20;
+  function weCompactOps(o, arr, opts) {
+    if (!o || !o.basis || !o.basis.base) return { compacted: false, folded: 0 };
+    if (Array.isArray(o.org) && o.org.length > 0) return { compacted: false, folded: 0 };
+    if (!Array.isArray(arr) || !arr.length) return { compacted: false, folded: 0 };
+    const rawTrig = opts && Number(opts.trigger);
+    const rawKeep = opts && Number(opts.keep);
+    const trigger = (Number.isFinite(rawTrig) && rawTrig >= 1) ? Math.floor(rawTrig) : WE_COMPACT_TRIGGER;
+    const keep = (Number.isFinite(rawKeep) && rawKeep >= 1) ? Math.floor(rawKeep) : WE_COMPACT_KEEP;
+    const patches = (o.patches && typeof o.patches === 'object') ? o.patches : (o.patches = {});
+    const dirPatches = (o.dirPatches && typeof o.dirPatches === 'object') ? o.dirPatches : (o.dirPatches = {});
+    const aliveKeys = Object.create(null);
+    const patchedFloors = [];
+    for (let i = 0; i < arr.length; i++) {
+      const msg = arr[i];
+      if (!msg || msg.is_user) continue;
+      const mk = weKey(msg);
+      aliveKeys[mk] = 1;
+      const hasP = !!patches[mk];
+      const hasD = Array.isArray(dirPatches[mk]) && dirPatches[mk].length > 0;
+      if (hasP || hasD) patchedFloors.push({ idx: i, key: mk });
+    }
+    const pruneDead = () => {
+      for (const k of Object.keys(patches)) { if (!aliveKeys[k]) delete patches[k]; }
+      for (const k of Object.keys(dirPatches)) { if (!aliveKeys[k]) delete dirPatches[k]; }
+    };
+    if (patchedFloors.length <= trigger || patchedFloors.length <= keep) {
+      pruneDead();
+      return { compacted: false, folded: 0 };
+    }
+    const keepFrom = patchedFloors.length - keep;
+    const cutoffIdx = patchedFloors[keepFrom].idx;
+    const foldedSt = weRebuild(cutoffIdx, o);
+    if (!foldedSt || !foldedSt.base) return { compacted: false, folded: 0 };
+    o.basis = { base: foldedSt.base, at: Date.now(), n: cutoffIdx };
+    for (let j = 0; j < keepFrom; j++) {
+      const dk = patchedFloors[j].key;
+      if (dk in patches) delete patches[dk];
+      if (dk in dirPatches) delete dirPatches[dk];
+    }
+    pruneDead();
+    return { compacted: true, folded: keepFrom, kept: keep, cutoffIdx: cutoffIdx };
+  }
+
   /* 外部写入守卫（v1.9.0）。
    * 重放的前提是"元数据里的设定 = 基线与补丁算出来的结果"。一旦有人绕过 writeBase
    * 直接改 chatMetadata（别的脚本、手动改聊天文件、桌面编辑器的导入），这个前提就破了 ——
@@ -19751,8 +19902,9 @@
     const st = weRebuild(idx, o);
     if (!st) return false;
     let cur = null;
-    try { cur = normBase(readBase()); } catch (e) { return false; }
-    if (weStable(st.base) === weStable(cur)) return false;
+    let curSig = '';
+    try { cur = normBase(readBase()); curSig = readBaseStableSig(); } catch (e) { return false; }
+    if (weStable(st.base) === curSig) return false;
     orgSealOps(o);     // v5.1.0：当前内容成新基线（已含整理结果）→ 封存活跃整理批次，别再重放二次套用
     o.basis = { base: cur, at: Date.now(), n: chatLen() };
     o.patches = {};
@@ -19879,9 +20031,9 @@
         for (const mm of arr) if (mm && !mm.is_user) alive[weKey(mm)] = 1;
         if (!alive[prevLastKey]) {
           const stPre = weRebuild(idx, o);
-          let curNow = null;
-          try { curNow = normBase(readBase()); } catch (e) {}
-          if (stPre && curNow && weStable(stPre.base) !== weStable(curNow)) {
+          let curSigNow = '';
+          try { curSigNow = readBaseStableSig(); } catch (e) {}
+          if (stPre && curSigNow && weStable(stPre.base) !== curSigNow) {
             const stPrevBase = normBase(JSON.parse(JSON.stringify(stPre.base)));
             const pp = o.patches[prevLastKey];
             if (pp && Array.isArray(pp.lines) && pp.lines.length) {
@@ -19899,7 +20051,7 @@
             const dp = (o.dirPatches && Array.isArray(o.dirPatches[prevLastKey])) ? o.dirPatches[prevLastKey] : [];
             if (dp.length) weApplyDirBatches(stPrevBase, dp);
             try { for (const b of (Array.isArray(o.org) ? o.org : [])) orgApplyBatch(stPrevBase, b); } catch (e) {}
-            if (weStable(normBase(stPrevBase)) === weStable(curNow)) {
+            if (weStable(normBase(stPrevBase)) === curSigNow) {
               delete o.patches[prevLastKey];
               if (o.dirPatches && o.dirPatches[prevLastKey]) delete o.dirPatches[prevLastKey];
               try { fbDropFloorKeys([prevLastKey]); } catch (e) {}
@@ -19918,9 +20070,9 @@
       /* 没有任何区块。**这里不能直接 return** —— 重新生成后 AI 没写区块是常见情形，
        * 此时必须把设定退回"上一层"的状态，否则上一轮的改动就永久留下了（v1.8.0 的缺陷）。 */
       const st = weRebuild(idx, o);
-      let curNow = null;
-      try { curNow = normBase(readBase()); } catch (e) {}
-      if (st && curNow && weStable(st.base) !== weStable(curNow)) {
+      let curSigNow = '';
+      try { curSigNow = readBaseStableSig(); } catch (e) {}
+      if (st && curSigNow && weStable(st.base) !== curSigNow) {
         weCommit(st);
         o.last = { mesId: idx, key: key, fp: weFp(m, idx), snap: '', at: Date.now(), n: 0, skipN: 0, raw: 0, patched: 0, lines: [] };
         writeOps(o);
@@ -19933,8 +20085,8 @@
 
     /* 先把状态重放到"本层之前"，再应用本层的新记录 —— 相当于旧的"先回滚再应用"，但不依赖快照。 */
     const st = weRebuild(idx, o) || { base: normBase(readBase()) };
-    let curBeforeApply = null;
-    try { curBeforeApply = normBase(readBase()); } catch (e) {}
+    let sigBeforeApply = '';
+    try { sigBeforeApply = readBaseStableSig(); } catch (e) {}
     const ops = [];
     for (const ln of String(body == null ? '' : body).split(/\r?\n/)) {
       const one = weParseLine(ln);
@@ -19954,8 +20106,9 @@
     const idxs = r.done.map((x) => x.idx);
     if (lines.length) {
       o.patches[key] = { fp: weFp(m, idx), lines: lines, idxs: idxs, at: Date.now() };
+      try { weCompactOps(o, arr); } catch (e) {}
     }
-    const rolledBackDiff = !!(curBeforeApply && weStable(normBase(st.base)) !== weStable(curBeforeApply));
+    const rolledBackDiff = !!(sigBeforeApply && weStable(normBase(st.base)) !== sigBeforeApply);
     if (r.changed || rolledBackDiff) weCommit(st);
 
     o.last = {
@@ -21877,6 +22030,7 @@
       if (bootToastTimer) { clearTimeout(bootToastTimer); bootToastTimer = null; }
       if (orgSchedTimer) { clearTimeout(orgSchedTimer); orgSchedTimer = null; }
       if (typeof mgrTimer !== 'undefined' && mgrTimer) { clearTimeout(mgrTimer); mgrTimer = null; }
+      if (typeof mgrClearQueue === 'function') mgrClearQueue();
       if (typeof assistAbortCtrl !== 'undefined' && assistAbortCtrl) { try { assistAbortCtrl.abort(); } catch (e2) {} assistAbortCtrl = null; }
       if (typeof assistBusy !== 'undefined') assistBusy = false;
       if (typeof maintAbortCtrl !== 'undefined' && maintAbortCtrl) { try { maintAbortCtrl.abort(); } catch (e2) {} maintAbortCtrl = null; }
@@ -21939,6 +22093,12 @@
         if (win && win.__sjdaAssistSetPerm) win.__sjdaAssistSetPerm = null;
         if (win && win.__sjdaAssistState) win.__sjdaAssistState = null;
         if (win && win.__sjdaAssistOpen) win.__sjdaAssistOpen = null;
+        if (win && win.__sjdaWeCompact) win.__sjdaWeCompact = null;
+        if (win && win.__sjdaMgrQueueState) win.__sjdaMgrQueueState = null;
+        if (win && win.__sjdaMgrCallModel) win.__sjdaMgrCallModel = null;
+        if (win && win.__sjdaMgrRunFloor) win.__sjdaMgrRunFloor = null;
+        if (win && win.__sjdaSyncFabErrBadge) win.__sjdaSyncFabErrBadge = null;
+        if (win && win.__sjdaReadBaseStableSig) win.__sjdaReadBaseStableSig = null;
       } catch (e) {}
       try {
         if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
@@ -22014,6 +22174,13 @@
   try { hostWin().__sjdaAssistSetPerm = (p) => assistSetPerm(p); } catch (e) {}
   try { hostWin().__sjdaAssistState = () => ({ chat: assistReadChat(), snap: assistReadSnap(), busy: assistBusy, err: assistLastErr, checks: assistChecks }); } catch (e) {}
   try { hostWin().__sjdaAssistOpen = (entry) => openAssistSheet(entry); } catch (e) {}
+  /* v6.18.0 排查/测试入口：滚动压缩 / 副 API 队列与退避 / 红点同步 / 稳定签名缓存 */
+  try { hostWin().__sjdaWeCompact = (opts) => { const o = readOps(); let arr = []; try { arr = ctx().chat || []; } catch (e) {} const res = weCompactOps(o, arr, opts || {}); if (res && res.compacted) writeOps(o); return res; }; } catch (e) {}
+  try { hostWin().__sjdaMgrQueueState = () => ({ busy: mgrBusy, len: mgrQueue.length, keys: mgrQueue.map((x) => x.key), idxs: mgrQueue.map((x) => x.idx) }); } catch (e) {}
+  try { hostWin().__sjdaMgrCallModel = (sys, user, opts) => orgCallModel(sys, user, opts || {}); } catch (e) {}
+  try { hostWin().__sjdaMgrRunFloor = (idx, opts) => mgrRunFloor(idx, opts || {}); } catch (e) {}
+  try { hostWin().__sjdaSyncFabErrBadge = () => syncFabErrBadge(); } catch (e) {}
+  try { hostWin().__sjdaReadBaseStableSig = () => readBaseStableSig(); } catch (e) {}
   try { mgrSyncModeGlobal(); } catch (e) {}
 
   refreshButton();

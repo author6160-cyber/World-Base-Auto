@@ -3277,8 +3277,8 @@ console.log('\n=== 33. v6.5.0-P2 全插件 P1 关键回归（orgParseJson / Open
     globalThis.setTimeout = (fn, ms, ...args) => origST(fn, Math.min(Number(ms) || 0, 20), ...args);
     let r = null;
     try { r = await h.win.__sjdaOrgNow(); } finally { globalThis.setTimeout = origST; }
-    check('P2 超时：请求挂起触发超时错误（v6.10.0 重试 1 次共 2 次，失败原因含「超时」）',
-      r && r.ok === false && /超时/.test(String(r.why || '')) && n === 2,
+    check('P2 超时：请求挂起触发超时错误（v6.18.0 指数退避重试 2 次共 3 次，失败原因含「超时」）',
+      r && r.ok === false && /超时/.test(String(r.why || '')) && n === 3,
       JSON.stringify({ n, r: r && { ok: r.ok, why: r.why } }));
   }
   {
@@ -5019,6 +5019,320 @@ console.log('\n=== 41. v6.17.0：机构vs地理防误建、报错标分类与一
   check('41.8 fbGeoToOrgTarget 支持 <user> 宏名与地理路径解析',
     !!tgtPath && tgtPath.itemId === 'g_school' && tgtPath.sub === '学校',
     JSON.stringify(tgtPath));
+}
+
+console.log('\n=== 42. v6.18.0：长局性能与稳定性治理（2A / 2B / 2C） ===');
+{
+  const mkH618 = (opts = {}) => {
+    const h = makeHarness();
+    const gs = new Map();
+    if (opts.sub) gs.set('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 6 }));
+    h.ctx.extensionSettings = h.ctx.extensionSettings || {};
+    const store = {
+      get: (k) => (gs.has(k) ? gs.get(k) : null),
+      set: (k, v) => { gs.set(k, v); },
+    };
+    h.ctx.accountStorage = { getItem: (k) => store.get(k), setItem: (k, v) => store.set(k, v) };
+    const baseInit = opts.base || {
+      v: 2,
+      cats: [
+        { id: 'c_role', name: '角色', items: [
+          { id: 'r_alice', title: '爱丽丝', sub: '人物', fields: { '性别': '女', '年龄': '20', '性格': '冷静', '种族': '人类', '外貌': '长发' } },
+        ] },
+        { id: 'c_geo', name: '地理环境', items: [] },
+        { id: 'c_org', name: '势力组织', items: [] },
+        { id: 'c_item', name: '器物', items: [] },
+        { id: 'c_hist', name: '历史', items: [] },
+        { id: 'c_rel', name: '人物关系', items: [] },
+      ],
+    };
+    h.meta.sjda_base = JSON.stringify(baseInit);
+    const patchedSrc = SRC.replace(
+      /\}\)\(\);\s*$/,
+      '\n;globalThis.__t618 = { readBase, writeBase, readOps, writeOps, weKey, weRebuild, weStable, weCompactOps, readBaseStableSig, mgrRunFloor, mgrRunDirections, mgrEnqueueFloor, mgrClearQueue, mgrDrainQueue, mgrSetMode, orgCallModel, syncFabErrBadge, activeBase, getQueueState: () => ({ busy: mgrBusy, len: mgrQueue.length, keys: mgrQueue.map((x) => x.key) }), setBusy: (v) => { mgrBusy = !!v; } };\n})();',
+    );
+    const sandbox = {
+      SillyTavern: { getContext: () => h.ctx },
+      console: { log() {}, warn() {}, error() {} },
+      localStorage: {
+        getItem: (k) => store.get(k),
+        setItem: (k, v) => store.set(k, v),
+        removeItem: (k) => gs.delete(k),
+      },
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      AbortController,
+      Promise,
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    sandbox.addEventListener = () => {};
+    sandbox.removeEventListener = () => {};
+    sandbox.__sjdaSyncFabBadge = opts.onBadge || null;
+    new Function('globalThis', 'window', 'document', 'navigator', 'localStorage', 'SillyTavern', 'console', 'setTimeout', 'clearTimeout', patchedSrc)(
+      sandbox, sandbox, undefined, {}, sandbox.localStorage, sandbox.SillyTavern, sandbox.console, setTimeout, clearTimeout,
+    );
+    h.api = sandbox.__t618;
+    h.sandbox = sandbox;
+    return h;
+  };
+
+  // 42.1 ~ 42.2: weCompactOps 45 层自动折叠早期补丁 + 压缩前后状态严格一致 + 保留层删楼回退
+  {
+    const h = mkH618();
+    const base0 = JSON.parse(JSON.stringify(h.api.readBase()));
+    h.ctx.chat = [];
+    const ops = { v: 1, basis: { base: base0, at: 1, n: 0 }, patches: {}, dirPatches: {}, org: [], orgLog: [] };
+    for (let i = 1; i <= 45; i++) {
+      const m = { is_user: false, mes: 'ai floor ' + i + ' unique_' + i };
+      h.ctx.chat.push(m);
+      const k = h.api.weKey(m);
+      ops.patches[k] = { fp: 'fp_' + i, lines: ['~ 角色·人物｜爱丽丝｜年龄:' + (20 + i)], idxs: [0], at: i };
+    }
+    const deadKey = 'dead_floor_key_xyz';
+    ops.patches[deadKey] = { fp: 'dead', lines: ['~ 爱丽丝｜性别:女｜年龄:99'], idxs: [0], at: 0 };
+    const beforeSig = h.api.weStable(h.api.weRebuild(h.ctx.chat.length, ops).base);
+    const res = h.api.weCompactOps(ops, h.ctx.chat);
+    const afterSig = h.api.weStable(h.api.weRebuild(h.ctx.chat.length, ops).base);
+    check('42.1 weCompactOps 超过 40 层自动折叠早期 25 层入 basis 且保留 20 层、死键清空、状态 100% 一致',
+      res.compacted === true && res.folded === 25 && res.kept === 20
+      && Object.keys(ops.patches).length === 20 && !ops.patches[deadKey]
+      && beforeSig === afterSig,
+      JSON.stringify({ res, patchCount: Object.keys(ops.patches).length, eq: beforeSig === afterSig }));
+
+    // 删除最后一层（第 45 层），应精确回退到第 44 层（年龄 64）
+    h.ctx.chat.pop();
+    const rolled = h.api.weRebuild(h.ctx.chat.length, ops);
+    const alice44 = rolled.base.cats.find((c) => c.name === '角色').items.find((x) => x.id === 'r_alice');
+    check('42.2 压缩后删除最近 20 层中的末层可精确回退',
+      alice44 && alice44.fields['年龄'] === '64',
+      JSON.stringify(alice44 && alice44.fields));
+  }
+
+  // 42.3: 活跃 o.org 时安全跳过压缩
+  {
+    const h = mkH618();
+    const base0 = JSON.parse(JSON.stringify(h.api.readBase()));
+    h.ctx.chat = [];
+    const ops = { v: 1, basis: { base: base0, at: 1, n: 0 }, patches: {}, dirPatches: {}, org: [{ id: 'org_1', changes: [] }], orgLog: [] };
+    for (let i = 1; i <= 45; i++) {
+      const m = { is_user: false, mes: 'org floor ' + i };
+      h.ctx.chat.push(m);
+      ops.patches[h.api.weKey(m)] = { fp: 'fp_' + i, lines: ['~ 爱丽丝｜年龄:' + (20 + i)], idxs: [0], at: i };
+    }
+    const res = h.api.weCompactOps(ops, h.ctx.chat);
+    check('42.3 存在活跃 o.org 整理批次时 weCompactOps 安全跳过压缩',
+      res.compacted === false && Object.keys(ops.patches).length === 45,
+      JSON.stringify({ res, len: Object.keys(ops.patches).length }));
+  }
+
+  // 42.4: readBaseStableSig 命中缓存与外部改写失效
+  {
+    const h = mkH618();
+    const sig1 = h.api.readBaseStableSig();
+    const sig2 = h.api.readBaseStableSig();
+    const b2 = JSON.parse(h.meta.sjda_base);
+    b2.cats.find((c) => c.name === '角色').items[0].fields['年龄'] = '29';
+    h.meta.sjda_base = JSON.stringify(b2);
+    const sig3 = h.api.readBaseStableSig();
+    check('42.4 readBaseStableSig 缓存一致且外部改写 meta[KEY] 自动失效',
+      !!sig1 && sig1 === sig2 && sig3 !== sig1,
+      JSON.stringify({ eq12: sig1 === sig2, diff13: sig3 !== sig1 }));
+  }
+
+  // 42.5: 副 API FIFO 队列去重、串行出队、删楼自动跳过与 CHAT_CHANGED 清空
+  {
+    const h = mkH618({ sub: true });
+    h.ctx.chat = [
+      { is_user: true, mes: 'hi' },
+      { is_user: false, mes: 'floor 1' },
+      { is_user: false, mes: 'floor 2' },
+      { is_user: false, mes: 'floor 3' },
+    ];
+    const runOrder = [];
+    h.ctx.ChatCompletionService = {
+      async processRequest(payload) {
+        const usr = (payload.messages || []).map((x) => x.content).join('\n');
+        const m = usr.match(/floor (\d+)/);
+        runOrder.push(m ? Number(m[1]) : -1);
+        return { choices: [{ message: { content: '<world_edit></world_edit><story_edit></story_edit>' } }] };
+      },
+    };
+    h.ctx.chatCompletionSettings = {};
+    h.ctx.getChatCompletionModel = () => 'test-model';
+    h.api.setBusy(true);
+    await h.api.mgrRunFloor(1, { manual: false });
+    await h.api.mgrRunFloor(1, { manual: false }); // 重复入队应去重
+    await h.api.mgrRunFloor(2, { manual: false });
+    await h.api.mgrRunFloor(3, { manual: false });
+    const qState = h.api.getQueueState();
+    check('42.5a mgrBusy 期间连续到达 3 层非用户消息按 FIFO 去重入队',
+      qState.len === 3,
+      JSON.stringify(qState));
+
+    // 记录第 1/2/3 层指纹，删除第 2 层后 drain 应跳过第 2 层，按序只跑第 1 和第 3 层
+    const key1 = h.api.weKey(h.ctx.chat[1]);
+    const key2 = h.api.weKey(h.ctx.chat[2]);
+    const key3 = h.api.weKey(h.ctx.chat[3]);
+    h.ctx.chat.splice(2, 1);
+    h.api.setBusy(false);
+    const origST = globalThis.setTimeout;
+    const drainWork = new Promise((resolve) => {
+      h.api.mgrDrainQueue();
+      origST(() => resolve(), 650);
+    });
+    await drainWork;
+    const patchedKeys = Object.keys((h.api.readOps() || {}).patches || {});
+    check('42.5b 删楼后队列按 weKey 定位自动跳过已删楼层并串行完成剩余楼层',
+      runOrder.length === 2 && patchedKeys.includes(key1) && !patchedKeys.includes(key2) && patchedKeys.includes(key3) && h.api.getQueueState().len === 0,
+      JSON.stringify({ runLen: runOrder.length, has1: patchedKeys.includes(key1), has2: patchedKeys.includes(key2), has3: patchedKeys.includes(key3), left: h.api.getQueueState().len }));
+
+    // clearQueue 验证（模拟 CHAT_CHANGED / 切模式）
+    h.api.setBusy(true);
+    h.api.mgrEnqueueFloor(1);
+    h.api.mgrClearQueue();
+    check('42.5c mgrClearQueue 立即清空队列',
+      h.api.getQueueState().len === 0,
+      JSON.stringify(h.api.getQueueState()));
+  }
+
+  // 42.6: orgCallModel 指数退避重试 2 次（429/503）+ 4xx/AbortError 零重试
+  {
+    const h = mkH618({ sub: true });
+    h.ctx.chatCompletionSettings = {};
+    h.ctx.getChatCompletionModel = () => 'test-model';
+
+    let tries429 = 0;
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        tries429++;
+        if (tries429 === 1) { const e = new Error('Too Many Requests'); e.status = 429; throw e; }
+        if (tries429 === 2) { const e = new Error('Service Unavailable'); e.status = 503; throw e; }
+        return { choices: [{ message: { content: 'OK_AFTER_RETRY' } }] };
+      },
+    };
+    const rOk = await h.api.orgCallModel('sys', 'usr', { model: 'test-model', retryDelays: [0, 0] });
+    check('42.6a orgCallModel 对 429/503 退避重试 2 次后成功',
+      tries429 === 3 && rOk === 'OK_AFTER_RETRY',
+      JSON.stringify({ tries429, rOk }));
+
+    let tries400 = 0;
+    h.ctx.ChatCompletionService = {
+      async processRequest() {
+        tries400++;
+        const e = new Error('Bad Request 400'); e.status = 400; throw e;
+      },
+    };
+    let threw400 = false;
+    try { await h.api.orgCallModel('sys', 'usr', { model: 'test-model', retryDelays: [0, 0] }); } catch (e) { threw400 = true; }
+    check('42.6b orgCallModel 对 400 立即失败不重试',
+      threw400 && tries400 === 1,
+      JSON.stringify({ threw400, tries400 }));
+
+    let triesAb = 0;
+    const ac = new AbortController();
+    ac.abort();
+    h.ctx.ChatCompletionService = {
+      async processRequest() { triesAb++; return { choices: [{ message: { content: 'NO' } }] }; },
+    };
+    let abName = '';
+    try { await h.api.orgCallModel('sys', 'usr', { model: 'test-model', signal: ac.signal, retryDelays: [0, 0] }); } catch (e) { abName = e && e.name; }
+    check('42.6c orgCallModel 对已取消 AbortSignal 立即中止不重试',
+      abName === 'AbortError' && triesAb === 0,
+      JSON.stringify({ abName, triesAb }));
+  }
+
+  // 42.7: mgrRunDirections 异常分支不再抛 metaRef0 ReferenceError
+  {
+    const h = mkH618({ sub: true });
+    h.meta.sjda_goals = JSON.stringify({ v: 1, list: [{ id: 'g1', text: '新增一个港口', state: 'open', done: false }] });
+    h.ctx.chat = [{ is_user: false, mes: 'scene' }];
+    h.ctx.chatCompletionSettings = {};
+    h.ctx.getChatCompletionModel = () => 'test-model';
+    h.ctx.ChatCompletionService = {
+      async processRequest() { const e = new Error('Bad Request 400'); e.status = 400; throw e; },
+    };
+    let dirRes = null;
+    try { dirRes = await h.api.mgrRunDirections(); } catch (e) { dirRes = { threw: String(e) }; }
+    check('42.7 mgrRunDirections 异常分支不再抛 metaRef0 ReferenceError',
+      dirRes && !dirRes.threw && dirRes.ok === false && !/metaRef0/.test(String(dirRes.why || '')),
+      JSON.stringify(dirRes));
+  }
+
+  // 42.8: syncFabErrBadge 失败亮红点、成功清红点、切主模式清红点
+  {
+    const badgeLog = [];
+    const h = mkH618({ sub: true, onBadge: (hasErr, tip) => badgeLog.push({ hasErr, tip }) });
+    const o = h.api.readOps();
+    o.mgrLast = { floor: 2, at: 1, err: '网关超时 504' };
+    h.api.writeOps(o);
+    const b1 = h.api.syncFabErrBadge();
+    o.mgrLast = { floor: 3, at: 2, err: '' };
+    h.api.writeOps(o);
+    const b2 = h.api.syncFabErrBadge();
+    o.mgrLast = { floor: 4, at: 3, err: '再次失败' };
+    h.api.writeOps(o);
+    h.api.setBusy(false);
+    h.api.mgrSetMode('main');
+    const lastBadge = badgeLog[badgeLog.length - 1];
+    check('42.8 syncFabErrBadge 在失败亮红点、成功清红点、切主模式清红点',
+      b1 === true && b2 === false && lastBadge && lastBadge.hasErr === false,
+      JSON.stringify({ b1, b2, badgeLog }));
+  }
+
+  // 42.9: activeBase 大库（60+ 条目）输出准确性（强注 + 跟随 + 地理祖先 + 历史 1-hop）
+  {
+    const geoItems = [{ id: 'g_root', title: '大陆', fields: { '介绍': 'root' }, trigger: ['大陆'], sticky: 1 }];
+    for (let i = 1; i <= 55; i++) {
+      geoItems.push({ id: 'g_' + i, title: '城镇' + i, parent: 'g_root', fields: { '介绍': 'town ' + i }, trigger: ['城镇' + i], sticky: 1 });
+    }
+    const baseLarge = {
+      v: 2,
+      cats: [
+        { id: 'c_role', name: '角色', items: [
+          { id: 'r_hero', title: '林远', sub: '人物', fields: { '性别': '男', '年龄': '22', '性格': '果断', '种族': '人类', '外貌': '黑发' }, trigger: ['林远'], sticky: 2 },
+          { id: 'r_force', title: '强制角色', sub: '人物', fields: { '性别': '女', '年龄': '19', '性格': '敏锐', '种族': '人类', '外貌': '短发' }, trigger: ['强制角色'], sticky: 1 },
+        ] },
+        { id: 'c_geo', name: '地理环境', items: geoItems },
+        { id: 'c_item', name: '器物', items: [
+          { id: 'it_sword', title: '青霜剑', fields: { '作用': '佩剑' }, trigger: ['青霜剑'], sticky: 1 },
+        ] },
+        { id: 'c_hist', name: '历史', items: [
+          { id: 'h_war', title: '北境之战', fields: { '历史内容': '旧战' }, trigger: ['北境之战'], sticky: 1 },
+        ] },
+        { id: 'c_rel', name: '人物关系', items: [
+          { id: 'rel_own', title: '林远 ↔ 青霜剑', rel: { kind: 'own', a: 'r_hero', b: 'it_sword' } },
+          { id: 'rel_about', title: '北境之战 ↔ 城镇50', rel: { kind: 'about', a: 'h_war', b: 'g_50' } },
+        ] },
+      ],
+    };
+    const h = mkH618({ base: baseLarge });
+    h.meta.sjda_force = JSON.stringify({ ids: ['r_force'], at: 0 });
+    h.ctx.chat = [{ is_user: true, mes: '林远提起了北境之战' }];
+    const ab = h.api.activeBase();
+    const ids = new Set();
+    for (const c of ab.cats) for (const it of c.items) ids.add(it.id);
+    check('42.9 activeBase 大库 O(N) 索引输出准确（触发+强注+隐式跟随+历史1-hop+地理祖先）',
+      ids.has('r_hero') && ids.has('r_force') && ids.has('it_sword') && ids.has('h_war') && ids.has('g_50') && ids.has('g_root'),
+      JSON.stringify(Array.from(ids)));
+  }
+
+  // 42.10: index.js & style.css 源码守卫（流式快筛节流 + 增量 MutationObserver + 红点样式）
+  {
+    const rootDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const idxSrc = fs.readFileSync(path.join(rootDir, 'index.js'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
+    check('42.10 index.js 含流式快筛/80ms 节流/增量观察器/悬浮球红点导出，style.css 含 .has-err::after',
+      /STREAM_HIDE_THROTTLE_MS\s*=\s*80/.test(idxSrc)
+      && /WE_OPEN_RE\.test\(probeText\)/.test(idxSrc)
+      && /dirtyObsIds/.test(idxSrc)
+      && /export function syncFloatingBallBadge/.test(idxSrc)
+      && /globalThis\.__sjdaSyncFabBadge\s*=\s*null/.test(idxSrc)
+      && /#sjda-fab\.has-err::after/.test(cssSrc),
+      'index.js / style.css 守卫检查未通过');
+  }
 }
 
 console.log('\n----------------------------------------');

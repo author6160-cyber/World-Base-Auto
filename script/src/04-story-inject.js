@@ -1396,7 +1396,16 @@
     let left = MAX_INJECT_HIT;
     const keep = {};
     const cats = (base.cats || []).map((c) => ({ id: c.id, name: c.name, items: [] }));
-    const ciOf = (item) => (base.cats || []).findIndex((c) => (c.items || []).indexOf(item) >= 0);
+    /* v6.18.0（2C）：单次构建 id -> { cat, item, ci } 索引，消除强注/场景/跟随/历史连带中的 O(N²) 线性扫描 */
+    const locById = Object.create(null);
+    (base.cats || []).forEach((c, ci) => {
+      const catName = String(c.name == null ? '' : c.name);
+      for (const it of (c.items || [])) {
+        if (it && it.id != null && !(it.id in locById)) {
+          locById[it.id] = { cat: catName, item: it, ci: ci };
+        }
+      }
+    });
 
     /* v5.3.3 强制注入：本轮作者点名的条目（不占 20 条触发配额、不写 hits；停用 / 已删自动作废）。 */
     const forcedIds = activeForceIds(base);
@@ -1433,11 +1442,10 @@
     /* 强注补齐：触发词没命中 / 被 20 条截掉的强制条目，在这里直接进注入（不占任何配额）。 */
     for (const id of forcedIds) {
       if (keep[id]) continue;
-      const oi = findItemById(base, id);
+      const oi = locById[id];
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
-      const ci = ciOf(oi.item);
-      if (ci < 0 || ci >= cats.length) continue;
-      cats[ci].items.push(oi.item);
+      if (oi.ci < 0 || oi.ci >= cats.length) continue;
+      cats[oi.ci].items.push(oi.item);
       keep[id] = 1;
     }
 
@@ -1446,11 +1454,10 @@
     const sceneWokeIds = activeSceneWakeIds(base);
     for (const id of sceneWokeIds) {
       if (keep[id]) continue;
-      const oi = findItemById(base, id);
+      const oi = locById[id];
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
-      const ci = ciOf(oi.item);
-      if (ci < 0 || ci >= cats.length) continue;
-      cats[ci].items.push(oi.item);
+      if (oi.ci < 0 || oi.ci >= cats.length) continue;
+      cats[oi.ci].items.push(oi.item);
       keep[id] = 1;
     }
 
@@ -1474,12 +1481,12 @@
       const activeId = aOn ? a : b;
       const other = aOn ? b : a;
       if (!other || keep[other]) continue;
-      const oi = findItemById(base, other);
+      const oi = locById[other];
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
       let followOk = oi.item.follow === true;    // 手动勾「跟随关系」
       if (!followOk && oi.cat === '器物' && r.rel.kind === 'own') {
         /* 器物隐式跟随：归属端是普通人物（非玩家）才成立 */
-        const act = findItemById(base, activeId);
+        const act = locById[activeId];
         if (act && act.cat === '角色' && String(act.item.sub || '') === '人物' && !isPlayerItem(act.item)) followOk = true;
       }
       if (!followOk) continue;
@@ -1490,19 +1497,17 @@
     for (const id of woke) {
       if (wokeLeft <= 0) break;
       if (keep[id]) continue;
-      const oi = findItemById(base, id);
-      if (!oi) continue;
-      const ci = ciOf(oi.item);
-      if (ci < 0) continue;
-      cats[ci].items.push(oi.item);
+      const oi = locById[id];
+      if (!oi || oi.ci < 0) continue;
+      cats[oi.ci].items.push(oi.item);
       keep[id] = 1; wokeLeft--;
     }
 
     const addItem = (it) => {
       if (!it || keep[it.id] || !isItemOn(it)) return;
-      const ci = ciOf(it);
-      if (ci < 0) return;
-      cats[ci].items.push(it);
+      const loc = locById[it.id];
+      if (!loc || loc.ci < 0) return;
+      cats[loc.ci].items.push(it);
       keep[it.id] = 1;
     };
     const addGeoAncestors = (it) => {
@@ -1528,7 +1533,7 @@
       for (const it of (c.items || [])) {
         if (!it || !histInit[it.id]) continue;
         for (const t of (R.aboutOf[it.id] || [])) {
-          const loc = findItemById(base, t.id);
+          const loc = locById[t.id];
           if (!loc || !isItemOn(loc.item)) continue;
           addItem(loc.item);
           if (loc.cat === '地理环境') addGeoAncestors(loc.item);
@@ -2015,12 +2020,13 @@
       if (typeof maintBusy !== 'undefined') maintBusy = false;
       if (typeof mgrTimer !== 'undefined' && mgrTimer) { try { clearTimeout(mgrTimer); } catch (e) {} mgrTimer = null; }
       if (typeof orgSchedTimer !== 'undefined' && orgSchedTimer) { try { clearTimeout(orgSchedTimer); } catch (e) {} orgSchedTimer = null; }
-      if (typeof mgrPending !== 'undefined') mgrPending = false;
+      if (typeof mgrClearQueue === 'function') mgrClearQueue();
       searchQuery = '';
     } catch (e) {}
     // 切到新聊天：本聊天为空 → 按当前用户绑定的模板（或默认模板）带入一份副本
     if (!applyTemplateIfEmpty()) seedIfEmpty();
     applyCatsRuntime();     // v6.0.0：按新聊天的分类配置重算主模式 03 内容
+    try { if (typeof syncFabErrBadge === 'function') syncFabErrBadge(); } catch (e) {}
     inject(); refreshButton();
     try { if (panelRoot()) rerender({ top: true }); } catch (e) {}
   });
