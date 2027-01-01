@@ -3,10 +3,10 @@
  * ------------------------------------------------------------
  * 当前仓库形态 = 纯 SillyTavern 原生扩展（index.js / style.css / ext/* / books/*）
  *   + 编辑器模块化源码 script/src/*（由 ext/build-ext.mjs 组装为 script/编辑器.src.js 与 ext/editor.js）
- *   + 离线 桌面编辑器.html（单文件桌面版）；旧工具卡 / 重复根产物已移除。
+ *   （旧工具卡 / 重复根产物 / 离线桌面编辑器已移除）。
  * 本守卫确保：
  *   1. ext/build-ext.mjs --check 与 books/build.mjs --check 通过（产物对齐单一真源）
- *   2. 全部源/产物文件纯 LF（含 script/src/*、世界书 JSON、桌面编辑器、构建脚本）
+ *   2. 全部源/产物/核心文档文件纯 LF（含 script/src/*、世界书 JSON、构建脚本、README / CHANGELOG）
  *   3. script/编辑器.src.js 语法合法、无旧条件编译标记与废弃表头
  *   4. DEFAULT_CATS 在编辑器源码与 _test/check-world.mjs 中完全一致
  *   5. 已清理的旧根产物不再回潮；废弃分支 / 版本口径声明常驻
@@ -64,6 +64,9 @@ console.log('\n=== 2. 行尾一致性（严禁混用 CRLF 与 LF）===');
     'ext/editor.js',
     '_test/run-all.mjs',
     '.github/workflows/ci.yml',
+    'README.md',
+    'CHANGELOG.md',
+    '经验库/README.md',
     ...srcFiles,
     ...fragFiles,
     ...subFiles,
@@ -227,6 +230,26 @@ console.log('\n=== 7. v6.20.0 工程化与单源共享守卫 ===');
     && fs.existsSync(path.join(ROOT, '_test', 'run-all.mjs'))
     && fs.existsSync(path.join(ROOT, '.github', 'workflows', 'ci.yml')),
     `pkg=${pkg.version} manifest=${manifest.version}`);
+}
+
+console.log('\n=== 8. v6.21.0 文档精简与发版口径守卫 ===');
+{
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  const readmeBytes = Buffer.byteLength(readme, 'utf8');
+  check('★★ README.md UTF-8 字节数 ≤ 15360（实际 ' + readmeBytes + ' B）',
+    readmeBytes <= 15360, 'bytes=' + readmeBytes);
+  check('★ README.md 链接 CHANGELOG.md 且包含 npm run test:strict',
+    /CHANGELOG\.md/.test(readme) && readme.includes('npm run test:strict'));
+  check('★★ README.md 不再包含已退役文件名 桌面编辑器.html / test-desktop.mjs',
+    !readme.includes('桌面编辑器.html') && !readme.includes('test-desktop.mjs'));
+
+  const changelogPath = path.join(ROOT, 'CHANGELOG.md');
+  const changelog = fs.existsSync(changelogPath) ? fs.readFileSync(changelogPath, 'utf8') : '';
+  const needVersions = ['v6.21.0', 'v6.20.0', 'v6.19.0', 'v6.18.0', 'v6.8.0', 'v6.7.1', 'v4.0.0'];
+  const missingVersions = needVersions.filter((v) => !changelog.includes(v));
+  check('★★ CHANGELOG.md 存在且包含全部关键里程碑版本',
+    !!changelog && missingVersions.length === 0,
+    missingVersions.length ? 'missing=' + missingVersions.join(',') : 'CHANGELOG.md missing');
 }
 
 console.log('\n----------------------------------------');

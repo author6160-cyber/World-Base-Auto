@@ -8,7 +8,7 @@
       "modelHint": "heavy"
     },
     "worker": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/b0a75f20-7c1f-416a-ae6a-b698b402f873",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/c5ffc879-3cb8-4598-8a42-00ff67b7d5df",
       "modelHint": "light"
     }
   },
@@ -17,9 +17,9 @@
     "title": "第四期（收官期）：拆分 CHANGELOG、精简重构 README（≤15KB）、文档守卫与发版筹备（v6.21.0）",
     "docPath": "_docs/方案-v6.21.0-文档精简与发版筹备.md",
     "mode": "planned",
-    "phase": "READY_FOR_DEV",
+    "phase": "READY_FOR_REVIEW",
     "round": 1,
-    "updatedAt": "2027-01-01T13:47:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2027-01-01T13:53:30Z",
+    "updatedBy": "worker"
   }
 }
