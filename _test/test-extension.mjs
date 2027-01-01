@@ -372,6 +372,7 @@ console.log('\n=== 5. 流式隐藏 + AI 新回复消费写入与显示隐藏协�
   dom.window.document.getElementById('chat').appendChild(m2);
 
   fire('stream_token_received', '风声骤起。\n<world_edit>\n+ 地理环境｜黑石桥');
+  await new Promise((r) => setTimeout(r, 120));
   const streamHtml = m2.querySelector('.mes_text').innerHTML;
   check('★ 流式期间未闭合 <world_edit> 实时隐藏',
     streamHtml.includes('风声骤起') && !streamHtml.includes('黑石桥') && !streamHtml.includes('world_edit'), streamHtml);

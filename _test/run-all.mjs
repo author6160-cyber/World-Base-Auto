@@ -90,7 +90,14 @@ if (failed.length) {
   for (const f of failed) {
     console.error(`\n--- ${f.task} (exit=${f.code}) ---`);
     if (f.error) console.error(f.error.message || f.error);
-    const tail = f.output.split('\n').slice(-40).join('\n');
+    const lines = f.output ? f.output.split('\n') : [];
+    const keyLines = lines.filter((l) => /(^|\s)(FAIL|✗|❌)\b|ReferenceError:|TypeError:|AssertionError:/.test(l)).slice(0, 20);
+    if (keyLines.length) {
+      console.error('关键错行：');
+      for (const kl of keyLines) console.error('  ' + kl);
+      console.error('尾部日志：');
+    }
+    const tail = lines.slice(-30).join('\n');
     if (tail) console.error(tail);
   }
   process.exit(1);
