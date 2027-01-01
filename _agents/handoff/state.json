@@ -4,7 +4,7 @@
   "storage": "remote_git",
   "roles": {
     "planner": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/a9913f4d-5f23-4e21-a4c6-cc56475ddd8c",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/3d521145-e03b-4075-871a-c66072d9261a",
       "modelHint": "heavy"
     },
     "worker": {
@@ -13,13 +13,13 @@
     }
   },
   "currentTask": {
-    "id": "T-011",
-    "title": "机构vs地理防误建四重防线、关系报错标明分类与一键无损迁移（v6.17.0）",
-    "docPath": "_docs/方案-v6.17.0-机构地理防误建与一键迁移纠偏.md",
+    "id": "T-012",
+    "title": "第一期长局性能与稳定性治理：滚动基线压缩、副API排队与退避重试、热路径索引与增量DOM隐藏（v6.18.0）",
+    "docPath": "_docs/方案-v6.18.0-长局性能稳定性优化与四期路线图.md",
     "mode": "planned",
-    "phase": "DONE",
-    "round": 2,
-    "updatedAt": "2026-12-31T08:08:00Z",
+    "phase": "READY_FOR_DEV",
+    "round": 1,
+    "updatedAt": "2027-01-01T08:00:00Z",
     "updatedBy": "planner"
   }
 }

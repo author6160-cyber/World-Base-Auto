@@ -1,91 +1,99 @@
-# Task T-011: 机构 vs 地理防误建四重防线 + 关系报错标明分类 + 反馈卡/体检一键无损迁移（v6.17.0）
+# Task T-012: 第一期长局性能与稳定性治理（滚动基线压缩、副 API 队列与退避重试、热路径索引与增量 DOM 隐藏，v6.18.0）
 
-> 完整归档方案见：`_docs/方案-v6.17.0-机构地理防误建与一键迁移纠偏.md`（基于 `dev` `v6.16.0` 增量演进，绝不放宽 `REL_DEFS.affil` 关系模型）。
+> 完整四期优化路线图与本期详细设计见：`_docs/方案-v6.18.0-长局性能稳定性优化与四期路线图.md`（基于 `dev` `v6.17.0` 增量演进，严禁触碰 `main`）。
 
 ## 1. Goal（目标）
-针对真机第 29 楼实测反馈（`霍金斯中学` 被误建进 `地理环境`，导致 `= 克拉克老师｜霍金斯中学｜隶属｜甲称:科学老师` 被挡下），在 `dev` 落地 **v6.17.0** 四重防线：
-1. **事前强防误建（全通道统一口径）**：在常驻写入协议（`books/frag/03-写入格式.md` + `01-schema.js` `CAT_DEFAULT_PROMPTS`）、主 API 动态块（`07-ui-pages.js` `recordBlock`）与副 API 共用模板（`10-subapi.js` `mgrSchemaText` & `mgrSystemPrompt`，同步覆盖副 API 管理员 / 设定方向 / 设定助手 / 开局拆解）明确「有师生/职员/成员编制的机构（学校/医院/警局/公司/教会/宗门等）一律建入 `势力组织` 再用 `位置` 挂地理，不要只建进 `地理环境`」。
-2. **事中报错一眼看懂**：`12-we-engine.js` `weRelKindFor` 与 `04-story-inject.js` `relUpsert` 报错附带双方实际分类（如 `（角色·人物）` / `（地理环境）`），并对 `隶属` 撞 `地理环境`、`位置` 撞双 `地理环境` 追加直击根因的提示。
-3. **事后一键无损纠偏**：在 `02-store.js` 实现纯本地无损迁移 `migrateGeoToOrg`（带地理子节点上提、原上级自动升格为 `位置` 关系、合法关系保留、不兼容旧边入回收站、快照可撤销），并接入反馈卡 **`移至势力组织并重试`** 按钮（点 1 下即完成迁移 + 补建原被挡下的 `隶属` 关系）。
-4. **存量误建零 LLM 扫描**：`08-maint.js` `auditBaseLocal` 新增 `geo_looks_like_org`（`warn`）巡检项，体检弹窗内直接提供 **`移至势力组织`** 一键清理存量误建。
+在不改动任何写入协议、提示词与 Schema 的前提下，落地成熟期优化第一期 **v6.18.0**：
+1. **2A 事件溯源滚动基线压缩 + `weStable` 缓存短路**：`12-we-engine.js` 新增 `weCompactOps`（存活补丁楼层 > 40 时自动将早期补丁折叠进 `basis`，稳定保留最近 20 个有补丁楼层的删楼/swipe 回退能力）；`02-store.js` 新增 `readBaseStableSig()` 懒缓存消除单轮重复深序列化。
+2. **2B 副 API 楼层 FIFO 队列 + 指数退避重试 + `mgrRunDirections` 崩溃修复 + 悬浮球极简红点**：`10-subapi.js` 将单布尔 `mgrPending` 升级为按 `weKey` 去重的有界 FIFO 队列（`MGR_QUEUE_MAX = 12`，删楼/换聊自动跳过）；`orgCallModel` 升级为 2 次指数退避（`[1000, 2500]` ms，支持 `opts.retryDelays` 测试覆盖，严禁对 400/401/403/404/422/AbortError 重试）；修复 `mgrRunDirections` `catch` 块未定义 `metaRef0` 的潜伏 `ReferenceError`；复用 `#sjda-fab` 极简红点 `.has-err` 反馈副 API 失败（严守 `废案.md §12`，不增额外 UI 控件）。
+3. **2C 热路径 O(N) 索引化 + `index.js` 流式节流与增量 DOM 清洗**：`04-story-inject.js` `activeBase()` 头部建 `locById` 索引消除循环内线性扫描；`index.js` 对 `STREAM_TOKEN_RECEIVED` 增加关键字快筛 + 80ms 合并节流，`MutationObserver` 改为按 `MutationRecord` 精准定位变动 `.mes[mesid]` 增量清洗。
 
 ## 2. Architecture & Key Contracts（硬性契约与红线）
 - **严禁修改的文件（Out of Scope）**：
-  - `books/frag/01-遵守法则.md`、`books/frag/02-最高铁律.md`、`books/sub/*.md`、`books/skeleton.json`、`books/entries.json`
-  - `index.js`、`style.css`、`桌面编辑器.html`
-  - `script/src/03-render-player.js`、`script/src/05-ui-core.js`、`script/src/08b-graph-export.js`、`script/src/09-panel.css`、`script/src/10b-assist.js`、`script/src/13-templates-boot.js`
-  - **绝不放宽 `REL_DEFS.affil`**（仍严格为 `角色·人物 ↔ 势力组织`）；绝不对 `+ 地理环境` 做硬拦截。
-  - **严禁触碰 `main` 分支**；严禁 `git push --force`。
+  - `books/**`（零改世界书规则与写入协议）
+  - `桌面编辑器.html`、`README.md`
+  - `script/src/01-schema.js`、`03-render-player.js`、`05-ui-core.js`、`07-ui-pages.js`、`08-maint.js`、`08b-graph-export.js`、`09-panel.css`、`10b-assist.js`、`11-sheets-export.js`
+  - 严禁触碰 `main` 分支；严禁 `git push --force`；全仓保持纯 LF。
+  - 严守 `废案.md §12`：禁止新增普通玩家调参开关、楼层常驻状态条或新弹窗。
 - **关键契约（务必逐条遵守）**：
-  1. **世界书与 `CAT_DEFAULT_PROMPTS` 严格同源**：
-     - `books/frag/03-写入格式.md` **严禁出现 ASCII 双引号 `"`**（统一用中文引号或无引号），保留 `  地理环境（必填：介绍。可写 位置:方位`、`  势力组织（必填：介绍。可写 类型:...` 前缀及 13 个二级枚举、保留 `- 地理：需要上级时才建上级` 行；
-     - `script/src/01-schema.js` `CAT_DEFAULT_PROMPTS['地理环境']` 与 `CAT_DEFAULT_PROMPTS['势力组织']` 必须与 `node ext/build-ext.mjs` 生成的 `ext/rules.js` 逐字一致；
-     - 修改 `books/frag/03-写入格式.md` 后**必须先后运行 `node books/build.mjs` 和 `node ext/build-ext.mjs`**。
-  2. **关系报错向后兼容**：
-     - 辅助 `relEndLabel(loc)` 返回 `loc.cat + (loc.cat === '角色' && loc.item && loc.item.sub ? ('·' + loc.item.sub) : '')`；
-     - `weRelKindFor` 与 `relUpsert` 报错保留 `不允许「X」关系` 与 `可用：...` 锚点（保证既有正则 `/不允许/`、`/不允许「位置」关系/`、`/不允许「归属」关系/` 100% 通过）；
-     - 特化提示仅针对：`kind === 'affil'` 遇 `角色·人物` + `地理环境`；`kind === 'place'` 遇 `地理环境` + `地理环境`。
-  3. **`migrateGeoToOrg(base, itemId, opts)` 无损契约（`02-store.js`）**：
-     - 守卫检查：条目须在 `地理环境` 下、非关系/非玩家、`it.lock !== true`、`!isCatOff('势力组织')`、且 `势力组织` 下不存在同名条目（重名时返回 `{ ok: false, why: '势力组织下已存在同名条目「...」，请用合并功能处理' }`）；
-     - 保留原 `id`、`title`、`trigger`、`sticky`、`follow`、`on`、`orgLock`；字段转为 `{ '介绍': String((it.fields && it.fields['介绍']) || '').trim() || '不详' }`；
-     - 原 `oldParentId = String(it.parent || '')` 清空 `it.parent`；所有 `parent === it.id` 的地理子条目上提挂至 `oldParentId`（无有效上级则删 `parent`），零悬空 `parent`；
-     - 移出 `地理环境.items`、加入 `势力组织.items`，`sub = opts.sub || guessOrgSubByTitle(it.title)`；
-     - 遍历既有涉及 `it.id` 的关系边：仍满足 `relEndsOk`（如 `about`）原样保留；不再合法的边（如旧 `addr`/`place`）移出关系表并调用 `trashPush` 进回收站（可恢复）；
-     - 若 `oldParentId` 指向有效地理条目，自动 `relUpsert(base, 'place', it.id, oldParentId, oldPosText, '', { dry: true })` 升格为 `位置` 关系；若无有效上级但 `oldPosText` 非空，追加至 `介绍`（`（位置：${oldPosText}）`）防丢信息。
-  4. **反馈卡与体检联动契约（`07-ui-pages.js`、`08-maint.js`、`11-sheets-export.js`）**：
-     - 反馈卡 `fbGeoToOrgTarget(fbItem, base)` 仅在 `fbItem.state === 'open'`、有 `raw`、解析为 `rel` 且意图为 `隶属`（明确 `隶属` 或无类型词带 `甲称`）、`A` 为 `角色·人物`、`B` 在 `地理环境` 且非锁定、且 `势力组织` 未停用且无同名时展示 `移至势力组织并重试`（`data-sjda-fbgeo2org`）；
-     - 两种入口（`fbGeoToOrgAndRetry` 与 `auditMigrateGeoToOrg`）执行前均先调用 `pushSnapshot`（支持撤销），执行后 `writeBase` + `inject()` + `rerender()`；
-     - 所有新增 `data-sjda-*` 按钮必须同步注册到 `11-sheets-export.js` 委托表（杜绝死按钮）。
+  1. **`weCompactOps(o, arr, opts)` 契约（`12-we-engine.js`）**：
+     - 常量：`WE_COMPACT_TRIGGER = 40`、`WE_COMPACT_KEEP = 20`；支持 `opts = { trigger, keep }` 覆盖（均取正整数，防非正数死循环）。
+     - 守卫：当 `!o || !o.basis || !o.basis.base`、或 `Array.isArray(o.org) && o.org.length > 0`（有活跃自动整理批次，禁止破坏撤销链）、或 `!Array.isArray(arr) || !arr.length` 时直接返回 `{ compacted: false, folded: 0 }`。
+     - 按 `arr` 升序收集存在 `o.patches[mk]` 或非空 `o.dirPatches[mk]` 的非用户楼层 `patchedFloors` 与全部存活非用户键 `aliveKeys`；若 `patchedFloors.length <= trigger` 或 `patchedFloors.length <= keep`，仅清理死键（若有）并返回 `{ compacted: false, folded: 0 }`。
+     - 超限时：`keepFrom = patchedFloors.length - keep`、`cutoffIdx = patchedFloors[keepFrom].idx`，调用 `weRebuild(cutoffIdx, o)` 得到新基线 `o.basis = { base: foldedSt.base, at: Date.now(), n: cutoffIdx }`；仅删 `0 .. keepFrom - 1` 对应 `patches`/`dirPatches` 及死键，完整保留最后 `keep` 层的 `patches`/`dirPatches`。
+     - 在 `consumeWorldEdit()` 与 `mgrRunFloor()` 写入 `o.patches[key]` 后、`writeOps(o)` 前自动调用；同时暴露 `hostWin().__sjdaWeCompact = (opts) => ...`（并在 `13-templates-boot.js` `teardown` 中置 `null`）方便测试。
+     - **核心不变量**：压缩前后 `weStable(weRebuild(arr.length, o).base)` 严格一致；压缩后删除最后 `keep` 层内任意一层仍能精确回退。
+  2. **`readBaseStableSig()` 缓存契约（`02-store.js`）**：
+     - `baseInfoCache` 增 `stableSig: null`，`resetBaseInfoCache()` 与缓存未命中重建时必置 `null`。
+     - `readBaseStableSig()` 走 `readBaseInfo()`（已绑定 `metaRef === m && raw === r` 守卫，外部改写元数据必失效），懒计算并缓存 `weStable(...)`。
+     - 注意函数加载顺序：`02-store.js` 先于 `12-we-engine.js`，`readBaseStableSig()` 在运行期才被调用，或直接内置等价 `stableJson` / 调用已提升函数 `weStable`（须确认在沙箱中无 `ReferenceError`）。
+  3. **副 API FIFO 队列 + 退避重试契约（`10-subapi.js`、`04-story-inject.js`、`13-templates-boot.js`）**：
+     - `MGR_QUEUE_MAX = 12`，`mgrQueue = []`，`mgrDrainTimer = null`；提供 `mgrClearQueue()`、`mgrEnqueueFloor(idx)`、`mgrDrainQueue()`。
+     - `mgrRunFloor` 遇忙（`mgrBusy || orgBusy || maintBusy`）且 `!manual` 时调用 `mgrEnqueueFloor(idx)` 按 `weKey` 去重入队（满 12 条时丢最旧）；`mgrRunFloor` 与 `mgrRunDirections` 的 `finally` 释放锁后调用 `mgrDrainQueue()`。
+     - `mgrDrainQueue()` 从队首弹出并按 `weKey` 在当前 `ctx().chat` 重新定位最新下标（删楼自动跳过、换聊/切主模式自动清空、已存在 `o.patches[key]` 自动跳过），串行调度下一层。
+     - `CHAT_CHANGED`（`04-story-inject.js`）、`mgrSetMode` 切回主模式（`10-subapi.js`）、`teardown`（`13-templates-boot.js`）三处均必须调用 `mgrClearQueue()` 清理队列与 `mgrDrainTimer`。
+     - `mgrRunDirections()` 顶部补 `const metaRef0 = meta();` 修复 2508 行 `catch` 块 `ReferenceError`。
+     - `orgCallModel()` 瞬态重试升级为 `ORG_RETRY_DELAYS = [1000, 2500]`（支持 `opts.retryDelays` 覆盖），每次重试前检查 `extSignal && extSignal.aborted` 与 `orgIsTransientErr(err)`；退避等待可被 `extSignal` 中断。
+  4. **悬浮球极简红点契约（`index.js`、`style.css`、`10-subapi.js`、`04-story-inject.js`）**：
+     - `index.js` 新增并导出 `syncFloatingBallBadge(hasErr, tip)`（同步挂到 `globalThis.__sjdaSyncFabBadge`，卸载时置 `null` 并移除 `.has-err`）；`style.css` 新增 `#sjda-fab.has-err::after`（8px 红点，纯 CSS，零新 DOM 节点）。
+     - `10-subapi.js` 新增 `syncFabErrBadge()`：仅在 `mgrIsSub()` 且 `readOps().mgrLast && readOps().mgrLast.err` 时亮红点并带简短错误提示；成功完成、切主模式、切到无错聊天时自动清红点。
+  5. **热路径索引与增量 DOM 隐藏契约（`04-story-inject.js`、`index.js`）**：
+     - `activeBase()` 头部单次构建 `locById = Object.create(null)`，替换内部循环中所有 `findItemById` 与 `ciOf`，输出条目与顺序与原逻辑 100% 一致。
+     - `index.js` `onStream`：先做 `WE_OPEN_RE.test(probeText)` 快筛（未命中直接 return，零 DOM 读写）；命中后以 `STREAM_HIDE_THROTTLE_MS = 80` 合并节流；`onFinalMsg` / `onGenEnd` / `onChat` / `clearPendingHideTimers` 立即取消节流计时器并清 pending。
+     - `index.js` `startChatObserver()`：按 `MutationRecord` 的 `target` / `addedNodes` 精准收集变动 `.mes[mesid]` ID 集合，仅清洗变动楼层；仅当无法归属具体 `.mes` 时回退 `hideAllRenderedMessages()`；`stopChatObserver()` 清理集合状态。
 
 ## 3. Ordered Steps（执行步骤）
 
-1. **版本递增与常驻协议/默认提示词防误建（`00-header.js`、`books/frag/03-写入格式.md`、`01-schema.js`）**
-   - `script/src/00-header.js`：`VERSION` 升至 `'6.17.0'`。
-   - `books/frag/03-写入格式.md`：更新第 14 行（`地理环境`）与第 16 行（`势力组织`）键行，明确机构 vs 地理归类边界（严禁 ASCII 双引号）。
-   - `script/src/01-schema.js`：同步更新 `CAT_DEFAULT_PROMPTS['地理环境']` 与 `CAT_DEFAULT_PROMPTS['势力组织']`。
+1. **版本递增（`script/src/00-header.js`）**
+   - `VERSION` 由 `'6.17.0'` 升至 `'6.18.0'`。
 
-2. **主 / 副 API 提示词防误建（`07-ui-pages.js`、`10-subapi.js`）**
-   - `script/src/07-ui-pages.js` `recordBlock()`：当 `!isCatOff('势力组织') && !isCatOff('地理环境')` 时，追加 1 行 `机构归类` 防误建提醒。
+2. **实现 2A：滚动基线压缩与 `readBaseStableSig()` 缓存（`02-store.js`、`12-we-engine.js`、`13-templates-boot.js`）**
+   - `script/src/02-store.js`：在 `baseInfoCache` 中增加 `stableSig: null`，实现 `readBaseStableSig()`。
+   - `script/src/12-we-engine.js`：新增 `WE_COMPACT_TRIGGER = 40`、`WE_COMPACT_KEEP = 20` 与 `weCompactOps(o, arr, opts)`；接入 `consumeWorldEdit()` 落盘前；将 `weAdoptExternal` / `consumeWorldEdit` 中对当前 `readBase()` 的 `weStable` 比较改为复用 `readBaseStableSig()`。
+   - `script/src/13-templates-boot.js`：暴露 `hostWin().__sjdaWeCompact` 并在 `teardown()` 中清理，同步在 `teardown()` 中清理 `mgrClearQueue()`。
+
+3. **实现 2B：副 API FIFO 队列、指数退避、`mgrRunDirections` 修复与悬浮球红点（`10-subapi.js`、`04-story-inject.js`、`index.js`、`style.css`）**
    - `script/src/10-subapi.js`：
-     - `mgrSchemaText()` 末尾（当两类均未停用时）追加 `归类边界（防误建）` 说明（自动同步覆盖副 API 管理员、设定方向、设定共创助手 `10b-assist` 与开局冷启动拆解）；
-     - `mgrSystemPrompt()` `【固定关系八种】` 末尾追加 1 句 `隶属` 写入前自查护栏。
+     - 升级 `orgCallModel` 支持 `ORG_RETRY_DELAYS = [1000, 2500]` 与 `opts.retryDelays`、abort 可中断等待；
+     - 用 `mgrQueue` + `mgrClearQueue` + `mgrEnqueueFloor` + `mgrDrainQueue` 替换单布尔 `mgrPending`，并暴露测试友好的 `hostWin().__sjdaMgrQueueState`（`teardown` 清理）；
+     - `mgrRunFloor` 落盘前接入 `weCompactOps(o, arr)`，内部 `readBase()` 签名复用 `readBaseStableSig()`；
+     - 修复 `mgrRunDirections()` 缺少 `const metaRef0 = meta();` 的潜伏 bug；
+     - 新增 `syncFabErrBadge()` 并在成功/失败/切模式时同步红点状态。
+   - `script/src/04-story-inject.js`：`CHAT_CHANGED` 清理块改为调用 `mgrClearQueue()` 并同步 `syncFabErrBadge()`。
+   - `index.js` & `style.css`：实现并导出 `syncFloatingBallBadge(hasErr, tip)`，挂 `globalThis.__sjdaSyncFabBadge`，`style.css` 增加 `#sjda-fab.has-err::after` 红点样式。
 
-3. **关系报错附带双方实际分类与特化指引（`04-story-inject.js`、`12-we-engine.js`）**
-   - `script/src/04-story-inject.js` `relUpsert()` 与 `script/src/12-we-engine.js` `weRelKindFor()`：报错端点附带 `（分类）`（角色带 `·人物`/`·动物`），并对 `affil` 遇 `角色·人物`+`地理环境`、`place` 遇双 `地理环境` 追加直击根因提示。
+4. **实现 2C：热路径 O(N) 索引与流式/观察器增量 DOM 清洗（`04-story-inject.js`、`index.js`）**
+   - `script/src/04-story-inject.js`：`activeBase()` 头部构建 `locById`，替换循环内 `findItemById` / `ciOf`。
+   - `index.js`：升级 `onStream`（`WE_OPEN_RE` 快筛 + 80ms 合并节流 + 终态清计时器）与 `startChatObserver`（`MutationRecord` 精准收集变动 `mesid` 增量清洗）。
 
-4. **无损迁移引擎、反馈卡一键纠偏与本地体检巡检（`02-store.js`、`07-ui-pages.js`、`08-maint.js`、`11-sheets-export.js`）**
-   - `script/src/02-store.js`：实现 `guessOrgSubByTitle(title)` 与 `migrateGeoToOrg(base, itemId, opts)`。
-   - `script/src/07-ui-pages.js`：实现 `fbGeoToOrgTarget(x, base)`、`fbGeoToOrgAndRetry(id)`，并在 `fbCardsHtml()` 为命中项渲染 `移至势力组织并重试`（`data-sjda-fbgeo2org`）按钮。
-   - `script/src/08-maint.js`：在 `auditBaseLocal()` 新增 `geo_looks_like_org`（`warn`）巡检（带纯空间/房间尾缀白名单排除误报），在 `openLocalAuditSheet()` 渲染 `移至势力组织`（`data-sjda-auditgeo2org`）按钮，并实现 `auditMigrateGeoToOrg(itemId)`。
-   - `script/src/11-sheets-export.js`：注册 `'data-sjda-fbgeo2org'` 与 `'data-sjda-auditgeo2org'` 点击事件委托。
-
-5. **构建与回归测试（`books/build.mjs`、`ext/build-ext.mjs`、`_test/test-v2.mjs`、`_test/test-ops-tools.mjs`）**
-   - 先运行 `node books/build.mjs`，再运行 `node ext/build-ext.mjs` 同步全部产物与 `manifest.json`（`6.17.0`）。
-   - 在 `_test/test-v2.mjs` 新增 `§41`：
-     - 覆盖 `mgrSchemaText()` / `mgrSystemPrompt()` / `recordBlock()` 含机构归类防误建提示；
-     - 覆盖 `weRelKindFor` 与 `relUpsert` 报错附带双方分类及 `隶属` 撞 `地理环境` / `位置` 撞双 `地理环境` 特化提示；
-     - 覆盖 `guessOrgSubByTitle`、`migrateGeoToOrg` 全分支（保留 ID/触发词、地理子节点上提、原上级转 `位置` 边、原无上级保留方位到介绍、`about` 保留、旧 `addr` 进回收站、锁定拒绝、同名拒绝）；
-     - 覆盖真实复现场景：`克拉克老师（角色·人物）` + `霍金斯中学（地理环境，上级霍金斯镇）` 触发 `隶属` 被挡进反馈 → `fbGeoToOrgTarget` 命中 → `fbGeoToOrgAndRetry` 一键迁移至 `势力组织·学校` + 自动挂 `= 霍金斯中学｜霍金斯镇｜位置` + 补建 `= 克拉克老师｜霍金斯中学｜隶属｜甲称:科学老师` + 关闭反馈卡 + 留快照可撤销。
-   - 在 `_test/test-ops-tools.mjs` 新增用例覆盖 `auditBaseLocal` `geo_looks_like_org`（命中 `霍金斯中学` / `圣玛丽医院`，不误报 `霍金斯镇` / `科学教室` / `中学操场`）及 `auditMigrateGeoToOrg` 一键清理。
+5. **构建与回归测试（`ext/build-ext.mjs`、`_test/test-v2.mjs`、`_test/test-extension.mjs`）**
+   - 运行 `node ext/build-ext.mjs` 同步 `script/编辑器.src.js`、`ext/editor.js`、`ext/rules.js`、`manifest.json`（`6.18.0`）。
+   - 在 `_test/test-v2.mjs` 新增 **`§42`（v6.18.0 长局性能与稳定性治理）**，覆盖：
+     - 2A：`weCompactOps` 超过阈值（含默认 45 层实测 + 小窗口 opts）正确折叠早期补丁、压缩前后 `weStable(weRebuild)` 100% 一致、保留的最近 20 层删楼可精准回退、存在活跃 `o.org` 时安全跳过压缩；`readBaseStableSig()` 命中缓存且外部改写 `meta()[KEY]` 时自动失效；
+     - 2B：副 API `mgrBusy` 期间连续到达 3 层非用户消息全部按序入队并逐层串行完成（不漏中间楼层）、队列按 `weKey` 去重、中途删楼自动跳过、`CHAT_CHANGED` 自动清空；`orgCallModel` 对 429/503 指数退避重试 2 次后成功（用 `retryDelays: [0, 0]`）、对 400/401/403 立即失败不重试、对 `AbortSignal` 立即中止；`mgrRunDirections` 异常分支不再抛 `metaRef0 ReferenceError`；`syncFabErrBadge` 在失败亮红点/成功清红点/切主模式清红点；
+     - 2C：`activeBase()` 在大库（60+ 条目含强注、场景唤醒、跟随、地理树、历史 1-hop）下输出准确无遗漏。
+   - 在 `_test/test-extension.mjs` 新增测试（若环境缺 jsdom 保持优雅 SKIP，同时在 `_test/test-v2.mjs` 或纯 Node 断言中覆盖 `index.js` 纯逻辑/源码守卫）：
+     - 覆盖 `syncFloatingBallBadge` 切换 `.has-err` 与 `title`；
+     - 覆盖 `STREAM_TOKEN_RECEIVED` 无 `<world_edit>` 时零 DOM 扫描、含 `<world_edit>` 时节流合并并在 `GENERATION_ENDED` 完整清除；
+     - 覆盖 `MutationObserver` 单楼 DOM 变动仅清洗对应楼层而非全量重扫。
 
 ## 4. Verification Commands（验证命令与预期输出）
-- `node books/build.mjs --check` — 预期：世界书产物 = 源，退出码 0。
-- `node ext/build-ext.mjs --check` — 预期：全部产物 = 源，`manifest.json` = `6.17.0`，退出码 0。
-- `node _test/test-worldbook.mjs` — 预期：0 失败（无 ASCII 双引号、体量 ≤ 7000、13 枚举完整）。
-- `node _test/test-cats.mjs` — 预期：0 失败。
-- `node _test/test-drift.mjs` — 预期：0 失败（`CAT_DEFAULT_PROMPTS` 一致、纯 LF）。
-- `node _test/test-ops-tools.mjs` — 预期：0 失败 0 SKIP。
-- `node _test/test-v2.mjs` — 预期：0 失败 0 SKIP。
-- `for f in _test/test-*.mjs; do node "$f" || exit 1; done` — 预期：全仓测试 **0 失败**（注：无 jsdom 环境或 `_test/test-ui-v2.mjs:2652` 既有 `openP` 夹具问题如实注明）。
+- `node ext/build-ext.mjs --check` — 预期：全部产物 = 源，`manifest.json` = `6.18.0`，退出码 0。
+- `node books/build.mjs --check` — 预期：产物 = 源，退出码 0。
+- `node _test/test-drift.mjs` — 预期：0 失败（纯 LF、语法合法、产物同步）。
+- `node _test/test-worldbook.mjs` — 预期：0 失败。
+- `node _test/test-ops-tools.mjs` — 预期：0 失败。
+- `node _test/test-v2.mjs` — 预期：0 失败（含新增 `§42` 全部断言通过）。
+- `node _test/test-extension.mjs` — 预期：0 失败（若本沙盒无 `jsdom` 如实注明 SKIP）。
+- `node _test/audit-injection.mjs` — 预期：注入字符账单与 v6.17.0 基线持平（0 退化）。
 
 ## 5. Acceptance Criteria（验收标准）
-- [ ] 主 API 写入协议（`books/frag/03-写入格式.md`、`01-schema.js`、`07-ui-pages.js`）与副 API 共享模板（`10-subapi.js`，同步覆盖管理员/方向/助手/开局拆解）均清晰写明机构 vs 地理归类边界，且 `test-worldbook` / `test-cats` / `test-drift` 全绿。
-- [ ] `weRelKindFor` 与 `relUpsert` 报错准确附带双方实际分类，并对 `隶属` 撞 `地理环境`、`位置` 撞双 `地理环境` 输出直击根因提示，不破坏既有测试锚点。
-- [ ] `migrateGeoToOrg` 实现纯本地无损迁移（地理子节点上提、原上级转 `位置` 边、不兼容旧边入回收站、锁定/重名守卫），反馈卡「移至势力组织并重试」一键闭环且留快照可撤销。
-- [ ] 零 LLM 本地体检可精准检出 `霍金斯中学` 类存量误建（且不误报房间/操场/城镇）并提供一键「移至势力组织」。
-- [ ] 严禁修改文件 `git diff` 为零；`REL_DEFS.affil` 未放宽；全仓纯 LF，`main` 未触碰。
+- [ ] `weCompactOps` 在存活补丁 > 40 层时自动压缩旧补丁入 `basis`、保留最近 20 层可回退、有活跃 `o.org` 时跳过，且压缩前后 `weRebuild` 状态严格一致；`readBaseStableSig()` 缓存与外部改写失效语义正确。
+- [ ] 副 API 并发到达多楼层走 FIFO 队列不漏层（删楼/换聊安全跳过）；`orgCallModel` 2 次指数退避且绝不对 4xx/Abort 重试；`mgrRunDirections` `metaRef0` 修复；悬浮球 `.has-err` 红点联动正常且不违背 `废案.md §12`。
+- [ ] `activeBase()` 消除循环内线性扫描且输出与原逻辑等价；`index.js` 流式快筛 + 80ms 节流与 `MutationObserver` 精准单楼清洗生效，卸载无计时器/引用残留。
+- [ ] 严禁修改文件 `git diff` 为零；全仓纯 LF；`manifest.json` 与 `VERSION` 均为 `6.18.0`；`main` 未触碰。
 
 ## 6. Escalation / Stop Conditions（熔断条件）
 - 同一根因报错连续修复 2 次仍失败；
-- 发现修改 `books/frag/03-写入格式.md` 触发 `test-worldbook.mjs` / `test-cats.mjs` 无法协调的硬断言冲突；
-- 需要修改禁止清单内文件或引入外部依赖。
+- 发现 `weCompactOps` 与现有 `test-v2.mjs` 删楼/整理/重放测试出现不可调和的语义冲突；
+- 需要改动禁止清单内文件或引入外部依赖。
