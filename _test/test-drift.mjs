@@ -52,15 +52,18 @@ console.log('\n=== 2. 行尾一致性（严禁混用 CRLF 与 LF）===');
     .map((f) => path.join('script', 'src', f));
   const checkFiles = [
     'manifest.json',
+    'package.json',
     'index.js',
     'style.css',
-    '桌面编辑器.html',
     'books/build.mjs',
     'books/世界基底-自动-世界书.json',
     'ext/build-ext.mjs',
+    'ext/shared.js',
     'script/编辑器.src.js',
     'ext/rules.js',
     'ext/editor.js',
+    '_test/run-all.mjs',
+    '.github/workflows/ci.yml',
     ...srcFiles,
     ...fragFiles,
     ...subFiles,
@@ -127,6 +130,8 @@ console.log('\n=== 4. 已退役旧根产物不再回潮 ===');
     '世界基底-自动-工具卡.json',
     '世界基底-自动-工具卡.miora',
     '桌面编辑器文档',
+    '桌面编辑器.html',
+    '_test/test-desktop.mjs',
     '世界基底-自动-设定编辑器脚本.js',
     '特殊系统-面板脚本.js',
     '世界基底-自动-世界书.json',
@@ -186,6 +191,42 @@ console.log('\n=== 6. v6.5.0 回潮与 CSS 括号守卫 ===');
     v611CssNeed.every((x) => css.includes(x)), v611CssNeed.filter((x) => !css.includes(x)).join(','));
   const hostCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
   check('★ v6.11.0 宿主 style.css 包含悬浮球 #sjda-fab 样式', hostCss.includes('#sjda-fab'));
+}
+
+console.log('\n=== 7. v6.20.0 工程化与单源共享守卫 ===');
+{
+  const sharedPath = path.join(ROOT, 'ext', 'shared.js');
+  const sharedSrc = fs.existsSync(sharedPath) ? fs.readFileSync(sharedPath, 'utf8') : '';
+  check('★★ ext/shared.js 存在且零 import 依赖、无 export default / export { }',
+    !!sharedSrc && !/^\s*import\s+/m.test(sharedSrc) && !/^\s*export\s+default\b/m.test(sharedSrc) && !/^\s*export\s*\{/m.test(sharedSrc));
+
+  const idx = fs.readFileSync(path.join(ROOT, 'index.js'), 'utf8');
+  check('★★ index.js 从 ./ext/shared.js 导入共享纯函数且不再手抄 scanInputTags 实现',
+    /from\s+['"]\.\/ext\/shared\.js['"]/.test(idx) && !/export\s+function\s+scanInputTags\b/.test(idx) && !/export\s+function\s+stripWorldEdit\b/.test(idx));
+
+  const f01 = fs.readFileSync(path.join(ROOT, 'script', 'src', '01-schema.js'), 'utf8');
+  const f04 = fs.readFileSync(path.join(ROOT, 'script', 'src', '04-story-inject.js'), 'utf8');
+  check('★★ 01-schema.js 与 04-story-inject.js 不再手抄重复纯函数',
+    /normCatsMapWith\(/.test(f01) && !/function\s+stripWorldEditForScan\b/.test(f04) && !/function\s+scanInputTags\b/.test(f04));
+
+  check('★★ 模块拆分完成：旧 10-subapi.js 已移除，拆分模块齐全',
+    !fs.existsSync(path.join(ROOT, 'script', 'src', '10-subapi.js'))
+    && ['09b-panel-actions.js', '10-subapi-org.js', '10a-subapi-mgr.js', '11-sheets-export.js', '11b-panel-events.js']
+      .every((f) => fs.existsSync(path.join(ROOT, 'script', 'src', f))));
+
+  const booksBuild = fs.readFileSync(path.join(ROOT, 'books', 'build.mjs'), 'utf8');
+  check('★ books/build.mjs 复用 ext/build-ext.mjs 的 buildRulesArtifacts',
+    /buildRulesArtifacts/.test(booksBuild) && /from\s+['"]\.\.\/ext\/build-ext\.mjs['"]/.test(booksBuild));
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
+  check('★★ package.json / run-all.mjs / ci.yml 齐全且版本号与 manifest.json 一致',
+    pkg.type === 'module'
+    && pkg.private === true
+    && pkg.version === manifest.version
+    && fs.existsSync(path.join(ROOT, '_test', 'run-all.mjs'))
+    && fs.existsSync(path.join(ROOT, '.github', 'workflows', 'ci.yml')),
+    `pkg=${pkg.version} manifest=${manifest.version}`);
 }
 
 console.log('\n----------------------------------------');

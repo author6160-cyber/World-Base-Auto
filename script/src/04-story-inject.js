@@ -54,18 +54,7 @@
     return { hits, changed };
   }
 
-  /* 3A-1：触发词扫描前先剥离 <world_edit> 区块（只改临时扫描副本，绝不改动 chat[i].mes 原文），
-   * 避免 AI 后台静默建/改未出场条目时把名字留在原始 mes 里导致下一轮自触发。 */
-  const WE_SCAN_FENCE_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n[ \t]*```[ \t]*(?=\n|$)/gi;
-  const WE_SCAN_BLOCK_RE = /(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
-  function stripWorldEditForScan(text) {
-    const raw = String(text == null ? '' : text);
-    if (!raw || !/[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i.test(raw)) return raw;
-    let out = raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
-    /* v6.5.0：未闭合 <world_edit> 尾兜底（保留行内代码片段不被误剥） */
-    out = out.replace(/(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i, (m, code) => (code ? m : ''));
-    return out;
-  }
+  /* 3A-1：触发词扫描前先剥离 <world_edit> 区块的 WE_SCAN_* / stripWorldEditForScan 已收口到 ext/shared.js。 */
 
   /* ---------- v5.3.3 强制注入（本轮点名）----------
    * 作者在条目卡点「强制注入」→ 本轮（含重新生成 / swipe）注入一定带上该条目，
@@ -1756,89 +1745,7 @@
       '- <user> 的条目已作为普通角色列在设定中，照其性格、关系、处境演绎即可。',
     ].join('\n'),
   };
-  const INPUT_TAG_OPEN_RE = /^(?:【|\[)\s*(剧情|设定)\s*[:：]/;
-  function scanInputTags(text) {
-    const raw = String(text == null ? '' : text);
-    if (!raw || (raw.indexOf('剧情') < 0 && raw.indexOf('设定') < 0)) return [];
-    const tags = [];
-    const len = raw.length;
-    let i = 0;
-    let atLineStart = true;
-    while (i < len) {
-      const ch = raw[i];
-      if (atLineStart && ch === '`') {
-        let tickEnd = i;
-        while (tickEnd < len && raw[tickEnd] === '`') tickEnd++;
-        const tickCount = tickEnd - i;
-        if (tickCount >= 3) {
-          let j = tickEnd;
-          let closePos = -1;
-          let lineStart = false;
-          while (j < len) {
-            if (raw[j] === '\n' || raw[j] === '\r') { lineStart = true; j++; continue; }
-            if (lineStart && raw[j] === '`') {
-              let k = j;
-              while (k < len && raw[k] === '`') k++;
-              if (k - j >= tickCount) { closePos = k; break; }
-              j = k; lineStart = false; continue;
-            }
-            if (lineStart && raw[j] !== ' ' && raw[j] !== '\t') lineStart = false;
-            j++;
-          }
-          i = closePos >= 0 ? closePos : len;
-          atLineStart = false;
-          continue;
-        }
-      }
-      if (ch === '`') {
-        let j = i + 1;
-        while (j < len && raw[j] !== '`' && raw[j] !== '\n' && raw[j] !== '\r') j++;
-        if (j < len && raw[j] === '`') { i = j + 1; atLineStart = false; continue; }
-      }
-      if (ch === '【' || ch === '[') {
-        const m = INPUT_TAG_OPEN_RE.exec(raw.slice(i));
-        if (m) {
-          const openChar = ch;
-          const closeChar = ch === '【' ? '】' : ']';
-          const kind = m[1] === '设定' ? 'setting' : 'plot';
-          const contentStart = i + m[0].length;
-          let depth = 1;
-          let j = contentStart;
-          while (j < len && depth > 0) {
-            if (raw[j] === openChar) depth++;
-            else if (raw[j] === closeChar) depth--;
-            j++;
-          }
-          if (depth === 0) {
-            const contentEnd = j - 1;
-            tags.push({
-              kind,
-              start: i,
-              end: j,
-              contentStart,
-              contentEnd,
-              content: raw.slice(contentStart, contentEnd).trim(),
-            });
-            i = j;
-            atLineStart = false;
-            continue;
-          }
-        }
-      }
-      atLineStart = (ch === '\n' || ch === '\r');
-      i++;
-    }
-    return tags;
-  }
-  function extractInputTags(text, kind) {
-    const tags = scanInputTags(text);
-    const out = [];
-    for (const t of tags) {
-      if (kind && t.kind !== kind) continue;
-      if (t.content) out.push(t.content);
-    }
-    return out;
-  }
+  /* INPUT_TAG_OPEN_RE / scanInputTags / extractInputTags 已收口到 ext/shared.js（由构建器自动内联）。 */
   function latestUserMessageText() {
     try {
       const arr = ctx().chat || [];

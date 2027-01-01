@@ -8,7 +8,7 @@
       "modelHint": "heavy"
     },
     "worker": {
-      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/f10ebc6c-9f00-4e8b-838f-3aca869a2164",
+      "conversationId": "v1/default/jetski_remote_agents_3p_devbox/b0a75f20-7c1f-416a-ae6a-b698b402f873",
       "modelHint": "light"
     }
   },
@@ -17,9 +17,9 @@
     "title": "第三期优化：工程防退化基建、单源共享与模块拆薄、桌面编辑器正式退役（v6.20.0）",
     "docPath": "_docs/方案-v6.20.0-工程防退化基建与桌面端退役.md",
     "mode": "planned",
-    "phase": "READY_FOR_DEV",
+    "phase": "READY_FOR_REVIEW",
     "round": 1,
-    "updatedAt": "2027-01-01T11:27:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2027-01-01T11:41:00Z",
+    "updatedBy": "worker"
   }
 }

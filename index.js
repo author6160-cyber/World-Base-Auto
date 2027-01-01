@@ -15,6 +15,20 @@
  * ============================================================ */
 import { BUILTIN_RULES, SUB_RULES, RULES_BOOK_NAME, RULES_TOTAL_CHARS, RULES_TOKEN_BUDGET, PROTOCOL_FILE, PROTOCOL_TEMPLATE, CAT_DEFAULT_PROMPTS } from './ext/rules.js';
 import { bootEditor, EDITOR_VERSION } from './ext/editor.js';
+import {
+  WE_OPEN_RE,
+  WE_ANY_RE,
+  WE_BLOCK_RE,
+  WE_STREAM_TAIL_RE,
+  stripWorldEdit,
+  scanInputTags,
+  extractInputTags,
+  stripInputTags,
+  stripPlotDirectives,
+  insertInputTagAtSelection,
+  insertPlotTagAtSelection,
+  normCatsMapWith,
+} from './ext/shared.js';
 
 const EXT_TAG = '[世界基底（自动）·扩展]';
 const SETTINGS_KEY = 'world_base_auto';
@@ -41,13 +55,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   floatingBall: true,
 });
 
-const WE_OPEN_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
-/* 开/闭标签字面（含 </world_edit>）——hide 的就地清理/泄漏判定要连闭标签字面一起认。 */
-const WE_ANY_RE = /[<＜]\s*[\/／]?\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
-const WE_FENCED_BLOCK_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n(?:[ \t]*\n)*[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n(?:[ \t]*\n)*[ \t]*```[ \t]*(?=\n|$)/gi;
-const WE_BLOCK_RE = /(`[^`\n]*`)|[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*/gi;
-/* v6.5.0：未闭合尾支持行内（前缀可空）—— 「正文<world_edit>…」也能剥掉，保留前面的正文 */
-const WE_STREAM_TAIL_RE = /(^[ \t]*|\n[ \t]*|<\/[A-Za-z0-9_-]+>[ \t]*)?[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i;
 const WE_INNER_CAPTURE_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]([\s\S]*?)[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
 
 const log = (...a) => { try { console.log(EXT_TAG, ...a); } catch (e) {} };
@@ -73,173 +80,15 @@ function getToastr() {
 
 /* ---------- 1. 纯函数：<world_edit> 隐藏与规则世界书构建/比对 ---------- */
 
-export function stripWorldEdit(text, opts = {}) {
-  const raw = String(text == null ? '' : text);
-  if (!raw || !WE_OPEN_RE.test(raw)) return raw;
-  let out = raw.replace(WE_FENCED_BLOCK_RE, '');
-  out = out.replace(WE_BLOCK_RE, (m, inlineCode) => (inlineCode ? m : ''));
-  if (opts && opts.streaming) {
-    out = out.replace(WE_STREAM_TAIL_RE, '$1');
-  }
-  if (out !== raw) {
-    out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t\r\n]+$/, '');
-  }
-  return out;
-}
-
-const INPUT_TAG_OPEN_RE = /^(?:【|\[)\s*(剧情|设定)\s*[:：]/;
-
-export function scanInputTags(text) {
-  const raw = String(text == null ? '' : text);
-  if (!raw || (raw.indexOf('剧情') < 0 && raw.indexOf('设定') < 0)) return [];
-  const tags = [];
-  const len = raw.length;
-  let i = 0;
-  let atLineStart = true;
-  while (i < len) {
-    const ch = raw[i];
-    // Skip fenced code blocks (``` or more at line start)
-    if (atLineStart && ch === '`') {
-      let tickEnd = i;
-      while (tickEnd < len && raw[tickEnd] === '`') tickEnd++;
-      const tickCount = tickEnd - i;
-      if (tickCount >= 3) {
-        let j = tickEnd;
-        let closePos = -1;
-        let lineStart = false;
-        while (j < len) {
-          if (raw[j] === '\n' || raw[j] === '\r') {
-            lineStart = true;
-            j++;
-            continue;
-          }
-          if (lineStart && raw[j] === '`') {
-            let k = j;
-            while (k < len && raw[k] === '`') k++;
-            if (k - j >= tickCount) {
-              closePos = k;
-              break;
-            }
-            j = k;
-            lineStart = false;
-            continue;
-          }
-          if (lineStart && raw[j] !== ' ' && raw[j] !== '\t') {
-            lineStart = false;
-          }
-          j++;
-        }
-        i = closePos >= 0 ? closePos : len;
-        atLineStart = false;
-        continue;
-      }
-    }
-    // Skip inline code spans (`...` within a single line)
-    if (ch === '`') {
-      let j = i + 1;
-      while (j < len && raw[j] !== '`' && raw[j] !== '\n' && raw[j] !== '\r') j++;
-      if (j < len && raw[j] === '`') {
-        i = j + 1;
-        atLineStart = false;
-        continue;
-      }
-    }
-    if (ch === '【' || ch === '[') {
-      const m = INPUT_TAG_OPEN_RE.exec(raw.slice(i));
-      if (m) {
-        const openChar = ch;
-        const closeChar = ch === '【' ? '】' : ']';
-        const kind = m[1] === '设定' ? 'setting' : 'plot';
-        const contentStart = i + m[0].length;
-        let depth = 1;
-        let j = contentStart;
-        while (j < len && depth > 0) {
-          if (raw[j] === openChar) depth++;
-          else if (raw[j] === closeChar) depth--;
-          j++;
-        }
-        if (depth === 0) {
-          const contentEnd = j - 1;
-          tags.push({
-            kind,
-            start: i,
-            end: j,
-            contentStart,
-            contentEnd,
-            content: raw.slice(contentStart, contentEnd).trim(),
-          });
-          i = j;
-          atLineStart = false;
-          continue;
-        }
-        // Unclosed tag: ignore without swallowing remaining text
-      }
-    }
-    atLineStart = (ch === '\n' || ch === '\r');
-    i++;
-  }
-  return tags;
-}
-
-export function extractInputTags(text, kind) {
-  const tags = scanInputTags(text);
-  const out = [];
-  for (const t of tags) {
-    if (kind && t.kind !== kind) continue;
-    if (t.content) out.push(t.content);
-  }
-  return out;
-}
-
-export function stripInputTags(text, opts = {}) {
-  const raw = String(text == null ? '' : text);
-  if (!raw) return raw;
-  const stripPlot = !opts || opts.plot !== false;
-  const stripSetting = !opts || opts.setting !== false;
-  if (!stripPlot && !stripSetting) return raw;
-  const tags = scanInputTags(raw).filter((t) => (t.kind === 'plot' ? stripPlot : stripSetting));
-  if (!tags.length) return raw;
-  let out = '';
-  let cursor = 0;
-  for (const t of tags) {
-    let s = t.start;
-    let e = t.end;
-    while (s > cursor && (raw[s - 1] === ' ' || raw[s - 1] === '\t')) s--;
-    while (e < raw.length && (raw[e] === ' ' || raw[e] === '\t')) e++;
-    out += raw.slice(cursor, s);
-    cursor = e;
-  }
-  out += raw.slice(cursor);
-  if (out !== raw) {
-    out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  }
-  return out;
-}
-
-export function stripPlotDirectives(text) {
-  return stripInputTags(text, { plot: true, setting: false });
-}
-
-export function insertInputTagAtSelection(value, selStart, selEnd, label = '剧情') {
-  const str = String(value == null ? '' : value);
-  const len = str.length;
-  const rawStart = (typeof selStart === 'number' && Number.isFinite(selStart)) ? selStart : len;
-  const rawEnd = (typeof selEnd === 'number' && Number.isFinite(selEnd)) ? selEnd : rawStart;
-  const s = Math.max(0, Math.min(len, Math.min(rawStart, rawEnd)));
-  const e = Math.max(0, Math.min(len, Math.max(rawStart, rawEnd)));
-  const selected = str.slice(s, e);
-  const tagLabel = (label === '设定' || label === 'setting') ? '设定' : '剧情';
-  const prefix = '【' + tagLabel + '：';
-  const suffix = '】';
-  const inserted = prefix + selected + suffix;
-  const nextValue = str.slice(0, s) + inserted + str.slice(e);
-  const caret = selected.length > 0 ? (s + inserted.length) : (s + prefix.length);
-  return { value: nextValue, start: caret, end: caret };
-}
-
-export function insertPlotTagAtSelection(value, selStart, selEnd) {
-  return insertInputTagAtSelection(value, selStart, selEnd, '剧情');
-}
+export {
+  stripWorldEdit,
+  scanInputTags,
+  extractInputTags,
+  stripInputTags,
+  stripPlotDirectives,
+  insertInputTagAtSelection,
+  insertPlotTagAtSelection,
+};
 
 function normalizeProbeText(s) {
   return String(s == null ? '' : s)
@@ -307,25 +156,7 @@ const CATS_KEY = 'sjda_cats';
 const CAT_NAMES_PROTO = Object.keys(PROTOCOL_TEMPLATE.cats);
 
 export function normCatsMap(raw) {
-  let o = raw;
-  if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { o = null; } }
-  const src = (o && typeof o === 'object')
-    ? ((o.cats && typeof o.cats === 'object' && !Array.isArray(o.cats)) ? o.cats : (Array.isArray(o) ? {} : o))
-    : {};
-  const out = {};
-  for (const cat of CAT_NAMES_PROTO) {
-    const one = src[cat];
-    if (!one || typeof one !== 'object') continue;
-    const off = one.off === true || one.off === 'true' || one.off === 1;
-    let prompt = String(one.prompt == null ? '' : one.prompt).replace(/\r\n?/g, '\n').trim();
-    if (prompt && prompt === String(CAT_DEFAULT_PROMPTS[cat] || '').trim()) prompt = '';
-    if (!off && !prompt) continue;
-    const it = {};
-    if (off) it.off = true;
-    if (prompt) it.prompt = prompt;
-    out[cat] = it;
-  }
-  return out;
+  return normCatsMapWith(raw, CAT_NAMES_PROTO, CAT_DEFAULT_PROMPTS);
 }
 
 function readChatCatsMap() {

@@ -5373,7 +5373,7 @@ console.log('\n=== 42. v6.18.0：长局性能与稳定性治理（2A / 2B / 2C�
     const rootDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
     const idxSrc = fs.readFileSync(path.join(rootDir, 'index.js'), 'utf8');
     const cssSrc = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
-    const subSrc = fs.readFileSync(path.join(rootDir, 'script', 'src', '10-subapi.js'), 'utf8');
+    const subSrc = fs.readFileSync(path.join(rootDir, 'script', 'src', '10-subapi-org.js'), 'utf8');
     const bootSrc = fs.readFileSync(path.join(rootDir, 'script', 'src', '13-templates-boot.js'), 'utf8');
     const actPos = idxSrc.indexOf('export function activate()');
     const regPos = idxSrc.indexOf('globalThis.__sjdaSyncFabBadge = syncFloatingBallBadge;', actPos);
@@ -5568,9 +5568,10 @@ console.log('\n=== 43. v6.19.0：Token 预算分级压缩、动态规则瘦身�
     h.api.diagPush({ k: 'r', f: 3, n: 1, ok: 1, sk: 0, d: ['隐私明细不可出现DEF'], s: [{ r: '原始行GHI', w: '原因JKL' }] });
     h.api.diagPush({ k: 'i', t: Date.now(), c: 1234, n: 5, g: 1 });
     h.api.diagPush({ k: 'w', t: Date.now(), m: '条目「隐藏名ZZZ」异常' });
+    const expectedVer = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'manifest.json'), 'utf8')).version;
     const rep = h.api.diagSanitizedReport();
     check('43.4 diagSanitizedReport 含版本/模式/统计/LOD/体检及准确 i/w 日志摘要，严禁泄漏标题/秘密/正文/原始日志明细',
-      rep.includes('v6.19.0') && rep.includes('本地体检：') && rep.includes('最近注入 LOD：') && rep.includes('sjda_ops：')
+      rep.includes('v' + expectedVer) && rep.includes('本地体检：') && rep.includes('最近注入 LOD：') && rep.includes('sjda_ops：')
       && rep.includes('chars=1234') && rep.includes('n=5') && rep.includes('goal=1') && !rep.includes('len=0')
       && !rep.includes('锁定乙') && !rep.includes('秘密丙') && !rep.includes('绝密身份内容XYZ')
       && !rep.includes('绝密角色名ABC') && !rep.includes('隐私明细不可出现DEF') && !rep.includes('原始行GHI')

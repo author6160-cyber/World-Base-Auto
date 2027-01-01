@@ -338,8 +338,9 @@ function bootApi(h) {
   check('合并导入前传时卷号 1 冲突自动顺延为 2', r.added === 1 && sums.length === 2 && sums[1].seq === 2);
 
   const f11 = fs.readFileSync('script/src/11-sheets-export.js', 'utf8');
+  const f11b = fs.readFileSync('script/src/11b-panel-events.js', 'utf8');
   const f08b = fs.readFileSync('script/src/08b-graph-export.js', 'utf8');
-  check('源码守卫：11-sheets-export.js 与 08b-graph-export.js 不含 saveTextAsFile', !f11.includes('saveTextAsFile') && !f08b.includes('saveTextAsFile'));
+  check('源码守卫：11-sheets-export.js / 11b-panel-events.js 与 08b-graph-export.js 不含 saveTextAsFile', !f11.includes('saveTextAsFile') && !f11b.includes('saveTextAsFile') && !f08b.includes('saveTextAsFile'));
 }
 
 done();

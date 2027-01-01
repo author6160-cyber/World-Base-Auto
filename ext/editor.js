@@ -35,13 +35,13 @@
  * 安装：酒馆助手 → 脚本库 → 新建脚本 → 粘贴本文件 → 启用；
  *       并导入同目录《世界基底-自动-世界书.json》。
  * ============================================================ */
-export const EDITOR_VERSION = '6.19.0';
+export const EDITOR_VERSION = '6.20.0';
 export function bootEditor() {
   'use strict';
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION = '6.19.0';
+  const VERSION = '6.20.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -115,6 +115,231 @@ export function bootEditor() {
    * 改 Schema 即可，不要在任何别处硬编码分类名 / 字段名 / 二级枚举。
    * 字段：k 键 / req 必填 / t 类型（line 单行 | text 多行 | rel 关系型；预留 number/boolean/enum）
    * 预留：hint（提示）、order（排序）、maxLen（长度上限）——本轮不启用。 */
+  /* ---- [auto-inlined from ext/shared.js] ---- */
+  /* ============================================================
+   * 世界基底（自动） · 单源共享纯函数模块（零依赖浏览器 ESM）
+   * ------------------------------------------------------------
+   * 书写约束（供 ext/build-ext.mjs 自动内联注入编辑器 IIFE）：
+   *   1. 禁止任何 import 语句（纯零依赖自包含）；
+   *   2. 所有导出统一使用顶层 `export const ` / `export function ` 声明
+   *      （禁止 export default 或末尾 export { ... }）。
+   * ============================================================ */
+
+  const WE_TAG_NAME = '(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)';
+  const WE_OPEN_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
+  /* 开/闭标签字面（含 </world_edit>）——hide 的就地清理/泄漏判定要连闭标签字面一起认。 */
+  const WE_ANY_RE = /[<＜]\s*[\/／]?\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
+  const WE_FENCED_BLOCK_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n(?:[ \t]*\n)*[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n(?:[ \t]*\n)*[ \t]*```[ \t]*(?=\n|$)/gi;
+  const WE_BLOCK_RE = /(`[^`\n]*`)|[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*/gi;
+  /* v6.5.0：未闭合尾支持行内（前缀可空）—— 「正文<world_edit>…」也能剥掉，保留前面的正文 */
+  const WE_STREAM_TAIL_RE = /(^[ \t]*|\n[ \t]*|<\/[A-Za-z0-9_-]+>[ \t]*)?[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i;
+
+  /* 3A-1：触发词扫描前先剥离 <world_edit> 区块（只改临时扫描副本，绝不改动 chat[i].mes 原文），
+   * 避免 AI 后台静默建/改未出场条目时把名字留在原始 mes 里导致下一轮自触发。 */
+  const WE_SCAN_FENCE_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n[ \t]*```[ \t]*(?=\n|$)/gi;
+  const WE_SCAN_BLOCK_RE = /(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
+  const WE_SCAN_TAIL_RE = /(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i;
+
+  function stripWorldEdit(text, opts = {}) {
+    const raw = String(text == null ? '' : text);
+    if (!raw || !WE_OPEN_RE.test(raw)) return raw;
+    let out = raw.replace(WE_FENCED_BLOCK_RE, '');
+    out = out.replace(WE_BLOCK_RE, (m, inlineCode) => (inlineCode ? m : ''));
+    if (opts && opts.streaming) {
+      out = out.replace(WE_STREAM_TAIL_RE, '$1');
+    }
+    if (out !== raw) {
+      out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t\r\n]+$/, '');
+    }
+    return out;
+  }
+
+  function stripWorldEditForScan(text) {
+    const raw = String(text == null ? '' : text);
+    if (!raw || !WE_OPEN_RE.test(raw)) return raw;
+    let out = raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
+    /* v6.5.0：未闭合 <world_edit> 尾兜底（保留行内代码片段不被误剥） */
+    out = out.replace(WE_SCAN_TAIL_RE, (m, code) => (code ? m : ''));
+    return out;
+  }
+
+  const INPUT_TAG_OPEN_RE = /^(?:【|\[)\s*(剧情|设定)\s*[:：]/;
+
+  function scanInputTags(text) {
+    const raw = String(text == null ? '' : text);
+    if (!raw || (raw.indexOf('剧情') < 0 && raw.indexOf('设定') < 0)) return [];
+    const tags = [];
+    const len = raw.length;
+    let i = 0;
+    let atLineStart = true;
+    while (i < len) {
+      const ch = raw[i];
+      // Skip fenced code blocks (``` or more at line start)
+      if (atLineStart && ch === '`') {
+        let tickEnd = i;
+        while (tickEnd < len && raw[tickEnd] === '`') tickEnd++;
+        const tickCount = tickEnd - i;
+        if (tickCount >= 3) {
+          let j = tickEnd;
+          let closePos = -1;
+          let lineStart = false;
+          while (j < len) {
+            if (raw[j] === '\n' || raw[j] === '\r') {
+              lineStart = true;
+              j++;
+              continue;
+            }
+            if (lineStart && raw[j] === '`') {
+              let k = j;
+              while (k < len && raw[k] === '`') k++;
+              if (k - j >= tickCount) {
+                closePos = k;
+                break;
+              }
+              j = k;
+              lineStart = false;
+              continue;
+            }
+            if (lineStart && raw[j] !== ' ' && raw[j] !== '\t') {
+              lineStart = false;
+            }
+            j++;
+          }
+          i = closePos >= 0 ? closePos : len;
+          atLineStart = false;
+          continue;
+        }
+      }
+      // Skip inline code spans (`...` within a single line)
+      if (ch === '`') {
+        let j = i + 1;
+        while (j < len && raw[j] !== '`' && raw[j] !== '\n' && raw[j] !== '\r') j++;
+        if (j < len && raw[j] === '`') {
+          i = j + 1;
+          atLineStart = false;
+          continue;
+        }
+      }
+      if (ch === '【' || ch === '[') {
+        const m = INPUT_TAG_OPEN_RE.exec(raw.slice(i));
+        if (m) {
+          const openChar = ch;
+          const closeChar = ch === '【' ? '】' : ']';
+          const kind = m[1] === '设定' ? 'setting' : 'plot';
+          const contentStart = i + m[0].length;
+          let depth = 1;
+          let j = contentStart;
+          while (j < len && depth > 0) {
+            if (raw[j] === openChar) depth++;
+            else if (raw[j] === closeChar) depth--;
+            j++;
+          }
+          if (depth === 0) {
+            const contentEnd = j - 1;
+            tags.push({
+              kind,
+              start: i,
+              end: j,
+              contentStart,
+              contentEnd,
+              content: raw.slice(contentStart, contentEnd).trim(),
+            });
+            i = j;
+            atLineStart = false;
+            continue;
+          }
+          // Unclosed tag: ignore without swallowing remaining text
+        }
+      }
+      atLineStart = (ch === '\n' || ch === '\r');
+      i++;
+    }
+    return tags;
+  }
+
+  function extractInputTags(text, kind) {
+    const tags = scanInputTags(text);
+    const out = [];
+    for (const t of tags) {
+      if (kind && t.kind !== kind) continue;
+      if (t.content) out.push(t.content);
+    }
+    return out;
+  }
+
+  function stripInputTags(text, opts = {}) {
+    const raw = String(text == null ? '' : text);
+    if (!raw) return raw;
+    const stripPlot = !opts || opts.plot !== false;
+    const stripSetting = !opts || opts.setting !== false;
+    if (!stripPlot && !stripSetting) return raw;
+    const tags = scanInputTags(raw).filter((t) => (t.kind === 'plot' ? stripPlot : stripSetting));
+    if (!tags.length) return raw;
+    let out = '';
+    let cursor = 0;
+    for (const t of tags) {
+      let s = t.start;
+      let e = t.end;
+      while (s > cursor && (raw[s - 1] === ' ' || raw[s - 1] === '\t')) s--;
+      while (e < raw.length && (raw[e] === ' ' || raw[e] === '\t')) e++;
+      out += raw.slice(cursor, s);
+      cursor = e;
+    }
+    out += raw.slice(cursor);
+    if (out !== raw) {
+      out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    }
+    return out;
+  }
+
+  function stripPlotDirectives(text) {
+    return stripInputTags(text, { plot: true, setting: false });
+  }
+
+  function insertInputTagAtSelection(value, selStart, selEnd, label = '剧情') {
+    const str = String(value == null ? '' : value);
+    const len = str.length;
+    const rawStart = (typeof selStart === 'number' && Number.isFinite(selStart)) ? selStart : len;
+    const rawEnd = (typeof selEnd === 'number' && Number.isFinite(selEnd)) ? selEnd : rawStart;
+    const s = Math.max(0, Math.min(len, Math.min(rawStart, rawEnd)));
+    const e = Math.max(0, Math.min(len, Math.max(rawStart, rawEnd)));
+    const selected = str.slice(s, e);
+    const tagLabel = (label === '设定' || label === 'setting') ? '设定' : '剧情';
+    const prefix = '【' + tagLabel + '：';
+    const suffix = '】';
+    const inserted = prefix + selected + suffix;
+    const nextValue = str.slice(0, s) + inserted + str.slice(e);
+    const caret = selected.length > 0 ? (s + inserted.length) : (s + prefix.length);
+    return { value: nextValue, start: caret, end: caret };
+  }
+
+  function insertPlotTagAtSelection(value, selStart, selEnd) {
+    return insertInputTagAtSelection(value, selStart, selEnd, '剧情');
+  }
+
+  /* 归一分类配置（存 chatMetadata.sjda_cats = { v:1, cats: { 分类: { off?:true, prompt?:string } } }） */
+  function normCatsMapWith(raw, catNames, defaultPrompts) {
+    let o = raw;
+    if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { o = null; } }
+    const src = (o && typeof o === 'object')
+      ? ((o.cats && typeof o.cats === 'object' && !Array.isArray(o.cats)) ? o.cats : (Array.isArray(o) ? {} : o))
+      : {};
+    const out = {};
+    for (const cat of catNames) {
+      const one = src[cat];
+      if (!one || typeof one !== 'object') continue;
+      const off = one.off === true || one.off === 'true' || one.off === 1;
+      let prompt = String(one.prompt == null ? '' : one.prompt).replace(/\r\n?/g, '\n').trim();
+      if (prompt && prompt === String(defaultPrompts[cat] || '').trim()) prompt = '';
+      if (!off && !prompt) continue;
+      const it = {};
+      if (off) it.off = true;
+      if (prompt) it.prompt = prompt;
+      out[cat] = it;
+    }
+    return out;
+  }
+  /* ---- [end ext/shared.js] ---- */
   const SCHEMA_VER = 2;
   const CAT_DEFS = [
     { name: '世界规则', fields: [ { k: '适用范围', req: true, t: 'line' }, { k: '规则内容', req: true, t: 'text' } ] },
@@ -165,25 +390,7 @@ export function bootEditor() {
   const CATS_KEY = 'sjda_cats';
   /* 归一分类配置（存 chatMetadata.sjda_cats = { v:1, cats: { 分类: { off?:true, prompt?:string } } }） */
   function normCatsMapE(raw) {
-    let o = raw;
-    if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { o = null; } }
-    const src = (o && typeof o === 'object')
-      ? ((o.cats && typeof o.cats === 'object' && !Array.isArray(o.cats)) ? o.cats : (Array.isArray(o) ? {} : o))
-      : {};
-    const out = {};
-    for (const cat of CAT_NAMES) {
-      const one = src[cat];
-      if (!one || typeof one !== 'object') continue;
-      const off = one.off === true || one.off === 'true' || one.off === 1;
-      let prompt = String(one.prompt == null ? '' : one.prompt).replace(/\r\n?/g, '\n').trim();
-      if (prompt && prompt === String(CAT_DEFAULT_PROMPTS[cat] || '').trim()) prompt = '';
-      if (!off && !prompt) continue;
-      const it = {};
-      if (off) it.off = true;
-      if (prompt) it.prompt = prompt;
-      out[cat] = it;
-    }
-    return out;
+    return normCatsMapWith(raw, CAT_NAMES, CAT_DEFAULT_PROMPTS);
   }
   function readCatsCfg() {
     try {
@@ -2689,18 +2896,7 @@ export function bootEditor() {
     return { hits, changed };
   }
 
-  /* 3A-1：触发词扫描前先剥离 <world_edit> 区块（只改临时扫描副本，绝不改动 chat[i].mes 原文），
-   * 避免 AI 后台静默建/改未出场条目时把名字留在原始 mes 里导致下一轮自触发。 */
-  const WE_SCAN_FENCE_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n[ \t]*```[ \t]*(?=\n|$)/gi;
-  const WE_SCAN_BLOCK_RE = /(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
-  function stripWorldEditForScan(text) {
-    const raw = String(text == null ? '' : text);
-    if (!raw || !/[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i.test(raw)) return raw;
-    let out = raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
-    /* v6.5.0：未闭合 <world_edit> 尾兜底（保留行内代码片段不被误剥） */
-    out = out.replace(/(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i, (m, code) => (code ? m : ''));
-    return out;
-  }
+  /* 3A-1：触发词扫描前先剥离 <world_edit> 区块的 WE_SCAN_* / stripWorldEditForScan 已收口到 ext/shared.js。 */
 
   /* ---------- v5.3.3 强制注入（本轮点名）----------
    * 作者在条目卡点「强制注入」→ 本轮（含重新生成 / swipe）注入一定带上该条目，
@@ -4391,89 +4587,7 @@ export function bootEditor() {
       '- <user> 的条目已作为普通角色列在设定中，照其性格、关系、处境演绎即可。',
     ].join('\n'),
   };
-  const INPUT_TAG_OPEN_RE = /^(?:【|\[)\s*(剧情|设定)\s*[:：]/;
-  function scanInputTags(text) {
-    const raw = String(text == null ? '' : text);
-    if (!raw || (raw.indexOf('剧情') < 0 && raw.indexOf('设定') < 0)) return [];
-    const tags = [];
-    const len = raw.length;
-    let i = 0;
-    let atLineStart = true;
-    while (i < len) {
-      const ch = raw[i];
-      if (atLineStart && ch === '`') {
-        let tickEnd = i;
-        while (tickEnd < len && raw[tickEnd] === '`') tickEnd++;
-        const tickCount = tickEnd - i;
-        if (tickCount >= 3) {
-          let j = tickEnd;
-          let closePos = -1;
-          let lineStart = false;
-          while (j < len) {
-            if (raw[j] === '\n' || raw[j] === '\r') { lineStart = true; j++; continue; }
-            if (lineStart && raw[j] === '`') {
-              let k = j;
-              while (k < len && raw[k] === '`') k++;
-              if (k - j >= tickCount) { closePos = k; break; }
-              j = k; lineStart = false; continue;
-            }
-            if (lineStart && raw[j] !== ' ' && raw[j] !== '\t') lineStart = false;
-            j++;
-          }
-          i = closePos >= 0 ? closePos : len;
-          atLineStart = false;
-          continue;
-        }
-      }
-      if (ch === '`') {
-        let j = i + 1;
-        while (j < len && raw[j] !== '`' && raw[j] !== '\n' && raw[j] !== '\r') j++;
-        if (j < len && raw[j] === '`') { i = j + 1; atLineStart = false; continue; }
-      }
-      if (ch === '【' || ch === '[') {
-        const m = INPUT_TAG_OPEN_RE.exec(raw.slice(i));
-        if (m) {
-          const openChar = ch;
-          const closeChar = ch === '【' ? '】' : ']';
-          const kind = m[1] === '设定' ? 'setting' : 'plot';
-          const contentStart = i + m[0].length;
-          let depth = 1;
-          let j = contentStart;
-          while (j < len && depth > 0) {
-            if (raw[j] === openChar) depth++;
-            else if (raw[j] === closeChar) depth--;
-            j++;
-          }
-          if (depth === 0) {
-            const contentEnd = j - 1;
-            tags.push({
-              kind,
-              start: i,
-              end: j,
-              contentStart,
-              contentEnd,
-              content: raw.slice(contentStart, contentEnd).trim(),
-            });
-            i = j;
-            atLineStart = false;
-            continue;
-          }
-        }
-      }
-      atLineStart = (ch === '\n' || ch === '\r');
-      i++;
-    }
-    return tags;
-  }
-  function extractInputTags(text, kind) {
-    const tags = scanInputTags(text);
-    const out = [];
-    for (const t of tags) {
-      if (kind && t.kind !== kind) continue;
-      if (t.content) out.push(t.content);
-    }
-    return out;
-  }
+  /* INPUT_TAG_OPEN_RE / scanInputTags / extractInputTags 已收口到 ext/shared.js（由构建器自动内联）。 */
   function latestUserMessageText() {
     try {
       const arr = ctx().chat || [];

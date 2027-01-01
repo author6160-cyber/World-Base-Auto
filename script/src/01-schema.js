@@ -48,25 +48,7 @@
   const CATS_KEY = 'sjda_cats';
   /* 归一分类配置（存 chatMetadata.sjda_cats = { v:1, cats: { 分类: { off?:true, prompt?:string } } }） */
   function normCatsMapE(raw) {
-    let o = raw;
-    if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { o = null; } }
-    const src = (o && typeof o === 'object')
-      ? ((o.cats && typeof o.cats === 'object' && !Array.isArray(o.cats)) ? o.cats : (Array.isArray(o) ? {} : o))
-      : {};
-    const out = {};
-    for (const cat of CAT_NAMES) {
-      const one = src[cat];
-      if (!one || typeof one !== 'object') continue;
-      const off = one.off === true || one.off === 'true' || one.off === 1;
-      let prompt = String(one.prompt == null ? '' : one.prompt).replace(/\r\n?/g, '\n').trim();
-      if (prompt && prompt === String(CAT_DEFAULT_PROMPTS[cat] || '').trim()) prompt = '';
-      if (!off && !prompt) continue;
-      const it = {};
-      if (off) it.off = true;
-      if (prompt) it.prompt = prompt;
-      out[cat] = it;
-    }
-    return out;
+    return normCatsMapWith(raw, CAT_NAMES, CAT_DEFAULT_PROMPTS);
   }
   function readCatsCfg() {
     try {
