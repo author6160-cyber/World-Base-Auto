@@ -826,7 +826,7 @@
     const LAW_SKIP = ['世界规则', '律法制度', '力量体系'];
     const permCandidates = [];
     let permTotal = 0;
-    for (const c of ((base && base.cats) || [])) {
+    for (const c of ((b && b.cats) || [])) {
       if (!c || c.name === REL_CAT_NAME || LAW_SKIP.indexOf(String(c.name || '')) >= 0) continue;
       for (const it of (c.items || [])) {
         if (!it || it.rel || isPlayerItem(it) || !isItemOn(it)) continue;

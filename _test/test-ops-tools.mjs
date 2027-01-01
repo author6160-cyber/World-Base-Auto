@@ -387,6 +387,10 @@ await (async () => {
     && !!hLock && hLock.toTitleTrig === false
     && !heavy.some((x) => x.itemId === 'g_trig' || x.itemId === 'w_law'),
     JSON.stringify(heavy));
+  const resNoArg = api.auditBaseLocal();
+  check('无参调用 auditBaseLocal() 同样命中 perm_heavy（使用兜底变量 b）',
+    resNoArg.items.some((x) => x.code === 'perm_heavy' && x.itemId === 'g_big'),
+    JSON.stringify(resNoArg.items.filter((x) => x.code === 'perm_heavy')));
   const convLock = api.auditConvertToTitleTrigger('g_big_lock');
   check('auditConvertToTitleTrigger 拒绝锁定条目', convLock.ok === false, JSON.stringify(convLock));
   const snapBefore = api.trashList().filter((x) => x && x.kind === 'all').length;

@@ -1624,8 +1624,12 @@
       const k = String((e && e.k) || '?');
       const brief = k === 'r'
         ? ('f=' + (e.f || 0) + ' n=' + (e.n || 0) + ' ok=' + (e.ok || 0) + ' sk=' + (e.sk || 0))
-        : ('len=' + (e.len || 0));
-      lines.push('- [' + ts + '] [' + k + '] ' + brief);
+        : (k === 'i'
+          ? ('n=' + (e.n || 0) + ' chars=' + (e.c || 0) + (e.g ? ' goal=1' : ''))
+          : (k === 'w'
+            ? ('warn=' + diagSanitizeErrText(e.m || ''))
+            : ''));
+      lines.push('- [' + ts + '] [' + k + ']' + (brief ? ' ' + brief : ''));
     }
     return lines.join('\n');
   }

@@ -49,8 +49,8 @@
     if (holder) holder.innerHTML = buildPanelHtml();
     // 视图可能变了（总览 ↔ 详情）→ 同步视图类（决定哪些外壳收起）
     syncViewClass();
-    // 整块重建后 root 的类还在 → 必须按当前 searchQuery 重新同步（否则清除搜索后选择栏仍被藏）
-    if (root.classList) root.classList.toggle('sjda-searching', !!searchQuery);
+    // 整块重建后 root 的类还在 → 必须按当前 searchQuery / quickFilter 重新同步（否则清除搜索后选择栏仍被藏，或仅点胶囊时类丢失）
+    if (root.classList) root.classList.toggle('sjda-searching', !!(searchQuery || (typeof quickFilter !== 'undefined' && quickFilter)));
     if (keep > 0) {
       const newWrap = root.querySelector('.sjda-body-wrap');
       if (newWrap) {

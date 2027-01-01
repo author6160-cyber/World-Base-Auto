@@ -5566,11 +5566,15 @@ console.log('\n=== 43. v6.19.0：Token 预算分级压缩、动态规则瘦身�
     o.mgrLast = { floor: 3, n: 1, skipN: 0, err: '条目「绝密角色名ABC」解析失败' };
     h.api.writeOps(o);
     h.api.diagPush({ k: 'r', f: 3, n: 1, ok: 1, sk: 0, d: ['隐私明细不可出现DEF'], s: [{ r: '原始行GHI', w: '原因JKL' }] });
+    h.api.diagPush({ k: 'i', t: Date.now(), c: 1234, n: 5, g: 1 });
+    h.api.diagPush({ k: 'w', t: Date.now(), m: '条目「隐藏名ZZZ」异常' });
     const rep = h.api.diagSanitizedReport();
-    check('43.4 diagSanitizedReport 含版本/模式/统计/LOD/体检且严禁泄漏标题/秘密/正文/原始日志明细',
+    check('43.4 diagSanitizedReport 含版本/模式/统计/LOD/体检及准确 i/w 日志摘要，严禁泄漏标题/秘密/正文/原始日志明细',
       rep.includes('v6.19.0') && rep.includes('本地体检：') && rep.includes('最近注入 LOD：') && rep.includes('sjda_ops：')
+      && rep.includes('chars=1234') && rep.includes('n=5') && rep.includes('goal=1') && !rep.includes('len=0')
       && !rep.includes('锁定乙') && !rep.includes('秘密丙') && !rep.includes('绝密身份内容XYZ')
-      && !rep.includes('绝密角色名ABC') && !rep.includes('隐私明细不可出现DEF') && !rep.includes('原始行GHI'),
+      && !rep.includes('绝密角色名ABC') && !rep.includes('隐私明细不可出现DEF') && !rep.includes('原始行GHI')
+      && !rep.includes('隐藏名ZZZ'),
       rep);
   }
 }

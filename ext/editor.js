@@ -9608,7 +9608,7 @@ export function bootEditor() {
     const LAW_SKIP = ['世界规则', '律法制度', '力量体系'];
     const permCandidates = [];
     let permTotal = 0;
-    for (const c of ((base && base.cats) || [])) {
+    for (const c of ((b && b.cats) || [])) {
       if (!c || c.name === REL_CAT_NAME || LAW_SKIP.indexOf(String(c.name || '')) >= 0) continue;
       for (const it of (c.items || [])) {
         if (!it || it.rel || isPlayerItem(it) || !isItemOn(it)) continue;
@@ -11386,8 +11386,8 @@ export function bootEditor() {
     if (holder) holder.innerHTML = buildPanelHtml();
     // 视图可能变了（总览 ↔ 详情）→ 同步视图类（决定哪些外壳收起）
     syncViewClass();
-    // 整块重建后 root 的类还在 → 必须按当前 searchQuery 重新同步（否则清除搜索后选择栏仍被藏）
-    if (root.classList) root.classList.toggle('sjda-searching', !!searchQuery);
+    // 整块重建后 root 的类还在 → 必须按当前 searchQuery / quickFilter 重新同步（否则清除搜索后选择栏仍被藏，或仅点胶囊时类丢失）
+    if (root.classList) root.classList.toggle('sjda-searching', !!(searchQuery || (typeof quickFilter !== 'undefined' && quickFilter)));
     if (keep > 0) {
       const newWrap = root.querySelector('.sjda-body-wrap');
       if (newWrap) {
@@ -17019,8 +17019,12 @@ export function bootEditor() {
       const k = String((e && e.k) || '?');
       const brief = k === 'r'
         ? ('f=' + (e.f || 0) + ' n=' + (e.n || 0) + ' ok=' + (e.ok || 0) + ' sk=' + (e.sk || 0))
-        : ('len=' + (e.len || 0));
-      lines.push('- [' + ts + '] [' + k + '] ' + brief);
+        : (k === 'i'
+          ? ('n=' + (e.n || 0) + ' chars=' + (e.c || 0) + (e.g ? ' goal=1' : ''))
+          : (k === 'w'
+            ? ('warn=' + diagSanitizeErrText(e.m || ''))
+            : ''));
+      lines.push('- [' + ts + '] [' + k + ']' + (brief ? ' ' + brief : ''));
     }
     return lines.join('\n');
   }
