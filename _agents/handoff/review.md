@@ -1,17 +1,25 @@
-# Review — T-014（v6.20.0 第三期工程防退化基建、单源共享与模块拆薄、桌面端退役 · Round 1 一次通过）
+# Planner 验收结论 — Task T-014b（v6.20.0 · Round 1）
 
-- **verdict**: `APPROVED`
-- **round**: `1`
-- **reviewedCommit**: `5883d6e`
-- **终验结论**：全部 5 项交付（3A-1/3A-2/3A-3/3B/4B）一次精准落地、零缺陷零回归，全部构建守卫与测试 0 失败，准予结项（`DONE`）。
+- **结论**：**APPROVED / DONE**
+- **验收提交**：`dev @ 386ad54`
+- **验收日期**：2027-01-01
+- **分支与版本**：`dev`（`main` 未触碰）；`VERSION` / `manifest.json` / `package.json` = `6.20.0`
 
-## 逐项复核结果
-1. **3A-1 单源共享模块（`ext/shared.js`）**：零 `import`、顶层具名导出、自动内联注入编辑器产物；`index.js` 导入并保持全部 8 个公开导出（`EXPORTS_OK: true`）；`01-schema.js` 与 `04-story-inject.js` 重复实现已彻底移除。
-2. **3A-2 巨型模块无损拆薄**：`10-subapi.js` 精确拆为 `09b-panel-actions.js`（284 行）+ `10-subapi-org.js`（1182 行）+ `10a-subapi-mgr.js`（1416 行）并删除旧文件；`11-sheets-export.js` 精确拆出 `11b-panel-events.js`（1101 行），零丢行、零行为偏移。
-3. **3A-3 构建统一与版本联动**：`ext/build-ext.mjs` 导出 `buildRulesArtifacts` + `isMain` 守卫 + `manifest.json`/`package.json` 版本同步校验；`books/build.mjs` 直接复用。
-4. **3B 统一测试入口与 CI**：`_test/run-all.mjs`（支持 `--strict` 零 SKIP 门禁）、极简 `package.json`（含 `jsdom`）、`.github/workflows/ci.yml`（Node 22 严格门禁）配置规范无误。
-5. **4B 桌面端退役**：`桌面编辑器.html` 与 `_test/test-desktop.mjs` 已删除，`_test/test-drift.mjs` 升级至 72/0（含退役反回潮与 v6.20.0 工程化守卫），`经验库/废案.md` 新增 §17 归档。
-6. **验证与红线核对**：
-   - `node _test/run-all.mjs`：**19 PASS / 12 SKIP / 0 FAIL**（**1049 断言通过 / 0 失败**）；
-   - `node _test/audit-injection.mjs`：与 v6.19.0 基准逐字一致（动态规则 397 字，0 退化）；
-   - 禁改清单文件 `git diff` 为零，无 `node_modules/` 入仓，全仓纯 LF，`main` 未触碰。
+## 1. 逐项核查结果
+1. **`_test/test-extension.mjs`（121/1 → 122/0）**：
+   - 确认原失败断言为 `★ 流式期间未闭合 <world_edit> 实时隐藏`（第 375 行）。
+   - 根因属实：`v6.18.0`（T-012）在 `index.js` 引入了 `STREAM_HIDE_THROTTLE_MS = 80` 尾沿节流，旧用例同步直读 DOM 未等待节流触发。补齐 `await new Promise((r) => setTimeout(r, 120))` 与 §14 节流契约完全一致，无弱化断言。
+2. **`_test/test-ui-v2.mjs`（崩溃 → 373/0）**：
+   - `v6.10.0` 块（第 2649–2694 行）补齐局部 `sleep`、`openP()` → `openCur()`、`dom.window.Event` → `parentWin.Event`，与同文件既有夹具写法一致。
+   - 第 145–146 行人物表单字段顺序同步补入 `技能`（`衣装` 后）与 `秘密`（`规划进展` 后），已对照 `script/src/01-schema.js` 核实为 `v6.13.0` 真实顺序。
+3. **`_test/run-all.mjs`**：
+   - 失败详情前置摘录关键错行（最多 20 行）再附尾 30 行，有效防止 CI 日志被噪声淹没。
+   - 非阻塞备注：正则 `/(^|\s)(FAIL|✗|❌)\b|.../` 对非词字符 `✗`/`❌` 后接空格时 `\b` 不触发，但全部 `_test/test-*.mjs` 失败均使用 `  FAIL  ` 前缀可正常命中，且构建脚本输出短于 30 行完整落在尾日志中，不影响门禁。
+4. **范围与红线**：
+   - 改动严格限定在 `_test/run-all.mjs`、`_test/test-extension.mjs`、`_test/test-ui-v2.mjs` 及交接文件；生产源码与 Out of Scope 文件 0 改动；无 `node_modules/` 与 `package-lock.json` 入仓；全仓纯 LF；`main` 未触碰。
+
+## 2. 独立复验记录（Planner 本地含 `jsdom` 实跑 + CI 实查）
+- `npm run check`：**PASS**（产物 = 源，`manifest.json` / `package.json` = `6.20.0`）。
+- `npm run test:strict`：**31 PASS / 0 SKIP / 0 FAIL**，断言汇总 **1671 通过 / 0 失败**（66.2s；所有 12 项此前 SKIP 的 `jsdom` 用例已首次在本地与 CI 双端全绿）。
+- `node _test/audit-injection.mjs`：**PASS**（动态规则 = 397 字符，与 v6.19.0/v6.20.0 基准逐字一致）。
+- GitHub Actions `dev` 分支 run `53145590764`（提交 `386ad54`）：**`completed / success`**（1m1s）。

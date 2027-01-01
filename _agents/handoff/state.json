@@ -17,9 +17,9 @@
     "title": "修复 CI test:strict 门禁失败（test-extension.mjs 与 test-ui-v2.mjs）并补全全量 jsdom 验证",
     "docPath": "_docs/方案-v6.20.0-工程防退化基建与桌面端退役.md",
     "mode": "planned",
-    "phase": "READY_FOR_REVIEW",
+    "phase": "DONE",
     "round": 1,
-    "updatedAt": "2027-01-01T13:33:00Z",
-    "updatedBy": "worker"
+    "updatedAt": "2027-01-01T13:42:00Z",
+    "updatedBy": "planner"
   }
 }
