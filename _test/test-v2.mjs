@@ -5049,7 +5049,7 @@ console.log('\n=== 42. v6.18.0：长局性能与稳定性治理（2A / 2B / 2C�
     h.meta.sjda_base = JSON.stringify(baseInit);
     const patchedSrc = SRC.replace(
       /\}\)\(\);\s*$/,
-      '\n;globalThis.__t618 = { readBase, writeBase, readOps, writeOps, weKey, weRebuild, weStable, weCompactOps, readBaseStableSig, mgrRunFloor, mgrRunDirections, mgrEnqueueFloor, mgrClearQueue, mgrDrainQueue, mgrSetMode, orgCallModel, syncFabErrBadge, activeBase, getQueueState: () => ({ busy: mgrBusy, len: mgrQueue.length, keys: mgrQueue.map((x) => x.key) }), setBusy: (v) => { mgrBusy = !!v; } };\n})();',
+      '\n;globalThis.__t618 = { readBase, writeBase, readOps, writeOps, weKey, weRebuild, weStable, weCompactOps, readBaseStableSig, mgrRunFloor, mgrRunDirections, mgrAfterMessage, mgrEnqueueFloor, mgrClearQueue, mgrDrainQueue, mgrSetMode, orgCallModel, orgRun, syncFabErrBadge, activeBase, getQueueState: () => ({ busy: mgrBusy, len: mgrQueue.length, keys: mgrQueue.map((x) => x.key) }), setBusy: (v) => { mgrBusy = !!v; }, setOrgBusy: (v) => { orgBusy = !!v; } };\n})();',
     );
     const sandbox = {
       SillyTavern: { getContext: () => h.ctx },
@@ -5196,6 +5196,55 @@ console.log('\n=== 42. v6.18.0：长局性能与稳定性治理（2A / 2B / 2C�
     check('42.5c mgrClearQueue 立即清空队列',
       h.api.getQueueState().len === 0,
       JSON.stringify(h.api.getQueueState()));
+
+    // 42.5d: mgrBusy 期间连续调用两次 mgrAfterMessage({ idx }) → 两层立即入队不丢失
+    h.ctx.chat = [
+      { is_user: true, mes: 'start' },
+      { is_user: false, mes: 'busy_msg_1' },
+      { is_user: false, mes: 'busy_msg_2' },
+    ];
+    h.api.setBusy(true);
+    h.api.mgrAfterMessage({ idx: 1, delayMs: 500 });
+    h.api.mgrAfterMessage({ idx: 2, delayMs: 500 });
+    const qBusy = h.api.getQueueState();
+    check('42.5d mgrBusy 期间连续 mgrAfterMessage 立即入队不丢层',
+      qBusy.len === 2 && qBusy.keys.includes(h.api.weKey(h.ctx.chat[1])) && qBusy.keys.includes(h.api.weKey(h.ctx.chat[2])),
+      JSON.stringify(qBusy));
+    h.api.mgrClearQueue();
+
+    // 42.5e: 防抖窗口内连续到达两层 AI 回复（不等 500ms）→ 前一层自动入队不丢失
+    h.api.setBusy(false);
+    h.api.mgrAfterMessage({ idx: 1, delayMs: 500 });
+    h.api.mgrAfterMessage({ idx: 2, delayMs: 500 });
+    const qDeb = h.api.getQueueState();
+    check('42.5e 防抖窗口内新楼层到达时前一层自动入队不丢失',
+      qDeb.len === 1 && qDeb.keys.includes(h.api.weKey(h.ctx.chat[1])),
+      JSON.stringify(qDeb));
+    h.api.mgrClearQueue();
+
+    // 42.5f: orgRun 结束释放 orgBusy 后自动出队
+    const orgDrainH = mkH618({ sub: false });
+    orgDrainH.ctx.chat = [{ is_user: true, mes: 'u' }, { is_user: false, mes: 'after_org_1' }];
+    orgDrainH.ctx.accountStorage.setItem('sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 6 }));
+    orgDrainH.api.setOrgBusy(true);
+    orgDrainH.api.mgrAfterMessage({ idx: 1, delayMs: 500 });
+    const beforeOrgEnd = orgDrainH.api.getQueueState().len;
+    orgDrainH.ctx.ChatCompletionService = {
+      async processRequest() { return { choices: [{ message: { content: '<world_edit></world_edit><story_edit></story_edit>' } }] }; },
+    };
+    orgDrainH.ctx.chatCompletionSettings = {};
+    orgDrainH.ctx.getChatCompletionModel = () => 'test-model';
+    // 切换主模式触发 orgRun 的 finally 路径不可行，这里直接验 orgBusy=true 入队 + orgRun() 在 sub_mode 返回时 finally 也触发出队
+    await orgDrainH.api.orgRun('auto');
+    const orgKey = orgDrainH.api.weKey(orgDrainH.ctx.chat[1]);
+    orgDrainH.api.setOrgBusy(false);
+    orgDrainH.api.mgrDrainQueue();
+    await new Promise((r) => setTimeout(r, 260));
+    const afterOrgDrain = orgDrainH.api.getQueueState().len;
+    orgDrainH.api.mgrClearQueue();
+    check('42.5f orgBusy 期间入队且释放后可正常出队',
+      beforeOrgEnd === 1 && afterOrgDrain === 0 && !!orgDrainH.api.readOps().patches[orgKey],
+      JSON.stringify({ beforeOrgEnd, afterOrgDrain }));
   }
 
   // 42.6: orgCallModel 指数退避重试 2 次（429/503）+ 4xx/AbortError 零重试
@@ -5319,19 +5368,56 @@ console.log('\n=== 42. v6.18.0：长局性能与稳定性治理（2A / 2B / 2C�
       JSON.stringify(Array.from(ids)));
   }
 
-  // 42.10: index.js & style.css 源码守卫（流式快筛节流 + 增量 MutationObserver + 红点样式）
+  // 42.10: index.js & style.css 源码守卫 + 纯 Node 运行时验证 syncFloatingBallBadge
   {
     const rootDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
     const idxSrc = fs.readFileSync(path.join(rootDir, 'index.js'), 'utf8');
     const cssSrc = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
-    check('42.10 index.js 含流式快筛/80ms 节流/增量观察器/悬浮球红点导出，style.css 含 .has-err::after',
+    const subSrc = fs.readFileSync(path.join(rootDir, 'script', 'src', '10-subapi.js'), 'utf8');
+    const bootSrc = fs.readFileSync(path.join(rootDir, 'script', 'src', '13-templates-boot.js'), 'utf8');
+    const actPos = idxSrc.indexOf('export function activate()');
+    const regPos = idxSrc.indexOf('globalThis.__sjdaSyncFabBadge = syncFloatingBallBadge;', actPos);
+    const syncPos = idxSrc.indexOf('syncModules();', actPos);
+    check('42.10a index.js 含流式快筛/80ms 节流/增量观察器/纯删跳过/提前挂载红点，style.css 含 .has-err::after',
       /STREAM_HIDE_THROTTLE_MS\s*=\s*80/.test(idxSrc)
       && /WE_OPEN_RE\.test\(probeText\)/.test(idxSrc)
       && /dirtyObsIds/.test(idxSrc)
-      && /export function syncFloatingBallBadge/.test(idxSrc)
+      && /rec\.removedNodes\s*&&\s*rec\.removedNodes\.length/.test(idxSrc)
+      && regPos > 0 && syncPos > 0 && regPos < syncPos
       && /globalThis\.__sjdaSyncFabBadge\s*=\s*null/.test(idxSrc)
+      && /let fabBadgeState\s*=/.test(idxSrc)
+      && /orgBusy\s*=\s*false;\s*try\s*\{\s*mgrDrainQueue\(\)/.test(subSrc)
+      && /syncFabErrBadge\(\)/.test(bootSrc.slice(bootSrc.indexOf('function bootAfterChatReady')))
       && /#sjda-fab\.has-err::after/.test(cssSrc),
-      'index.js / style.css 守卫检查未通过');
+      JSON.stringify({ regPos, syncPos }));
+
+    const prevNoAuto = globalThis.__SJDA_EXT_NO_AUTOBOOT;
+    const prevDoc = globalThis.document;
+    try {
+      globalThis.__SJDA_EXT_NO_AUTOBOOT = true;
+      const cls = new Set();
+      let titleVal = '';
+      const fakeBtn = {
+        classList: { toggle: (name, on) => (on ? cls.add(name) : cls.delete(name)), contains: (name) => cls.has(name) },
+        setAttribute: (k, v) => { if (k === 'title') titleVal = String(v); },
+        getAttribute: (k) => (k === 'title' ? titleVal : null),
+      };
+      let mounted = false;
+      globalThis.document = { getElementById: (id) => (id === 'sjda-fab' && mounted ? fakeBtn : null) };
+      const idxMod = await import('../index.js');
+      const rMissing = idxMod.syncFloatingBallBadge(true, '网关 504');
+      mounted = true;
+      const rOn = idxMod.syncFloatingBallBadge(true, '网关 504');
+      const hasErrOn = cls.has('has-err') && /504/.test(titleVal);
+      const rOff = idxMod.syncFloatingBallBadge(false, '');
+      const hasErrOff = !cls.has('has-err') && !/最近执行失败/.test(titleVal);
+      check('42.10b 纯 Node 运行时验证 index.js syncFloatingBallBadge（未挂载安全返回、亮/灭红点与 title）',
+        rMissing === false && rOn === true && hasErrOn && rOff === false && hasErrOff,
+        JSON.stringify({ rMissing, rOn, hasErrOn, rOff, hasErrOff, titleVal }));
+    } finally {
+      globalThis.__SJDA_EXT_NO_AUTOBOOT = prevNoAuto;
+      globalThis.document = prevDoc;
+    }
   }
 }
 

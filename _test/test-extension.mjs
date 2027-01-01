@@ -969,6 +969,121 @@ console.log('\n=== 10. v6.10.0：stripPlotDirectives / insertPlotTagAtSelection 
   }
 }
 
+console.log('\n=== 14. v6.18.0：红点延迟挂载回放、流式快筛节流与观察器增量/纯删节点 ===');
+{
+  const prevST = globalThis.SillyTavern;
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevMO = globalThis.MutationObserver;
+  try {
+    const dom14 = new JSDOM('<!doctype html><html><body><div id="chat">'
+      + '<div class="mes" mesid="0"><div class="mes_text">hello world</div></div>'
+      + '<div class="mes" mesid="1"><div class="mes_text">正文<world_edit>+ 角色｜甲</world_edit></div></div>'
+      + '</div></body></html>', { url: 'http://localhost/' });
+    const evs = {};
+    const on = (e, cb) => { (evs[e] = evs[e] || []).push(cb); };
+    const emit = (e, ...a) => { for (const cb of (evs[e] || [])) cb(...a); };
+    const chatArr = [
+      { is_user: true, mes: 'hello world' },
+      { is_user: false, mes: '正文<world_edit>+ 角色｜甲</world_edit>' },
+    ];
+    const stCtx = {
+      chat: chatArr,
+      chatMetadata: {},
+      extensionSettings: { world_base_auto: { enableWorldBase: true, builtinHide: true, floatingBall: true, builtinWorldInfo: false } },
+      event_types: {
+        STREAM_TOKEN_RECEIVED: 'stream',
+        GENERATION_ENDED: 'gen_end',
+        CHAT_CHANGED: 'chat_changed',
+      },
+      eventSource: { on, makeLast: on, removeListener() {}, off() {} },
+      setExtensionPrompt() {},
+      saveSettingsDebounced() {},
+      saveMetadataDebounced() {},
+      getCurrentChatId: () => 'c14',
+    };
+    let moCb = null;
+    class MockMO {
+      constructor(cb) { moCb = cb; }
+      observe() {}
+      disconnect() { moCb = null; }
+    }
+    globalThis.SillyTavern = { getContext: () => stCtx };
+    globalThis.document = dom14.window.document;
+    globalThis.window = dom14.window;
+    globalThis.MutationObserver = MockMO;
+
+    // 14.1 先在 #sjda-fab 未挂载时设置红点，再激活挂载后应自动回放 .has-err 与 title
+    extMod.syncFloatingBallBadge(true, '网关超时 504');
+    check('14.1a 未挂载时 syncFloatingBallBadge 安全返回 false 且缓存状态',
+      !dom14.window.document.getElementById('sjda-fab'));
+    extMod.activate();
+    const fabBtn = dom14.window.document.getElementById('sjda-fab');
+    check('14.1b 延迟挂载 #sjda-fab 后自动回放 .has-err 红点与失败摘要 title',
+      !!fabBtn && fabBtn.classList.contains('has-err') && /504/.test(String(fabBtn.getAttribute('title') || '')),
+      fabBtn ? `${fabBtn.className} | ${fabBtn.getAttribute('title')}` : 'no-fab');
+    extMod.syncFloatingBallBadge(false, '');
+    check('14.1c syncFloatingBallBadge(false) 立即移除红点并恢复默认 title',
+      !fabBtn.classList.contains('has-err') && !/最近执行失败/.test(String(fabBtn.getAttribute('title') || '')));
+
+    // 14.2 STREAM_TOKEN_RECEIVED 无 <world_edit> 快筛零 DOM 修改 + 有块 80ms 节流与 GENERATION_ENDED 清除
+    const mes1Text = dom14.window.document.querySelector('.mes[mesid="1"] .mes_text');
+    mes1Text.innerHTML = '纯正文流式片段';
+    emit('stream', '纯正文流式片段');
+    await new Promise((r) => setTimeout(r, 20));
+    check('14.2a 流式正文不含 <world_edit> 时快筛直接跳过',
+      mes1Text.innerHTML === '纯正文流式片段');
+    mes1Text.innerHTML = '正文<world_edit>+ 角色｜乙</world_edit>';
+    emit('stream', '正文<world_edit>+ 角色｜乙</world_edit>');
+    await new Promise((r) => setTimeout(r, 15));
+    check('14.2b 命中 <world_edit> 后进入 80ms 节流等待',
+      mes1Text.innerHTML.includes('world_edit'));
+    await new Promise((r) => setTimeout(r, 95));
+    check('14.2c 节流到期后执行隐藏清洗',
+      !mes1Text.innerHTML.includes('world_edit'));
+    emit('stream', '新流<world_edit>+ 角色｜丙</world_edit>');
+    emit('gen_end');
+    await new Promise((r) => setTimeout(r, 100));
+    check('14.2d GENERATION_ENDED 立即清除节流计时器并完成终态清洗',
+      !mes1Text.innerHTML.includes('world_edit'));
+
+    // 14.3 MutationObserver 纯删节点不触发全量重扫 + 单楼新增节点仅清洗变动楼层
+    const mes0El = dom14.window.document.querySelector('.mes[mesid="0"]');
+    const mes1El = dom14.window.document.querySelector('.mes[mesid="1"]');
+    const mes0Text = mes0El.querySelector('.mes_text');
+    mes0Text.innerHTML = '待测0<world_edit>+ 角色｜零</world_edit>';
+    mes1Text.innerHTML = '待测1<world_edit>+ 角色｜一</world_edit>';
+    if (moCb) {
+      moCb([{
+        type: 'childList',
+        target: dom14.window.document.getElementById('chat'),
+        addedNodes: [],
+        removedNodes: [dom14.window.document.createElement('div')],
+      }]);
+    }
+    await new Promise((r) => setTimeout(r, 55));
+    check('14.3a MutationObserver 纯删节点不触发全量重扫',
+      mes0Text.innerHTML.includes('world_edit') && mes1Text.innerHTML.includes('world_edit'));
+    if (moCb) {
+      moCb([{
+        type: 'childList',
+        target: mes1Text,
+        addedNodes: [dom14.window.document.createElement('span')],
+        removedNodes: [],
+      }]);
+    }
+    await new Promise((r) => setTimeout(r, 55));
+    check('14.3b MutationObserver 单楼变更仅增量清洗对应楼层（mesid=1）',
+      mes0Text.innerHTML.includes('world_edit') && !mes1Text.innerHTML.includes('world_edit'));
+  } finally {
+    try { extMod.teardownExtension(); } catch (e) {}
+    globalThis.SillyTavern = prevST;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.MutationObserver = prevMO;
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log(`结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);

@@ -1695,6 +1695,11 @@ function startChatObserver() {
     if (!isStreamingNow && Array.isArray(records) && records.length) {
       for (const rec of records) {
         if (!rec) continue;
+        if (rec.type === 'childList' && rec.target === chatEl
+          && (!rec.addedNodes || !rec.addedNodes.length)
+          && rec.removedNodes && rec.removedNodes.length) {
+          continue;
+        }
         let matched = false;
         const tid = collectMesIdFromNode(rec.target, chatEl);
         if (tid != null) { dirtyObsIds.add(String(tid)); matched = true; }
@@ -2212,22 +2217,25 @@ function mountFloatingBall() {
   };
 
   doc.body.appendChild(btn);
+  try { syncFloatingBallBadge(fabBadgeState.hasErr, fabBadgeState.tip); } catch (e) {}
   return true;
 }
 
 const FAB_DEFAULT_TITLE = '打开世界基底（自动）面板（可拖拽贴边）';
+let fabBadgeState = { hasErr: false, tip: '' };
 export function syncFloatingBallBadge(hasErr, tip) {
+  const err = !!hasErr;
+  const rawTip = err ? String(tip || '').replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+  fabBadgeState = { hasErr: err, tip: rawTip };
   const doc = getChatDocument();
   if (!doc || typeof doc.getElementById !== 'function') return false;
   const btn = doc.getElementById(FLOATING_BALL_ID);
   if (!btn) return false;
-  const err = !!hasErr;
   if (btn.classList && typeof btn.classList.toggle === 'function') {
     btn.classList.toggle('has-err', err);
   }
-  const shortTip = err ? String(tip || '').replace(/\s+/g, ' ').trim().slice(0, 80) : '';
   const nextTitle = err
-    ? (FAB_DEFAULT_TITLE + '｜副 API 最近执行失败' + (shortTip ? '：' + shortTip : ''))
+    ? (FAB_DEFAULT_TITLE + '｜副 API 最近执行失败' + (rawTip ? '：' + rawTip : ''))
     : FAB_DEFAULT_TITLE;
   if (typeof btn.setAttribute === 'function') btn.setAttribute('title', nextTitle);
   else btn.title = nextTitle;
@@ -2479,10 +2487,10 @@ export function activate() {
   ensureMessageFormatterHook();
   registerChatSurface();
   bindDisplayHooks();
+  globalThis.__sjdaSyncFabBadge = syncFloatingBallBadge;
   syncModules();
   mountSettingsDrawer();
   globalThis.__sjdaExtApplyMode = applyMaintainModeRuntime;
-  globalThis.__sjdaSyncFabBadge = syncFloatingBallBadge;
   globalThis.__worldBaseAutoExt = {
     version: editorHandle ? editorHandle.version : EDITOR_VERSION,
     rulesMode: () => rulesMode,
@@ -2520,6 +2528,7 @@ export function teardownExtension() {
   hideDiag.hookHits = 0; hideDiag.last = null;
   stopChatObserver();
   globalThis.__sjdaExtBuiltinHide = false;
+  fabBadgeState = { hasErr: false, tip: '' };
   try { syncFloatingBallBadge(false, ''); } catch (e) {}
   globalThis.__sjdaSyncFabBadge = null;
   unhookExtAll();

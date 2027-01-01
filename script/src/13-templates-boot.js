@@ -2021,6 +2021,7 @@
     // 先看有没有「默认模板」可带入（只在完全没有设定时才动），没有才退回"预置默认分类"
     if (!applyTemplateIfEmpty()) seedIfEmpty();
     inject();
+    try { syncFabErrBadge(); } catch (e) {}
     /* 旧版留下的 <mind_now> 隐藏正则：启动就清一次（幂等）。
      * 只在「打开面板」时清的话，没开过面板的那一局里它会一直躺在正则表里。 */
     try { cleanupMindNowRegex(); } catch (e) { /* 旧版遗留正则，清不掉也无妨 */ }

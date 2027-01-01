@@ -12420,6 +12420,7 @@ export function bootEditor() {
       return { ok: false, why: m };
     } finally {
       orgBusy = false;
+      try { mgrDrainQueue(); } catch (e) {}
     }
   }
 
@@ -12632,6 +12633,8 @@ export function bootEditor() {
   let mgrQueue = [];
   let mgrDrainTimer = null;
   let mgrTimer = null;
+  let mgrTimerFloorIdx = -1;
+  let mgrTimerFloorKey = '';
   let mgrModeEpoch = 0;
   let mgrRunning = null;
 
@@ -12651,7 +12654,17 @@ export function bootEditor() {
   }
   function mgrClearQueue() {
     mgrQueue.length = 0;
+    mgrTimerFloorIdx = -1;
+    mgrTimerFloorKey = '';
     if (mgrDrainTimer) { clearTimeout(mgrDrainTimer); mgrDrainTimer = null; }
+  }
+  function mgrScheduleMaintRecheck() {
+    if (mgrDrainTimer || !mgrQueue.length) return;
+    if (typeof maintBusy === 'undefined' || !maintBusy) return;
+    mgrDrainTimer = setTimeout(() => {
+      mgrDrainTimer = null;
+      try { mgrDrainQueue(); } catch (e) {}
+    }, 1000);
   }
   function mgrEnqueueFloor(idx) {
     let arr = [];
@@ -12661,15 +12674,19 @@ export function bootEditor() {
     if (!(id >= 0 && id < arr.length) || !arr[id] || arr[id].is_user) return false;
     const key = weKey(arr[id]);
     try { const o = readOps(); if (o && o.patches && o.patches[key]) return false; } catch (e) {}
-    if (mgrQueue.some((it) => it.key === key)) return false;
+    if (mgrQueue.some((it) => it.key === key)) { mgrScheduleMaintRecheck(); return false; }
     while (mgrQueue.length >= MGR_QUEUE_MAX) mgrQueue.shift();
     mgrQueue.push({ key, idx: id, chatKey: orgChatKey(), metaRef: meta() });
+    mgrScheduleMaintRecheck();
     return true;
   }
   function mgrDrainQueue() {
     if (mgrDrainTimer) return;
-    if (!mgrIsSub() || mgrBusy || orgBusy || (typeof maintBusy !== 'undefined' && maintBusy)) return;
-    if (!mgrQueue.length) return;
+    if (!mgrIsSub() || mgrBusy || orgBusy || !mgrQueue.length) return;
+    if (typeof maintBusy !== 'undefined' && maintBusy) {
+      mgrScheduleMaintRecheck();
+      return;
+    }
     let arr = [];
     try { arr = ctx().chat || []; } catch (e) { arr = []; }
     let nextIdx = -1;
@@ -13761,15 +13778,36 @@ export function bootEditor() {
   }
   function mgrAfterMessage(opts) {
     if (!mgrIsSub()) return;
-    if (mgrTimer) { clearTimeout(mgrTimer); mgrTimer = null; }
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const id = (opts && opts.idx != null) ? Number(opts.idx) : mgrLastAiIdx();
+    const valid = (id >= 0 && id < arr.length && arr[id] && !arr[id].is_user);
+    const curKey = valid ? weKey(arr[id]) : '';
+    const isBusy = mgrBusy || orgBusy || (typeof maintBusy !== 'undefined' && maintBusy);
+    if (isBusy) {
+      if (valid) mgrEnqueueFloor(id);
+      return;
+    }
+    if (mgrTimer) {
+      if (mgrTimerFloorKey && curKey && mgrTimerFloorKey !== curKey && mgrTimerFloorIdx >= 0) {
+        mgrEnqueueFloor(mgrTimerFloorIdx);
+      }
+      clearTimeout(mgrTimer);
+      mgrTimer = null;
+    }
+    mgrTimerFloorIdx = valid ? id : -1;
+    mgrTimerFloorKey = curKey;
     const waitMs = (opts && Number.isFinite(Number(opts.delayMs)) && Number(opts.delayMs) >= 0) ? Number(opts.delayMs) : MGR_DELAY_MS;
     const chatKey0 = orgChatKey();
     mgrTimer = setTimeout(() => {
+      const targetIdx = mgrTimerFloorIdx;
       mgrTimer = null;
+      mgrTimerFloorIdx = -1;
+      mgrTimerFloorKey = '';
       try {
         if (!mgrIsSub()) return;
         if (chatKey0 && orgChatKey() !== chatKey0) return;
-        mgrRunFloor(null, { manual: false });
+        mgrRunFloor(targetIdx >= 0 ? targetIdx : null, { manual: false });
       } catch (e) {}
     }, waitMs);
   }
@@ -22208,6 +22246,7 @@ export function bootEditor() {
     // 先看有没有「默认模板」可带入（只在完全没有设定时才动），没有才退回"预置默认分类"
     if (!applyTemplateIfEmpty()) seedIfEmpty();
     inject();
+    try { syncFabErrBadge(); } catch (e) {}
     /* 旧版留下的 <mind_now> 隐藏正则：启动就清一次（幂等）。
      * 只在「打开面板」时清的话，没开过面板的那一局里它会一直躺在正则表里。 */
     try { cleanupMindNowRegex(); } catch (e) { /* 旧版遗留正则，清不掉也无妨 */ }

@@ -17,9 +17,9 @@
     "title": "第一期长局性能与稳定性治理：滚动基线压缩、副API排队与退避重试、热路径索引与增量DOM隐藏（v6.18.0）",
     "docPath": "_docs/方案-v6.18.0-长局性能稳定性优化与四期路线图.md",
     "mode": "planned",
-    "phase": "CHANGES_REQUESTED",
+    "phase": "READY_FOR_REVIEW",
     "round": 2,
-    "updatedAt": "2027-01-01T09:04:00Z",
-    "updatedBy": "planner"
+    "updatedAt": "2027-01-01T09:12:10Z",
+    "updatedBy": "worker"
   }
 }

@@ -1,33 +1,33 @@
-# Worker Report — T-012（v6.18.0 长局性能与稳定性治理）
+# Worker Report — T-012（v6.18.0 长局性能与稳定性治理 · Round 2）
 
-- **状态**：`READY_FOR_REVIEW`（Round 1）
+- **状态**：`READY_FOR_REVIEW`（Round 2）
 - **分支**：`dev`（未触碰 `main`）
-- **版本**：`6.17.0` → **`6.18.0`**（`script/src/00-header.js` + `manifest.json` 已同步）
+- **版本**：`6.18.0`（`script/src/00-header.js` + `manifest.json` 已同步）
 
-## 改动文件清单（严禁清单文件 `git diff` 为零）
-- `script/src/00-header.js`：`VERSION` 升至 `'6.18.0'`。
-- `script/src/02-store.js`：`baseInfoCache` 增 `stableSig: null`，新增懒计算缓存 `readBaseStableSig()`（绑定 `metaRef === m && raw === r` 外部改写守卫）。
-- `script/src/12-we-engine.js`：新增 `WE_COMPACT_TRIGGER = 40` / `WE_COMPACT_KEEP = 20` 与 `weCompactOps(o, arr, opts)`；接入 `consumeWorldEdit()` 落盘前；`weAdoptExternal` / `consumeWorldEdit` 复用 `readBaseStableSig()`。
-- `script/src/10-subapi.js`：
-  - `orgCallModel` 升级为 `ORG_RETRY_DELAYS = [1000, 2500]` 2 次指数退避（支持 `opts.retryDelays` 与 abort 可中断等待；绝不对 4xx/AbortError 重试）；
-  - `mgrPending` 替换为按 `weKey` 去重有界 FIFO 队列（`MGR_QUEUE_MAX = 12`，`mgrClearQueue` / `mgrEnqueueFloor` / `mgrDrainQueue`），删楼/换聊/切主模式自动跳过或清空；
-  - `mgrRunFloor` 落盘前接入 `weCompactOps(o, arr)`、复用 `readBaseStableSig()`；修复 `mgrRunDirections` 缺失 `const metaRef0 = meta();`；
-  - 新增 `syncFabErrBadge()` 在成功/失败/切模式时联动 `#sjda-fab` 极简红点。
-- `script/src/04-story-inject.js`：`CHAT_CHANGED` 改调 `mgrClearQueue()` 并同步 `syncFabErrBadge()`；`activeBase()` 头部单次构建 `locById` 消除循环内 O(N²) 扫描。
-- `script/src/13-templates-boot.js`：挂载 `__sjdaWeCompact`、`__sjdaMgrQueueState`、`__sjdaMgrCallModel`、`__sjdaMgrRunFloor`、`__sjdaSyncFabErrBadge`、`__sjdaReadBaseStableSig`，并在 `teardown()` 中统一清理与调用 `mgrClearQueue()`。
-- `index.js` & `style.css`：新增并导出 `syncFloatingBallBadge(hasErr, tip)`（挂 `globalThis.__sjdaSyncFabBadge`，卸载清理）；`style.css` 新增纯 CSS `#sjda-fab.has-err::after`；`onStream` 增加 `WE_OPEN_RE.test(probeText)` 快筛 + `80ms` 合并节流；`startChatObserver` 改为按 `MutationRecord` 精准收集变动 `.mes[mesid]` 增量清洗。
-- `script/编辑器.src.js` / `ext/editor.js` / `manifest.json`：`node ext/build-ext.mjs` 同步生成。
-- `_test/test-v2.mjs`：更新 `P2 超时` 断言（重试 2 次共 3 次）；新增 `§42`（`42.1`–`42.10` 共 14 条断言）覆盖 2A/2B/2C。
+## Round 2 缺陷修复清单（严禁清单文件 `git diff` 为零）
+1. **缺陷 1（严重）：副 API 防抖覆盖丢层 & 锁释放未出队**
+   - `script/src/10-subapi.js`：
+     - `mgrAfterMessage(opts)` 改为先取目标楼层 `id`，若 `mgrBusy || orgBusy || maintBusy` 立即 `mgrEnqueueFloor(id)` 返回；未忙但已有挂起 `mgrTimer` 指向不同前楼层时，先把前楼层入队再重设 `mgrTimer`（`mgrClearQueue()` 同步复位 `mgrTimerFloorIdx` / `mgrTimerFloorKey`）。
+     - `orgRun()` `finally` 在 `orgBusy = false;` 后补调用 `mgrDrainQueue()`。
+     - 新增 `mgrScheduleMaintRecheck()`：在 `08-maint.js` 零改动前提下，`maintBusy` 期间队列非空时复用 `mgrDrainTimer` 1000ms 后自动复检出队（`mgrClearQueue()` / `teardown()` 自动清理）。
+2. **缺陷 2（中等）：悬浮球红点注册顺序 & 未挂载状态缓存**
+   - `index.js`：新增模块级 `fabBadgeState = { hasErr: false, tip: '' }`，`syncFloatingBallBadge()` 无条件先缓存状态再更新 DOM；`mountFloatingBall()` 挂节点后立即回放缓存状态；`activate()` 将 `globalThis.__sjdaSyncFabBadge = syncFloatingBallBadge;` 移至 `syncModules();` 之前；`teardownExtension()` 重置 `fabBadgeState`。
+   - `script/src/13-templates-boot.js`：`bootAfterChatReady()` 在 `inject()` 后补调 `syncFabErrBadge()`。
+3. **缺陷 3（中等）：观察器纯删节点误触发全量重扫 & 缺失行为级测试**
+   - `index.js`：`startChatObserver()` 对 `#chat` 上纯 `removedNodes`（无 `addedNodes`）的 `childList` 记录直接 `continue`，不置 `obsNeedFull = true`。
+   - `_test/test-extension.mjs`：新增 `§14`（3 组真实 DOM 行为断言：红点延迟挂载回放、流式快筛/80ms 节流/`GENERATION_ENDED` 清除、观察器纯删跳过 & 单楼增量清洗）。
+   - `_test/test-v2.mjs`：新增 `42.5d`/`42.5e`/`42.5f` 与 `42.10b`（纯 Node mock `document` 直接运行 `index.js` `syncFloatingBallBadge`）。
+   - `script/编辑器.src.js` / `ext/editor.js`：已通过 `node ext/build-ext.mjs` 同步。
 
 ## 验证摘要（全部退出码 0）
 - `node ext/build-ext.mjs --check`：PASS（全部产物 = 源，`manifest.json` = `6.18.0`）
 - `node books/build.mjs --check`：PASS（产物 = 源）
 - `node _test/test-drift.mjs`：PASS
 - `node _test/test-worldbook.mjs`：PASS
-- `node _test/test-ops-tools.mjs`：PASS
-- `node _test/test-v2.mjs`：PASS（**612 通过 / 0 失败**，含 `§42` 全部 14 条）
-- `node _test/test-extension.mjs`：SKIP（本沙盒未安装 `jsdom`，退出码 0；`index.js`/`style.css` 已由 `42.10` 源码守卫覆盖）
+- `node _test/test-ops-tools.mjs`：PASS（38 通过 / 0 失败）
+- `node _test/test-v2.mjs`：PASS（**616 通过 / 0 失败**，含 `§42` 全部 18 条）
+- `node _test/test-extension.mjs`：SKIP（本沙盒未安装 `jsdom`，退出码 0；`§14` 已就绪待含 `jsdom` 环境实跑）
 - `node _test/audit-injection.mjs`：PASS（与 v6.17.0 基线持平，0 退化）
 
 ## 偏差说明
-- 无架构/契约偏差；仅在 `13-templates-boot.js` 额外暴露 4 个仅用于测试与排障的只读/触发钩子（并在 `teardown()` 中全量置 `null`）。
+- 无架构/契约偏差；未触碰 `books/**`、`08-maint.js`、`桌面编辑器.html`、`README.md` 及 `main`。
