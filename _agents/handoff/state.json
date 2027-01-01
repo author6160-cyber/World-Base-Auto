@@ -13,13 +13,13 @@
     }
   },
   "currentTask": {
-    "id": "T-013",
-    "title": "第二期优化：Token预算分级压缩、动态规则瘦身与高频体验打磨（v6.19.0）",
-    "docPath": "_docs/方案-v6.19.0-Token预算分级压缩与高频体验打磨.md",
+    "id": "T-014",
+    "title": "第三期优化：工程防退化基建、单源共享与模块拆薄、桌面编辑器正式退役（v6.20.0）",
+    "docPath": "_docs/方案-v6.20.0-工程防退化基建与桌面端退役.md",
     "mode": "planned",
-    "phase": "DONE",
-    "round": 2,
-    "updatedAt": "2027-01-01T11:24:00Z",
+    "phase": "READY_FOR_DEV",
+    "round": 1,
+    "updatedAt": "2027-01-01T11:27:00Z",
     "updatedBy": "planner"
   }
 }
