@@ -1,25 +1,33 @@
-# Planner 验收结论 — Task T-014b（v6.20.0 · Round 1）
+# Planner 验收结论 — Task T-015（v6.21.0 · Round 1）
 
-- **结论**：**APPROVED / DONE**
-- **验收提交**：`dev @ 386ad54`
+- **结论**：**APPROVED / DONE（成熟期四期优化工程 4/4 全部圆满收官）**
+- **验收提交**：`dev @ be82de7`
 - **验收日期**：2027-01-01
-- **分支与版本**：`dev`（`main` 未触碰）；`VERSION` / `manifest.json` / `package.json` = `6.20.0`
+- **分支与版本**：`dev`（`main` 未触碰）；`VERSION` / `manifest.json` / `package.json` = `6.21.0`
 
 ## 1. 逐项核查结果
-1. **`_test/test-extension.mjs`（121/1 → 122/0）**：
-   - 确认原失败断言为 `★ 流式期间未闭合 <world_edit> 实时隐藏`（第 375 行）。
-   - 根因属实：`v6.18.0`（T-012）在 `index.js` 引入了 `STREAM_HIDE_THROTTLE_MS = 80` 尾沿节流，旧用例同步直读 DOM 未等待节流触发。补齐 `await new Promise((r) => setTimeout(r, 120))` 与 §14 节流契约完全一致，无弱化断言。
-2. **`_test/test-ui-v2.mjs`（崩溃 → 373/0）**：
-   - `v6.10.0` 块（第 2649–2694 行）补齐局部 `sleep`、`openP()` → `openCur()`、`dom.window.Event` → `parentWin.Event`，与同文件既有夹具写法一致。
-   - 第 145–146 行人物表单字段顺序同步补入 `技能`（`衣装` 后）与 `秘密`（`规划进展` 后），已对照 `script/src/01-schema.js` 核实为 `v6.13.0` 真实顺序。
-3. **`_test/run-all.mjs`**：
-   - 失败详情前置摘录关键错行（最多 20 行）再附尾 30 行，有效防止 CI 日志被噪声淹没。
-   - 非阻塞备注：正则 `/(^|\s)(FAIL|✗|❌)\b|.../` 对非词字符 `✗`/`❌` 后接空格时 `\b` 不触发，但全部 `_test/test-*.mjs` 失败均使用 `  FAIL  ` 前缀可正常命中，且构建脚本输出短于 30 行完整落在尾日志中，不影响门禁。
-4. **范围与红线**：
-   - 改动严格限定在 `_test/run-all.mjs`、`_test/test-extension.mjs`、`_test/test-ui-v2.mjs` 及交接文件；生产源码与 Out of Scope 文件 0 改动；无 `node_modules/` 与 `package-lock.json` 入仓；全仓纯 LF；`main` 未触碰。
+1. **版本联动（`6.21.0`）**：
+   - `script/src/00-header.js` 仅递增 `VERSION = '6.21.0'`，`script/编辑器.src.js`、`ext/editor.js`、`manifest.json`、`package.json` 已由 `ext/build-ext.mjs` 全量同步，0 漂移。
+2. **独立 `CHANGELOG.md`（新建，370 行，纯 LF）**：
+   - 程序化比对确认 `oldHistoryPreserved = true`：原 `README.md` 第 22–303 行（`v6.7.1` → `v4.0.0`）逐字无损迁出；
+   - 顶部倒序补齐 `v6.21.0` → `v6.8.0` 共 14 个版本记录，准确对应各 `_docs/方案-v6.*.md`，未编造未记录日期。
+3. **重构精简玩家向 `README.md`（109 行，9504 B，纯 LF）**：
+   - 体积从 `97,662 B` 降至 **`9,504 B`**（≤ `15,360 B`，瘦身 90.3%）；
+   - 全面同步截至 `v6.21.0` 的 6 大核心能力、最新目录结构、`npm` 脚本命令（含 `npm run test:strict`）、世界书 `3113 字` 与动态规则 `397 字`；
+   - 彻底清除已退役的 `桌面编辑器.html` / `test-desktop.mjs` 引用；完整保留 `test-drift.mjs §5` 全部废弃分支与版本口径守卫词；清晰链接 `CHANGELOG.md` 与发版方案。
+4. **同步 `经验库/README.md`**：
+   - 仅更新第 3 行顶栏仓库状态（`dev v6.21.0`、`main` 停 `v6.1.1` 禁推，31/31 全绿 / 1678 断言）与第 22 行 `废案.md` 计数（`17 条`，含离线桌面端退役），正文无误伤，纯 LF。
+5. **升级 `_test/test-drift.mjs`（79/0）**：
+   - 清理顶部过时注释；将 `README.md`、`CHANGELOG.md`、`经验库/README.md` 纳入 LF 守卫；新增第 8 节 `v6.21.0 文档精简与发版口径守卫`（体积 ≤ 15360 B、`CHANGELOG.md` + `npm run test:strict` 链接、禁退役文件名回潮、`CHANGELOG.md` 关键里程碑覆盖）。
+6. **红线与范围**：
+   - Out of Scope 文件零改动；无 `node_modules/` 或 `package-lock.json` 入仓；全仓纯 LF；`main` 分支未触碰。
 
 ## 2. 独立复验记录（Planner 本地含 `jsdom` 实跑 + CI 实查）
-- `npm run check`：**PASS**（产物 = 源，`manifest.json` / `package.json` = `6.20.0`）。
-- `npm run test:strict`：**31 PASS / 0 SKIP / 0 FAIL**，断言汇总 **1671 通过 / 0 失败**（66.2s；所有 12 项此前 SKIP 的 `jsdom` 用例已首次在本地与 CI 双端全绿）。
-- `node _test/audit-injection.mjs`：**PASS**（动态规则 = 397 字符，与 v6.19.0/v6.20.0 基准逐字一致）。
-- GitHub Actions `dev` 分支 run `53145590764`（提交 `386ad54`）：**`completed / success`**（1m1s）。
+- `npm run check`：**PASS**（产物 = 源，`manifest.json` / `package.json` = `6.21.0`，世界书 3 条 / 3113 字）。
+- `npm run test:strict`：**31 PASS / 0 SKIP / 0 FAIL**，断言汇总 **1678 通过 / 0 失败**（67.4s，含 `test-drift` 79/0、`test-extension` 122/0、`test-ui-v2` 373/0、`test-v2` 623/0）。
+- `node _test/audit-injection.mjs`：**PASS**（动态规则 = 397 字符，与 v6.19.0 / v6.20.0 逐字一致，0 退化）。
+- GitHub Actions `dev` 分支 run `53147890253`（提交 `be82de7`）：**`completed / success`**（1m18s）。
+
+## 3. 发版后续
+- 成熟期四期优化工程（`T-012` → `T-013` → `T-014/T-014b` → `T-015`）全部完成，当前停在 `dev @ v6.21.0` 待用户按 `_docs/方案-v6.21.0-文档精简与发版筹备.md` §三 真机验收；
+- **待用户明确解禁 `main`** 后，再按 §四 标准 SOP 执行清场与 `dev → main` 常规合并 + 打 tag `v6.21.0`。
