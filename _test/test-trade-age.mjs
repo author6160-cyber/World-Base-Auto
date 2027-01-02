@@ -143,6 +143,18 @@ function findChar(h, title) {
     detectUnpaidTrade('赊账买下雨伞，花了30元。', ['$ 物品｜+ 雨伞｜随身｜数量:1', '$ 负债｜掌柜｜+30元｜说明:赊账'], '钱包现金') === null);
   check('detectUnpaidTrade 免费拾取不误报',
     detectUnpaidTrade('你在路边捡到一张旧书签。', ['$ 物品｜+ 旧书签｜随身｜数量:1'], '钱包现金') === null);
+  check('detectUnpaidTrade 裸字「块/元」非交易不误报',
+    detectUnpaidTrade('你捡起一块石头。', ['$ 物品｜+ 石头｜随身｜数量:1'], '钱包现金') === null &&
+    detectUnpaidTrade('朋友送了一块玉佩给你。', ['$ 物品｜+ 玉佩｜随身｜数量:1'], '钱包现金') === null &&
+    detectUnpaidTrade('他递给你一本元代古籍。', ['$ 物品｜+ 元代古籍｜随身｜数量:1'], '钱包现金') === null);
+
+  const dp1 = parseSceneDate('时间到了1998年5月12日');
+  const dp2 = parseSceneDate('今年2026年3月');
+  check('parseSceneDate 带前置语的 4 位公历年归一为 AD',
+    dp1 && dp1.era === 'AD' && dp1.year === 1998 && dp1.month === 5 && dp1.day === 12 &&
+    dp2 && dp2.era === 'AD' && dp2.year === 2026 && dp2.month === 3 &&
+    calcAgeDelta(dp1, parseSceneDate('1999年5月12日'), null) === 1,
+    JSON.stringify({ dp1, dp2 }));
 
   const mvuText = '正文开始\n<UpdateVariable>\nstat_data.gold = 999;\n</UpdateVariable>\n正文结束';
   check('stripMvuBlocks 剥离 <UpdateVariable>', stripMvuBlocks(mvuText).indexOf('UpdateVariable') < 0 && stripMvuBlocks(mvuText).includes('正文开始') && stripMvuBlocks(mvuText).includes('正文结束'));
@@ -235,7 +247,11 @@ function fullPrompt(h) {
   ];
   fire(h, 'message_received');
   const fb = JSON.parse(h.meta.sjda_feedback || '{"items":[]}');
-  check('主 API 买物品漏扣款记入反馈提醒', (fb.items || []).some((x) => String(x.problem || '').includes('未见')), JSON.stringify(fb));
+  const ops = JSON.parse(h.meta.sjda_ops || '{}');
+  check('主 API 买物品漏扣款记入反馈提醒且 skipN >= 1',
+    (fb.items || []).some((x) => String(x.problem || '').includes('未见')) &&
+    ops.last && ops.last.skipN >= 1,
+    JSON.stringify({ fb, last: ops.last }));
 }
 
 // ============================================================
@@ -255,7 +271,9 @@ function fullPrompt(h) {
     callN++;
     return callN === 1
       ? '<world_edit>\n~ 角色｜林知夏｜年龄:19岁\n</world_edit>\n<story_edit>\n@ 场景｜时间:2026年6月1日｜地点:旧书店\n</story_edit>'
-      : '<world_edit>\n</world_edit>\n<story_edit>\n@ 场景｜时间:2027年6月1日｜地点:海边\n</story_edit>';
+      : (callN === 2
+        ? '<world_edit>\n</world_edit>\n<story_edit>\n@ 场景｜时间:2027年6月1日｜地点:海边\n</story_edit>'
+        : '<world_edit>\n$ 物品｜+ 铜壶｜随身｜数量:1\n</world_edit>\n<story_edit>\n</story_edit>');
   };
   const prevST = globalThis.SillyTavern;
   const prevWin = globalThis.window;
@@ -305,8 +323,19 @@ function fullPrompt(h) {
     check('关闭 sjda_autoage 后时间推进不改年龄（独立于 sjda_playtrade）',
       findChar(h, 'player').fields['年龄'] === '21岁' && findChar(h, '林知夏').fields['年龄'] === '19岁');
 
-    // 删掉第 2 轮与第 1 轮 → 触发 weRebuild 精确回滚年龄
-    h.ctx.chat.splice(1, 3);
+    // 第 3 轮：副 API 买物品漏扣款审计 → mgrLast.skipN >= 1 且落盘反馈
+    h.ctx.chat.push({ is_user: true, mes: '去集市。' });
+    h.ctx.chat.push({ is_user: false, mes: '你在集市花80元买下一个铜壶。' });
+    await api.mgrRunFloor(5, { manual: true });
+    const ops3 = api.readOps();
+    const fb3 = JSON.parse(h.meta.sjda_feedback || '{"items":[]}');
+    check('副 API 买物品漏扣款：mgrLast.skipN >= 1 且写入 sjda_feedback',
+      ops3.mgrLast && ops3.mgrLast.skipN >= 1 && ops3.last && ops3.last.skipN >= 1 &&
+      (fb3.items || []).some((x) => String(x.problem || '').includes('铜壶')),
+      JSON.stringify({ mgrLast: ops3.mgrLast, fb3 }));
+
+    // 删掉第 3、2、1 轮 → 触发 weRebuild 精确回滚年龄
+    h.ctx.chat.splice(1, 5);
     fire(h, 'message_deleted');
     check('删楼后年龄精确回滚至初始值（玩家 20岁 / 林知夏 18岁）',
       findChar(h, 'player').fields['年龄'] === '20岁' && findChar(h, '林知夏').fields['年龄'] === '18岁',

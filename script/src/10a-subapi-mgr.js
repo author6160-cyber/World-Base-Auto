@@ -999,10 +999,9 @@
       for (const s of preSkip) r.skip.push(s);
       for (const s of storySkips) r.skip.push(s);
       const worldN = r.done.length;
-      const nDone = worldN + storyN, nSkip = r.skip.length;
       const lines = r.done.map((x) => x.raw).filter(Boolean);
       const idxs = r.done.map((x) => x.idx);
-      /* v6.22.0：交易漏扣审计（副 API 路径，仅在有账户且开关开启时触发） */
+      /* v6.22.0：交易漏扣审计（副 API 路径，仅在有账户且开关开启时触发；须在 nSkip 计算前 push） */
       try {
         if (isTradeRuleActive(work)) {
           const plT = playerOf(work);
@@ -1015,6 +1014,7 @@
           }
         }
       } catch (e) {}
+      const nDone = worldN + storyN, nSkip = r.skip.length;
       if (r.changed || forcedBase) weCommit({ base: work });
       if (((ops.length || autoAgeN) && lines.length) || storyN) {
         o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}), ...(!writeWorld ? { worldOff: true } : {}) };

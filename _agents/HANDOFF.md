@@ -4,16 +4,16 @@
 
 - **活跃分支**：`dev`（`main` 停在 `v6.21.0` 且保持禁推）
 - **当前目标**：`T-016`（`v6.22.0`）落地交易标价与自动扣款闭环、结构化时间与年龄自动联动、及 MVU 角色卡共存保护
-- **当前状态**：`进行中`（Round 1 验收 `CHANGES_REQUESTED` → 待 Worker 第 2 轮按 `review.md` 修复 4 项问题）
+- **当前状态**：`待验收`（Worker 完成 `T-016` Round 2 全部 4 项修复与全量验证 → `READY_FOR_REVIEW`，待 Planner 复验）
 - **最近更新**：2027-01-02
 
 ## 已完成（近期里程碑）
 - `c3ae61a`：Planner 完成 `T-016`（`v6.22.0`）方案归档与 `plan.md`。
-- `33529c6`：Worker 完成 Round 1 实现与 42 条专项测试。
-- 本轮验收：发现 4 处缺陷并写入 `_agents/handoff/review.md`（UI 双开关漏绑、`nSkip` 时序、日期 `era` 过贪婪、`块/元` 误报）。
+- `33529c6` / `dc58143`：Round 1 实现与验收 `CHANGES_REQUESTED`（4 项缺陷）。
+- 本轮修复：补齐 UI 双开关 `change` 监听、前置 `detectUnpaidTrade` 修复 `skipN`、收紧 `parseSceneDate` 纪年归一与 `TRADE_KEYWORD_RE`；`npm run build && npm run check && npm run test:strict` 全量 **32/32（1730/0，0 SKIP）** 通过。
 
 ## 下一步最小动作（Next Action）
-- Worker 先拉齐 `dev`，按 `_agents/handoff/review.md` 修复 4 处问题并补全回归断言，跑 `npm run build && npm run check && npm run test:strict`，推送后回交复验。
+- Planner 拉齐 `dev` 后审阅 `_agents/handoff/report.md` 与 `git diff`，复验 4 项修复并更新 `_agents/handoff/review.md`。
 
 ## 已拍板决策与避坑（勿推翻）
 - **`main` 禁推有效**：未经用户明确解禁，严禁向 `main` 推送 / 合并 / 打 tag。

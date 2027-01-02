@@ -2675,6 +2675,45 @@ console.log('\n=== v6.10.0：自然因果小开关 UI 与轻量 data-sig ===');
     check('v6.10.0 上帝模式隐藏自然因果复选框', !P().querySelector('[data-sjda-playcausal="1"]'));
     click(P().querySelector('[data-sjda-playmode="player"]'));
 
+    // v6.22.0：交易标价与自动扣款开关（change 事件持久化）
+    const tradeChk = P().querySelector('[data-sjda-playtrade="1"]');
+    check('v6.22.0 玩家页渲染交易标价与自动扣款复选框且默认勾选', !!tradeChk && tradeChk.checked === true);
+    if (tradeChk) {
+      tradeChk.checked = false;
+      tradeChk.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+      await sleep(10);
+      check('v6.22.0 取消勾选交易开关后写入 meta.sjda_playtrade = false', meta.sjda_playtrade === 'false' || meta.sjda_playtrade === false, String(meta.sjda_playtrade));
+      const tradeChk2 = P().querySelector('[data-sjda-playtrade="1"]');
+      if (tradeChk2) {
+        tradeChk2.checked = true;
+        tradeChk2.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+        await sleep(10);
+      }
+      check('v6.22.0 重新勾选交易开关恢复默认开启', meta.sjda_playtrade === undefined || meta.sjda_playtrade === true || meta.sjda_playtrade === 'true');
+    }
+
+    // v6.22.0：剧情页自动年龄联动开关（change 事件持久化）
+    const storyTabBtn = P().querySelector('[data-sjda-tab="story"]');
+    if (storyTabBtn) {
+      click(storyTabBtn);
+      await sleep(10);
+      const ageChk = P().querySelector('[data-sjda-autoage="1"]');
+      check('v6.22.0 剧情页渲染自动年龄联动复选框且默认勾选', !!ageChk && ageChk.checked === true);
+      if (ageChk) {
+        ageChk.checked = false;
+        ageChk.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+        await sleep(10);
+        check('v6.22.0 取消勾选自动年龄后写入 meta.sjda_autoage = false', meta.sjda_autoage === 'false' || meta.sjda_autoage === false, String(meta.sjda_autoage));
+        const ageChk2 = P().querySelector('[data-sjda-autoage="1"]');
+        if (ageChk2) {
+          ageChk2.checked = true;
+          ageChk2.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+          await sleep(10);
+        }
+        check('v6.22.0 重新勾选自动年龄恢复默认开启', meta.sjda_autoage === undefined || meta.sjda_autoage === true || meta.sjda_autoage === 'true');
+      }
+    }
+
     // 验证编辑表单改字后后台 rerender 不丢草稿
     const worldTab = P().querySelector('[data-sjda-tab="cats"]') || P().querySelector('[data-sjda-tab="set"]');
     if (worldTab) {

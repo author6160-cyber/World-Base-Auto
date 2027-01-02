@@ -2006,9 +2006,7 @@
       ? weApply(ops, { allowAdd: goalActive(), base: st.base, dry: true, layerKey: key, floor: idx + 1, fbMkey: key })
       : { done: [], skip: [], changed: false };
     const nDone = r.done.length;
-    const nSkip = r.skip.length;
-
-    /* v6.22.0：交易漏扣审计（主 API 路径） */
+    /* v6.22.0：交易漏扣审计（主 API 路径；须在 nSkip 计算前 push） */
     try {
       if (isTradeRuleActive(st.base)) {
         const plT = playerOf(st.base);
@@ -2021,6 +2019,7 @@
         }
       }
     } catch (e) {}
+    const nSkip = r.skip.length;
 
     /* patch 只存**成功行原文**：
      *   · 存整块会把当初被挡下的行也带进去，重放时额度/分类状态变了可能"莫名其妙生效"；

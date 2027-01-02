@@ -222,6 +222,19 @@
         rerender();
         return;
       }
+      /* v6.22.0 玩家页「交易标价与自动扣款」开关 */
+      if (t.getAttribute('data-sjda-playtrade') != null) {
+        writePlayTrade(!!t.checked);
+        try { inject(); } catch (err) {}
+        rerender();
+        return;
+      }
+      /* v6.22.0 剧情页「场景时间推进自动上调年龄」开关 */
+      if (t.getAttribute('data-sjda-autoage') != null) {
+        writeAutoAge(!!t.checked);
+        rerender();
+        return;
+      }
       /* v6.14.0：双条目合并弹窗下拉实时刷新预览 */
       if (t.getAttribute('data-sjda-mrgcat') != null) {
         mergeSheetState.cat = String(t.value || '角色');

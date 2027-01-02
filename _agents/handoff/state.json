@@ -17,9 +17,9 @@
     "title": "v6.22.0 交易标价自动扣款闭环、时间年龄自动联动与 MVU 共存保护",
     "docPath": "_docs/方案-v6.22.0-交易自动扣款与时间年龄联动.md",
     "mode": "planned",
-    "phase": "CHANGES_REQUESTED",
+    "phase": "READY_FOR_REVIEW",
     "round": 2,
-    "updatedAt": "2027-01-02T06:12:00+00:00",
-    "updatedBy": "planner"
+    "updatedAt": "2027-01-02T06:25:30+00:00",
+    "updatedBy": "worker"
   }
 }

@@ -413,9 +413,17 @@ export function bootEditor() {
   const SCENE_YM_RE = new RegExp('([\\u4e00-\\u9fa5]{1,6}?|公元|新历|星历|旧历|帝国历|联邦历)?\\s*' + DATE_NUM_RE + '\\s*年(?:\\s*' + DATE_NUM_RE + '\\s*月(?:\\s*' + DATE_NUM_RE + '\\s*[日号])?)?');
   const SCENE_DI_YEAR_RE = new RegExp('第\\s*' + DATE_NUM_RE + '\\s*年(?:\\s*' + DATE_NUM_RE + '\\s*月(?:\\s*' + DATE_NUM_RE + '\\s*[日号])?)?');
 
-  function normEraLabel(raw) {
-    const e = String(raw || '').trim().replace(/^第$/, '');
+  const ERA_PROSE_PREFIX_RE = /(?:时间|到了|来到|已到|已是|已经|转眼|如今|现在|此时|目前|今年|明年|去年|前年|后年|次年|当年|那年|这一年|那一年|直到|直至|进入|迈入|约莫|大概|大约|正值|适逢|值此|正是|时值|于|在|是|到|至|约|已)+$/g;
+  const ERA_SUFFIX_RE = /(?:历|纪|纪元|元)$/;
+
+  function normEraLabel(raw, year) {
+    let e = String(raw || '').trim().replace(/^第$/, '');
     if (!e || e === '公元' || e === '公历' || e === '西历' || e === '现代') return 'AD';
+    // 去掉常见叙事前置语（如「时间到了」「今年」「转眼」）
+    e = e.replace(ERA_PROSE_PREFIX_RE, '').trim();
+    if (!e || e === '公元' || e === '公历' || e === '西历' || e === '现代') return 'AD';
+    // 4 位公历年（1000..2999）除非前缀明确带纪年尾字（历/纪/纪元/元），一律归为 AD
+    if (year >= 1000 && year <= 2999 && !ERA_SUFFIX_RE.test(e)) return 'AD';
     return e;
   }
 
@@ -430,7 +438,7 @@ export function bootEditor() {
       const month = parseInt(iso[3], 10);
       const day = parseInt(iso[4], 10);
       if (year >= 1 && year <= 99999 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-        return { era: normEraLabel(iso[1]), year, month, day };
+        return { era: normEraLabel(iso[1], year), year, month, day };
       }
     }
 
@@ -471,7 +479,7 @@ export function bootEditor() {
           day = SEASON_DAY_MAP[sm[1]].day;
         }
       }
-      return { era: normEraLabel(rawEra), year, month, day };
+      return { era: normEraLabel(rawEra, year), year, month, day };
     }
 
     return null;
@@ -542,7 +550,7 @@ export function bootEditor() {
   /* v6.22.0：交易漏扣审计 —— 新增物品但未伴随金钱/负债变化且正文命中消费/标价关键词时提醒 */
   const TRADE_ITEM_ADD_RE = /^\s*\$\s*物品\s*[｜|]\s*[+＋]\s*(.+)$/;
   const TRADE_MONEY_LINE_RE = /^\s*\$\s*(?:金钱|负债)\s*[｜|]/;
-  const TRADE_KEYWORD_RE = /(买下|购买|购得|买单|结账|付款|付了|付钱|支付|花了|花费|售价|单价|标价|价格|总共|合计|找零|掏钱|刷卡|转账|点餐|点了.{0,8}(?:份|杯|碗|盘|个|套)|住店|开房|打车|乘车|车费|门票|缴费|雇佣|租下|赊账|欠款|银子|铜板|金币|银币|元|块钱|块)/;
+  const TRADE_KEYWORD_RE = /(买下|购买|购得|买了|买单|结账|付款|付了|付钱|支付|花了|花费|售价|单价|标价|找零|掏钱|刷卡|转账|点餐|点单|点了.{0,8}(?:份|杯|碗|盘|个|套)|住店|开房|打车|乘车|车费|门票|缴费|雇佣|租下|赊账|欠款|(?:\d+(?:\.\d+)?|[一二三四五六七八九十百千万两]+)\s*(?:元|块钱|块大洋|角|毛|分|金币|银币|铜币|铜板|银子|文钱|金加隆|西可|纳特|美元|日元|欧元|信用点))/;
 
   function detectUnpaidTrade(cleanAiText, appliedLines, defAcctName) {
     const lines = Array.isArray(appliedLines) ? appliedLines : [];
@@ -14304,10 +14312,9 @@ export function bootEditor() {
       for (const s of preSkip) r.skip.push(s);
       for (const s of storySkips) r.skip.push(s);
       const worldN = r.done.length;
-      const nDone = worldN + storyN, nSkip = r.skip.length;
       const lines = r.done.map((x) => x.raw).filter(Boolean);
       const idxs = r.done.map((x) => x.idx);
-      /* v6.22.0：交易漏扣审计（副 API 路径，仅在有账户且开关开启时触发） */
+      /* v6.22.0：交易漏扣审计（副 API 路径，仅在有账户且开关开启时触发；须在 nSkip 计算前 push） */
       try {
         if (isTradeRuleActive(work)) {
           const plT = playerOf(work);
@@ -14320,6 +14327,7 @@ export function bootEditor() {
           }
         }
       } catch (e) {}
+      const nDone = worldN + storyN, nSkip = r.skip.length;
       if (r.changed || forcedBase) weCommit({ base: work });
       if (((ops.length || autoAgeN) && lines.length) || storyN) {
         o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}), ...(!writeWorld ? { worldOff: true } : {}) };
@@ -18120,6 +18128,19 @@ export function bootEditor() {
         rerender();
         return;
       }
+      /* v6.22.0 玩家页「交易标价与自动扣款」开关 */
+      if (t.getAttribute('data-sjda-playtrade') != null) {
+        writePlayTrade(!!t.checked);
+        try { inject(); } catch (err) {}
+        rerender();
+        return;
+      }
+      /* v6.22.0 剧情页「场景时间推进自动上调年龄」开关 */
+      if (t.getAttribute('data-sjda-autoage') != null) {
+        writeAutoAge(!!t.checked);
+        rerender();
+        return;
+      }
       /* v6.14.0：双条目合并弹窗下拉实时刷新预览 */
       if (t.getAttribute('data-sjda-mrgcat') != null) {
         mergeSheetState.cat = String(t.value || '角色');
@@ -21006,9 +21027,7 @@ export function bootEditor() {
       ? weApply(ops, { allowAdd: goalActive(), base: st.base, dry: true, layerKey: key, floor: idx + 1, fbMkey: key })
       : { done: [], skip: [], changed: false };
     const nDone = r.done.length;
-    const nSkip = r.skip.length;
-
-    /* v6.22.0：交易漏扣审计（主 API 路径） */
+    /* v6.22.0：交易漏扣审计（主 API 路径；须在 nSkip 计算前 push） */
     try {
       if (isTradeRuleActive(st.base)) {
         const plT = playerOf(st.base);
@@ -21021,6 +21040,7 @@ export function bootEditor() {
         }
       }
     } catch (e) {}
+    const nSkip = r.skip.length;
 
     /* patch 只存**成功行原文**：
      *   · 存整块会把当初被挡下的行也带进去，重放时额度/分类状态变了可能"莫名其妙生效"；
