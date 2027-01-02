@@ -1845,6 +1845,7 @@
       if (bootToastTimer) { clearTimeout(bootToastTimer); bootToastTimer = null; }
       if (orgSchedTimer) { clearTimeout(orgSchedTimer); orgSchedTimer = null; }
       if (typeof mgrTimer !== 'undefined' && mgrTimer) { clearTimeout(mgrTimer); mgrTimer = null; }
+      if (typeof mgrClearQueue === 'function') mgrClearQueue();
       if (typeof assistAbortCtrl !== 'undefined' && assistAbortCtrl) { try { assistAbortCtrl.abort(); } catch (e2) {} assistAbortCtrl = null; }
       if (typeof assistBusy !== 'undefined') assistBusy = false;
       if (typeof maintAbortCtrl !== 'undefined' && maintAbortCtrl) { try { maintAbortCtrl.abort(); } catch (e2) {} maintAbortCtrl = null; }
@@ -1907,6 +1908,15 @@
         if (win && win.__sjdaAssistSetPerm) win.__sjdaAssistSetPerm = null;
         if (win && win.__sjdaAssistState) win.__sjdaAssistState = null;
         if (win && win.__sjdaAssistOpen) win.__sjdaAssistOpen = null;
+        if (win && win.__sjdaWeCompact) win.__sjdaWeCompact = null;
+        if (win && win.__sjdaMgrQueueState) win.__sjdaMgrQueueState = null;
+        if (win && win.__sjdaMgrCallModel) win.__sjdaMgrCallModel = null;
+        if (win && win.__sjdaMgrRunFloor) win.__sjdaMgrRunFloor = null;
+        if (win && win.__sjdaSyncFabErrBadge) win.__sjdaSyncFabErrBadge = null;
+        if (win && win.__sjdaReadBaseStableSig) win.__sjdaReadBaseStableSig = null;
+        if (win && win.__sjdaDiagReport) win.__sjdaDiagReport = null;
+        if (win && win.__sjdaLastInjectLod) win.__sjdaLastInjectLod = null;
+        if (win && win.__sjdaAuditToTrig) win.__sjdaAuditToTrig = null;
       } catch (e) {}
       try {
         if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
@@ -1982,6 +1992,17 @@
   try { hostWin().__sjdaAssistSetPerm = (p) => assistSetPerm(p); } catch (e) {}
   try { hostWin().__sjdaAssistState = () => ({ chat: assistReadChat(), snap: assistReadSnap(), busy: assistBusy, err: assistLastErr, checks: assistChecks }); } catch (e) {}
   try { hostWin().__sjdaAssistOpen = (entry) => openAssistSheet(entry); } catch (e) {}
+  /* v6.18.0 排查/测试入口：滚动压缩 / 副 API 队列与退避 / 红点同步 / 稳定签名缓存 */
+  try { hostWin().__sjdaWeCompact = (opts) => { const o = readOps(); let arr = []; try { arr = ctx().chat || []; } catch (e) {} const res = weCompactOps(o, arr, opts || {}); if (res && res.compacted) writeOps(o); return res; }; } catch (e) {}
+  try { hostWin().__sjdaMgrQueueState = () => ({ busy: mgrBusy, len: mgrQueue.length, keys: mgrQueue.map((x) => x.key), idxs: mgrQueue.map((x) => x.idx) }); } catch (e) {}
+  try { hostWin().__sjdaMgrCallModel = (sys, user, opts) => orgCallModel(sys, user, opts || {}); } catch (e) {}
+  try { hostWin().__sjdaMgrRunFloor = (idx, opts) => mgrRunFloor(idx, opts || {}); } catch (e) {}
+  try { hostWin().__sjdaSyncFabErrBadge = () => syncFabErrBadge(); } catch (e) {}
+  try { hostWin().__sjdaReadBaseStableSig = () => readBaseStableSig(); } catch (e) {}
+  /* v6.19.0 排查/测试入口：脱敏报告 / 最近 LOD 档位 / 体检一键转标题触发 */
+  try { hostWin().__sjdaDiagReport = () => diagSanitizedReport(); } catch (e) {}
+  try { hostWin().__sjdaLastInjectLod = () => Object.assign({}, lastInjectLod); } catch (e) {}
+  try { hostWin().__sjdaAuditToTrig = (id) => auditConvertToTitleTrigger(id); } catch (e) {}
   try { mgrSyncModeGlobal(); } catch (e) {}
 
   refreshButton();
@@ -2007,6 +2028,7 @@
     // 先看有没有「默认模板」可带入（只在完全没有设定时才动），没有才退回"预置默认分类"
     if (!applyTemplateIfEmpty()) seedIfEmpty();
     inject();
+    try { syncFabErrBadge(); } catch (e) {}
     /* 旧版留下的 <mind_now> 隐藏正则：启动就清一次（幂等）。
      * 只在「打开面板」时清的话，没开过面板的那一局里它会一直躺在正则表里。 */
     try { cleanupMindNowRegex(); } catch (e) { /* 旧版遗留正则，清不掉也无妨 */ }

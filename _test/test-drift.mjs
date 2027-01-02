@@ -3,10 +3,10 @@
  * ------------------------------------------------------------
  * 当前仓库形态 = 纯 SillyTavern 原生扩展（index.js / style.css / ext/* / books/*）
  *   + 编辑器模块化源码 script/src/*（由 ext/build-ext.mjs 组装为 script/编辑器.src.js 与 ext/editor.js）
- *   + 离线 桌面编辑器.html（单文件桌面版）；旧工具卡 / 重复根产物已移除。
+ *   （旧工具卡 / 重复根产物 / 离线桌面编辑器已移除）。
  * 本守卫确保：
  *   1. ext/build-ext.mjs --check 与 books/build.mjs --check 通过（产物对齐单一真源）
- *   2. 全部源/产物文件纯 LF（含 script/src/*、世界书 JSON、桌面编辑器、构建脚本）
+ *   2. 全部源/产物/核心文档文件纯 LF（含 script/src/*、世界书 JSON、构建脚本、README / CHANGELOG）
  *   3. script/编辑器.src.js 语法合法、无旧条件编译标记与废弃表头
  *   4. DEFAULT_CATS 在编辑器源码与 _test/check-world.mjs 中完全一致
  *   5. 已清理的旧根产物不再回潮；废弃分支 / 版本口径声明常驻
@@ -52,15 +52,21 @@ console.log('\n=== 2. 行尾一致性（严禁混用 CRLF 与 LF）===');
     .map((f) => path.join('script', 'src', f));
   const checkFiles = [
     'manifest.json',
+    'package.json',
     'index.js',
     'style.css',
-    '桌面编辑器.html',
     'books/build.mjs',
     'books/世界基底-自动-世界书.json',
     'ext/build-ext.mjs',
+    'ext/shared.js',
     'script/编辑器.src.js',
     'ext/rules.js',
     'ext/editor.js',
+    '_test/run-all.mjs',
+    '.github/workflows/ci.yml',
+    'README.md',
+    'CHANGELOG.md',
+    '经验库/README.md',
     ...srcFiles,
     ...fragFiles,
     ...subFiles,
@@ -127,6 +133,8 @@ console.log('\n=== 4. 已退役旧根产物不再回潮 ===');
     '世界基底-自动-工具卡.json',
     '世界基底-自动-工具卡.miora',
     '桌面编辑器文档',
+    '桌面编辑器.html',
+    '_test/test-desktop.mjs',
     '世界基底-自动-设定编辑器脚本.js',
     '特殊系统-面板脚本.js',
     '世界基底-自动-世界书.json',
@@ -186,6 +194,62 @@ console.log('\n=== 6. v6.5.0 回潮与 CSS 括号守卫 ===');
     v611CssNeed.every((x) => css.includes(x)), v611CssNeed.filter((x) => !css.includes(x)).join(','));
   const hostCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
   check('★ v6.11.0 宿主 style.css 包含悬浮球 #sjda-fab 样式', hostCss.includes('#sjda-fab'));
+}
+
+console.log('\n=== 7. v6.20.0 工程化与单源共享守卫 ===');
+{
+  const sharedPath = path.join(ROOT, 'ext', 'shared.js');
+  const sharedSrc = fs.existsSync(sharedPath) ? fs.readFileSync(sharedPath, 'utf8') : '';
+  check('★★ ext/shared.js 存在且零 import 依赖、无 export default / export { }',
+    !!sharedSrc && !/^\s*import\s+/m.test(sharedSrc) && !/^\s*export\s+default\b/m.test(sharedSrc) && !/^\s*export\s*\{/m.test(sharedSrc));
+
+  const idx = fs.readFileSync(path.join(ROOT, 'index.js'), 'utf8');
+  check('★★ index.js 从 ./ext/shared.js 导入共享纯函数且不再手抄 scanInputTags 实现',
+    /from\s+['"]\.\/ext\/shared\.js['"]/.test(idx) && !/export\s+function\s+scanInputTags\b/.test(idx) && !/export\s+function\s+stripWorldEdit\b/.test(idx));
+
+  const f01 = fs.readFileSync(path.join(ROOT, 'script', 'src', '01-schema.js'), 'utf8');
+  const f04 = fs.readFileSync(path.join(ROOT, 'script', 'src', '04-story-inject.js'), 'utf8');
+  check('★★ 01-schema.js 与 04-story-inject.js 不再手抄重复纯函数',
+    /normCatsMapWith\(/.test(f01) && !/function\s+stripWorldEditForScan\b/.test(f04) && !/function\s+scanInputTags\b/.test(f04));
+
+  check('★★ 模块拆分完成：旧 10-subapi.js 已移除，拆分模块齐全',
+    !fs.existsSync(path.join(ROOT, 'script', 'src', '10-subapi.js'))
+    && ['09b-panel-actions.js', '10-subapi-org.js', '10a-subapi-mgr.js', '11-sheets-export.js', '11b-panel-events.js']
+      .every((f) => fs.existsSync(path.join(ROOT, 'script', 'src', f))));
+
+  const booksBuild = fs.readFileSync(path.join(ROOT, 'books', 'build.mjs'), 'utf8');
+  check('★ books/build.mjs 复用 ext/build-ext.mjs 的 buildRulesArtifacts',
+    /buildRulesArtifacts/.test(booksBuild) && /from\s+['"]\.\.\/ext\/build-ext\.mjs['"]/.test(booksBuild));
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
+  check('★★ package.json / run-all.mjs / ci.yml 齐全且版本号与 manifest.json 一致',
+    pkg.type === 'module'
+    && pkg.private === true
+    && pkg.version === manifest.version
+    && fs.existsSync(path.join(ROOT, '_test', 'run-all.mjs'))
+    && fs.existsSync(path.join(ROOT, '.github', 'workflows', 'ci.yml')),
+    `pkg=${pkg.version} manifest=${manifest.version}`);
+}
+
+console.log('\n=== 8. v6.21.0 文档精简与发版口径守卫 ===');
+{
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  const readmeBytes = Buffer.byteLength(readme, 'utf8');
+  check('★★ README.md UTF-8 字节数 ≤ 15360（实际 ' + readmeBytes + ' B）',
+    readmeBytes <= 15360, 'bytes=' + readmeBytes);
+  check('★ README.md 链接 CHANGELOG.md 且包含 npm run test:strict',
+    /CHANGELOG\.md/.test(readme) && readme.includes('npm run test:strict'));
+  check('★★ README.md 不再包含已退役文件名 桌面编辑器.html / test-desktop.mjs',
+    !readme.includes('桌面编辑器.html') && !readme.includes('test-desktop.mjs'));
+
+  const changelogPath = path.join(ROOT, 'CHANGELOG.md');
+  const changelog = fs.existsSync(changelogPath) ? fs.readFileSync(changelogPath, 'utf8') : '';
+  const needVersions = ['v6.21.0', 'v6.20.0', 'v6.19.0', 'v6.18.0', 'v6.8.0', 'v6.7.1', 'v4.0.0'];
+  const missingVersions = needVersions.filter((v) => !changelog.includes(v));
+  check('★★ CHANGELOG.md 存在且包含全部关键里程碑版本',
+    !!changelog && missingVersions.length === 0,
+    missingVersions.length ? 'missing=' + missingVersions.join(',') : 'CHANGELOG.md missing');
 }
 
 console.log('\n----------------------------------------');

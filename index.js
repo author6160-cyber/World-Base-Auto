@@ -15,6 +15,20 @@
  * ============================================================ */
 import { BUILTIN_RULES, SUB_RULES, RULES_BOOK_NAME, RULES_TOTAL_CHARS, RULES_TOKEN_BUDGET, PROTOCOL_FILE, PROTOCOL_TEMPLATE, CAT_DEFAULT_PROMPTS } from './ext/rules.js';
 import { bootEditor, EDITOR_VERSION } from './ext/editor.js';
+import {
+  WE_OPEN_RE,
+  WE_ANY_RE,
+  WE_BLOCK_RE,
+  WE_STREAM_TAIL_RE,
+  stripWorldEdit,
+  scanInputTags,
+  extractInputTags,
+  stripInputTags,
+  stripPlotDirectives,
+  insertInputTagAtSelection,
+  insertPlotTagAtSelection,
+  normCatsMapWith,
+} from './ext/shared.js';
 
 const EXT_TAG = '[世界基底（自动）·扩展]';
 const SETTINGS_KEY = 'world_base_auto';
@@ -41,13 +55,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   floatingBall: true,
 });
 
-const WE_OPEN_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
-/* 开/闭标签字面（含 </world_edit>）——hide 的就地清理/泄漏判定要连闭标签字面一起认。 */
-const WE_ANY_RE = /[<＜]\s*[\/／]?\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
-const WE_FENCED_BLOCK_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n(?:[ \t]*\n)*[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n(?:[ \t]*\n)*[ \t]*```[ \t]*(?=\n|$)/gi;
-const WE_BLOCK_RE = /(`[^`\n]*`)|[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*/gi;
-/* v6.5.0：未闭合尾支持行内（前缀可空）—— 「正文<world_edit>…」也能剥掉，保留前面的正文 */
-const WE_STREAM_TAIL_RE = /(^[ \t]*|\n[ \t]*|<\/[A-Za-z0-9_-]+>[ \t]*)?[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i;
 const WE_INNER_CAPTURE_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]([\s\S]*?)[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
 
 const log = (...a) => { try { console.log(EXT_TAG, ...a); } catch (e) {} };
@@ -73,48 +80,15 @@ function getToastr() {
 
 /* ---------- 1. 纯函数：<world_edit> 隐藏与规则世界书构建/比对 ---------- */
 
-export function stripWorldEdit(text, opts = {}) {
-  const raw = String(text == null ? '' : text);
-  if (!raw || !WE_OPEN_RE.test(raw)) return raw;
-  let out = raw.replace(WE_FENCED_BLOCK_RE, '');
-  out = out.replace(WE_BLOCK_RE, (m, inlineCode) => (inlineCode ? m : ''));
-  if (opts && opts.streaming) {
-    out = out.replace(WE_STREAM_TAIL_RE, '$1');
-  }
-  if (out !== raw) {
-    out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t\r\n]+$/, '');
-  }
-  return out;
-}
-
-const PLOT_TAG_OPEN_RE = /(?:【|\[)\s*剧情\s*[:：]/;
-const PLOT_TAG_RE = /(`[^`\n]*`)|[ \t]*(?:【\s*剧情\s*[:：][\s\S]*?】|\[\s*剧情\s*[:：][\s\S]*?\])[ \t]*/g;
-
-export function stripPlotDirectives(text) {
-  const raw = String(text == null ? '' : text);
-  if (!raw || !PLOT_TAG_OPEN_RE.test(raw)) return raw;
-  let out = raw.replace(PLOT_TAG_RE, (m, inlineCode) => (inlineCode ? m : ''));
-  if (out !== raw) {
-    out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  }
-  return out;
-}
-
-export function insertPlotTagAtSelection(value, selStart, selEnd) {
-  const str = String(value == null ? '' : value);
-  const len = str.length;
-  const rawStart = (typeof selStart === 'number' && Number.isFinite(selStart)) ? selStart : len;
-  const rawEnd = (typeof selEnd === 'number' && Number.isFinite(selEnd)) ? selEnd : rawStart;
-  const s = Math.max(0, Math.min(len, Math.min(rawStart, rawEnd)));
-  const e = Math.max(0, Math.min(len, Math.max(rawStart, rawEnd)));
-  const selected = str.slice(s, e);
-  const prefix = '【剧情：';
-  const suffix = '】';
-  const inserted = prefix + selected + suffix;
-  const nextValue = str.slice(0, s) + inserted + str.slice(e);
-  const caret = selected.length > 0 ? (s + inserted.length) : (s + prefix.length);
-  return { value: nextValue, start: caret, end: caret };
-}
+export {
+  stripWorldEdit,
+  scanInputTags,
+  extractInputTags,
+  stripInputTags,
+  stripPlotDirectives,
+  insertInputTagAtSelection,
+  insertPlotTagAtSelection,
+};
 
 function normalizeProbeText(s) {
   return String(s == null ? '' : s)
@@ -182,25 +156,7 @@ const CATS_KEY = 'sjda_cats';
 const CAT_NAMES_PROTO = Object.keys(PROTOCOL_TEMPLATE.cats);
 
 export function normCatsMap(raw) {
-  let o = raw;
-  if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { o = null; } }
-  const src = (o && typeof o === 'object')
-    ? ((o.cats && typeof o.cats === 'object' && !Array.isArray(o.cats)) ? o.cats : (Array.isArray(o) ? {} : o))
-    : {};
-  const out = {};
-  for (const cat of CAT_NAMES_PROTO) {
-    const one = src[cat];
-    if (!one || typeof one !== 'object') continue;
-    const off = one.off === true || one.off === 'true' || one.off === 1;
-    let prompt = String(one.prompt == null ? '' : one.prompt).replace(/\r\n?/g, '\n').trim();
-    if (prompt && prompt === String(CAT_DEFAULT_PROMPTS[cat] || '').trim()) prompt = '';
-    if (!off && !prompt) continue;
-    const it = {};
-    if (off) it.off = true;
-    if (prompt) it.prompt = prompt;
-    out[cat] = it;
-  }
-  return out;
+  return normCatsMapWith(raw, CAT_NAMES_PROTO, CAT_DEFAULT_PROMPTS);
 }
 
 function readChatCatsMap() {
@@ -965,6 +921,11 @@ function clearPendingHideTimers() {
     try { clearTimeout(tid); } catch (e) {}
   }
   pendingHideTimers.clear();
+  if (streamHideTimer) {
+    try { clearTimeout(streamHideTimer); } catch (e) {}
+    streamHideTimer = null;
+  }
+  streamHidePending = null;
 }
 
 function scheduleHidePass(mesId, delays = [60, 250]) {
@@ -1277,11 +1238,20 @@ function restoreRenderedMessages() {
 /* 提示词层拦截器（由 manifest.json generate_interceptor 注册）
  * ⚠️ 官方文档硬规则：chat 数组里的消息对象是可变的，绝不可原地改 m.mes；
  *    必须浅克隆替换 chat[i] = { ...m, mes: cleaned }，保证 ctx().chat 原文完整供脚本消费与重放。 */
+function floorWeKey(m) {
+  const s = String((m && m.mes) || '');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = ((h * 31) + s.charCodeAt(i)) | 0;
+  const sd = (m && m.send_date != null && String(m.send_date) !== '') ? String(m.send_date) : '';
+  return String(h) + '|' + String((m && m.swipe_id != null) ? m.swipe_id : 0) + '|' + s.length + (sd ? ('|' + sd) : '');
+}
+
 export async function worldBaseAutoInterceptor(chat, contextSize, abort, type) {
   if (!extActive) return;
   clearLegacyRuleSlots();
   try { await wbSyncChain; } catch (e) {}
   if (!Array.isArray(chat)) return;
+  const origChat = chat.slice();
   const s = readSettings();
   if (isBuiltinHideOn()) {
     for (let i = 0; i < chat.length; i++) {
@@ -1299,11 +1269,35 @@ export async function worldBaseAutoInterceptor(chat, contextSize, abort, type) {
     for (let i = chat.length - 1; i >= 0; i--) {
       if (chat[i] && chat[i].is_user) { lastUserIdx = i; break; }
     }
+    let patches = {};
+    let basisN = -1;
+    let maxRecIdx = -1;
+    try {
+      const c = getCtx();
+      const rawOps = c && c.chatMetadata && c.chatMetadata.sjda_ops;
+      const ops = typeof rawOps === 'string' ? JSON.parse(rawOps) : rawOps;
+      if (ops && ops.patches && typeof ops.patches === 'object') patches = ops.patches;
+      if (ops && ops.basis && Number.isFinite(Number(ops.basis.n))) basisN = Number(ops.basis.n);
+      const lastMesId = (ops && ops.last && ops.last.mesId != null && Number.isFinite(Number(ops.last.mesId))) ? Number(ops.last.mesId) : -1;
+      const mgrLastIdx = (ops && ops.mgrLast && ops.mgrLast.floor != null && Number.isFinite(Number(ops.mgrLast.floor))) ? (Number(ops.mgrLast.floor) - 1) : -1;
+      maxRecIdx = Math.max(lastMesId, mgrLastIdx);
+    } catch (e) {}
     if (lastUserIdx > 0) {
       for (let i = 0; i < lastUserIdx; i++) {
         const m = chat[i];
         if (!m || !m.is_user || typeof m.mes !== 'string') continue;
-        const cleaned = stripPlotDirectives(m.mes);
+        let stripSetting = false;
+        for (let j = i + 1; j < origChat.length; j++) {
+          const nxt = origChat[j];
+          if (!nxt) continue;
+          if (nxt.is_user) break;
+          const p = patches[floorWeKey(nxt)];
+          if (p) stripSetting = !p.worldOff;
+          else if (j < basisN && j <= maxRecIdx) stripSetting = true;
+          else stripSetting = false;
+          break;
+        }
+        const cleaned = stripInputTags(m.mes, { plot: true, setting: stripSetting });
         if (cleaned !== m.mes && cleaned.trim() !== '') {
           chat[i] = { ...m, mes: cleaned };
         }
@@ -1363,6 +1357,11 @@ let editorHandle = null;
 const extHooked = [];
 let chatObserver = null;
 let obsScheduled = false;
+const STREAM_HIDE_THROTTLE_MS = 80;
+let streamHideTimer = null;
+let streamHidePending = null;
+const dirtyObsIds = new Set();
+let obsNeedFull = false;
 
 function hookExt(eventName, cb, opts = {}) {
   try {
@@ -1400,34 +1399,53 @@ function bindDisplayHooks() {
     if (mesId != null) hideOneMessageDisplay(mesId, { streaming: false });
     else hideAllRenderedMessages();
   };
+  const clearStreamThrottle = () => {
+    if (streamHideTimer) {
+      try { clearTimeout(streamHideTimer); } catch (e) {}
+      streamHideTimer = null;
+    }
+    streamHidePending = null;
+  };
   const onFinalMsg = (mesId) => {
     isStreamingNow = false;
+    clearStreamThrottle();
     onMsg(mesId);
     scheduleHidePass(mesId, [60, 250]);
   };
   const onGenEnd = () => {
     isStreamingNow = false;
+    clearStreamThrottle();
     hideAllRenderedMessages();
     scheduleHidePass(null, [60, 250]);
   };
   const onChat = () => {
     isStreamingNow = false;
+    clearStreamThrottle();
+    try { syncFloatingBallBadge(false, ''); } catch (e) {}
     ensureMessageFormatterHook();
     clearLegacyRuleSlots();
     hideAllRenderedMessages();
+    try { syncPlotQuickBar(); } catch (e) {}
     refreshSettingsDrawer();
   };
   const onStream = (streamedText) => {
     isStreamingNow = true;
     const c = ctx();
-    if (Array.isArray(c.chat) && c.chat.length) {
-      const mid = c.chat.length - 1;
-      hideOneMessageDisplay(mid, {
-        streaming: true,
-        overrideMes: (typeof streamedText === 'string' && streamedText) ? streamedText : null,
-      });
-      scheduleHidePass(mid, [25]);
-    }
+    const arr = (c && Array.isArray(c.chat)) ? c.chat : [];
+    if (!arr.length) return;
+    const mid = arr.length - 1;
+    const hasStr = (typeof streamedText === 'string' && streamedText);
+    const probeText = hasStr ? streamedText : String((arr[mid] && arr[mid].mes) || '');
+    if (!WE_OPEN_RE.test(probeText)) return;
+    streamHidePending = { mid, overrideMes: hasStr ? streamedText : null };
+    if (streamHideTimer) return;
+    streamHideTimer = setTimeout(() => {
+      streamHideTimer = null;
+      const p = streamHidePending;
+      streamHidePending = null;
+      if (!p || !extActive || !isBuiltinHideOn()) return;
+      hideOneMessageDisplay(p.mid, { streaming: true, overrideMes: p.overrideMes });
+    }, STREAM_HIDE_THROTTLE_MS);
   };
 
   hookExt('CHARACTER_MESSAGE_RENDERED', onFinalMsg, { makeLast: true });
@@ -1473,6 +1491,26 @@ function stopChatObserver() {
     chatObserver = null;
   }
   obsScheduled = false;
+  dirtyObsIds.clear();
+  obsNeedFull = false;
+}
+
+function collectMesIdFromNode(node, chatEl) {
+  if (!node) return null;
+  const el = (node.nodeType === 1) ? node : node.parentElement;
+  if (!el || el === chatEl) return null;
+  if (typeof el.getAttribute === 'function') {
+    const own = el.getAttribute('mesid');
+    if (own != null && own !== '') return own;
+  }
+  if (typeof el.closest === 'function') {
+    const mes = el.closest('.mes[mesid]');
+    if (mes && typeof mes.getAttribute === 'function') {
+      const id = mes.getAttribute('mesid');
+      if (id != null && id !== '') return id;
+    }
+  }
+  return null;
 }
 
 function startChatObserver() {
@@ -1483,11 +1521,48 @@ function startChatObserver() {
   const chatEl = doc.getElementById('chat');
   if (!chatEl) return;
 
-  chatObserver = new MO(() => {
-    if (!isBuiltinHideOn() || obsScheduled) return;
+  chatObserver = new MO((records) => {
+    if (!isBuiltinHideOn()) return;
+    if (!isStreamingNow && Array.isArray(records) && records.length) {
+      for (const rec of records) {
+        if (!rec) continue;
+        if (rec.type === 'childList' && rec.target === chatEl
+          && (!rec.addedNodes || !rec.addedNodes.length)
+          && rec.removedNodes && rec.removedNodes.length) {
+          continue;
+        }
+        let matched = false;
+        const tid = collectMesIdFromNode(rec.target, chatEl);
+        if (tid != null) { dirtyObsIds.add(String(tid)); matched = true; }
+        if (rec.addedNodes && rec.addedNodes.length) {
+          for (const an of rec.addedNodes) {
+            const aid = collectMesIdFromNode(an, chatEl);
+            if (aid != null) { dirtyObsIds.add(String(aid)); matched = true; }
+            else if (an && an.nodeType === 1 && typeof an.querySelectorAll === 'function') {
+              const nested = an.querySelectorAll('.mes[mesid]');
+              if (nested && nested.length) {
+                for (const mEl of nested) {
+                  const nid = mEl.getAttribute && mEl.getAttribute('mesid');
+                  if (nid != null && nid !== '') { dirtyObsIds.add(String(nid)); matched = true; }
+                }
+              }
+            }
+          }
+        }
+        if (!matched) obsNeedFull = true;
+      }
+    } else if (!isStreamingNow) {
+      obsNeedFull = true;
+    }
+    if (!isStreamingNow && !obsNeedFull && !dirtyObsIds.size) return;
+    if (obsScheduled) return;
     obsScheduled = true;
     setTimeout(() => {
       obsScheduled = false;
+      const needFull = obsNeedFull;
+      const ids = Array.from(dirtyObsIds);
+      dirtyObsIds.clear();
+      obsNeedFull = false;
       if (!extActive || !isBuiltinHideOn()) return;
       /* v6.5.0：流式生成时只节流处理末条消息（避免每个 token 都全量扫全部楼层 DOM） */
       const c = ctx();
@@ -1496,7 +1571,15 @@ function startChatObserver() {
         hideOneMessageDisplay(arr.length - 1, { streaming: true });
         return;
       }
-      hideAllRenderedMessages();
+      if (needFull) {
+        hideAllRenderedMessages();
+        return;
+      }
+      if (!ids.length) return;
+      for (const id of ids) {
+        const num = Number(id);
+        hideOneMessageDisplay(Number.isFinite(num) ? num : id, { streaming: false });
+      }
     }, 30);
   });
   try {
@@ -1527,39 +1610,62 @@ function syncModules() {
 }
 
 const PLOT_QR_BAR_ID = 'sjda-plot-qr-bar';
+const INPUT_QR_GROUP_ID = 'sjda-input-qr-group';
+let qrObserver = null;
+let qrObserverHost = null;
+let qrSyncTimer = null;
+let qrSyncBusy = false;
 
-function mountPlotQuickBar() {
-  const doc = getChatDocument();
-  if (!doc) return false;
-  if (doc.getElementById(PLOT_QR_BAR_ID)) return true;
-  const formSheld = doc.getElementById('form_sheld');
-  const nonQr = doc.getElementById('nonQRFormItems');
-  const sendForm = doc.getElementById('send_form');
-  let host = null;
-  let before = null;
-  if (formSheld && nonQr && nonQr.parentNode === formSheld) {
-    host = formSheld;
-    before = nonQr;
-  } else if (sendForm && sendForm.parentNode) {
-    host = sendForm.parentNode;
-    before = sendForm;
-  } else if (formSheld) {
-    host = formSheld;
-    before = null;
+function isElVisibleForQr(el) {
+  if (!el) return false;
+  if (el.hidden) return false;
+  if (typeof el.getAttribute === 'function') {
+    if (el.getAttribute('hidden') !== null) return false;
+    if (el.getAttribute('aria-hidden') === 'true') return false;
   }
-  if (!host) return false;
+  if (el.classList && typeof el.classList.contains === 'function') {
+    if (el.classList.contains('displayNone') || el.classList.contains('hidden')) return false;
+  }
+  if (el.style) {
+    if (el.style.display === 'none' || el.style.visibility === 'hidden') return false;
+  }
+  try {
+    const view = (el.ownerDocument && el.ownerDocument.defaultView) || (typeof window !== 'undefined' ? window : null);
+    if (view && typeof view.getComputedStyle === 'function') {
+      const cs = view.getComputedStyle(el);
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+    }
+  } catch (e) {}
+  return true;
+}
 
-  const bar = doc.createElement('div');
-  bar.id = PLOT_QR_BAR_ID;
-  bar.className = 'flex-container';
-  bar.innerHTML = '<button type="button" class="qr--button menu_button interactable sjda-plot-qr-btn" data-sjda-insert-plot="1" title="插入【剧情：…】走向标记（有选区时一键包裹）">【剧情】</button>';
-  bar.addEventListener('click', (ev) => {
-    const btn = ev.target && ev.target.closest ? ev.target.closest('[data-sjda-insert-plot]') : null;
+function findQrMountTarget(doc) {
+  const qrBar = doc.getElementById('qr--bar');
+  if (!qrBar || !isElVisibleForQr(qrBar)) return null;
+  if (typeof qrBar.querySelectorAll === 'function') {
+    const lists = qrBar.querySelectorAll('.qr--buttons');
+    for (let i = lists.length - 1; i >= 0; i--) {
+      if (isElVisibleForQr(lists[i])) return lists[i];
+    }
+  }
+  return qrBar;
+}
+
+function tagButtonsHtml() {
+  return '<button type="button" class="qr--button menu_button interactable sjda-plot-qr-btn" data-sjda-insert-tag="plot" data-sjda-insert-plot="1" title="插入【剧情：…】走向标记（支持多行，有选区时一键包裹）">【剧情】</button>'
+    + '<button type="button" class="qr--button menu_button interactable sjda-plot-qr-btn" data-sjda-insert-tag="setting" title="插入【设定：…】作者钦定设定（支持多行，直通副 API 入库，有选区时一键包裹）">【设定】</button>';
+}
+
+function bindTagGroupClick(container, doc) {
+  container.addEventListener('click', (ev) => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest('[data-sjda-insert-tag]') : null;
     if (!btn) return;
     if (typeof ev.preventDefault === 'function') ev.preventDefault();
     const ta = doc.getElementById('send_textarea');
     if (!ta) return;
-    const res = insertPlotTagAtSelection(ta.value, ta.selectionStart, ta.selectionEnd);
+    const kind = btn.getAttribute('data-sjda-insert-tag');
+    const label = kind === 'setting' ? '设定' : '剧情';
+    const res = insertInputTagAtSelection(ta.value, ta.selectionStart, ta.selectionEnd, label);
     ta.value = res.value;
     if (typeof ta.focus === 'function') {
       try { ta.focus(); } catch (e) {}
@@ -1568,22 +1674,147 @@ function mountPlotQuickBar() {
       try { ta.setSelectionRange(res.start, res.end); } catch (e) {}
     }
     if (typeof ta.dispatchEvent === 'function') {
-      const Ev = (typeof Event === 'function')
-        ? Event
-        : (typeof window !== 'undefined' && window.Event ? window.Event : null);
+      const Ev = (doc.defaultView && doc.defaultView.Event)
+        ? doc.defaultView.Event
+        : ((typeof window !== 'undefined' && window.Event)
+          ? window.Event
+          : (typeof Event === 'function' ? Event : null));
       if (Ev) {
         try { ta.dispatchEvent(new Ev('input', { bubbles: true })); } catch (e) {}
       }
     }
   });
-  if (before && typeof host.insertBefore === 'function') host.insertBefore(bar, before);
-  else host.appendChild(bar);
-  return true;
+}
+
+function stopQrObserver() {
+  if (qrSyncTimer != null) {
+    try { clearTimeout(qrSyncTimer); } catch (e) {}
+    qrSyncTimer = null;
+  }
+  if (qrObserver) {
+    try { qrObserver.disconnect(); } catch (e) {}
+    qrObserver = null;
+  }
+  qrObserverHost = null;
+}
+
+function scheduleQrResync() {
+  if (qrSyncTimer != null || !extActive) return;
+  qrSyncTimer = setTimeout(() => {
+    qrSyncTimer = null;
+    if (!extActive || qrSyncBusy) return;
+    const s = readSettings();
+    if (!s.enableWorldBase || !s.plotQuickBtn) {
+      removePlotQuickBar();
+      return;
+    }
+    mountPlotQuickBar();
+  }, 0);
+}
+
+function ensureQrObserver(doc) {
+  const host = doc.getElementById('form_sheld') || doc.body;
+  if (!host) return;
+  if (qrObserver && qrObserverHost === host) return;
+  stopQrObserver();
+  const MO = (doc.defaultView && doc.defaultView.MutationObserver)
+    || (typeof MutationObserver === 'function' ? MutationObserver : null);
+  if (!MO) return;
+  try {
+    qrObserver = new MO((records) => {
+      if (!extActive || qrSyncBusy) return;
+      const nonQr = doc.getElementById('nonQRFormItems');
+      if (nonQr && Array.isArray(records) && records.length > 0) {
+        const allInsideNonQr = records.every((rec) => {
+          const t = rec && rec.target;
+          return t && (t === nonQr || (typeof nonQr.contains === 'function' && nonQr.contains(t)));
+        });
+        if (allInsideNonQr) return;
+      }
+      scheduleQrResync();
+    });
+    qrObserver.observe(host, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style', 'class', 'hidden', 'aria-hidden'],
+    });
+    qrObserverHost = host;
+  } catch (e) {
+    qrObserver = null;
+    qrObserverHost = null;
+  }
+}
+
+function mountPlotQuickBar() {
+  const doc = getChatDocument();
+  if (!doc) return false;
+  if (qrSyncBusy) return false;
+  qrSyncBusy = true;
+  try {
+    const inlineTarget = findQrMountTarget(doc);
+    if (inlineTarget) {
+      const oldFallback = doc.getElementById(PLOT_QR_BAR_ID);
+      if (oldFallback && typeof oldFallback.remove === 'function') oldFallback.remove();
+      const existing = doc.getElementById(INPUT_QR_GROUP_ID);
+      if (existing && existing.parentNode === inlineTarget) {
+        ensureQrObserver(doc);
+        return true;
+      }
+      if (existing && typeof existing.remove === 'function') existing.remove();
+      const group = doc.createElement('div');
+      group.id = INPUT_QR_GROUP_ID;
+      group.className = 'sjda-input-qr-group';
+      group.innerHTML = tagButtonsHtml();
+      bindTagGroupClick(group, doc);
+      inlineTarget.appendChild(group);
+      ensureQrObserver(doc);
+      return true;
+    }
+
+    const oldGroup = doc.getElementById(INPUT_QR_GROUP_ID);
+    if (oldGroup && typeof oldGroup.remove === 'function') oldGroup.remove();
+    if (doc.getElementById(PLOT_QR_BAR_ID)) {
+      ensureQrObserver(doc);
+      return true;
+    }
+    const formSheld = doc.getElementById('form_sheld');
+    const nonQr = doc.getElementById('nonQRFormItems');
+    const sendForm = doc.getElementById('send_form');
+    let host = null;
+    let before = null;
+    if (formSheld && nonQr && nonQr.parentNode === formSheld) {
+      host = formSheld;
+      before = nonQr;
+    } else if (sendForm && sendForm.parentNode) {
+      host = sendForm.parentNode;
+      before = sendForm;
+    } else if (formSheld) {
+      host = formSheld;
+      before = null;
+    }
+    if (!host) return false;
+
+    const bar = doc.createElement('div');
+    bar.id = PLOT_QR_BAR_ID;
+    bar.className = 'flex-container';
+    bar.innerHTML = tagButtonsHtml();
+    bindTagGroupClick(bar, doc);
+    if (before && typeof host.insertBefore === 'function') host.insertBefore(bar, before);
+    else host.appendChild(bar);
+    ensureQrObserver(doc);
+    return true;
+  } finally {
+    qrSyncBusy = false;
+  }
 }
 
 function removePlotQuickBar() {
+  stopQrObserver();
   const doc = getChatDocument();
   if (!doc) return;
+  const group = doc.getElementById(INPUT_QR_GROUP_ID);
+  if (group && typeof group.remove === 'function') group.remove();
   const bar = doc.getElementById(PLOT_QR_BAR_ID);
   if (bar && typeof bar.remove === 'function') bar.remove();
 }
@@ -1819,7 +2050,29 @@ function mountFloatingBall() {
   };
 
   doc.body.appendChild(btn);
+  try { syncFloatingBallBadge(fabBadgeState.hasErr, fabBadgeState.tip); } catch (e) {}
   return true;
+}
+
+const FAB_DEFAULT_TITLE = '打开世界基底（自动）面板（可拖拽贴边）';
+let fabBadgeState = { hasErr: false, tip: '' };
+export function syncFloatingBallBadge(hasErr, tip) {
+  const err = !!hasErr;
+  const rawTip = err ? String(tip || '').replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+  fabBadgeState = { hasErr: err, tip: rawTip };
+  const doc = getChatDocument();
+  if (!doc || typeof doc.getElementById !== 'function') return false;
+  const btn = doc.getElementById(FLOATING_BALL_ID);
+  if (!btn) return false;
+  if (btn.classList && typeof btn.classList.toggle === 'function') {
+    btn.classList.toggle('has-err', err);
+  }
+  const nextTitle = err
+    ? (FAB_DEFAULT_TITLE + '｜副 API 最近执行失败' + (rawTip ? '：' + rawTip : ''))
+    : FAB_DEFAULT_TITLE;
+  if (typeof btn.setAttribute === 'function') btn.setAttribute('title', nextTitle);
+  else btn.title = nextTitle;
+  return err;
 }
 
 function removeFloatingBall() {
@@ -1914,9 +2167,9 @@ function mountSettingsDrawer() {
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="builtinHide">',
       '      <span><b>内置隐藏 &lt;world_edit&gt;</b><span class="sjda-exts-sub">聊天显示与历史提示词双隐藏，无需手动挂载全局正则</span></span></label>',
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="plotQuickBtn">',
-      '      <span><b>显示输入框【剧情】快捷按钮</b><span class="sjda-exts-sub">在输入框上方挂载仿快速回复样式按钮；无选区插入【剧情：】，有选区一键包裹</span></span></label>',
+      '      <span><b>显示输入框【剧情】【设定】快捷按钮</b><span class="sjda-exts-sub">优先融入原生快速回复栏（#qr--bar）同排；隐藏或缺失时降级为独立条。无选区插入对应标记，有选区一键包裹</span></span></label>',
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="stripOldPlotTags">',
-      '      <span><b>自动剥离历史用户楼层的【剧情：…】标记</b><span class="sjda-exts-sub">发请求时浅克隆去掉更早用户楼层的旧标记，仅保留最新一条用户消息（绝不改原聊天记录）</span></span></label>',
+      '      <span><b>自动剥离历史用户楼层的【剧情/设定】标记</b><span class="sjda-exts-sub">发请求时浅克隆去掉更早用户楼层的旧标记（【设定：…】仅在对应 AI 楼层已成功入库后才剥离防丢），绝不改原聊天记录</span></span></label>',
       '    <label class="sjda-exts-row"><input type="checkbox" data-sjda-exts-opt="floatingBall">',
       '      <span><b>显示页面入口悬浮球</b><span class="sjda-exts-sub">在页面边缘显示可拖拽贴边的悬浮球，一键打开世界基底面板（保留魔棒菜单入口）</span></span></label>',
       '    <div class="sjda-exts-warn" data-sjda-exts-warn style="display:none"></div>',
@@ -2067,6 +2320,7 @@ export function activate() {
   ensureMessageFormatterHook();
   registerChatSurface();
   bindDisplayHooks();
+  globalThis.__sjdaSyncFabBadge = syncFloatingBallBadge;
   syncModules();
   mountSettingsDrawer();
   globalThis.__sjdaExtApplyMode = applyMaintainModeRuntime;
@@ -2107,6 +2361,9 @@ export function teardownExtension() {
   hideDiag.hookHits = 0; hideDiag.last = null;
   stopChatObserver();
   globalThis.__sjdaExtBuiltinHide = false;
+  fabBadgeState = { hasErr: false, tip: '' };
+  try { syncFloatingBallBadge(false, ''); } catch (e) {}
+  globalThis.__sjdaSyncFabBadge = null;
   unhookExtAll();
   clearLegacyRuleSlots();
   if (editorHandle) {

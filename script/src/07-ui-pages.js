@@ -586,7 +586,7 @@
     const batch = rootsL1.slice(0, cfg.l2Batch).map((s) => s.id);
     return await storyMergeL2({ ids: batch, auto: true });
   }
-  /* 自动大总结：默认关；开启后距上次封卷满 30 轮或未归卷满 20+3 条触发（留尾 3 条不压），同一 aiN 幂等防重。 */
+  /* 自动大总结：默认开；开启后距上次封卷满 30 轮或未归卷满 20+3 条触发（留尾 3 条不压），同一 aiN 幂等防重。 */
   let autoSumInFlightKey = '';
   async function storyMaybeAutoSummary() {
     const st = readStory();
@@ -756,6 +756,11 @@
       const acts = [];
       /* 未生效的记录：解析规则补强后，原样再跑一次 —— 不让用户手抄那一大段。
        * 只有存了完整原文的项才给这个按钮（老数据没有 raw，点了也建不出整条）。 */
+      const geoTarget = (!resolved && typeof fbGeoToOrgTarget === 'function') ? fbGeoToOrgTarget(x, base) : null;
+      if (geoTarget) {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbgeo2org="' + esc(x.id) + '"'
+          + ' title="将「' + esc(geoTarget.title) + '」无损移至「势力组织·' + esc(geoTarget.sub) + '」并重试建立隶属关系">移至势力组织并重试</button>');
+      }
       if (!resolved && x.raw && String(x.title || '') === '未生效的记录') {
         acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbretry="' + esc(x.id) + '"'
           + ' title="用补好的解析规则把原文再跑一次">重试</button>');
@@ -908,6 +913,93 @@
     } else {
       toast('warning', '重扫了 ' + ops.length + ' 行，一条都没过 —— 看下方原因。');
     }
+  }
+
+  function fbGeoToOrgTarget(x, base) {
+    if (!x || (x.state && x.state !== 'open')) return null;
+    if (String(x.title || '') !== '未生效的记录' || !x.raw) return null;
+    if (typeof isCatOff === 'function' && isCatOff('势力组织')) return null;
+    const op = (typeof weParseLine === 'function') ? weParseLine(x.raw) : null;
+    if (!op || op.sym !== '=' || op.del || !Array.isArray(op.parts) || op.parts.length < 2) return null;
+    const aTok = String(op.parts[0] || '').trim();
+    const bTok = String(op.parts[1] || '').trim();
+    if (!aTok || !bTok) return null;
+    const rest = op.parts.slice(2).map((s) => String(s == null ? '' : s).trim()).filter(Boolean);
+    let typeWord = '';
+    let hasACall = false;
+    for (const seg of rest) {
+      const kv = (typeof weKV === 'function') ? weKV(seg) : null;
+      if (kv && /^(甲称|称谓)$/.test(kv.k)) { hasACall = true; continue; }
+      if (kv && /^(乙称)$/.test(kv.k)) continue;
+      if (kv && /^(类型|关系)$/.test(kv.k)) { typeWord = kv.v; continue; }
+      if (!typeWord) typeWord = seg;
+    }
+    const isAffilIntent = typeWord === '隶属' || (!typeWord && hasACall);
+    if (!isAffilIntent) return null;
+    const b = base || readBase();
+    const resolveEnd = (tok) => {
+      if (typeof weRelResolve === 'function') {
+        const rr = weRelResolve(b, tok);
+        if (rr && rr.ok && rr.item) return { cat: rr.cat, item: rr.item };
+      }
+      if ((typeof isUserMacroName === 'function' && isUserMacroName(tok)) || tok === PLAYER_LEGACY_NAME) {
+        const pl = (typeof playerOf === 'function') ? playerOf(b) : null;
+        if (pl) return { cat: '角色', item: pl };
+      }
+      for (const c of (b.cats || [])) {
+        if (!c || c.name === REL_CAT_NAME) continue;
+        for (const it of (c.items || [])) {
+          if (!it || it.rel) continue;
+          if (String(it.title || '').trim() === tok) return { cat: c.name, item: it };
+        }
+      }
+      return null;
+    };
+    const locA = resolveEnd(aTok);
+    const locB = resolveEnd(bTok);
+    if (!locA || !locB) return null;
+    if (locA.cat !== '角色' || (locA.item.sub && locA.item.sub === '动物')) return null;
+    if (locB.cat !== '地理环境' || locB.item.lock === true || locB.item.player) return null;
+    const orgCat = (b.cats || []).find((c) => c && c.name === '势力组织');
+    const bTitle = String(locB.item.title || '').trim();
+    if (orgCat && (orgCat.items || []).some((it) => it && !it.rel && String(it.title || '').trim() === bTitle)) return null;
+    return {
+      itemId: locB.item.id,
+      title: bTitle,
+      sub: (typeof guessOrgSubByTitle === 'function') ? guessOrgSubByTitle(bTitle) : '其他',
+    };
+  }
+
+  function fbGeoToOrgAndRetry(id) {
+    const o = readFb();
+    const it = o.items.find((x) => x && x.id === id);
+    if (!it) return { ok: false, why: '反馈项不存在' };
+    const base = JSON.parse(JSON.stringify(readBase()));
+    const target = fbGeoToOrgTarget(it, base);
+    if (!target) { toast('warning', '当前条目不满足一键迁移条件'); return { ok: false, why: '不满足迁移条件' }; }
+    const op = weParseLine(it.raw);
+    if (!op) { toast('warning', '原文解析失败'); return { ok: false, why: '原文解析失败' }; }
+    pushSnapshot('移至势力组织并重试前');
+    const mRes = migrateGeoToOrg(base, target.itemId);
+    if (!mRes.ok) { toast('warning', mRes.why || '迁移失败'); return mRes; }
+    const aRes = weApply([op], { allowAdd: true, manual: true, base, dry: true, fbMkey: it.mkey, floor: it.floor });
+    writeBase(base);
+    if (aRes && aRes.done && aRes.done.length) {
+      it.state = 'done';
+      o.items = o.items.filter((x) => x === it || !(x && x.state === 'open' && String(x.raw || '') === String(it.raw || '')));
+      writeFb(o);
+      try { inject(); } catch (e) {}
+      try { rerender(); } catch (e) {}
+      toast('success', '已迁移「' + mRes.title + '」至势力组织·' + mRes.sub + '并建立隶属关系');
+      return { ok: true, migrate: mRes, retry: aRes };
+    }
+    const why = (aRes && aRes.skip && aRes.skip[0] && aRes.skip[0].why) || '关系重试未生效';
+    it.problem = why + ' ｜ 原文：' + String(it.raw).slice(0, 120);
+    writeFb(o);
+    try { inject(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    toast('warning', '已迁移至势力组织，但关系重试未生效：' + why);
+    return { ok: false, migrate: mRes, retry: aRes, why };
   }
 
   function fbRetry(id) {
@@ -1222,41 +1314,34 @@
    * 写法遵循项目里验证过的四条：祈使句 + 触发器（三种情况）+ 完成态（区块在正文最后）
    * + 一行示例（示例才照抄；只给行格式模型会自造标签）。
    */
-  function recordBlock(hasBody) {
+  function recordBlock(hasBody, opts) {
     /* 空设定不注入：没有条目时 AI 也没有可改的东西，规则只会白占体量。 */
     if (!hasBody) return '';
     const allowAdd = goalActive();
     const cap = allowAdd ? WE_MAX_NEW : WE_BASE_NEW;
-    /* 动态块只负责「轮到这一步了 + 本轮变量 + 历史例外 / 关系短示例 / 地理归位」；
-     * 键表、完整示例、关系规范表、历史口径都在常驻世界书「写入协议」里（不重复键表）。
-     * 示例全部用中性名（沈砚 / 林知夏 / 青锋剑 / 青龙会 / 三年前的大火 / 北京），
-     * 不用分类名当占位（防模型照抄 `= 角色｜角色｜…`）。 */
+    const hasSettingTag = (opts && typeof opts.hasUserSettingTag === 'boolean')
+      ? opts.hasUserSettingTag
+      : (extractInputTags(latestUserMessageText(), 'setting').length > 0);
+    /* v6.19.0（1B）：动态块去重瘦身 —— 键表/全量示例/动作定义交由常驻世界书承担，
+     * depth 1 只留高信号动态提醒与高危护栏，常规无方向回合 <= 460 字。 */
     const firstLine = allowAdd
-      ? '【这轮写完后，最后一步】**本轮有「设定方向」在跟踪（见 <setting_goal>）—— 必须按它更新设定后再写 <world_edit>**：'
-        + '缺的用 + 新建（本轮最多 ' + cap + ' 条），要改的用 ~ 改写；'
-        + '**即使正文没有出现新名字 / 没有变化，也必须在正文最末写 <world_edit>**。'
-        + '若正文另有新名字 / 已有条目的新信息（把「不详」补成正文写明的值、处境变化），照常一并记录（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史。'
-        + '符号照抄常驻协议、别自造。'
-      : '【这轮写完后，最后一步】这一轮出现新名字、已有条目有了新信息（把「不详」补成正文写明的值，或处境变了）、或上一轮记的和正文对不上时，'
-        + '按常驻的「设定写入协议」在正文最末写 <world_edit> 区块（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；'
-        + '正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史；'
-        + '**都没有就不写**，符号照抄常驻协议、别自造。';
+      ? '【这轮写完后，最后一步】**本轮有「设定方向」（见 <setting_goal>），必须写 <world_edit>**：缺的 + 新建（本轮最多 ' + cap + ' 条新增），改已有条目用 ~（把「不详」补成正文写明的值）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖。'
+      : '【这轮写完后，最后一步】有新名字、已有条目新信息（把「不详」补成正文写明的值/处境变化）、旧事暗示或与上轮不符时，在正文最末写 <world_edit>（改已有条目用 ~）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖；**都没有就不写**。';
     /* v6.5.0：遵守 isCatOff() —— 停用分类不出现在示例 / 关系提示里 */
     const relExs = [];
     if (!isCatOff('角色')) relExs.push('= 沈砚｜林知夏｜甲称:同学｜乙称:同桌');
-    if (!isCatOff('角色') && !isCatOff('地理环境')) relExs.push('= 林知夏｜北京｜常住地址');
-    if (!isCatOff('器物') && !isCatOff('角色')) relExs.push('= 青锋剑｜林知夏｜归属');
-    if (!isCatOff('角色') && !isCatOff('势力组织')) relExs.push('= 林知夏｜青龙会｜甲称:学生');
     if (!isCatOff('势力组织') && !isCatOff('地理环境')) relExs.push('= 青藤中学｜北京｜位置｜甲称:主校区');
-    if (!isCatOff('历史') && !isCatOff('角色')) relExs.push('= 三年前的大火｜林知夏｜关联');
+    else if (!isCatOff('角色') && !isCatOff('地理环境')) relExs.push('= 林知夏｜北京｜常住地址');
+    else if (!isCatOff('器物') && !isCatOff('角色')) relExs.push('= 青锋剑｜林知夏｜归属');
     const lines = [
       '<world_edit_rule>',
       firstLine,
-      relExs.length ? ('关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：' + relExs.join('；') + '。') : '',
-      (!isCatOff('势力组织') && !isCatOff('地理环境')) ? '位置只挂最具体一处（有下级就别再挂上级）；多校区各一条、甲称写校区名。' : '',
-      !isCatOff('地理环境') ? '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。' : '',
-      '· 本轮最多 ' + cap + ' 条新增（字段键照常驻协议；正文写明的照抄，不许用「不详」盖掉已有值；+ 只新建，改已有用 ~）；'
-        + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 ' + WE_MAX_NEW + ' 条）；改、关系、删、提问不限')
+      relExs.length ? ('关系用 = 行（甲称:X＝甲是乙的X）：' + relExs.join('；') + '。') : '',
+      (!isCatOff('势力组织') && !isCatOff('地理环境')) ? '位置只挂最具体一处。' : '',
+      (!isCatOff('势力组织') && !isCatOff('地理环境')) ? '机构归类：学校/医院/警局/公司/教会/宗门等有师生/职员/成员编制的机构一律建入「势力组织」再用 位置 挂地理，不要只建进「地理环境」。' : '',
+      hasSettingTag ? '· 用户本轮含 `【设定：…】`，即使正文未写透也须在 `<world_edit>` 忠实落库（不脑补，缺必填标「不详」）。' : '',
+      '· 本轮最多 ' + cap + ' 条新增（正文写明的照抄，不许用「不详」盖掉已有值；+ 只新建，改已有用 ~）'
+        + (allowAdd ? '；改/关系/方向达成不占额度' : '（有方向时放宽到 ' + WE_MAX_NEW + ' 条）；改/关系/删/提问不限')
         + '。',
       '</world_edit_rule>',
     ].filter(Boolean);

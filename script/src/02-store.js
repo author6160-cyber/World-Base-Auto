@@ -821,8 +821,8 @@
    *   旧结构**只读、不注入、不解析、不写**（全入口门挡）。 */
   /* v6.5.0：base 读取缓存（按 chatMetadata 引用 + 原始串命中）—— 一次 inject / 面板渲染内
    * 多次 readBase() 不再重复 JSON.parse + normBase（大库时是主要耗时）。写入与切聊天时清空。 */
-  let baseInfoCache = { metaRef: null, raw: undefined, info: null };
-  function resetBaseInfoCache() { baseInfoCache = { metaRef: null, raw: undefined, info: null }; }
+  let baseInfoCache = { metaRef: null, raw: undefined, info: null, stableSig: null };
+  function resetBaseInfoCache() { baseInfoCache = { metaRef: null, raw: undefined, info: null, stableSig: null }; }
   function readBaseInfo() {
     try {
       const m = meta();
@@ -838,7 +838,7 @@
           info = { legacy: true, empty: false, base: emptyBase(), raw: obj };
         }
       }
-      baseInfoCache = { metaRef: m, raw: raw, info: info };
+      baseInfoCache = { metaRef: m, raw: raw, info: info, stableSig: null };
       return info;
     } catch (e) {
       let text = '';
@@ -850,6 +850,15 @@
   function readBase() {
     const info = readBaseInfo();
     return info.legacy ? emptyBase() : info.base;
+  }
+  /* v6.18.0（2A）：当前 readBase() 的 weStable 签名懒缓存（绑定 metaRef + raw 守卫，外部改写必失效）。 */
+  function readBaseStableSig() {
+    const info = readBaseInfo();
+    if (baseInfoCache.info === info && typeof baseInfoCache.stableSig === 'string') return baseInfoCache.stableSig;
+    const b = info.legacy ? emptyBase() : info.base;
+    const sig = weStable(b);
+    if (baseInfoCache.info === info) baseInfoCache.stableSig = sig;
+    return sig;
   }
   /* 旧结构原文（旧版导出 / 快照 / 导入替换前备份用）—— 绝不归一、绝不覆盖 */
   function readRawLegacy() {
@@ -1256,5 +1265,117 @@
       toast('error', '保存失败：' + e.message);
       return false;
     }
+  }
+
+  /* v6.17.0：机构 vs 地理防误建 —— 按标题猜测势力组织二级类型（默认「其他」） */
+  function guessOrgSubByTitle(title) {
+    const t = String(title || '').trim();
+    if (!t) return '其他';
+    if (/(学校|中学|小学|高中|初中|大学|学院|学堂|书院|职校|幼儿园)$/.test(t)) return '学校';
+    if (/(医院|诊所|卫生院|医馆|疗养院|药房)$/.test(t)) return '医院';
+    if (/(警局|警察局|派出所|公安局|消防局|消防队|法院|检察院|市政厅|政府|衙门|署|局)$/.test(t)) return '政府机构';
+    if (/(军|军队|军团|营|团|旅|师|卫队|骑士团|守备队)$/.test(t)) return '军队';
+    if (/(公司|集团|企业|商行|商会|银行|工厂|厂|事务所|工作室|酒店|商场|超市)$/.test(t)) return '公司';
+    if (/(教会|教堂|神殿|寺庙|道观|教廷|修道院)$/.test(t)) return '教会';
+    if (/(宗门|帮派|门派|帮|派|宗|教|阁|楼|谷|殿|堂)$/.test(t)) return '宗门帮派';
+    if (/(家族|世家|氏族)$/.test(t)) return '家族';
+    if (/(基金会)$/.test(t)) return '基金会';
+    if (/(俱乐部|社团)$/.test(t)) return '俱乐部';
+    if (/(协会|联盟|公会|学会|研究所|研究院|实验室)$/.test(t)) return '协会';
+    if (/(帝国|王国|共和国|联邦|公国|王朝)$/.test(t)) return '国家';
+    return '其他';
+  }
+
+  /* v6.17.0：将误建在「地理环境」的机构条目无损迁移到「势力组织」
+   * opts: { sub?, dry? } */
+  function migrateGeoToOrg(base, itemId, opts) {
+    opts = opts || {};
+    if (!base || !Array.isArray(base.cats)) return { ok: false, why: '设定库无效' };
+    if (typeof isCatOff === 'function' && isCatOff('势力组织')) return { ok: false, why: '「势力组织」分类已停用，请先启用' };
+    const loc = findItemById(base, itemId);
+    if (!loc || !loc.item) return { ok: false, why: '条目不存在' };
+    if (loc.cat !== '地理环境') return { ok: false, why: '该条目不在「地理环境」分类中' };
+    const it = loc.item;
+    if (it.rel || it.player) return { ok: false, why: '不能迁移关系或玩家条目' };
+    if (it.lock === true) return { ok: false, why: '条目已锁定，请先解锁再迁移' };
+    const title = String(it.title || '').trim();
+    const geoCat = base.cats.find((c) => c && c.name === '地理环境');
+    let orgCat = base.cats.find((c) => c && c.name === '势力组织');
+    if (!orgCat) {
+      orgCat = { id: newId('cat|势力组织'), name: '势力组织', items: [] };
+      base.cats.push(orgCat);
+    }
+    const dup = (orgCat.items || []).find((x) => x && !x.rel && String(x.title || '').trim() === title);
+    if (dup) return { ok: false, why: '势力组织下已存在同名条目「' + title + '」，请用合并功能处理' };
+
+    const oldParentId = String(it.parent || '');
+    const oldPosText = String((it.fields && it.fields['位置']) || '').trim();
+    let intro = String((it.fields && it.fields['介绍']) || '').trim() || '不详';
+    const validParent = oldParentId
+      ? ((geoCat && geoCat.items) || []).find((x) => x && !x.rel && x.id === oldParentId && x.id !== it.id)
+      : null;
+
+    // 1. 地理子节点上提，避免悬空 parent
+    let liftedChildren = 0;
+    for (const ch of ((geoCat && geoCat.items) || [])) {
+      if (!ch || ch.rel || ch.id === it.id) continue;
+      if (String(ch.parent || '') === it.id) {
+        if (validParent) ch.parent = validParent.id;
+        else delete ch.parent;
+        liftedChildren++;
+      }
+    }
+
+    // 2. 迁移本体（保留 id / title / trigger / sticky / follow / on / orgLock）
+    const geoIdx = geoCat.items.indexOf(it);
+    if (geoIdx >= 0) geoCat.items.splice(geoIdx, 1);
+    delete it.parent;
+    const sub = String(opts.sub || '').trim() || guessOrgSubByTitle(title);
+    it.sub = sub;
+    if (!validParent && oldPosText && intro.indexOf(oldPosText) < 0) {
+      intro += '（位置：' + oldPosText + '）';
+    }
+    it.fields = { '介绍': intro };
+    orgCat.items.push(it);
+
+    // 3. 校验已有关系边：仍合法保留，不再合法移入回收站（可撤销/恢复）
+    const relCat = base.cats.find((c) => c && c.name === REL_CAT_NAME);
+    let droppedRels = 0;
+    if (relCat && Array.isArray(relCat.items)) {
+      for (let i = relCat.items.length - 1; i >= 0; i--) {
+        const e = relCat.items[i];
+        if (!e || !e.rel) continue;
+        if (e.rel.a !== it.id && e.rel.b !== it.id) continue;
+        const la = findItemById(base, e.rel.a);
+        const lb = findItemById(base, e.rel.b);
+        if (!la || !lb || !relEndsOk(e.rel.kind, la, lb)) {
+          relCat.items.splice(i, 1);
+          droppedRels++;
+          if (!opts.dry) {
+            try {
+              pushTrash({ at: Date.now(), kind: 'item', catId: relCat.id, catName: relCat.name, idx: i, item: JSON.parse(JSON.stringify(e)) });
+            } catch (err) {}
+          }
+        }
+      }
+    }
+
+    // 4. 原有效上级自动升格为「位置」关系边
+    let promotedPlace = false;
+    if (validParent && typeof relUpsert === 'function') {
+      const rp = relUpsert(base, 'place', it.id, validParent.id, oldPosText, '', { dry: true, noFx: true });
+      promotedPlace = !!(rp && rp.ok);
+    }
+
+    return {
+      ok: true,
+      id: it.id,
+      title,
+      sub,
+      liftedChildren,
+      droppedRels,
+      promotedPlace,
+      keptPosInIntro: !validParent && !!oldPosText,
+    };
   }
 

@@ -25,6 +25,7 @@ const check = process.argv.includes('--check');
 
 const EDITOR_MODULES = [
   '00-header.js',
+  // [自动内联 ext/shared.js]
   '01-schema.js',
   '02-store.js',
   '03-render-player.js',
@@ -34,17 +35,37 @@ const EDITOR_MODULES = [
   '08-maint.js',
   '08b-graph-export.js',
   '09-panel.css',
-  '10-subapi.js',
+  '09b-panel-actions.js',
+  '10-subapi-org.js',
+  '10a-subapi-mgr.js',
   '10b-assist.js',
   '11-sheets-export.js',
+  '11b-panel-events.js',
   '12-we-engine.js',
   '13-templates-boot.js',
 ];
 
-function readText(rel) {
-  const p = path.join(ROOT, rel);
+function readText(rel, rootDir = ROOT) {
+  const p = path.join(rootDir, rel);
   if (!fs.existsSync(p)) throw new Error('源文件不存在：' + rel);
   return fs.readFileSync(p, 'utf8');
+}
+
+function inlineSharedModule(rootDir = ROOT) {
+  const raw = readText('ext/shared.js', rootDir).replace(/\r\n/g, '\n');
+  if (/^\s*import\s+/m.test(raw)) {
+    throw new Error('ext/shared.js 必须零依赖自包含，禁止 import 语句');
+  }
+  if (/^\s*export\s+default\b/m.test(raw) || /^\s*export\s*\{/m.test(raw)) {
+    throw new Error('ext/shared.js 必须使用顶层 export const/function 声明，禁止 export default 或 export { ... }');
+  }
+  const stripped = raw.replace(/^export\s+(?=(?:const|let|var|function|async\s+function)\b)/gm, '');
+  const indented = stripped
+    .split('\n')
+    .map((line) => (line.length ? '  ' + line : ''))
+    .join('\n')
+    .replace(/\n*$/, '\n');
+  return '  /* ---- [auto-inlined from ext/shared.js] ---- */\n' + indented + '  /* ---- [end ext/shared.js] ---- */\n';
 }
 
 function assembleEditorSource() {
@@ -59,14 +80,17 @@ function assembleEditorSource() {
       parts.push('  const PANEL_CSS = `\n' + cssBody + '\n`;\n');
     } else {
       parts.push(raw);
+      if (name === '00-header.js') {
+        parts.push(inlineSharedModule(ROOT));
+      }
     }
   }
   return parts.join('');
 }
 
-function buildRulesArtifacts() {
-  const skeleton = JSON.parse(readText('books/skeleton.json'));
-  const entriesMap = JSON.parse(readText('books/entries.json'));
+export function buildRulesArtifacts(rootDir = ROOT) {
+  const skeleton = JSON.parse(readText('books/skeleton.json', rootDir));
+  const entriesMap = JSON.parse(readText('books/entries.json', rootDir));
   if (skeleton._variants) throw new Error('books/skeleton.json 存在废弃字段 _variants');
   if (!skeleton.name) throw new Error('books/skeleton.json 缺少 name');
   const items = [];
@@ -78,7 +102,7 @@ function buildRulesArtifacts() {
     const meta = skeleton.entries && skeleton.entries[uid];
     if (!meta) throw new Error('books/skeleton.json 缺少 uid=' + uid);
     const file = entriesMap[uid].file;
-    const content = readText(path.join('books/frag', file)).replace(/\r\n/g, '\n');
+    const content = readText(path.join('books/frag', file), rootDir).replace(/\r\n/g, '\n');
     if (!content.trim()) throw new Error('规则片段为空：' + file);
     const scope = 'world_base';
     items.push({
@@ -106,7 +130,7 @@ function buildRulesArtifacts() {
   /* v5.2.0：副 API 模式（主 AI 只写正文）的规则替换文本 —— books/sub/<同名文件>.md。
    * 只替换 content，位置/深度/顺序沿用主规则（同一 uid），切换模式时不会打乱世界书落位。 */
   const subItems = {};
-  const subDir = path.join(ROOT, 'books', 'sub');
+  const subDir = path.join(rootDir, 'books', 'sub');
   if (fs.existsSync(subDir)) {
     for (const f of fs.readdirSync(subDir).filter((x) => x.endsWith('.md')).sort()) {
       const c = fs.readFileSync(path.join(subDir, f), 'utf8').replace(/\r\n/g, '\n');
@@ -119,7 +143,7 @@ function buildRulesArtifacts() {
   function buildProtocolTemplate() {
     const protoFile = Object.values(entriesMap).map((x) => x.file).find((f) => /^03-/.test(f));
     if (!protoFile) throw new Error('找不到 03 写入协议片段（books/entries.json）');
-    const text = readText(path.join('books/frag', protoFile)).replace(/\r\n/g, '\n');
+    const text = readText(path.join('books/frag', protoFile), rootDir).replace(/\r\n/g, '\n');
     const lines = text.split('\n');
     const catOrder = ['世界规则', '地理环境', '律法制度', '势力组织', '角色', '器物', '历史', '力量体系'];
     const extraPrefix = {
@@ -156,7 +180,13 @@ function buildRulesArtifacts() {
     '',
   ].join('\n');
 
-  return { rulesModule, worldbookJson: JSON.stringify(wbObj, null, 2) + '\n' };
+  return {
+    rulesModule,
+    worldbookJson: JSON.stringify(wbObj, null, 2) + '\n',
+    entryCount: wbIdx,
+    totalChars,
+    bookName: String(skeleton.name || ''),
+  };
 }
 
 function wrapIifeAsModule(rawSrc, srcLabel, exportName) {
@@ -186,52 +216,57 @@ function wrapIifeAsModule(rawSrc, srcLabel, exportName) {
   ].join('\n');
 }
 
-const editorRaw = assembleEditorSource();
-const editorVer = (editorRaw.match(/const VERSION\s*=\s*'([\d.]+)'/) || [])[1];
-if (!editorVer) throw new Error('无法从编辑器脚本源码读取 VERSION');
-const { rulesModule, worldbookJson } = buildRulesArtifacts();
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const editorRaw = assembleEditorSource();
+  const editorVer = (editorRaw.match(/const VERSION\s*=\s*'([\d.]+)'/) || [])[1];
+  if (!editorVer) throw new Error('无法从编辑器脚本源码读取 VERSION');
+  const { rulesModule, worldbookJson } = buildRulesArtifacts();
 
-const outputs = [
-  { rel: 'script/编辑器.src.js', content: editorRaw },
-  { rel: 'ext/rules.js', content: rulesModule },
-  { rel: 'ext/editor.js', content: wrapIifeAsModule(editorRaw, 'script/编辑器.src.js', 'bootEditor') },
-  { rel: 'books/世界基底-自动-世界书.json', content: worldbookJson },
-];
+  const outputs = [
+    { rel: 'script/编辑器.src.js', content: editorRaw },
+    { rel: 'ext/rules.js', content: rulesModule },
+    { rel: 'ext/editor.js', content: wrapIifeAsModule(editorRaw, 'script/编辑器.src.js', 'bootEditor') },
+    { rel: 'books/世界基底-自动-世界书.json', content: worldbookJson },
+  ];
 
-let bad = false;
-for (const item of outputs) {
-  const abs = path.join(ROOT, item.rel);
-  const old = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : null;
-  if (old === item.content) {
-    console.log(item.rel + '：产物 = 源（' + item.content.split('\n').length + ' 行）');
-  } else if (check) {
-    console.error('✗ 扩展产物与源不一致（请运行 node ext/build-ext.mjs）：' + item.rel);
-    bad = true;
-  } else {
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, item.content, 'utf8');
-    console.log('写入 ' + item.rel + '（' + item.content.split('\n').length + ' 行）');
-  }
-}
-
-const manifestPath = path.join(ROOT, 'manifest.json');
-if (!fs.existsSync(manifestPath)) {
-  console.error('✗ 缺少根目录 manifest.json');
-  bad = true;
-} else {
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  if (manifest.version !== editorVer) {
-    if (check) {
-      console.error('✗ manifest.json 版本(' + manifest.version + ') ≠ 编辑器 VERSION(' + editorVer + ')');
+  let bad = false;
+  for (const item of outputs) {
+    const abs = path.join(ROOT, item.rel);
+    const old = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : null;
+    if (old === item.content) {
+      console.log(item.rel + '：产物 = 源（' + item.content.split('\n').length + ' 行）');
+    } else if (check) {
+      console.error('✗ 扩展产物与源不一致（请运行 node ext/build-ext.mjs）：' + item.rel);
       bad = true;
     } else {
-      manifest.version = editorVer;
-      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-      console.log('同步 manifest.json version → ' + editorVer);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, item.content, 'utf8');
+      console.log('写入 ' + item.rel + '（' + item.content.split('\n').length + ' 行）');
     }
-  } else {
-    console.log('manifest.json：version = ' + manifest.version + '（编辑器 ' + editorVer + '）');
   }
-}
 
-if (bad) process.exit(1);
+  for (const rel of ['manifest.json', 'package.json']) {
+    const abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) {
+      console.error('✗ 缺少根目录 ' + rel);
+      bad = true;
+    } else {
+      const obj = JSON.parse(fs.readFileSync(abs, 'utf8'));
+      if (obj.version !== editorVer) {
+        if (check) {
+          console.error('✗ ' + rel + ' 版本(' + obj.version + ') ≠ 编辑器 VERSION(' + editorVer + ')');
+          bad = true;
+        } else {
+          obj.version = editorVer;
+          fs.writeFileSync(abs, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+          console.log('同步 ' + rel + ' version → ' + editorVer);
+        }
+      } else {
+        console.log(rel + '：version = ' + obj.version + '（编辑器 ' + editorVer + '）');
+      }
+    }
+  }
+
+  if (bad) process.exit(1);
+}

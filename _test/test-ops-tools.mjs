@@ -18,7 +18,7 @@ import { v2Seed, roleSpec, geoSpec } from './_fixtures.mjs';
 const { check, done } = makeChecker();
 
 function bootApi(h) {
-  const tail = '\n  globalThis.__t008 = { auditBaseLocal, validateMergePair, previewMergeItems, mergeItems, assistCollectImportSource, assistRunDecompose, assistReadChat, mgrScanMissingFloors, mgrRunCatchup, mgrStopCatchup, mgrCatchupState, readOps, writeOps, readStory, writeStory, readBase, writeBase, trashList: () => (typeof readTrash === "function" ? readTrash().list : []) };\n})();';
+  const tail = '\n  globalThis.__t008 = { auditBaseLocal, auditMigrateGeoToOrg, auditConvertToTitleTrigger, validateMergePair, previewMergeItems, mergeItems, assistCollectImportSource, assistRunDecompose, assistReadChat, mgrScanMissingFloors, mgrRunCatchup, mgrStopCatchup, mgrCatchupState, readOps, writeOps, readStory, writeStory, readBase, writeBase, trashList: () => { const t = (typeof readTrash === "function" ? readTrash() : []); return Array.isArray(t) ? t : ((t && t.list) || []); } };\n})();';
   const closeIdx = SRC.lastIndexOf('})();');
   const patched = SRC.slice(0, closeIdx) + tail;
   const g = {
@@ -326,6 +326,82 @@ await (async () => {
   ];
   const rChat = await api3.mgrRunCatchup([1, 3]);
   check('Round2 CHAT_CHANGED 中止后续楼层不跨聊', callsChat === 1 && rChat.done === 0 && !api3.mgrCatchupState.running, JSON.stringify({ rChat, callsChat }));
+})();
+
+// ============================================================
+// 6. v6.17.0：geo_looks_like_org 巡检与 auditMigrateGeoToOrg 一键清理
+// ============================================================
+(() => {
+  const h = makeHarness();
+  const api = bootApi(h);
+  const b = JSON.parse(v2Seed([
+    { name: '地理环境', items: [
+      geoSpec('霍金斯镇', { 介绍: '小镇' }, { id: 'g_t' }),
+      geoSpec('霍金斯中学', { 介绍: '公立中学' }, { id: 'g_s', parent: 'g_t' }),
+      geoSpec('圣玛丽医院', { 介绍: '综合医院' }, { id: 'g_h' }),
+      geoSpec('科学教室', { 介绍: '教室' }, { id: 'g_room', parent: 'g_s' }),
+      geoSpec('中学操场', { 介绍: '操场' }, { id: 'g_field', parent: 'g_s' }),
+    ] },
+    { name: '势力组织', items: [] },
+  ]));
+  api.writeBase(b);
+  const res = api.auditBaseLocal(api.readBase(), api.readStory());
+  const flagged = res.items.filter((x) => x.code === 'geo_looks_like_org').map((x) => x.itemId);
+  check('geo_looks_like_org 精准命中霍金斯中学与圣玛丽医院，不误报城镇/教室/操场',
+    flagged.length === 2 && flagged.includes('g_s') && flagged.includes('g_h'),
+    JSON.stringify(flagged));
+  const mig = api.auditMigrateGeoToOrg('g_s');
+  const bAfter = api.readBase();
+  const orgItems = (bAfter.cats.find((c) => c.name === '势力组织') || {}).items || [];
+  const geoItems = (bAfter.cats.find((c) => c.name === '地理环境') || {}).items || [];
+  check('auditMigrateGeoToOrg 一键迁移至势力组织并上提子节点',
+    mig.ok && mig.sub === '学校'
+    && orgItems.some((x) => x.id === 'g_s')
+    && !geoItems.some((x) => x.id === 'g_s')
+    && geoItems.find((x) => x.id === 'g_room').parent === 'g_t',
+    JSON.stringify({ mig, orgLen: orgItems.length }));
+})();
+
+// 7. v6.19.0：perm_heavy 常驻大户巡检与 auditConvertToTitleTrigger 一键转标题触发
+(() => {
+  const h = makeHarness();
+  const api = bootApi(h);
+  const longDesc = '常驻大户详细描述文本内容。'.repeat(22);
+  const b = JSON.parse(v2Seed([
+    { name: '地理环境', items: [
+      geoSpec('巨型常驻城', { 介绍: longDesc }, { id: 'g_big' }),
+      geoSpec('锁定常驻城', { 介绍: longDesc }, { id: 'g_big_lock', lock: true }),
+      geoSpec('已设触发城', { 介绍: longDesc }, { id: 'g_trig', trigger: ['已设触发城'], sticky: 2 }),
+    ] },
+    { name: '世界规则', items: [
+      { id: 'w_law', title: '世界总法则', fields: { 规则内容: longDesc } },
+    ] },
+  ]));
+  api.writeBase(b);
+  const res = api.auditBaseLocal(api.readBase(), api.readStory());
+  const heavy = res.items.filter((x) => x.code === 'perm_heavy');
+  const hBig = heavy.find((x) => x.itemId === 'g_big');
+  const hLock = heavy.find((x) => x.itemId === 'g_big_lock');
+  check('perm_heavy 命中非规则常驻大户且不误报世界规则/已有触发词，锁定条目不给转触发按钮',
+    !!hBig && hBig.toTitleTrig === true
+    && !!hLock && hLock.toTitleTrig === false
+    && !heavy.some((x) => x.itemId === 'g_trig' || x.itemId === 'w_law'),
+    JSON.stringify(heavy));
+  const resNoArg = api.auditBaseLocal();
+  check('无参调用 auditBaseLocal() 同样命中 perm_heavy（使用兜底变量 b）',
+    resNoArg.items.some((x) => x.code === 'perm_heavy' && x.itemId === 'g_big'),
+    JSON.stringify(resNoArg.items.filter((x) => x.code === 'perm_heavy')));
+  const convLock = api.auditConvertToTitleTrigger('g_big_lock');
+  check('auditConvertToTitleTrigger 拒绝锁定条目', convLock.ok === false, JSON.stringify(convLock));
+  const snapBefore = api.trashList().filter((x) => x && x.kind === 'all').length;
+  const conv = api.auditConvertToTitleTrigger('g_big');
+  const gAfter = api.readBase().cats.find((c) => c.name === '地理环境').items.find((x) => x.id === 'g_big');
+  check('auditConvertToTitleTrigger 一键转为按标题触发且默认粘性=2 并存快照',
+    conv.ok === true
+    && Array.isArray(gAfter.trigger) && gAfter.trigger[0] === '巨型常驻城'
+    && gAfter.sticky === 2
+    && api.trashList().filter((x) => x && x.kind === 'all').length === snapBefore + 1,
+    JSON.stringify({ conv, trigger: gAfter && gAfter.trigger, sticky: gAfter && gAfter.sticky }));
 })();
 
 done();

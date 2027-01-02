@@ -1,0 +1,17 @@
+{
+  "name": "world-base-auto",
+  "version": "6.21.0",
+  "private": true,
+  "type": "module",
+  "description": "SillyTavern native extension: World-Base-Auto (世界基底·自动)",
+  "scripts": {
+    "build": "node ext/build-ext.mjs",
+    "check": "node ext/build-ext.mjs --check && node books/build.mjs --check",
+    "test": "node _test/run-all.mjs",
+    "test:strict": "node _test/run-all.mjs --strict",
+    "audit": "node _test/audit-injection.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.0"
+  }
+}

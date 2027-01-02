@@ -372,6 +372,7 @@ console.log('\n=== 5. 流式隐藏 + AI 新回复消费写入与显示隐藏协�
   dom.window.document.getElementById('chat').appendChild(m2);
 
   fire('stream_token_received', '风声骤起。\n<world_edit>\n+ 地理环境｜黑石桥');
+  await new Promise((r) => setTimeout(r, 120));
   const streamHtml = m2.querySelector('.mes_text').innerHTML;
   check('★ 流式期间未闭合 <world_edit> 实时隐藏',
     streamHtml.includes('风声骤起') && !streamHtml.includes('黑石桥') && !streamHtml.includes('world_edit'), streamHtml);
@@ -680,43 +681,196 @@ console.log('\n=== 10. v6.10.0：stripPlotDirectives / insertPlotTagAtSelection 
     check('isUnmodifiedManagedWorldbook 不受当前聊天 sjda_cats 干扰',
       extMod.isUnmodifiedManagedWorldbook(cleanBook) === true);
 
-    // DOM: #sjda-plot-qr-bar 挂载 / 点击插入 / 选区包裹 / 开关隐显 / 卸载清理
+    // DOM: v6.16.0 #sjda-input-qr-group 融入可见 #qr--bar 同排 / 双按钮插入 / 自愈 / 隐藏降级 / 开关隐显 / 卸载清理
     const prevDoc = globalThis.document;
     const prevWin = globalThis.window;
     try {
-      const qrDom = new JSDOM('<!doctype html><html><body><div id="form_sheld"><div id="qr--bar"></div><div id="nonQRFormItems"><form id="send_form"><textarea id="send_textarea"></textarea></form></div></div><div id="extensions_settings2"></div></body></html>');
+      const qrDom = new JSDOM('<!doctype html><html><body><div id="form_sheld"><div id="qr--bar"><div class="qr--buttons"><button type="button" class="qr--button" id="native-qr-1">原生</button></div></div><div id="nonQRFormItems"><form id="send_form"><textarea id="send_textarea"></textarea></form></div></div><div id="extensions_settings2"></div></body></html>');
       globalThis.window = qrDom.window;
       globalThis.document = qrDom.window.document;
       extMod.teardownExtension();
       cMock.extensionSettings.world_base_auto.plotQuickBtn = true;
       extMod.activate();
-      const bar = qrDom.window.document.getElementById('sjda-plot-qr-bar');
-      const qrInner = qrDom.window.document.getElementById('qr--bar');
-      const btn = bar && bar.querySelector('[data-sjda-insert-plot="1"]');
-      check('#sjda-plot-qr-bar 独立挂载且不寄生于 #qr--bar 内', !!bar && !!btn && !qrInner.contains(bar));
+      const qrBar = qrDom.window.document.getElementById('qr--bar');
+      const qrBtns = qrBar.querySelector('.qr--buttons');
+      const inlineGroup = qrDom.window.document.getElementById('sjda-input-qr-group');
+      const fallbackBar = qrDom.window.document.getElementById('sjda-plot-qr-bar');
+      const plotBtn = inlineGroup && inlineGroup.querySelector('[data-sjda-insert-tag="plot"][data-sjda-insert-plot="1"]');
+      const settingBtn = inlineGroup && inlineGroup.querySelector('[data-sjda-insert-tag="setting"]');
+      check('可见 #qr--bar 时 #sjda-input-qr-group 融入 .qr--buttons 同排且无降级条',
+        !!inlineGroup && qrBtns.contains(inlineGroup) && !fallbackBar && !!plotBtn && !!settingBtn);
       const ta = qrDom.window.document.getElementById('send_textarea');
       ta.value = '推开木门';
       ta.selectionStart = 2;
       ta.selectionEnd = 4;
       let inputFired = false;
       ta.addEventListener('input', () => { inputFired = true; });
-      btn.click();
+      plotBtn.click();
       check('点击【剧情】按钮包裹选区并派发 input 事件',
         ta.value === '推开【剧情：木门】' && inputFired, ta.value);
+      ta.value = '林知夏\n城主妹妹';
+      ta.selectionStart = 0;
+      ta.selectionEnd = ta.value.length;
+      settingBtn.click();
+      check('点击【设定】按钮支持多行选区包裹',
+        ta.value === '【设定：林知夏\n城主妹妹】', ta.value);
+
+      // 模拟原生 QR 重绘清空 #qr--bar → MutationObserver 自愈恢复
+      qrBtns.innerHTML = '<button type="button" class="qr--button" id="native-qr-2">重绘</button>';
+      await new Promise((r) => setTimeout(r, 25));
+      const healedGroup = qrDom.window.document.getElementById('sjda-input-qr-group');
+      check('原生 QR 重绘清空后 MutationObserver 自动自愈恢复双按钮组',
+        !!healedGroup && qrBtns.contains(healedGroup) && !!qrDom.window.document.getElementById('native-qr-2'));
+
+      // #qr--bar 隐藏 → 自动降级为 #sjda-plot-qr-bar
+      qrBar.style.display = 'none';
+      await new Promise((r) => setTimeout(r, 25));
+      check('#qr--bar 隐藏后自动降级为独立 #sjda-plot-qr-bar',
+        !qrDom.window.document.getElementById('sjda-input-qr-group') && !!qrDom.window.document.getElementById('sjda-plot-qr-bar'));
+
+      // 恢复 #qr--bar 可见 → 重新融入
+      qrBar.style.display = '';
+      await new Promise((r) => setTimeout(r, 25));
+      check('#qr--bar 恢复可见后重新融入同排并移除降级条',
+        !!qrDom.window.document.getElementById('sjda-input-qr-group') && !qrDom.window.document.getElementById('sjda-plot-qr-bar'));
+
       const toggle = qrDom.window.document.querySelector('[data-sjda-exts-opt="plotQuickBtn"]');
       if (toggle) {
         toggle.checked = false;
         toggle.dispatchEvent(new qrDom.window.Event('change', { bubbles: true }));
-        check('关闭 plotQuickBtn 开关后隐藏 #sjda-plot-qr-bar', !qrDom.window.document.getElementById('sjda-plot-qr-bar'));
+        check('关闭 plotQuickBtn 开关后清理双按钮组',
+          !qrDom.window.document.getElementById('sjda-input-qr-group') && !qrDom.window.document.getElementById('sjda-plot-qr-bar'));
         toggle.checked = true;
         toggle.dispatchEvent(new qrDom.window.Event('change', { bubbles: true }));
-        check('重新开启 plotQuickBtn 开关后恢复 #sjda-plot-qr-bar', !!qrDom.window.document.getElementById('sjda-plot-qr-bar'));
+        check('重新开启 plotQuickBtn 开关后恢复双按钮组',
+          !!qrDom.window.document.getElementById('sjda-input-qr-group'));
       }
       extMod.teardownExtension();
-      check('卸载扩展后清理 #sjda-plot-qr-bar', !qrDom.window.document.getElementById('sjda-plot-qr-bar'));
+      check('卸载扩展后彻底清理且不删原生 QR 按钮',
+        !qrDom.window.document.getElementById('sjda-input-qr-group')
+        && !qrDom.window.document.getElementById('sjda-plot-qr-bar')
+        && !!qrDom.window.document.getElementById('native-qr-2'));
     } finally {
       globalThis.document = prevDoc;
       globalThis.window = prevWin;
+    }
+
+    // v6.16.0: 多行 / 多块 / 嵌套括号 / 代码围栏保护 / 历史【设定】防丢保险
+    {
+      const sample = [
+        '前文',
+        '【设定：林知夏【外号青锋】',
+        '是城主妹妹】',
+        '```md',
+        '【设定：围栏内忽略】',
+        '【剧情：围栏内忽略】',
+        '```',
+        '行内`【设定：行内忽略】`和[设定:第二块]',
+        '未闭合【设定：不要吞噬尾巴',
+      ].join('\n');
+      const extracted = extMod.extractInputTags(sample, 'setting');
+      check('extractInputTags 支持多行、多块、嵌套括号、代码围栏/行内保护且忽略未闭合',
+        extracted.length === 2
+        && extracted[0] === '林知夏【外号青锋】\n是城主妹妹'
+        && extracted[1] === '第二块',
+        JSON.stringify(extracted));
+      const strippedOnlyPlot = extMod.stripInputTags('A【剧情：p1】B【设定：s1】C', { plot: true, setting: false });
+      check('stripInputTags 支持按类型独立剥离',
+        strippedOnlyPlot === 'AB【设定：s1】C', strippedOnlyPlot);
+      const insSetting = extMod.insertInputTagAtSelection('第一行\n第二行', 0, 7, '设定');
+      check('insertInputTagAtSelection 支持【设定：…】多行包裹',
+        insSetting.value === '【设定：第一行\n第二行】' && insSetting.start === insSetting.value.length,
+        JSON.stringify(insSetting));
+
+      const weKeyTest = (m) => {
+        const s = String((m && m.mes) || '');
+        let h = 0;
+        for (let i = 0; i < s.length; i++) h = ((h * 31) + s.charCodeAt(i)) | 0;
+        const sd = (m && m.send_date != null && String(m.send_date) !== '') ? String(m.send_date) : '';
+        return String(h) + '|' + String((m && m.swipe_id != null) ? m.swipe_id : 0) + '|' + s.length + (sd ? ('|' + sd) : '');
+      };
+      const aiSynced = { is_user: false, mes: 'AI已入库<world_edit>\n+ 角色｜林知夏\n</world_edit>', swipe_id: 0 };
+      const aiWorldOff = { is_user: false, mes: 'AI关闭设定写入', swipe_id: 0 };
+      const aiUnsynced = { is_user: false, mes: 'AI尚未入库', swipe_id: 0 };
+      cMock.chatMetadata.sjda_ops = {
+        patches: {
+          [weKeyTest(aiSynced)]: { lines: ['+ 角色｜林知夏'] },
+          [weKeyTest(aiWorldOff)]: { lines: [], worldOff: true },
+        },
+      };
+      extMod.activate();
+      const reqGuard = [
+        { is_user: true, mes: '头1【设定：已入库】【剧情：旧剧情】尾1' },
+        aiSynced,
+        { is_user: true, mes: '头2【设定：worldOff保留】【剧情：旧剧情2】尾2' },
+        aiWorldOff,
+        { is_user: true, mes: '头3【设定：未入库保留】【剧情：旧剧情3】尾3' },
+        aiUnsynced,
+        { is_user: true, mes: '最新【设定：当前保留】【剧情：当前剧情】' },
+      ];
+      await extMod.worldBaseAutoInterceptor(reqGuard, 0, () => {}, 'normal');
+      check('防丢保险：已入库且非 worldOff 的历史【设定：…】与【剧情：…】均剥离',
+        reqGuard[0].mes === '头1尾1', JSON.stringify(reqGuard[0].mes));
+      check('防丢保险：worldOff 补丁的历史【设定：…】暂缓剥离，【剧情：…】照常剥离',
+        reqGuard[2].mes === '头2【设定：worldOff保留】尾2', JSON.stringify(reqGuard[2].mes));
+      check('防丢保险：无补丁的历史【设定：…】暂缓剥离，【剧情：…】照常剥离',
+        reqGuard[4].mes === '头3【设定：未入库保留】尾3', JSON.stringify(reqGuard[4].mes));
+      check('防丢保险：最新用户楼层保留【设定】与【剧情】',
+        reqGuard[6].mes === '最新【设定：当前保留】【剧情：当前剧情】', JSON.stringify(reqGuard[6].mes));
+
+      // Round 2: JSON 字符串形态 sjda_ops（真机 kvSlot.write 存储格式）
+      cMock.chatMetadata.sjda_ops = JSON.stringify({
+        patches: {
+          [weKeyTest(aiSynced)]: { lines: ['+ 角色｜林知夏'] },
+          [weKeyTest(aiWorldOff)]: { lines: [], worldOff: true },
+        },
+      });
+      const reqStr = [
+        { is_user: true, mes: '头S【设定：字符串已入库】尾S' },
+        aiSynced,
+        { is_user: true, mes: '头W【设定：字符串worldOff】尾W' },
+        aiWorldOff,
+        { is_user: true, mes: '最新S【设定：保留】' },
+      ];
+      await extMod.worldBaseAutoInterceptor(reqStr, 0, () => {}, 'normal');
+      check('防丢保险（R2）：JSON 字符串 sjda_ops 下已入库【设定：…】正常剥离且 worldOff 暂缓',
+        reqStr[0].mes === '头S尾S' && reqStr[2].mes === '头W【设定：字符串worldOff】尾W',
+        JSON.stringify([reqStr[0].mes, reqStr[2].mes]));
+
+      // Round 2: 面板手改封存 basis（patches 被清空但 basis.n 与 last/mgrLast 已记录）继续剥离
+      cMock.chatMetadata.sjda_ops = JSON.stringify({
+        basis: { n: 2 },
+        patches: {},
+        last: { mesId: 1 },
+      });
+      const reqSealed = [
+        { is_user: true, mes: '头B【设定：封存前已入库】尾B' },
+        aiUnsynced,
+        { is_user: true, mes: '头U【设定：封存后未入库】尾U' },
+        { is_user: false, mes: '新AI未入库' },
+        { is_user: true, mes: '最新B【设定：保留】' },
+      ];
+      await extMod.worldBaseAutoInterceptor(reqSealed, 0, () => {}, 'normal');
+      check('防丢保险（R2）：面板编辑封存 basis 后旧楼层继续剥离，新未入库楼层暂缓',
+        reqSealed[0].mes === '头B尾B' && reqSealed[2].mes === '头U【设定：封存后未入库】尾U',
+        JSON.stringify([reqSealed[0].mes, reqSealed[2].mes]));
+
+      // Round 2: 首次初始化空 basis（无 last / mgrLast，maxRecIdx = -1）不误剥离
+      cMock.chatMetadata.sjda_ops = JSON.stringify({
+        basis: { n: 4 },
+        patches: {},
+      });
+      const reqInitBasis = [
+        { is_user: true, mes: '头I【设定：初始空basis暂缓】尾I' },
+        aiUnsynced,
+        { is_user: true, mes: '最新I【设定：保留】' },
+      ];
+      await extMod.worldBaseAutoInterceptor(reqInitBasis, 0, () => {}, 'normal');
+      check('防丢保险（R2）：无 last/mgrLast 的初始空 basis 不误剥离历史【设定：…】',
+        reqInitBasis[0].mes === '头I【设定：初始空basis暂缓】尾I',
+        JSON.stringify(reqInitBasis[0].mes));
+
+      extMod.teardownExtension();
     }
 
     // v6.11.0: 悬浮球纯函数钳制与吸附 + 挂载 / 点击 / 开关隐显 / enableWorldBase 联动 / 卸载清理
@@ -813,6 +967,127 @@ console.log('\n=== 10. v6.10.0：stripPlotDirectives / insertPlotTagAtSelection 
   } finally {
     try { extMod.teardownExtension(); } catch (e) {}
     globalThis.SillyTavern = prevST;
+  }
+}
+
+console.log('\n=== 14. v6.18.0：红点延迟挂载回放、流式快筛节流与观察器增量/纯删节点 ===');
+{
+  const prevST = globalThis.SillyTavern;
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevMO = globalThis.MutationObserver;
+  try {
+    const dom14 = new JSDOM('<!doctype html><html><body><div id="chat">'
+      + '<div class="mes" mesid="0"><div class="mes_text">hello world</div></div>'
+      + '<div class="mes" mesid="1"><div class="mes_text">正文<world_edit>+ 角色｜甲</world_edit></div></div>'
+      + '</div></body></html>', { url: 'http://localhost/' });
+    const evs = {};
+    const on = (e, cb) => { (evs[e] = evs[e] || []).push(cb); };
+    const emit = (e, ...a) => { for (const cb of (evs[e] || [])) cb(...a); };
+    const chatArr = [
+      { is_user: true, mes: 'hello world' },
+      { is_user: false, mes: '正文<world_edit>+ 角色｜甲</world_edit>' },
+    ];
+    const store14 = new Map([['sjda_mgrcfg', JSON.stringify({ mode: 'sub', rounds: 6 })]]);
+    const stCtx = {
+      chat: chatArr,
+      chatMetadata: {
+        sjda_ops: JSON.stringify({ v: 2, mgrLast: { floor: 2, at: 1, err: '网关超时 504' } }),
+      },
+      accountStorage: {
+        getItem: (k) => (store14.has(k) ? store14.get(k) : null),
+        setItem: (k, v) => { store14.set(k, v); },
+      },
+      extensionSettings: { world_base_auto: { enableWorldBase: true, builtinHide: true, floatingBall: true, builtinWorldInfo: false } },
+      event_types: {
+        STREAM_TOKEN_RECEIVED: 'stream',
+        GENERATION_ENDED: 'gen_end',
+        CHAT_CHANGED: 'chat_changed',
+      },
+      eventSource: { on, makeLast: on, removeListener() {}, off() {} },
+      setExtensionPrompt() {},
+      saveSettingsDebounced() {},
+      saveMetadataDebounced() {},
+      getCurrentChatId: () => 'c14',
+    };
+    let moCb = null;
+    class MockMO {
+      constructor(cb) { moCb = cb; }
+      observe() {}
+      disconnect() { moCb = null; }
+    }
+    globalThis.SillyTavern = { getContext: () => stCtx };
+    globalThis.document = dom14.window.document;
+    globalThis.window = dom14.window;
+    globalThis.MutationObserver = MockMO;
+
+    // 14.1 副模式首启时 chatMetadata.sjda_ops 已含 mgrLast.err：bootAfterChatReady() 先缓存红点，随后挂载 #sjda-fab 自动回放
+    check('14.1a activate 前 #sjda-fab 尚未挂载',
+      !dom14.window.document.getElementById('sjda-fab'));
+    extMod.activate();
+    const fabBtn = dom14.window.document.getElementById('sjda-fab');
+    check('14.1b activate() 后挂载的 #sjda-fab 自动回放 .has-err 红点与失败摘要 title',
+      !!fabBtn && fabBtn.classList.contains('has-err') && /504/.test(String(fabBtn.getAttribute('title') || '')),
+      fabBtn ? `${fabBtn.className} | ${fabBtn.getAttribute('title')}` : 'no-fab');
+    extMod.syncFloatingBallBadge(false, '');
+    check('14.1c syncFloatingBallBadge(false) 立即移除红点并恢复默认 title',
+      !fabBtn.classList.contains('has-err') && !/最近执行失败/.test(String(fabBtn.getAttribute('title') || '')));
+
+    // 14.2 STREAM_TOKEN_RECEIVED 无 <world_edit> 快筛零 DOM 修改 + 有块 80ms 节流与 GENERATION_ENDED 清除
+    const mes1Text = dom14.window.document.querySelector('.mes[mesid="1"] .mes_text');
+    mes1Text.innerHTML = '纯正文流式片段';
+    emit('stream', '纯正文流式片段');
+    await new Promise((r) => setTimeout(r, 20));
+    check('14.2a 流式正文不含 <world_edit> 时快筛直接跳过',
+      mes1Text.innerHTML === '纯正文流式片段');
+    mes1Text.innerHTML = '正文<world_edit>+ 角色｜乙</world_edit>';
+    emit('stream', '正文<world_edit>+ 角色｜乙</world_edit>');
+    await new Promise((r) => setTimeout(r, 15));
+    check('14.2b 命中 <world_edit> 后进入 80ms 节流等待',
+      mes1Text.innerHTML.includes('world_edit'));
+    await new Promise((r) => setTimeout(r, 95));
+    check('14.2c 节流到期后执行隐藏清洗',
+      !mes1Text.innerHTML.includes('world_edit'));
+    emit('stream', '新流<world_edit>+ 角色｜丙</world_edit>');
+    emit('gen_end');
+    await new Promise((r) => setTimeout(r, 100));
+    check('14.2d GENERATION_ENDED 立即清除节流计时器并完成终态清洗',
+      !mes1Text.innerHTML.includes('world_edit'));
+
+    // 14.3 MutationObserver 纯删节点不触发全量重扫 + 单楼新增节点仅清洗变动楼层
+    const mes0El = dom14.window.document.querySelector('.mes[mesid="0"]');
+    const mes1El = dom14.window.document.querySelector('.mes[mesid="1"]');
+    const mes0Text = mes0El.querySelector('.mes_text');
+    mes0Text.innerHTML = '待测0<world_edit>+ 角色｜零</world_edit>';
+    mes1Text.innerHTML = '待测1<world_edit>+ 角色｜一</world_edit>';
+    if (moCb) {
+      moCb([{
+        type: 'childList',
+        target: dom14.window.document.getElementById('chat'),
+        addedNodes: [],
+        removedNodes: [dom14.window.document.createElement('div')],
+      }]);
+    }
+    await new Promise((r) => setTimeout(r, 55));
+    check('14.3a MutationObserver 纯删节点不触发全量重扫',
+      mes0Text.innerHTML.includes('world_edit') && mes1Text.innerHTML.includes('world_edit'));
+    if (moCb) {
+      moCb([{
+        type: 'childList',
+        target: mes1Text,
+        addedNodes: [dom14.window.document.createElement('span')],
+        removedNodes: [],
+      }]);
+    }
+    await new Promise((r) => setTimeout(r, 55));
+    check('14.3b MutationObserver 单楼变更仅增量清洗对应楼层（mesid=1）',
+      mes0Text.innerHTML.includes('world_edit') && !mes1Text.innerHTML.includes('world_edit'));
+  } finally {
+    try { extMod.teardownExtension(); } catch (e) {}
+    globalThis.SillyTavern = prevST;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.MutationObserver = prevMO;
   }
 }
 

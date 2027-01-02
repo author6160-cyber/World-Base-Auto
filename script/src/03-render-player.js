@@ -255,8 +255,15 @@
   }
   const INFO_BOUNDARY_LINE = '【信息边界】标有「知晓人」的秘密仅所列对象知情；未列在场角色严禁凭空识破、借机试探或脱口而出，除非正文自然发生揭露。';
 
+  /* v6.19.0（1A）：零配置分级软预算（静默 LOD）。仅当 coreText 传入 opts.budget > 0 且超限时生效；
+   * 常规中小库与副 API 管理员/导出路径零变化。关系行与秘密行永不裁减。 */
+  const WORLD_BUDGET_SOFT = 5000;
+  const LOD_DROP_L1 = ['补充', '习惯', '性癖', '爱好', '衣装', '特殊功能'];
+  const LOD_CLIP_L2_KEYS = ['外貌', '介绍', '历史内容', '技能'];
+  const LOD_CLIP_L2_LEN = 80;
+
   /* 单条的注入行（缩进由 depth 决定；地理树按层递归）。 */
-  function itemRenderLines(it, cat, sub, full, R, hang, depth, stat) {
+  function itemRenderLines(it, cat, sub, full, R, hang, depth, stat, lodOpts) {
     if (!it || !isItemOn(it)) return [];
     const ind = '  '.repeat(depth || 0);
     const cont = ind + '  ';
@@ -267,12 +274,19 @@
       if (anc.length) head += '（所在：' + anc.map((x) => String(x.title || '').trim()).join(' > ') + '）';
     }
     const lines = [ind + head];
+    const isProtected = !!(lodOpts && lodOpts.protectedIds && lodOpts.protectedIds.has(it.id));
+    const lodLevel = (!lodOpts || !lodOpts.level || isProtected) ? 0 : lodOpts.level;
     const fs = fieldsOf(cat, sub);
     for (const f of fs) {
       if (PLAN_FIELD_KEYS.indexOf(f.k) >= 0) continue;     // v6.6.0：长期规划 / 规划进展不进普通条目正文（只在【人物长期规划 · 背景】块里按在场注入）
+      if (lodLevel >= 1 && f.t !== 'rel' && LOD_DROP_L1.indexOf(f.k) >= 0) continue;
       let val = f.t === 'rel' ? relFieldValue(it, f, { rel: R }) : String((it.fields || {})[f.k] == null ? '' : it.fields[f.k]);
       val = val.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
       if (!val) continue;                  // 空字段（可空）整行省略
+      if (lodLevel >= 2 && f.t !== 'rel' && LOD_CLIP_L2_KEYS.indexOf(f.k) >= 0) {
+        const flat = val.replace(/\s+/g, ' ').trim();
+        if (flat.length > LOD_CLIP_L2_LEN) val = flat.slice(0, LOD_CLIP_L2_LEN) + '…';
+      }
       const parts = val.split('\n');
       lines.push(cont + f.k + '：' + parts[0]);
       for (let i = 1; i < parts.length; i++) lines.push(cont + '  ' + parts[i]);
@@ -301,7 +315,7 @@
   }
 
   /* 地理环境：按父子关系缩进输出（祖先链由 activeBase 补齐，所以命中节点一定能在场）。 */
-  function renderGeoLines(c, full, R, hang) {
+  function renderGeoLines(c, full, R, hang, stat, lodOpts) {
     const items = (c.items || []).filter(isItemOn);
     const byId = {};
     for (const it of items) byId[it.id] = it;
@@ -317,7 +331,7 @@
     const walk = (it, depth) => {
       if (seen[it.id]) return;
       seen[it.id] = 1;
-      out.push(...itemRenderLines(it, '地理环境', '', full, R, hang, Math.min(depth, 6)));
+      out.push(...itemRenderLines(it, '地理环境', '', full, R, hang, Math.min(depth, 6), stat, lodOpts));
       for (const ch of (children[it.id] || [])) walk(ch, depth + 1);
     };
     for (const r of roots) walk(r, 0);
@@ -361,14 +375,23 @@
   function readPlayMode() { try { return playModeSlot.read(); } catch (e) { return 'player'; } }
   function writePlayMode(m) { playModeSlot.write(PLAY_MODES.indexOf(String(m)) >= 0 ? String(m) : 'player'); }
   function isGodMode() { return readPlayMode() === 'god'; }
-  /* v6.10.0 自然因果（允许行动受阻）小开关：按聊天存（sjda_playcausal，默认关），仅玩家/观察模式生效 */
+  /* v6.10.0 自然因果（允许行动受阻）小开关：按聊天存（sjda_playcausal，默认开），仅玩家/观察模式生效 */
   const PLAY_CAUSAL_KEY = 'sjda_playcausal';
-  const playCausalSlot = kvSlot(PLAY_CAUSAL_KEY,
-    () => false,
-    (o) => o === true || o === 'true' || o === 1,
-    (v) => !v);
-  function readPlayCausal() { try { return playCausalSlot.read() === true; } catch (e) { return false; } }
-  function writePlayCausal(on) { playCausalSlot.write(!!on); }
+  function readPlayCausal() {
+    try {
+      const raw = meta()[PLAY_CAUSAL_KEY];
+      if (raw === undefined || raw === null || raw === '') return true;
+      const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (o === false || o === 'false' || o === 0) return false;
+      return true;
+    } catch (e) { return true; }
+  }
+  function writePlayCausal(on) {
+    const m = meta();
+    if (on) delete m[PLAY_CAUSAL_KEY];
+    else m[PLAY_CAUSAL_KEY] = JSON.stringify(false);
+    schedulePersist();
+  }
 
   function isPlayerItem(it) { return !!(it && it.player === true); }
   function isUserMacroName(s) {
@@ -725,22 +748,50 @@
   }
   /* 注入正文（核心）：【玩家】块置顶 + 设定正文（预览 / 统计 / 真正注入共用）。
    * withHowto=false：不带【玩家维护】尾行（副模式主 AI 注入用；管理员上下文保持 true）。 */
-  function coreText(base, full, withHowto, withStory, keepPlayerInGod) {
+  function coreText(base, full, withHowto, withStory, keepPlayerInGod, opts) {
     const fb = full || base;
     const rctx = renderCtx(fb);                    // v6.5.0：relIndex 只建一次（玩家块 / 正文共用）
-    const stat = { secrets: 0 };
-    const ptext = playerBlockText(fb, withHowto, keepPlayerInGod, rctx.rel, stat);
-    /* v6.0.0 P4：注入布局 <world_auto> 内顺序 = 【玩家】 → 【当前场景】 → 【剧情纪事】 → 8 类条目。
-     * withStory=false（管理员上下文）：场景 / 事件另用独立小节给出，不混进「设定正文」。 */
-    const stext = (withStory === false) ? '' : storyInjectText(fb);
-    const body = renderText(base, rctx, stat);
-    const parts = [ptext, stext, body].filter(Boolean);
-    if (stat.secrets > 0) parts.push(INFO_BOUNDARY_LINE);
-    return parts.join('\n\n');
+    const renderAt = (level) => {
+      const stat = { secrets: 0 };
+      const ptext = playerBlockText(fb, withHowto, keepPlayerInGod, rctx.rel, stat);
+      /* v6.0.0 P4：注入布局 <world_auto> 内顺序 = 【玩家】 → 【当前场景】 → 【剧情纪事】 → 8 类条目。
+       * withStory=false（管理员上下文）：场景 / 事件另用独立小节给出，不混进「设定正文」。 */
+      const stext = (withStory === false) ? '' : storyInjectText(fb);
+      const lodOpts = (level > 0 && opts) ? { level, protectedIds: opts.protectedIds } : null;
+      const body = renderText(base, rctx, stat, lodOpts);
+      const parts = [ptext, stext, body].filter(Boolean);
+      if (stat.secrets > 0) parts.push(INFO_BOUNDARY_LINE);
+      return parts.join('\n\n');
+    };
+    const fullOut = renderAt(0);
+    const budget = (opts && Number(opts.budget) > 0) ? Number(opts.budget) : 0;
+    if (!budget || fullOut.length <= budget) {
+      if (opts && opts.statOut) {
+        opts.statOut.level = 0; opts.statOut.rawLen = fullOut.length; opts.statOut.finalLen = fullOut.length; opts.statOut.saved = 0;
+      }
+      return fullOut;
+    }
+    const out1 = renderAt(1);
+    let finalOut = out1.length <= fullOut.length ? out1 : fullOut;
+    let usedLevel = out1.length < fullOut.length ? 1 : 0;
+    if (finalOut.length > budget) {
+      const out2 = renderAt(2);
+      if (out2.length < finalOut.length) {
+        finalOut = out2;
+        usedLevel = 2;
+      }
+    }
+    if (opts && opts.statOut) {
+      opts.statOut.level = usedLevel;
+      opts.statOut.rawLen = fullOut.length;
+      opts.statOut.finalLen = finalOut.length;
+      opts.statOut.saved = Math.max(0, fullOut.length - finalOut.length);
+    }
+    return finalOut;
   }
 
   /* 注入正文（v2）：按 CAT_DEFS 顺序；有二级的按「分类 · 二级」分组；每条必带标题名。 */
-  function renderText(base, ctx, stat) {
+  function renderText(base, ctx, stat, lodOpts) {
     const full = (ctx && ctx.full) || base;
     const R = (ctx && ctx.rel) || relIndex(full);
     if (!R.nameMap) {
@@ -758,7 +809,7 @@
       const c = (base.cats || []).find((x) => x.name === def.name);
       if (!c || !c.items || !c.items.length) continue;
       if (def.tree) {
-        const lines = renderGeoLines(c, full, R, hang);
+        const lines = renderGeoLines(c, full, R, hang, stat, lodOpts);
         if (lines.length) blocks.push('【' + def.name + '】\n' + lines.join('\n'));
         continue;
       }
@@ -769,14 +820,14 @@
             if (isPlayerItem(it) && !godPlayer) continue;          // 玩家单独走【玩家】块（上帝模式改为普通条目渲染）
             const isub = String(it.sub || def.defaultSub || def.subs[0]);
             if (isub !== sub) continue;
-            lines.push(...itemRenderLines(it, def.name, sub, full, R, hang, 0, stat));
+            lines.push(...itemRenderLines(it, def.name, sub, full, R, hang, 0, stat, lodOpts));
           }
           if (lines.length) blocks.push('【' + def.name + ' · ' + sub + '】\n' + lines.join('\n'));
         }
         continue;
       }
       const lines = [];
-      for (const it of c.items) { if (isPlayerItem(it) && !godPlayer) continue; lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0, stat)); }
+      for (const it of c.items) { if (isPlayerItem(it) && !godPlayer) continue; lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0, stat, lodOpts)); }
       if (lines.length) blocks.push('【' + def.name + '】\n' + lines.join('\n'));
     }
     return blocks.join('\n\n');

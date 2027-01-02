@@ -802,9 +802,98 @@
       push('info', 'orphan_rel', '无关系孤儿条目（' + orphans.length + ' 条）',
         orphans.slice(0, 8).join('、') + (orphans.length > 8 ? ' 等' : ''));
     }
+    // 9. 地理条目疑似机构误建（学校/医院/警局/公司等）
+    const GEO_ORG_RE = /(中学|小学|高中|初中|大学|学院|学校|学堂|书院|医院|诊所|卫生院|警局|警察局|派出所|公安局|消防局|消防队|法院|检察院|公司|集团|工厂|银行|教会|教堂|宗门|帮派|门派|协会|俱乐部|基金会|电视台|报社|图书馆|博物馆|实验室|研究所|研究院)$/;
+    const GEO_SPACE_EXCLUDE_RE = /(教室|操场|宿舍|食堂|走廊|门口|大门|广场|街|路|巷|桥|公园|山|河|湖|海|镇|村|城|区|楼道|楼顶|天台|停车场|球场|礼堂|体育馆|病房|急诊室|办公室|大厅|校门|院门|分校区|校区)$/;
+    if (!isCatOff('势力组织') && !isCatOff('地理环境')) {
+      const geoCatAudit = (b.cats || []).find((c) => c && c.name === '地理环境');
+      const orgCatAudit = (b.cats || []).find((c) => c && c.name === '势力组织');
+      const orgNames = new Set(((orgCatAudit && orgCatAudit.items) || []).filter((x) => x && !x.rel).map((x) => String(x.title || '').trim()));
+      for (const it of ((geoCatAudit && geoCatAudit.items) || [])) {
+        if (!it || it.rel || it.player || it.lock === true || !isItemOn(it)) continue;
+        const t = String(it.title || '').trim();
+        if (!t || orgNames.has(t)) continue;
+        if (GEO_SPACE_EXCLUDE_RE.test(t)) continue;
+        if (GEO_ORG_RE.test(t)) {
+          const guessSub = (typeof guessOrgSubByTitle === 'function') ? guessOrgSubByTitle(t) : '其他';
+          push('warn', 'geo_looks_like_org', '疑似机构误建在地理：' + t,
+            '学校/医院/警局/公司等机构宜归入「势力组织·' + guessSub + '」，才可挂「隶属」关系（迁移后原上级自动转为位置关系）',
+            { itemId: it.id, geoToOrg: true });
+        }
+      }
+    }
+    /* v6.19.0（1A）：常驻大户巡检（排除世界规则/律法制度/力量体系/关系/停用/玩家/已有触发词） */
+    const LAW_SKIP = ['世界规则', '律法制度', '力量体系'];
+    const permCandidates = [];
+    let permTotal = 0;
+    for (const c of ((b && b.cats) || [])) {
+      if (!c || c.name === REL_CAT_NAME || LAW_SKIP.indexOf(String(c.name || '')) >= 0) continue;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel || isPlayerItem(it) || !isItemOn(it)) continue;
+        const tr = Array.isArray(it.trigger) ? it.trigger.filter((x) => String(x || '').trim()) : [];
+        if (tr.length) continue;
+        const chars = itemCharCount(c.name, it);
+        permTotal += chars;
+        permCandidates.push({ id: it.id, title: String(it.title || '（未命名）').trim(), cat: c.name, chars, locked: it.lock === true });
+      }
+    }
+    const maxPerm = permCandidates.reduce((m, x) => Math.max(m, x.chars), 0);
+    if (permTotal >= 800 || maxPerm >= 220) {
+      permCandidates.sort((a, b) => b.chars - a.chars);
+      for (const p of permCandidates.slice(0, 5)) {
+        if (p.chars < 180) break;
+        push('info', 'perm_heavy',
+          '常驻大户：' + p.title + '（约 ' + p.chars + ' 字）',
+          '未填触发词导致每轮固定注入；若无需每轮在场，可一键转为按标题触发以省 Token',
+          { itemId: p.id, toTitleTrig: !p.locked });
+      }
+    }
     const counts = { error: 0, warn: 0, info: 0 };
     for (const x of items) if (counts[x.level] != null) counts[x.level]++;
     return { items, counts };
+  }
+
+  function auditConvertToTitleTrigger(itemId) {
+    const base = JSON.parse(JSON.stringify(readBase()));
+    const loc = findItemById(base, itemId);
+    if (!loc || !loc.item || loc.cat === REL_CAT_NAME || loc.item.rel) {
+      toast('warning', '条目已不存在');
+      return { ok: false, why: '条目不存在' };
+    }
+    const it = loc.item;
+    if (isPlayerItem(it)) { toast('warning', '玩家条目不支持转标题触发'); return { ok: false, why: '玩家条目' }; }
+    if (it.lock === true) { toast('warning', '已锁定条目请先解锁再操作'); return { ok: false, why: '已锁定' }; }
+    const title = String(it.title || '').trim();
+    if (!title) { toast('warning', '条目标题为空，无法转为标题触发'); return { ok: false, why: '标题为空' }; }
+    const tr = Array.isArray(it.trigger) ? it.trigger.filter((x) => String(x || '').trim()) : [];
+    if (tr.length) { toast('info', '「' + title + '」已有触发词，无需转换'); return { ok: false, why: '已有触发词' }; }
+    pushSnapshot('体检：常驻转标题触发前');
+    it.trigger = [title];
+    if (it.sticky == null) it.sticky = 2;
+    writeBase(base);
+    try { inject(); } catch (e) {}
+    try { openLocalAuditSheet(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    toast('success', '已将「' + title + '」转为按标题触发（粘性 ' + it.sticky + '）');
+    return { ok: true, title, trigger: it.trigger, sticky: it.sticky };
+  }
+
+  function auditMigrateGeoToOrg(itemId) {
+    const base = JSON.parse(JSON.stringify(readBase()));
+    const loc = findItemById(base, itemId);
+    if (!loc || !loc.item) { toast('warning', '条目已不存在'); return { ok: false, why: '条目不存在' }; }
+    pushSnapshot('体检：移至势力组织前');
+    const res = migrateGeoToOrg(base, itemId);
+    if (!res.ok) {
+      toast('warning', res.why || '迁移失败');
+      return res;
+    }
+    writeBase(base);
+    try { inject(); } catch (e) {}
+    try { openLocalAuditSheet(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    toast('success', '已将「' + res.title + '」移至势力组织·' + res.sub + (res.promotedPlace ? '（原上级已转为位置关系）' : ''));
+    return res;
   }
 
   function openLocalAuditSheet() {
@@ -814,6 +903,12 @@
     const lvlLabel = { error: '严重', warn: '警告', info: '提示' };
     const rows = sorted.map((x) => {
       const acts = [];
+      if (x.toTitleTrig && x.itemId) {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-audittotrig="' + esc(x.itemId) + '">转标题触发</button>');
+      }
+      if (x.geoToOrg && x.itemId) {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-auditgeo2org="' + esc(x.itemId) + '">移至势力组织</button>');
+      }
       if (x.mergePair && x.mergePair.length === 2) {
         acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-mergepair="' + esc(x.mergePair[0] + '|' + x.mergePair[1]) + '">去合并</button>');
       }

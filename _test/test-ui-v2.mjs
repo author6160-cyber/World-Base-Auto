@@ -142,8 +142,8 @@ const inpGender = fGender.querySelector('[data-sjda-f="性别"]');
 check('输入框 placeholder 不含字段名', (inpGender.getAttribute('placeholder') || '') === '');
 check('必填字段带 * 标记', !!fGender.querySelector('.sjda-freq'));
 const fieldNames = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
-check('人物字段全渲染：直填字段在上（性别…外貌、衣装、爱好、习惯、性癖、补充、当前动作、内心想法、长期规划、规划进展），关系字段在下（所属势力组织、器物、宠物、常住地址、关系）',
-  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|爱好|习惯|性癖|补充|当前动作|内心想法|长期规划|规划进展|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
+check('人物字段全渲染：直填字段在上（性别…外貌、衣装、技能、爱好、习惯、性癖、补充、当前动作、内心想法、长期规划、规划进展、秘密），关系字段在下（所属势力组织、器物、宠物、常住地址、关系）',
+  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|技能|爱好|习惯|性癖|补充|当前动作|内心想法|长期规划|规划进展|秘密|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
 check('「习惯 / 性癖」可空（没带必填 *），紧跟「爱好」之后、补充之前（v6.1.0）',
   ['习惯', '性癖'].every((k, i) => !!P().querySelector('.sjda-field[data-sjda-field="' + k + '"] [data-sjda-f="' + k + '"]') && !P().querySelector('.sjda-field[data-sjda-field="' + k + '"] .sjda-freq')
     && fieldNames.indexOf(k) === fieldNames.indexOf('爱好') + 1 + i && fieldNames.indexOf(k) < fieldNames.indexOf('补充')));
@@ -1945,10 +1945,10 @@ console.log('\n=== 5u. 剧情页 · 当前场景 / 事件流水 / 大总结（�
     const cards = Array.from(P().querySelectorAll('[data-sjda-story] > .sjda-pfcard')).map((c) => c.getAttribute('data-sjda-nextcard') ? 'next' : (c.getAttribute('data-sjda-scenecard') ? 'scene' : (c.getAttribute('data-sjda-sumcard') ? 'sum' : (c.getAttribute('data-sjda-evcard') ? 'ev' : '?'))));
     return cards.join('|') === 'next|scene|sum|ev';
   })());
-  check('空态：场景四栏「未填写」+ 大总结「还没有大总结分卷」+ 事件空提示 + 自动大总结默认未勾选（每 30 轮）',
+  check('空态：场景四栏「未填写」+ 大总结「还没有大总结分卷」+ 事件空提示 + 自动大总结默认勾选（每 30 轮）',
     Array.from(P().querySelectorAll('[data-sjda-scenecard] .sjda-pfempty')).length === 4
     && !!P().querySelector('[data-sjda-sumempty]') && !!P().querySelector('[data-sjda-evempty]')
-    && P().querySelector('[data-sjda-sumauto]') && P().querySelector('[data-sjda-sumauto]').checked === false
+    && P().querySelector('[data-sjda-sumauto]') && P().querySelector('[data-sjda-sumauto]').checked === true
     && /每 30 轮/.test(P().querySelector('[data-sjda-sumcard]').textContent));
   /* 场景浮层：只列 角色·人物（不含玩家 / 动物） */
   click(P().querySelector('[data-sjda-sceneedit]'));
@@ -2648,19 +2648,27 @@ console.log('\n=== 5ac. v6.6.0 人物长期规划：人物表单 / 玩家资料�
 
 console.log('\n=== v6.10.0：自然因果小开关 UI 与轻量 data-sig ===');
 {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const sigBtnCheck = async () => {
-    openP();
+    openCur();
     click(P().querySelector('[data-sjda-tab="player"]'));
     await sleep(10);
     const bar = P().querySelector('[data-sjda-playmodebar]');
     const causalChk = P().querySelector('[data-sjda-playcausal="1"]');
-    check('v6.10.0 玩家模式渲染 3 颗模式按钮且显示自然因果复选框',
-      !!bar && P().querySelectorAll('[data-sjda-playmode]').length === 3 && !!causalChk);
+    check('v6.10.0 玩家模式渲染 3 颗模式按钮且自然因果复选框默认勾选',
+      !!bar && P().querySelectorAll('[data-sjda-playmode]').length === 3 && !!causalChk && causalChk.checked === true);
     if (causalChk) {
-      causalChk.checked = true;
-      causalChk.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      causalChk.checked = false;
+      causalChk.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
       await sleep(10);
-      check('v6.10.0 勾选自然因果后写入 meta.sjda_playcausal = true', meta.sjda_playcausal === true || meta.sjda_playcausal === 'true');
+      check('v6.10.0 取消勾选自然因果后写入 meta.sjda_playcausal = false', meta.sjda_playcausal === false || meta.sjda_playcausal === 'false');
+      const causalChk2 = P().querySelector('[data-sjda-playcausal="1"]');
+      if (causalChk2) {
+        causalChk2.checked = true;
+        causalChk2.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+        await sleep(10);
+      }
+      check('v6.10.0 重新勾选自然因果恢复默认开启', meta.sjda_playcausal === undefined || meta.sjda_playcausal === true || meta.sjda_playcausal === 'true');
     }
     click(P().querySelector('[data-sjda-playmode="god"]'));
     await sleep(10);
@@ -2679,7 +2687,7 @@ console.log('\n=== v6.10.0：自然因果小开关 UI 与轻量 data-sig ===');
         const titleInp = P().querySelector('[data-sjda-f-title]');
         if (titleInp) {
           titleInp.value = '草稿标题测试';
-          titleInp.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+          titleInp.dispatchEvent(new parentWin.Event('input', { bubbles: true }));
           await sleep(10);
           click(P().querySelector('[data-sjda-saveitem="1"]') ? P().querySelector('[data-sjda-f-title]') : titleInp);
           const afterVal = P().querySelector('[data-sjda-f-title]');

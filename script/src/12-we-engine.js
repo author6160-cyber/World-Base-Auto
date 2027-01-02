@@ -1147,7 +1147,14 @@
     if (relEndsOk(kind, locB, locA)) {
       return { why: both() + '之间「' + tw + '」方向反了：把「甲」写在前面（甲称:X 表示甲是乙的X；如 = 角色｜势力｜甲称:学生）' };
     }
-    return { why: both() + '之间不允许「' + tw + '」关系；可用：' + relAllowedHint(locA, locB) };
+    const catA = relEndLabel(locA), catB = relEndLabel(locB);
+    let extra = '';
+    if (kind === 'affil' && ((locA.cat === '角色' && locB.cat === '地理环境') || (locB.cat === '角色' && locA.cat === '地理环境'))) {
+      extra = '；目标在「地理环境」，学校/医院/公司等机构需放「势力组织」才可挂「隶属」（可点反馈卡「移至势力组织并重试」）';
+    } else if (kind === 'place' && locA.cat === '地理环境' && locB.cat === '地理环境') {
+      extra = '；两个条目都在「地理环境」，纯上下级请改用 ~ 地理环境｜子条目｜上级:父条目，机构则先移至「势力组织」';
+    }
+    return { why: '「' + na + '」（' + catA + '）与「' + nb + '」（' + catB + '）之间不允许「' + tw + '」关系；可用：' + relAllowedHint(locA, locB) + extra };
   }
 
   /* `=` 行：建固定关系（多目标仅「关联」支持逗号分隔）。 */
@@ -1716,6 +1723,55 @@
     try { return JSON.stringify(walk(v)); } catch (e) { return ''; }
   }
 
+  /* v6.18.0（2A）：事件溯源滚动基线压缩（Rolling Compaction）。
+   * 存活有补丁的非用户楼层数超过 trigger（默认 40）时，将早期补丁折叠进 o.basis，
+   * 仅保留最后 keep（默认 20）个有补丁楼层的 patches/dirPatches 供删楼/swipe 回退。
+   * 存在活跃 o.org（自动整理批次）时跳过，以免破坏撤销链。 */
+  const WE_COMPACT_TRIGGER = 40;
+  const WE_COMPACT_KEEP = 20;
+  function weCompactOps(o, arr, opts) {
+    if (!o || !o.basis || !o.basis.base) return { compacted: false, folded: 0 };
+    if (Array.isArray(o.org) && o.org.length > 0) return { compacted: false, folded: 0 };
+    if (!Array.isArray(arr) || !arr.length) return { compacted: false, folded: 0 };
+    const rawTrig = opts && Number(opts.trigger);
+    const rawKeep = opts && Number(opts.keep);
+    const trigger = (Number.isFinite(rawTrig) && rawTrig >= 1) ? Math.floor(rawTrig) : WE_COMPACT_TRIGGER;
+    const keep = (Number.isFinite(rawKeep) && rawKeep >= 1) ? Math.floor(rawKeep) : WE_COMPACT_KEEP;
+    const patches = (o.patches && typeof o.patches === 'object') ? o.patches : (o.patches = {});
+    const dirPatches = (o.dirPatches && typeof o.dirPatches === 'object') ? o.dirPatches : (o.dirPatches = {});
+    const aliveKeys = Object.create(null);
+    const patchedFloors = [];
+    for (let i = 0; i < arr.length; i++) {
+      const msg = arr[i];
+      if (!msg || msg.is_user) continue;
+      const mk = weKey(msg);
+      aliveKeys[mk] = 1;
+      const hasP = !!patches[mk];
+      const hasD = Array.isArray(dirPatches[mk]) && dirPatches[mk].length > 0;
+      if (hasP || hasD) patchedFloors.push({ idx: i, key: mk });
+    }
+    const pruneDead = () => {
+      for (const k of Object.keys(patches)) { if (!aliveKeys[k]) delete patches[k]; }
+      for (const k of Object.keys(dirPatches)) { if (!aliveKeys[k]) delete dirPatches[k]; }
+    };
+    if (patchedFloors.length <= trigger || patchedFloors.length <= keep) {
+      pruneDead();
+      return { compacted: false, folded: 0 };
+    }
+    const keepFrom = patchedFloors.length - keep;
+    const cutoffIdx = patchedFloors[keepFrom].idx;
+    const foldedSt = weRebuild(cutoffIdx, o);
+    if (!foldedSt || !foldedSt.base) return { compacted: false, folded: 0 };
+    o.basis = { base: foldedSt.base, at: Date.now(), n: cutoffIdx };
+    for (let j = 0; j < keepFrom; j++) {
+      const dk = patchedFloors[j].key;
+      if (dk in patches) delete patches[dk];
+      if (dk in dirPatches) delete dirPatches[dk];
+    }
+    pruneDead();
+    return { compacted: true, folded: keepFrom, kept: keep, cutoffIdx: cutoffIdx };
+  }
+
   /* 外部写入守卫（v1.9.0）。
    * 重放的前提是"元数据里的设定 = 基线与补丁算出来的结果"。一旦有人绕过 writeBase
    * 直接改 chatMetadata（别的脚本、手动改聊天文件、桌面编辑器的导入），这个前提就破了 ——
@@ -1727,8 +1783,9 @@
     const st = weRebuild(idx, o);
     if (!st) return false;
     let cur = null;
-    try { cur = normBase(readBase()); } catch (e) { return false; }
-    if (weStable(st.base) === weStable(cur)) return false;
+    let curSig = '';
+    try { cur = normBase(readBase()); curSig = readBaseStableSig(); } catch (e) { return false; }
+    if (weStable(st.base) === curSig) return false;
     orgSealOps(o);     // v5.1.0：当前内容成新基线（已含整理结果）→ 封存活跃整理批次，别再重放二次套用
     o.basis = { base: cur, at: Date.now(), n: chatLen() };
     o.patches = {};
@@ -1855,9 +1912,9 @@
         for (const mm of arr) if (mm && !mm.is_user) alive[weKey(mm)] = 1;
         if (!alive[prevLastKey]) {
           const stPre = weRebuild(idx, o);
-          let curNow = null;
-          try { curNow = normBase(readBase()); } catch (e) {}
-          if (stPre && curNow && weStable(stPre.base) !== weStable(curNow)) {
+          let curSigNow = '';
+          try { curSigNow = readBaseStableSig(); } catch (e) {}
+          if (stPre && curSigNow && weStable(stPre.base) !== curSigNow) {
             const stPrevBase = normBase(JSON.parse(JSON.stringify(stPre.base)));
             const pp = o.patches[prevLastKey];
             if (pp && Array.isArray(pp.lines) && pp.lines.length) {
@@ -1875,7 +1932,7 @@
             const dp = (o.dirPatches && Array.isArray(o.dirPatches[prevLastKey])) ? o.dirPatches[prevLastKey] : [];
             if (dp.length) weApplyDirBatches(stPrevBase, dp);
             try { for (const b of (Array.isArray(o.org) ? o.org : [])) orgApplyBatch(stPrevBase, b); } catch (e) {}
-            if (weStable(normBase(stPrevBase)) === weStable(curNow)) {
+            if (weStable(normBase(stPrevBase)) === curSigNow) {
               delete o.patches[prevLastKey];
               if (o.dirPatches && o.dirPatches[prevLastKey]) delete o.dirPatches[prevLastKey];
               try { fbDropFloorKeys([prevLastKey]); } catch (e) {}
@@ -1894,9 +1951,9 @@
       /* 没有任何区块。**这里不能直接 return** —— 重新生成后 AI 没写区块是常见情形，
        * 此时必须把设定退回"上一层"的状态，否则上一轮的改动就永久留下了（v1.8.0 的缺陷）。 */
       const st = weRebuild(idx, o);
-      let curNow = null;
-      try { curNow = normBase(readBase()); } catch (e) {}
-      if (st && curNow && weStable(st.base) !== weStable(curNow)) {
+      let curSigNow = '';
+      try { curSigNow = readBaseStableSig(); } catch (e) {}
+      if (st && curSigNow && weStable(st.base) !== curSigNow) {
         weCommit(st);
         o.last = { mesId: idx, key: key, fp: weFp(m, idx), snap: '', at: Date.now(), n: 0, skipN: 0, raw: 0, patched: 0, lines: [] };
         writeOps(o);
@@ -1909,8 +1966,8 @@
 
     /* 先把状态重放到"本层之前"，再应用本层的新记录 —— 相当于旧的"先回滚再应用"，但不依赖快照。 */
     const st = weRebuild(idx, o) || { base: normBase(readBase()) };
-    let curBeforeApply = null;
-    try { curBeforeApply = normBase(readBase()); } catch (e) {}
+    let sigBeforeApply = '';
+    try { sigBeforeApply = readBaseStableSig(); } catch (e) {}
     const ops = [];
     for (const ln of String(body == null ? '' : body).split(/\r?\n/)) {
       const one = weParseLine(ln);
@@ -1930,8 +1987,9 @@
     const idxs = r.done.map((x) => x.idx);
     if (lines.length) {
       o.patches[key] = { fp: weFp(m, idx), lines: lines, idxs: idxs, at: Date.now() };
+      try { weCompactOps(o, arr); } catch (e) {}
     }
-    const rolledBackDiff = !!(curBeforeApply && weStable(normBase(st.base)) !== weStable(curBeforeApply));
+    const rolledBackDiff = !!(sigBeforeApply && weStable(normBase(st.base)) !== sigBeforeApply);
     if (r.changed || rolledBackDiff) weCommit(st);
 
     o.last = {

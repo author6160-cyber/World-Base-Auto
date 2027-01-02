@@ -35,13 +35,13 @@
  * 安装：酒馆助手 → 脚本库 → 新建脚本 → 粘贴本文件 → 启用；
  *       并导入同目录《世界基底-自动-世界书.json》。
  * ============================================================ */
-export const EDITOR_VERSION = '6.15.0';
+export const EDITOR_VERSION = '6.21.0';
 export function bootEditor() {
   'use strict';
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION = '6.15.0';
+  const VERSION = '6.21.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -115,6 +115,231 @@ export function bootEditor() {
    * 改 Schema 即可，不要在任何别处硬编码分类名 / 字段名 / 二级枚举。
    * 字段：k 键 / req 必填 / t 类型（line 单行 | text 多行 | rel 关系型；预留 number/boolean/enum）
    * 预留：hint（提示）、order（排序）、maxLen（长度上限）——本轮不启用。 */
+  /* ---- [auto-inlined from ext/shared.js] ---- */
+  /* ============================================================
+   * 世界基底（自动） · 单源共享纯函数模块（零依赖浏览器 ESM）
+   * ------------------------------------------------------------
+   * 书写约束（供 ext/build-ext.mjs 自动内联注入编辑器 IIFE）：
+   *   1. 禁止任何 import 语句（纯零依赖自包含）；
+   *   2. 所有导出统一使用顶层 `export const ` / `export function ` 声明
+   *      （禁止 export default 或末尾 export { ... }）。
+   * ============================================================ */
+
+  const WE_TAG_NAME = '(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)';
+  const WE_OPEN_RE = /[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
+  /* 开/闭标签字面（含 </world_edit>）——hide 的就地清理/泄漏判定要连闭标签字面一起认。 */
+  const WE_ANY_RE = /[<＜]\s*[\/／]?\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i;
+  const WE_FENCED_BLOCK_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n(?:[ \t]*\n)*[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n(?:[ \t]*\n)*[ \t]*```[ \t]*(?=\n|$)/gi;
+  const WE_BLOCK_RE = /(`[^`\n]*`)|[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*/gi;
+  /* v6.5.0：未闭合尾支持行内（前缀可空）—— 「正文<world_edit>…」也能剥掉，保留前面的正文 */
+  const WE_STREAM_TAIL_RE = /(^[ \t]*|\n[ \t]*|<\/[A-Za-z0-9_-]+>[ \t]*)?[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i;
+
+  /* 3A-1：触发词扫描前先剥离 <world_edit> 区块（只改临时扫描副本，绝不改动 chat[i].mes 原文），
+   * 避免 AI 后台静默建/改未出场条目时把名字留在原始 mes 里导致下一轮自触发。 */
+  const WE_SCAN_FENCE_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n[ \t]*```[ \t]*(?=\n|$)/gi;
+  const WE_SCAN_BLOCK_RE = /(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
+  const WE_SCAN_TAIL_RE = /(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i;
+
+  function stripWorldEdit(text, opts = {}) {
+    const raw = String(text == null ? '' : text);
+    if (!raw || !WE_OPEN_RE.test(raw)) return raw;
+    let out = raw.replace(WE_FENCED_BLOCK_RE, '');
+    out = out.replace(WE_BLOCK_RE, (m, inlineCode) => (inlineCode ? m : ''));
+    if (opts && opts.streaming) {
+      out = out.replace(WE_STREAM_TAIL_RE, '$1');
+    }
+    if (out !== raw) {
+      out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t\r\n]+$/, '');
+    }
+    return out;
+  }
+
+  function stripWorldEditForScan(text) {
+    const raw = String(text == null ? '' : text);
+    if (!raw || !WE_OPEN_RE.test(raw)) return raw;
+    let out = raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
+    /* v6.5.0：未闭合 <world_edit> 尾兜底（保留行内代码片段不被误剥） */
+    out = out.replace(WE_SCAN_TAIL_RE, (m, code) => (code ? m : ''));
+    return out;
+  }
+
+  const INPUT_TAG_OPEN_RE = /^(?:【|\[)\s*(剧情|设定)\s*[:：]/;
+
+  function scanInputTags(text) {
+    const raw = String(text == null ? '' : text);
+    if (!raw || (raw.indexOf('剧情') < 0 && raw.indexOf('设定') < 0)) return [];
+    const tags = [];
+    const len = raw.length;
+    let i = 0;
+    let atLineStart = true;
+    while (i < len) {
+      const ch = raw[i];
+      // Skip fenced code blocks (``` or more at line start)
+      if (atLineStart && ch === '`') {
+        let tickEnd = i;
+        while (tickEnd < len && raw[tickEnd] === '`') tickEnd++;
+        const tickCount = tickEnd - i;
+        if (tickCount >= 3) {
+          let j = tickEnd;
+          let closePos = -1;
+          let lineStart = false;
+          while (j < len) {
+            if (raw[j] === '\n' || raw[j] === '\r') {
+              lineStart = true;
+              j++;
+              continue;
+            }
+            if (lineStart && raw[j] === '`') {
+              let k = j;
+              while (k < len && raw[k] === '`') k++;
+              if (k - j >= tickCount) {
+                closePos = k;
+                break;
+              }
+              j = k;
+              lineStart = false;
+              continue;
+            }
+            if (lineStart && raw[j] !== ' ' && raw[j] !== '\t') {
+              lineStart = false;
+            }
+            j++;
+          }
+          i = closePos >= 0 ? closePos : len;
+          atLineStart = false;
+          continue;
+        }
+      }
+      // Skip inline code spans (`...` within a single line)
+      if (ch === '`') {
+        let j = i + 1;
+        while (j < len && raw[j] !== '`' && raw[j] !== '\n' && raw[j] !== '\r') j++;
+        if (j < len && raw[j] === '`') {
+          i = j + 1;
+          atLineStart = false;
+          continue;
+        }
+      }
+      if (ch === '【' || ch === '[') {
+        const m = INPUT_TAG_OPEN_RE.exec(raw.slice(i));
+        if (m) {
+          const openChar = ch;
+          const closeChar = ch === '【' ? '】' : ']';
+          const kind = m[1] === '设定' ? 'setting' : 'plot';
+          const contentStart = i + m[0].length;
+          let depth = 1;
+          let j = contentStart;
+          while (j < len && depth > 0) {
+            if (raw[j] === openChar) depth++;
+            else if (raw[j] === closeChar) depth--;
+            j++;
+          }
+          if (depth === 0) {
+            const contentEnd = j - 1;
+            tags.push({
+              kind,
+              start: i,
+              end: j,
+              contentStart,
+              contentEnd,
+              content: raw.slice(contentStart, contentEnd).trim(),
+            });
+            i = j;
+            atLineStart = false;
+            continue;
+          }
+          // Unclosed tag: ignore without swallowing remaining text
+        }
+      }
+      atLineStart = (ch === '\n' || ch === '\r');
+      i++;
+    }
+    return tags;
+  }
+
+  function extractInputTags(text, kind) {
+    const tags = scanInputTags(text);
+    const out = [];
+    for (const t of tags) {
+      if (kind && t.kind !== kind) continue;
+      if (t.content) out.push(t.content);
+    }
+    return out;
+  }
+
+  function stripInputTags(text, opts = {}) {
+    const raw = String(text == null ? '' : text);
+    if (!raw) return raw;
+    const stripPlot = !opts || opts.plot !== false;
+    const stripSetting = !opts || opts.setting !== false;
+    if (!stripPlot && !stripSetting) return raw;
+    const tags = scanInputTags(raw).filter((t) => (t.kind === 'plot' ? stripPlot : stripSetting));
+    if (!tags.length) return raw;
+    let out = '';
+    let cursor = 0;
+    for (const t of tags) {
+      let s = t.start;
+      let e = t.end;
+      while (s > cursor && (raw[s - 1] === ' ' || raw[s - 1] === '\t')) s--;
+      while (e < raw.length && (raw[e] === ' ' || raw[e] === '\t')) e++;
+      out += raw.slice(cursor, s);
+      cursor = e;
+    }
+    out += raw.slice(cursor);
+    if (out !== raw) {
+      out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    }
+    return out;
+  }
+
+  function stripPlotDirectives(text) {
+    return stripInputTags(text, { plot: true, setting: false });
+  }
+
+  function insertInputTagAtSelection(value, selStart, selEnd, label = '剧情') {
+    const str = String(value == null ? '' : value);
+    const len = str.length;
+    const rawStart = (typeof selStart === 'number' && Number.isFinite(selStart)) ? selStart : len;
+    const rawEnd = (typeof selEnd === 'number' && Number.isFinite(selEnd)) ? selEnd : rawStart;
+    const s = Math.max(0, Math.min(len, Math.min(rawStart, rawEnd)));
+    const e = Math.max(0, Math.min(len, Math.max(rawStart, rawEnd)));
+    const selected = str.slice(s, e);
+    const tagLabel = (label === '设定' || label === 'setting') ? '设定' : '剧情';
+    const prefix = '【' + tagLabel + '：';
+    const suffix = '】';
+    const inserted = prefix + selected + suffix;
+    const nextValue = str.slice(0, s) + inserted + str.slice(e);
+    const caret = selected.length > 0 ? (s + inserted.length) : (s + prefix.length);
+    return { value: nextValue, start: caret, end: caret };
+  }
+
+  function insertPlotTagAtSelection(value, selStart, selEnd) {
+    return insertInputTagAtSelection(value, selStart, selEnd, '剧情');
+  }
+
+  /* 归一分类配置（存 chatMetadata.sjda_cats = { v:1, cats: { 分类: { off?:true, prompt?:string } } }） */
+  function normCatsMapWith(raw, catNames, defaultPrompts) {
+    let o = raw;
+    if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { o = null; } }
+    const src = (o && typeof o === 'object')
+      ? ((o.cats && typeof o.cats === 'object' && !Array.isArray(o.cats)) ? o.cats : (Array.isArray(o) ? {} : o))
+      : {};
+    const out = {};
+    for (const cat of catNames) {
+      const one = src[cat];
+      if (!one || typeof one !== 'object') continue;
+      const off = one.off === true || one.off === 'true' || one.off === 1;
+      let prompt = String(one.prompt == null ? '' : one.prompt).replace(/\r\n?/g, '\n').trim();
+      if (prompt && prompt === String(defaultPrompts[cat] || '').trim()) prompt = '';
+      if (!off && !prompt) continue;
+      const it = {};
+      if (off) it.off = true;
+      if (prompt) it.prompt = prompt;
+      out[cat] = it;
+    }
+    return out;
+  }
+  /* ---- [end ext/shared.js] ---- */
   const SCHEMA_VER = 2;
   const CAT_DEFS = [
     { name: '世界规则', fields: [ { k: '适用范围', req: true, t: 'line' }, { k: '规则内容', req: true, t: 'text' } ] },
@@ -154,9 +379,9 @@ export function bootEditor() {
   /* v6.0.0 分类提示词：默认提示词 = 03 写入协议里该类键行 + 归属写法行（与 ext/rules.js CAT_DEFAULT_PROMPTS 由 test-drift 守一致） */
   const CAT_DEFAULT_PROMPTS = {
     "世界规则": "世界规则（必填：适用范围、规则内容）",
-    "地理环境": "地理环境（必填：介绍。可写 位置:方位、上级:地名 —— 地理是树，子条目挂上级下）\n地理：需要上级时才建上级；建好上级，就把该挂其下的现有条目用 ~ 地理环境｜子条目｜上级:新上级 移入。",
+    "地理环境": "地理环境（必填：介绍。可写 位置:方位、上级:地名 —— 地理是树，子条目挂上级下；仅纯地域/建筑空间，学校/医院/警局/公司等有人员编制的机构勿只建进地理环境）\n地理：需要上级时才建上级；建好上级，就把该挂其下的现有条目用 ~ 地理环境｜子条目｜上级:新上级 移入。",
     "律法制度": "律法制度（必填：内容、适用范围）",
-    "势力组织": "势力组织（必填：介绍。可写 类型:国家 / 政府机构 / 军队 / 协会 / 宗门帮派 / 教会 / 家族 / 公司 / 学校 / 医院 / 基金会 / 俱乐部 / 其他）",
+    "势力组织": "势力组织（必填：介绍。可写 类型:国家 / 政府机构 / 军队 / 协会 / 宗门帮派 / 教会 / 家族 / 公司 / 学校 / 医院 / 基金会 / 俱乐部 / 其他；凡有师生/职员/成员编制的机构一律建入本类再用 位置 挂地理）",
     "角色": "角色（可写 类别:人物 / 动物。人物必填：性别、年龄、性格、种族、外貌，另有 衣装、技能、爱好、习惯、性癖、补充、当前动作、内心想法。动物必填：性别、种族，另有 年龄、性格、外貌、衣装、习惯、补充、当前动作、内心想法；动物没有技能和性癖）\n衣装：此刻穿着；换装 / 衣着明显变化时 ~ 角色｜名｜衣装:当前穿戴（不写换衣过程，不把衣服写进外貌）。\n技能：事实能力 / 专长 / 境界（只写人物与玩家，无数值等级；动物没有技能）；正文明确展示、习得或变动时 ~ 角色｜名｜技能:…，没写到空着不编造。\n秘密：客观隐藏事实（只写人物与玩家，动物无秘密）；仅在正文明确交代秘密或有人明确得知秘密时写 % 角色名｜秘密内容｜知晓:人1,人2（省略或「仅本人」= 仅本人；追加知晓人用 % 角色名｜关键词｜知晓+:新知晓人）；严禁编造或删除秘密。\n习惯与性癖：习惯 = 长期稳定的日常小习惯 / 癖好，性癖 = 亲密关系里的长期偏好（只写人物与玩家，动物没有性癖）；正文明确写到或新揭示时用 ~ 角色｜名｜习惯:…（或 性癖:…）补写 / 覆盖；没写到就空着，不编造、不每轮复述。\n当前状态：当前动作 = 此刻正在做的事 / 处境（客观可见）；内心想法 = 此刻心里的念头（未必说出口）；都只写当下、二三十字以内，不复述性格。变了才用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖，没变不要每轮复述。",
     "器物": "器物（必填：介绍。可选：特殊功能）",
     "历史": "历史（必填：历史内容）\n「历史」只记正文没演出来的世界背景与旧事（只被暗示的前置旧事、从未交代的背景）；正文已写出的不记。",
@@ -165,25 +390,7 @@ export function bootEditor() {
   const CATS_KEY = 'sjda_cats';
   /* 归一分类配置（存 chatMetadata.sjda_cats = { v:1, cats: { 分类: { off?:true, prompt?:string } } }） */
   function normCatsMapE(raw) {
-    let o = raw;
-    if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { o = null; } }
-    const src = (o && typeof o === 'object')
-      ? ((o.cats && typeof o.cats === 'object' && !Array.isArray(o.cats)) ? o.cats : (Array.isArray(o) ? {} : o))
-      : {};
-    const out = {};
-    for (const cat of CAT_NAMES) {
-      const one = src[cat];
-      if (!one || typeof one !== 'object') continue;
-      const off = one.off === true || one.off === 'true' || one.off === 1;
-      let prompt = String(one.prompt == null ? '' : one.prompt).replace(/\r\n?/g, '\n').trim();
-      if (prompt && prompt === String(CAT_DEFAULT_PROMPTS[cat] || '').trim()) prompt = '';
-      if (!off && !prompt) continue;
-      const it = {};
-      if (off) it.off = true;
-      if (prompt) it.prompt = prompt;
-      out[cat] = it;
-    }
-    return out;
+    return normCatsMapWith(raw, CAT_NAMES, CAT_DEFAULT_PROMPTS);
   }
   function readCatsCfg() {
     try {
@@ -1249,8 +1456,8 @@ export function bootEditor() {
    *   旧结构**只读、不注入、不解析、不写**（全入口门挡）。 */
   /* v6.5.0：base 读取缓存（按 chatMetadata 引用 + 原始串命中）—— 一次 inject / 面板渲染内
    * 多次 readBase() 不再重复 JSON.parse + normBase（大库时是主要耗时）。写入与切聊天时清空。 */
-  let baseInfoCache = { metaRef: null, raw: undefined, info: null };
-  function resetBaseInfoCache() { baseInfoCache = { metaRef: null, raw: undefined, info: null }; }
+  let baseInfoCache = { metaRef: null, raw: undefined, info: null, stableSig: null };
+  function resetBaseInfoCache() { baseInfoCache = { metaRef: null, raw: undefined, info: null, stableSig: null }; }
   function readBaseInfo() {
     try {
       const m = meta();
@@ -1266,7 +1473,7 @@ export function bootEditor() {
           info = { legacy: true, empty: false, base: emptyBase(), raw: obj };
         }
       }
-      baseInfoCache = { metaRef: m, raw: raw, info: info };
+      baseInfoCache = { metaRef: m, raw: raw, info: info, stableSig: null };
       return info;
     } catch (e) {
       let text = '';
@@ -1278,6 +1485,15 @@ export function bootEditor() {
   function readBase() {
     const info = readBaseInfo();
     return info.legacy ? emptyBase() : info.base;
+  }
+  /* v6.18.0（2A）：当前 readBase() 的 weStable 签名懒缓存（绑定 metaRef + raw 守卫，外部改写必失效）。 */
+  function readBaseStableSig() {
+    const info = readBaseInfo();
+    if (baseInfoCache.info === info && typeof baseInfoCache.stableSig === 'string') return baseInfoCache.stableSig;
+    const b = info.legacy ? emptyBase() : info.base;
+    const sig = weStable(b);
+    if (baseInfoCache.info === info) baseInfoCache.stableSig = sig;
+    return sig;
   }
   /* 旧结构原文（旧版导出 / 快照 / 导入替换前备份用）—— 绝不归一、绝不覆盖 */
   function readRawLegacy() {
@@ -1686,6 +1902,118 @@ export function bootEditor() {
     }
   }
 
+  /* v6.17.0：机构 vs 地理防误建 —— 按标题猜测势力组织二级类型（默认「其他」） */
+  function guessOrgSubByTitle(title) {
+    const t = String(title || '').trim();
+    if (!t) return '其他';
+    if (/(学校|中学|小学|高中|初中|大学|学院|学堂|书院|职校|幼儿园)$/.test(t)) return '学校';
+    if (/(医院|诊所|卫生院|医馆|疗养院|药房)$/.test(t)) return '医院';
+    if (/(警局|警察局|派出所|公安局|消防局|消防队|法院|检察院|市政厅|政府|衙门|署|局)$/.test(t)) return '政府机构';
+    if (/(军|军队|军团|营|团|旅|师|卫队|骑士团|守备队)$/.test(t)) return '军队';
+    if (/(公司|集团|企业|商行|商会|银行|工厂|厂|事务所|工作室|酒店|商场|超市)$/.test(t)) return '公司';
+    if (/(教会|教堂|神殿|寺庙|道观|教廷|修道院)$/.test(t)) return '教会';
+    if (/(宗门|帮派|门派|帮|派|宗|教|阁|楼|谷|殿|堂)$/.test(t)) return '宗门帮派';
+    if (/(家族|世家|氏族)$/.test(t)) return '家族';
+    if (/(基金会)$/.test(t)) return '基金会';
+    if (/(俱乐部|社团)$/.test(t)) return '俱乐部';
+    if (/(协会|联盟|公会|学会|研究所|研究院|实验室)$/.test(t)) return '协会';
+    if (/(帝国|王国|共和国|联邦|公国|王朝)$/.test(t)) return '国家';
+    return '其他';
+  }
+
+  /* v6.17.0：将误建在「地理环境」的机构条目无损迁移到「势力组织」
+   * opts: { sub?, dry? } */
+  function migrateGeoToOrg(base, itemId, opts) {
+    opts = opts || {};
+    if (!base || !Array.isArray(base.cats)) return { ok: false, why: '设定库无效' };
+    if (typeof isCatOff === 'function' && isCatOff('势力组织')) return { ok: false, why: '「势力组织」分类已停用，请先启用' };
+    const loc = findItemById(base, itemId);
+    if (!loc || !loc.item) return { ok: false, why: '条目不存在' };
+    if (loc.cat !== '地理环境') return { ok: false, why: '该条目不在「地理环境」分类中' };
+    const it = loc.item;
+    if (it.rel || it.player) return { ok: false, why: '不能迁移关系或玩家条目' };
+    if (it.lock === true) return { ok: false, why: '条目已锁定，请先解锁再迁移' };
+    const title = String(it.title || '').trim();
+    const geoCat = base.cats.find((c) => c && c.name === '地理环境');
+    let orgCat = base.cats.find((c) => c && c.name === '势力组织');
+    if (!orgCat) {
+      orgCat = { id: newId('cat|势力组织'), name: '势力组织', items: [] };
+      base.cats.push(orgCat);
+    }
+    const dup = (orgCat.items || []).find((x) => x && !x.rel && String(x.title || '').trim() === title);
+    if (dup) return { ok: false, why: '势力组织下已存在同名条目「' + title + '」，请用合并功能处理' };
+
+    const oldParentId = String(it.parent || '');
+    const oldPosText = String((it.fields && it.fields['位置']) || '').trim();
+    let intro = String((it.fields && it.fields['介绍']) || '').trim() || '不详';
+    const validParent = oldParentId
+      ? ((geoCat && geoCat.items) || []).find((x) => x && !x.rel && x.id === oldParentId && x.id !== it.id)
+      : null;
+
+    // 1. 地理子节点上提，避免悬空 parent
+    let liftedChildren = 0;
+    for (const ch of ((geoCat && geoCat.items) || [])) {
+      if (!ch || ch.rel || ch.id === it.id) continue;
+      if (String(ch.parent || '') === it.id) {
+        if (validParent) ch.parent = validParent.id;
+        else delete ch.parent;
+        liftedChildren++;
+      }
+    }
+
+    // 2. 迁移本体（保留 id / title / trigger / sticky / follow / on / orgLock）
+    const geoIdx = geoCat.items.indexOf(it);
+    if (geoIdx >= 0) geoCat.items.splice(geoIdx, 1);
+    delete it.parent;
+    const sub = String(opts.sub || '').trim() || guessOrgSubByTitle(title);
+    it.sub = sub;
+    if (!validParent && oldPosText && intro.indexOf(oldPosText) < 0) {
+      intro += '（位置：' + oldPosText + '）';
+    }
+    it.fields = { '介绍': intro };
+    orgCat.items.push(it);
+
+    // 3. 校验已有关系边：仍合法保留，不再合法移入回收站（可撤销/恢复）
+    const relCat = base.cats.find((c) => c && c.name === REL_CAT_NAME);
+    let droppedRels = 0;
+    if (relCat && Array.isArray(relCat.items)) {
+      for (let i = relCat.items.length - 1; i >= 0; i--) {
+        const e = relCat.items[i];
+        if (!e || !e.rel) continue;
+        if (e.rel.a !== it.id && e.rel.b !== it.id) continue;
+        const la = findItemById(base, e.rel.a);
+        const lb = findItemById(base, e.rel.b);
+        if (!la || !lb || !relEndsOk(e.rel.kind, la, lb)) {
+          relCat.items.splice(i, 1);
+          droppedRels++;
+          if (!opts.dry) {
+            try {
+              pushTrash({ at: Date.now(), kind: 'item', catId: relCat.id, catName: relCat.name, idx: i, item: JSON.parse(JSON.stringify(e)) });
+            } catch (err) {}
+          }
+        }
+      }
+    }
+
+    // 4. 原有效上级自动升格为「位置」关系边
+    let promotedPlace = false;
+    if (validParent && typeof relUpsert === 'function') {
+      const rp = relUpsert(base, 'place', it.id, validParent.id, oldPosText, '', { dry: true, noFx: true });
+      promotedPlace = !!(rp && rp.ok);
+    }
+
+    return {
+      ok: true,
+      id: it.id,
+      title,
+      sub,
+      liftedChildren,
+      droppedRels,
+      promotedPlace,
+      keptPosInIntro: !validParent && !!oldPosText,
+    };
+  }
+
   /* ---------- 2. 把设定渲染成注入文本（v2：字段模板 + 地理树 + 固定关系） ---------- */
   function countItems(base) {
     /* v5.0.0：玩家条目不占 8 类条目数（模板判空 / 导入计数 / 设定统计都不含它）
@@ -1943,8 +2271,15 @@ export function bootEditor() {
   }
   const INFO_BOUNDARY_LINE = '【信息边界】标有「知晓人」的秘密仅所列对象知情；未列在场角色严禁凭空识破、借机试探或脱口而出，除非正文自然发生揭露。';
 
+  /* v6.19.0（1A）：零配置分级软预算（静默 LOD）。仅当 coreText 传入 opts.budget > 0 且超限时生效；
+   * 常规中小库与副 API 管理员/导出路径零变化。关系行与秘密行永不裁减。 */
+  const WORLD_BUDGET_SOFT = 5000;
+  const LOD_DROP_L1 = ['补充', '习惯', '性癖', '爱好', '衣装', '特殊功能'];
+  const LOD_CLIP_L2_KEYS = ['外貌', '介绍', '历史内容', '技能'];
+  const LOD_CLIP_L2_LEN = 80;
+
   /* 单条的注入行（缩进由 depth 决定；地理树按层递归）。 */
-  function itemRenderLines(it, cat, sub, full, R, hang, depth, stat) {
+  function itemRenderLines(it, cat, sub, full, R, hang, depth, stat, lodOpts) {
     if (!it || !isItemOn(it)) return [];
     const ind = '  '.repeat(depth || 0);
     const cont = ind + '  ';
@@ -1955,12 +2290,19 @@ export function bootEditor() {
       if (anc.length) head += '（所在：' + anc.map((x) => String(x.title || '').trim()).join(' > ') + '）';
     }
     const lines = [ind + head];
+    const isProtected = !!(lodOpts && lodOpts.protectedIds && lodOpts.protectedIds.has(it.id));
+    const lodLevel = (!lodOpts || !lodOpts.level || isProtected) ? 0 : lodOpts.level;
     const fs = fieldsOf(cat, sub);
     for (const f of fs) {
       if (PLAN_FIELD_KEYS.indexOf(f.k) >= 0) continue;     // v6.6.0：长期规划 / 规划进展不进普通条目正文（只在【人物长期规划 · 背景】块里按在场注入）
+      if (lodLevel >= 1 && f.t !== 'rel' && LOD_DROP_L1.indexOf(f.k) >= 0) continue;
       let val = f.t === 'rel' ? relFieldValue(it, f, { rel: R }) : String((it.fields || {})[f.k] == null ? '' : it.fields[f.k]);
       val = val.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
       if (!val) continue;                  // 空字段（可空）整行省略
+      if (lodLevel >= 2 && f.t !== 'rel' && LOD_CLIP_L2_KEYS.indexOf(f.k) >= 0) {
+        const flat = val.replace(/\s+/g, ' ').trim();
+        if (flat.length > LOD_CLIP_L2_LEN) val = flat.slice(0, LOD_CLIP_L2_LEN) + '…';
+      }
       const parts = val.split('\n');
       lines.push(cont + f.k + '：' + parts[0]);
       for (let i = 1; i < parts.length; i++) lines.push(cont + '  ' + parts[i]);
@@ -1989,7 +2331,7 @@ export function bootEditor() {
   }
 
   /* 地理环境：按父子关系缩进输出（祖先链由 activeBase 补齐，所以命中节点一定能在场）。 */
-  function renderGeoLines(c, full, R, hang) {
+  function renderGeoLines(c, full, R, hang, stat, lodOpts) {
     const items = (c.items || []).filter(isItemOn);
     const byId = {};
     for (const it of items) byId[it.id] = it;
@@ -2005,7 +2347,7 @@ export function bootEditor() {
     const walk = (it, depth) => {
       if (seen[it.id]) return;
       seen[it.id] = 1;
-      out.push(...itemRenderLines(it, '地理环境', '', full, R, hang, Math.min(depth, 6)));
+      out.push(...itemRenderLines(it, '地理环境', '', full, R, hang, Math.min(depth, 6), stat, lodOpts));
       for (const ch of (children[it.id] || [])) walk(ch, depth + 1);
     };
     for (const r of roots) walk(r, 0);
@@ -2049,14 +2391,23 @@ export function bootEditor() {
   function readPlayMode() { try { return playModeSlot.read(); } catch (e) { return 'player'; } }
   function writePlayMode(m) { playModeSlot.write(PLAY_MODES.indexOf(String(m)) >= 0 ? String(m) : 'player'); }
   function isGodMode() { return readPlayMode() === 'god'; }
-  /* v6.10.0 自然因果（允许行动受阻）小开关：按聊天存（sjda_playcausal，默认关），仅玩家/观察模式生效 */
+  /* v6.10.0 自然因果（允许行动受阻）小开关：按聊天存（sjda_playcausal，默认开），仅玩家/观察模式生效 */
   const PLAY_CAUSAL_KEY = 'sjda_playcausal';
-  const playCausalSlot = kvSlot(PLAY_CAUSAL_KEY,
-    () => false,
-    (o) => o === true || o === 'true' || o === 1,
-    (v) => !v);
-  function readPlayCausal() { try { return playCausalSlot.read() === true; } catch (e) { return false; } }
-  function writePlayCausal(on) { playCausalSlot.write(!!on); }
+  function readPlayCausal() {
+    try {
+      const raw = meta()[PLAY_CAUSAL_KEY];
+      if (raw === undefined || raw === null || raw === '') return true;
+      const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (o === false || o === 'false' || o === 0) return false;
+      return true;
+    } catch (e) { return true; }
+  }
+  function writePlayCausal(on) {
+    const m = meta();
+    if (on) delete m[PLAY_CAUSAL_KEY];
+    else m[PLAY_CAUSAL_KEY] = JSON.stringify(false);
+    schedulePersist();
+  }
 
   function isPlayerItem(it) { return !!(it && it.player === true); }
   function isUserMacroName(s) {
@@ -2413,22 +2764,50 @@ export function bootEditor() {
   }
   /* 注入正文（核心）：【玩家】块置顶 + 设定正文（预览 / 统计 / 真正注入共用）。
    * withHowto=false：不带【玩家维护】尾行（副模式主 AI 注入用；管理员上下文保持 true）。 */
-  function coreText(base, full, withHowto, withStory, keepPlayerInGod) {
+  function coreText(base, full, withHowto, withStory, keepPlayerInGod, opts) {
     const fb = full || base;
     const rctx = renderCtx(fb);                    // v6.5.0：relIndex 只建一次（玩家块 / 正文共用）
-    const stat = { secrets: 0 };
-    const ptext = playerBlockText(fb, withHowto, keepPlayerInGod, rctx.rel, stat);
-    /* v6.0.0 P4：注入布局 <world_auto> 内顺序 = 【玩家】 → 【当前场景】 → 【剧情纪事】 → 8 类条目。
-     * withStory=false（管理员上下文）：场景 / 事件另用独立小节给出，不混进「设定正文」。 */
-    const stext = (withStory === false) ? '' : storyInjectText(fb);
-    const body = renderText(base, rctx, stat);
-    const parts = [ptext, stext, body].filter(Boolean);
-    if (stat.secrets > 0) parts.push(INFO_BOUNDARY_LINE);
-    return parts.join('\n\n');
+    const renderAt = (level) => {
+      const stat = { secrets: 0 };
+      const ptext = playerBlockText(fb, withHowto, keepPlayerInGod, rctx.rel, stat);
+      /* v6.0.0 P4：注入布局 <world_auto> 内顺序 = 【玩家】 → 【当前场景】 → 【剧情纪事】 → 8 类条目。
+       * withStory=false（管理员上下文）：场景 / 事件另用独立小节给出，不混进「设定正文」。 */
+      const stext = (withStory === false) ? '' : storyInjectText(fb);
+      const lodOpts = (level > 0 && opts) ? { level, protectedIds: opts.protectedIds } : null;
+      const body = renderText(base, rctx, stat, lodOpts);
+      const parts = [ptext, stext, body].filter(Boolean);
+      if (stat.secrets > 0) parts.push(INFO_BOUNDARY_LINE);
+      return parts.join('\n\n');
+    };
+    const fullOut = renderAt(0);
+    const budget = (opts && Number(opts.budget) > 0) ? Number(opts.budget) : 0;
+    if (!budget || fullOut.length <= budget) {
+      if (opts && opts.statOut) {
+        opts.statOut.level = 0; opts.statOut.rawLen = fullOut.length; opts.statOut.finalLen = fullOut.length; opts.statOut.saved = 0;
+      }
+      return fullOut;
+    }
+    const out1 = renderAt(1);
+    let finalOut = out1.length <= fullOut.length ? out1 : fullOut;
+    let usedLevel = out1.length < fullOut.length ? 1 : 0;
+    if (finalOut.length > budget) {
+      const out2 = renderAt(2);
+      if (out2.length < finalOut.length) {
+        finalOut = out2;
+        usedLevel = 2;
+      }
+    }
+    if (opts && opts.statOut) {
+      opts.statOut.level = usedLevel;
+      opts.statOut.rawLen = fullOut.length;
+      opts.statOut.finalLen = finalOut.length;
+      opts.statOut.saved = Math.max(0, fullOut.length - finalOut.length);
+    }
+    return finalOut;
   }
 
   /* 注入正文（v2）：按 CAT_DEFS 顺序；有二级的按「分类 · 二级」分组；每条必带标题名。 */
-  function renderText(base, ctx, stat) {
+  function renderText(base, ctx, stat, lodOpts) {
     const full = (ctx && ctx.full) || base;
     const R = (ctx && ctx.rel) || relIndex(full);
     if (!R.nameMap) {
@@ -2446,7 +2825,7 @@ export function bootEditor() {
       const c = (base.cats || []).find((x) => x.name === def.name);
       if (!c || !c.items || !c.items.length) continue;
       if (def.tree) {
-        const lines = renderGeoLines(c, full, R, hang);
+        const lines = renderGeoLines(c, full, R, hang, stat, lodOpts);
         if (lines.length) blocks.push('【' + def.name + '】\n' + lines.join('\n'));
         continue;
       }
@@ -2457,14 +2836,14 @@ export function bootEditor() {
             if (isPlayerItem(it) && !godPlayer) continue;          // 玩家单独走【玩家】块（上帝模式改为普通条目渲染）
             const isub = String(it.sub || def.defaultSub || def.subs[0]);
             if (isub !== sub) continue;
-            lines.push(...itemRenderLines(it, def.name, sub, full, R, hang, 0, stat));
+            lines.push(...itemRenderLines(it, def.name, sub, full, R, hang, 0, stat, lodOpts));
           }
           if (lines.length) blocks.push('【' + def.name + ' · ' + sub + '】\n' + lines.join('\n'));
         }
         continue;
       }
       const lines = [];
-      for (const it of c.items) { if (isPlayerItem(it) && !godPlayer) continue; lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0, stat)); }
+      for (const it of c.items) { if (isPlayerItem(it) && !godPlayer) continue; lines.push(...itemRenderLines(it, def.name, '', full, R, hang, 0, stat, lodOpts)); }
       if (lines.length) blocks.push('【' + def.name + '】\n' + lines.join('\n'));
     }
     return blocks.join('\n\n');
@@ -2526,18 +2905,7 @@ export function bootEditor() {
     return { hits, changed };
   }
 
-  /* 3A-1：触发词扫描前先剥离 <world_edit> 区块（只改临时扫描副本，绝不改动 chat[i].mes 原文），
-   * 避免 AI 后台静默建/改未出场条目时把名字留在原始 mes 里导致下一轮自触发。 */
-  const WE_SCAN_FENCE_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n[ \t]*```[ \t]*(?=\n|$)/gi;
-  const WE_SCAN_BLOCK_RE = /(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
-  function stripWorldEditForScan(text) {
-    const raw = String(text == null ? '' : text);
-    if (!raw || !/[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i.test(raw)) return raw;
-    let out = raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
-    /* v6.5.0：未闭合 <world_edit> 尾兜底（保留行内代码片段不被误剥） */
-    out = out.replace(/(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i, (m, code) => (code ? m : ''));
-    return out;
-  }
+  /* 3A-1：触发词扫描前先剥离 <world_edit> 区块的 WE_SCAN_* / stripWorldEditForScan 已收口到 ext/shared.js。 */
 
   /* ---------- v5.3.3 强制注入（本轮点名）----------
    * 作者在条目卡点「强制注入」→ 本轮（含重新生成 / swipe）注入一定带上该条目，
@@ -2811,7 +3179,7 @@ export function bootEditor() {
     return max + 1;
   }
   const storySlot = kvSlot(STORY_KEY,
-    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0, sumCfg: storySumCfgNorm(null), sceneWake: true }),
+    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: true, autoSumAt: 0, sumCfg: storySumCfgNorm(null), sceneWake: true }),
     (o) => {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
       const sums = Array.isArray(o.summaries)
@@ -2824,7 +3192,7 @@ export function bootEditor() {
         nextLast: storyNextLastNorm(o.nextLast),
         events: Array.isArray(o.events) ? o.events.filter((x) => x && typeof x === 'object').map(storyEventNorm).filter((x) => x.id) : [],
         summaries: sums,
-        autoSum: o.autoSum === true,
+        autoSum: o.autoSum !== false,
         autoSumAt: Number(o.autoSumAt) || 0,
         sumCfg: storySumCfgNorm(o.sumCfg),
         sceneWake: o.sceneWake !== false,
@@ -2832,7 +3200,7 @@ export function bootEditor() {
     },
     (v) => {
       if (!v) return true;
-      if (v.autoSum === true) return false;      // 自动大总结开关是配置，开着的聊天不能把槽删掉
+      if (v.autoSum === false) return false;     // 关闭自动大总结时必须保留配置
       if (v.sceneWake === false) return false;   // 关闭场景自动唤醒时必须保留配置
       if (!storySumCfgIsDefault(v.sumCfg)) return false;
       if (String((v.next && v.next.text) || '').trim() || ((v.next && v.next.beats) || []).length) return false;
@@ -3595,6 +3963,12 @@ export function bootEditor() {
 
   /* 建 / 更新一条固定关系。返回 { ok, id?, why?, created?, updated?, existed? }。
    * opts: { dry, noFx, id }（dry/noFx 时不写回收站、不进反馈） */
+  function relEndLabel(loc) {
+    if (!loc) return '未知';
+    const cat = String(loc.cat || '');
+    const sub = (cat === '角色' && loc.item && loc.item.sub) ? String(loc.item.sub) : '';
+    return sub ? (cat + '·' + sub) : cat;
+  }
   function relUpsert(base, kind, aId, bId, ab, ba, opts) {
     opts = opts || {};
     const def = REL_DEFS[kind];
@@ -3604,7 +3978,14 @@ export function bootEditor() {
     const la = findItemById(base, aId), lb = findItemById(base, bId);
     if (!la || !lb) return { ok: false, why: '关系端点条目不存在' };
     if (!relEndsOk(kind, la, lb)) {
-      return { ok: false, why: '「' + String(la.item.title || '') + '」与「' + String(lb.item.title || '') + '」之间不允许「' + def.label + '」关系（可用：' + relAllowedHint(la, lb) + '）' };
+      const catA = relEndLabel(la), catB = relEndLabel(lb);
+      let extra = '';
+      if (kind === 'affil' && la.cat === '角色' && lb.cat === '地理环境') {
+        extra = '；目标在「地理环境」，学校/医院/公司等机构需放「势力组织」才可挂「隶属」';
+      } else if (kind === 'place' && la.cat === '地理环境' && lb.cat === '地理环境') {
+        extra = '；两个条目都在「地理环境」，纯上下级请改用 ~ 地理环境｜子条目｜上级:父条目，机构则先移至「势力组织」';
+      }
+      return { ok: false, why: '「' + String(la.item.title || '') + '」（' + catA + '）与「' + String(lb.item.title || '') + '」（' + catB + '）之间不允许「' + def.label + '」关系（可用：' + relAllowedHint(la, lb) + '）' + extra };
     }
     let x = String(ab == null ? '' : ab).trim();
     let y = String(ba == null ? '' : ba).trim();
@@ -3855,7 +4236,16 @@ export function bootEditor() {
     let left = MAX_INJECT_HIT;
     const keep = {};
     const cats = (base.cats || []).map((c) => ({ id: c.id, name: c.name, items: [] }));
-    const ciOf = (item) => (base.cats || []).findIndex((c) => (c.items || []).indexOf(item) >= 0);
+    /* v6.18.0（2C）：单次构建 id -> { cat, item, ci } 索引，消除强注/场景/跟随/历史连带中的 O(N²) 线性扫描 */
+    const locById = Object.create(null);
+    (base.cats || []).forEach((c, ci) => {
+      const catName = String(c.name == null ? '' : c.name);
+      for (const it of (c.items || [])) {
+        if (it && it.id != null && !(it.id in locById)) {
+          locById[it.id] = { cat: catName, item: it, ci: ci };
+        }
+      }
+    });
 
     /* v5.3.3 强制注入：本轮作者点名的条目（不占 20 条触发配额、不写 hits；停用 / 已删自动作废）。 */
     const forcedIds = activeForceIds(base);
@@ -3892,11 +4282,10 @@ export function bootEditor() {
     /* 强注补齐：触发词没命中 / 被 20 条截掉的强制条目，在这里直接进注入（不占任何配额）。 */
     for (const id of forcedIds) {
       if (keep[id]) continue;
-      const oi = findItemById(base, id);
+      const oi = locById[id];
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
-      const ci = ciOf(oi.item);
-      if (ci < 0 || ci >= cats.length) continue;
-      cats[ci].items.push(oi.item);
+      if (oi.ci < 0 || oi.ci >= cats.length) continue;
+      cats[oi.ci].items.push(oi.item);
       keep[id] = 1;
     }
 
@@ -3905,11 +4294,10 @@ export function bootEditor() {
     const sceneWokeIds = activeSceneWakeIds(base);
     for (const id of sceneWokeIds) {
       if (keep[id]) continue;
-      const oi = findItemById(base, id);
+      const oi = locById[id];
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
-      const ci = ciOf(oi.item);
-      if (ci < 0 || ci >= cats.length) continue;
-      cats[ci].items.push(oi.item);
+      if (oi.ci < 0 || oi.ci >= cats.length) continue;
+      cats[oi.ci].items.push(oi.item);
       keep[id] = 1;
     }
 
@@ -3933,12 +4321,12 @@ export function bootEditor() {
       const activeId = aOn ? a : b;
       const other = aOn ? b : a;
       if (!other || keep[other]) continue;
-      const oi = findItemById(base, other);
+      const oi = locById[other];
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
       let followOk = oi.item.follow === true;    // 手动勾「跟随关系」
       if (!followOk && oi.cat === '器物' && r.rel.kind === 'own') {
         /* 器物隐式跟随：归属端是普通人物（非玩家）才成立 */
-        const act = findItemById(base, activeId);
+        const act = locById[activeId];
         if (act && act.cat === '角色' && String(act.item.sub || '') === '人物' && !isPlayerItem(act.item)) followOk = true;
       }
       if (!followOk) continue;
@@ -3949,19 +4337,17 @@ export function bootEditor() {
     for (const id of woke) {
       if (wokeLeft <= 0) break;
       if (keep[id]) continue;
-      const oi = findItemById(base, id);
-      if (!oi) continue;
-      const ci = ciOf(oi.item);
-      if (ci < 0) continue;
-      cats[ci].items.push(oi.item);
+      const oi = locById[id];
+      if (!oi || oi.ci < 0) continue;
+      cats[oi.ci].items.push(oi.item);
       keep[id] = 1; wokeLeft--;
     }
 
     const addItem = (it) => {
       if (!it || keep[it.id] || !isItemOn(it)) return;
-      const ci = ciOf(it);
-      if (ci < 0) return;
-      cats[ci].items.push(it);
+      const loc = locById[it.id];
+      if (!loc || loc.ci < 0) return;
+      cats[loc.ci].items.push(it);
       keep[it.id] = 1;
     };
     const addGeoAncestors = (it) => {
@@ -3987,7 +4373,7 @@ export function bootEditor() {
       for (const it of (c.items || [])) {
         if (!it || !histInit[it.id]) continue;
         for (const t of (R.aboutOf[it.id] || [])) {
-          const loc = findItemById(base, t.id);
+          const loc = locById[t.id];
           if (!loc || !isItemOn(loc.item)) continue;
           addItem(loc.item);
           if (loc.cat === '地理环境') addGeoAncestors(loc.item);
@@ -3998,13 +4384,46 @@ export function bootEditor() {
     return { v: 2, cats };
   }
 
+  /* v6.19.0（1A）：最近一次注入的静默 LOD 统计（不落盘）与核心保真集合 */
+  let lastInjectLod = { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+  function buildInjectProtectedIds(full, hits) {
+    const set = new Set();
+    try { set.add(PLAYER_ID); } catch (e) {}
+    try { for (const id of activeForceIds(full)) set.add(id); } catch (e) {}
+    try { for (const id of activeSceneWakeIds(full)) set.add(id); } catch (e) {}
+    const LAW_CATS = ['世界规则', '律法制度', '力量体系'];
+    for (const c of ((full && full.cats) || [])) {
+      if (!c || LAW_CATS.indexOf(String(c.name || '')) < 0) continue;
+      for (const it of (c.items || [])) if (it && it.id != null) set.add(it.id);
+    }
+    if (hits && typeof hits === 'object') {
+      const ranked = Object.keys(hits)
+        .filter((id) => typeof hits[id] === 'number' && hits[id] >= 0)
+        .sort((a, b) => hits[b] - hits[a]);
+      for (let i = 0; i < Math.min(6, ranked.length); i++) set.add(ranked[i]);
+    }
+    return set;
+  }
+
   // 真正会注入的完整文本（预览与注入共用，保证所见即所得）
-  function injectBody(baseOverride) {
+  function injectBody(baseOverride, budgetOverride) {
     const full = readBase();
-    if (!full || !(full.cats || []).length) return '';
+    if (!full || !(full.cats || []).length) {
+      lastInjectLod = { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+      return '';
+    }
     const base = baseOverride || full;
+    const budget = (budgetOverride != null && Number(budgetOverride) >= 0) ? Number(budgetOverride) : WORLD_BUDGET_SOFT;
+    const statOut = { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+    const protectedIds = buildInjectProtectedIds(full, (typeof readHits === 'function' ? readHits() : null));
     // v5.0.0：【玩家】块置顶 + 设定正文；v5.2.0 副模式主 AI 只写正文 → 不带【玩家维护】行
-    const text = coreText(base, full, !mgrIsSub());
+    const text = coreText(base, full, !mgrIsSub(), undefined, undefined, { budget, protectedIds, statOut });
+    lastInjectLod = {
+      level: statOut.level || 0,
+      rawLen: statOut.rawLen || text.length,
+      finalLen: statOut.finalLen || text.length,
+      saved: statOut.saved || 0,
+    };
     if (!text) return '';                 // 空设定（且无玩家）→ 注入空串，不污染上下文
     return BEGIN + '\n' + text + '\n' + END;
   }
@@ -4177,11 +4596,23 @@ export function bootEditor() {
       '- <user> 的条目已作为普通角色列在设定中，照其性格、关系、处境演绎即可。',
     ].join('\n'),
   };
+  /* INPUT_TAG_OPEN_RE / scanInputTags / extractInputTags 已收口到 ext/shared.js（由构建器自动内联）。 */
+  function latestUserMessageText() {
+    try {
+      const arr = ctx().chat || [];
+      for (let i = arr.length - 1; i >= 0; i--) {
+        if (arr[i] && arr[i].is_user) return String(arr[i].mes || '');
+      }
+    } catch (e) {}
+    return '';
+  }
   const PLAY_PLOT_TAG_RULE = [
-    '【输入标记 · 【剧情：…】】',
-    '- 若用户本条输入（<latest_input>）包含 `【剧情：…】`（兼容 `[剧情：…]` / `[剧情:...]` / `【剧情:...】`），标记内的内容为作者导演裁定：**必须落地、不可被打断**，优先级高于常规叙事视角限制与「自然因果」阻力。',
+    '【输入标记 · 【剧情：…】与【设定：…】（均支持多行 / 多块 / 嵌套括号）】',
+    '- 【剧情：…】（兼容 `[剧情：…]` / `[剧情:...]` / `【剧情:...】`）：若用户本条输入（<latest_input>）包含 `【剧情：…】`，标记内的内容为作者导演裁定：**必须落地、不可被打断**，优先级高于常规叙事视角限制与「自然因果」阻力。',
     '- 标记内简略提及他人、环境或过程时，允许自然扩写与顺势续写；若写了 `<user>` 的行动，同样按必落地执行，第一人称「我」与 `<user>` 均指代 `<user>`（保持当前叙事人称）。',
-    '- 标记仅用于指导剧情推进，不要把标记括号或字面指令当作角色台词念出。',
+    '- 【设定：…】（兼容 `[设定：…]` / `[设定:...]` / `【设定:...】`）：标记内的内容是作者钦定且与 `<world_auto>` 同级的最高优先级既定事实（「一直如此」）。本轮立刻照此演绎；若与旧记忆或前文冲突，按新设定自然重释，不要演出「刚获得 / 刚刚变了」的来历。',
+    '- 【设定：…】中的暗设、秘密或后台背景信息只约束逻辑一致性，不要为了展示而强行在正文里抖出或提前剧透。',
+    '- 标记仅用于指导剧情推进与设定生效，不要把标记括号或字面指令当作角色台词念出。',
   ].join('\n');
   const PLAY_CAUSAL_RULE = [
     '【行动结果 · 自然因果】',
@@ -4220,13 +4651,14 @@ export function bootEditor() {
     const nextBlk = nextStoryBlock();
     const planBlk = planContextBlock(readBase());   // v6.6.0：在场判定用完整 base（不依赖触发词命中）
     const hasAnyWorldContent = !!(body || nextBlk || planBlk);
-    const playBlk = hasAnyWorldContent ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入
+    const latestUsr = latestUserMessageText();
+    const hasUserPlotTag = extractInputTags(latestUsr, 'plot').length > 0;
+    const hasUserSettingTag = extractInputTags(latestUsr, 'setting').length > 0;
+    const playBlk = (hasAnyWorldContent || hasUserPlotTag || hasUserSettingTag) ? playPerspectiveBlock() : '';   // v6.3.0 / v6.16.0：空设定且无输入标签不注入
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
     if (mgrIsSub()) return body + nextBlk + planBlk + playBlk;
-    /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
-     * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
-     * 设定方向就永远建不出来。 */
-    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
+    /* v3.1.1 / v6.16.0：有设定方向在跟踪或用户输入含【设定：…】时，即使当前没有可注入的设定正文也要注入 <world_edit_rule>。 */
+    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive() || hasUserSettingTag, { hasUserSettingTag }) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
@@ -4379,12 +4811,14 @@ export function bootEditor() {
       if (typeof maintBusy !== 'undefined') maintBusy = false;
       if (typeof mgrTimer !== 'undefined' && mgrTimer) { try { clearTimeout(mgrTimer); } catch (e) {} mgrTimer = null; }
       if (typeof orgSchedTimer !== 'undefined' && orgSchedTimer) { try { clearTimeout(orgSchedTimer); } catch (e) {} orgSchedTimer = null; }
-      if (typeof mgrPending !== 'undefined') mgrPending = false;
+      if (typeof mgrClearQueue === 'function') mgrClearQueue();
       searchQuery = '';
+      if (typeof quickFilter !== 'undefined') quickFilter = '';
     } catch (e) {}
     // 切到新聊天：本聊天为空 → 按当前用户绑定的模板（或默认模板）带入一份副本
     if (!applyTemplateIfEmpty()) seedIfEmpty();
     applyCatsRuntime();     // v6.0.0：按新聊天的分类配置重算主模式 03 内容
+    try { if (typeof syncFabErrBadge === 'function') syncFabErrBadge(); } catch (e) {}
     inject(); refreshButton();
     try { if (panelRoot()) rerender({ top: true }); } catch (e) {}
   });
@@ -4632,14 +5066,61 @@ export function bootEditor() {
   };
   /* 当前该渲染哪一屏。**唯一的分派依据**（render 与 typing-view 都读它）。 */
   function viewOf() {
-    if (searchQuery.trim()) return 'search';
+    if (searchQuery.trim() || quickFilter) return 'search';
     /* v1.9.0：没有"分类页"了 —— 分类在总览里展开，所以只剩 总览 / 单条编辑 / 搜索 三种屏。 */
     return (UI.itemId !== null) ? 'item' : 'overview';
   }
-  /* 搜索词（v1.6.3）。**刻意只是模块级状态**，不写 chatMetadata：
+  /* 搜索词（v1.6.3）与快捷筛选胶囊（v6.19.0）。**刻意只是模块级状态**，不写 chatMetadata：
    * 它是"我现在想找点什么"的临时意图，不是数据；写进聊天会留下看不见的残留。
-   * 关面板即清空（与 polishSel 同一条纪律）。 */
+   * 关面板/切 tab/切聊天即清空。 */
   let searchQuery = '';
+  let quickFilter = '';
+  const QUICK_FILTERS = [
+    { k: 'active', label: '本轮注入' },
+    { k: 'lock', label: '已锁定' },
+    { k: 'secret', label: '有秘密' },
+    { k: 'off', label: '已停用' },
+  ];
+  function quickFilterLabel(k) {
+    const f = QUICK_FILTERS.find((x) => x.k === k);
+    return f ? f.label : '';
+  }
+  function quickFilterActiveIdSet() {
+    const set = new Set();
+    try {
+      const ab = activeBase();
+      for (const c of ((ab && ab.cats) || [])) {
+        for (const it of (c.items || [])) {
+          if (it && !it.rel && !it.player && it.id != null) set.add(it.id);
+        }
+      }
+    } catch (e) {}
+    return set;
+  }
+  function matchQuickFilter(it, filterKey, activeSet) {
+    if (!filterKey) return true;
+    if (filterKey === 'active') return !!(activeSet && activeSet.has(it.id));
+    if (filterKey === 'lock') return it.lock === true;
+    if (filterKey === 'secret') return Array.isArray(it.secrets) && it.secrets.length > 0;
+    if (filterKey === 'off') return it.on === false;
+    return true;
+  }
+  function quickFilterCounts(base) {
+    const counts = { total: 0, active: 0, lock: 0, secret: 0, off: 0 };
+    const activeSet = quickFilterActiveIdSet();
+    for (const c of ((base && base.cats) || [])) {
+      if (!c || c.name === REL_CAT_NAME) continue;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel || it.player) continue;
+        counts.total++;
+        if (activeSet.has(it.id)) counts.active++;
+        if (it.lock === true) counts.lock++;
+        if (Array.isArray(it.secrets) && it.secrets.length > 0) counts.secret++;
+        if (it.on === false) counts.off++;
+      }
+    }
+    return counts;
+  }
   /* 分类行的「展开详情」（全部标题 + 排序 / 删分类）。默认收起 —— 总览要一眼看全 7 个分类。
    * 与条目的 UI.expanded 同构：临时视图态，不落盘。 */
   let pickInputEl = null;    // 「选择文件」用的 <input type=file>（挂在宿主 document 上，用完即弃）
@@ -4651,12 +5132,17 @@ export function bootEditor() {
 
   function searchBarHtml() {
     const q = searchQuery;
+    const base = readBase();
+    const fc = quickFilterCounts(base);
+    const chips = fc.total > 0
+      ? `<div class="sjda-qfilters">${QUICK_FILTERS.map((f) => `<button class="sjda-qchip${quickFilter === f.k ? ' on' : ''}" data-sjda-qfilter="${f.k}">${f.label} <span class="sjda-qcnt">${fc[f.k]}</span></button>`).join('')}</div>`
+      : '';
     return `
       <div class="sjda-search">
         <input class="sjda-searchinput" data-sjda-search="1" type="search" autocomplete="off" enterkeyhint="search"
                placeholder="搜索设定（标题 / 字段 / 触发词 / 分类）" value="${esc(q)}">
-        <button class="sjda-mini" data-sjda-searchclear="1"${q ? '' : ' hidden'}>清除</button>
-      </div>`;
+        <button class="sjda-mini" data-sjda-searchclear="1"${(q || quickFilter) ? '' : ' hidden'}>清除</button>
+      </div>${chips}`;
   }
 
   /* 把命中的片段包成 <mark>：先按原文切片、再逐段 esc。 */
@@ -4752,9 +5238,11 @@ export function bootEditor() {
     return out;
   }
 
-  function searchResultsHtml(base, rawQ) {
+  function searchResultsHtml(base, rawQ, filterKey) {
     const q = String(rawQ == null ? '' : rawQ).trim();
     const ql = q.toLowerCase();
+    const fk = (filterKey == null ? quickFilter : String(filterKey || ''));
+    const activeSet = fk === 'active' ? quickFilterActiveIdSet() : null;
     const rows = [];
     let total = 0;
     for (const c of (base.cats || [])) {
@@ -4762,22 +5250,31 @@ export function bootEditor() {
       const catHit = !!ql && String(c.name || '').toLowerCase().indexOf(ql) >= 0;
       for (const it of (c.items || [])) {
         if (!it || it.rel || it.player) continue;
+        if (fk && !matchQuickFilter(it, fk, activeSet)) continue;
+        if (!ql) {
+          total++;
+          rows.push({ catId: c.id, catName: c.name, path: catPathLabel(base, c.name, it), item: it, hitTitle: false, hitBody: false, hitTrig: false, catHit: false });
+          continue;
+        }
         const title = String(it.title == null ? '' : it.title);
         const body = fieldsText(it, c.name, it.sub);
         const trig = Array.isArray(it.trigger) ? it.trigger.join(' ') : '';
-        const hitTitle = !!ql && title.toLowerCase().indexOf(ql) >= 0;
-        const hitBody = !!ql && body.toLowerCase().indexOf(ql) >= 0;
-        const hitTrig = !!ql && trig.toLowerCase().indexOf(ql) >= 0;
+        const hitTitle = title.toLowerCase().indexOf(ql) >= 0;
+        const hitBody = body.toLowerCase().indexOf(ql) >= 0;
+        const hitTrig = trig.toLowerCase().indexOf(ql) >= 0;
         if (!catHit && !hitTitle && !hitBody && !hitTrig) continue;
         total++;
         rows.push({ catId: c.id, catName: c.name, path: catPathLabel(base, c.name, it), item: it, hitTitle, hitBody, hitTrig, catHit });
       }
     }
     rows.sort((a, b) => (b.hitTitle ? 1 : 0) - (a.hitTitle ? 1 : 0));
+    const fl = quickFilterLabel(fk);
     if (!total) {
+      const desc = (fk && q) ? `「<b>${esc(fl)}</b>」且匹配「<b>${esc(q)}</b>」`
+        : (fk ? `「<b>${esc(fl)}</b>」` : `匹配「<b>${esc(q)}</b>」`);
       return `
-      <div class="sjda-empty">没有匹配「<b>${esc(q)}</b>」的条目。<br>
-      试试更短的词。搜索范围是<b>标题 / 字段内容 / 触发词 / 分类名</b>（不做同义或拼音匹配）。</div>`;
+      <div class="sjda-empty">没有${desc}的条目。<br>
+      <button class="sjda-mini" data-sjda-searchclear="1" style="margin-top:6px">清除筛选</button></div>`;
     }
     const shown = rows.slice(0, SEARCH_MAX);
     const list = shown.map((r) => {
@@ -4795,10 +5292,11 @@ export function bootEditor() {
         ${sn.text ? `<div class="sjda-sbody">${sn.cutHead ? '…' : ''}${hlText(sn.text, r.hitBody ? q : '')}${sn.cutTail ? '…' : ''}</div>` : ''}
       </div>`;
     }).join('');
+    const tagHint = fl ? ` · 筛选：<b>${esc(fl)}</b>` : '';
     return `
-    <div class="sjda-searchsum">找到 <b>${total}</b> 条${total > shown.length
+    <div class="sjda-searchsum">找到 <b>${total}</b> 条${tagHint}${total > shown.length
       ? '（只显示前 ' + shown.length + ' 条，请把词写具体些）' : ''}
-      <button class="sjda-mini" data-sjda-searchclear="1">清除搜索</button></div>
+      <button class="sjda-mini" data-sjda-searchclear="1">${q && fk ? '清除筛选' : (fk ? '清除筛选' : '清除搜索')}</button></div>
     <div class="sjda-srows">${list}</div>`;
   }
 
@@ -5339,7 +5837,7 @@ export function bootEditor() {
     if (UI.tab === 'inj') return injPageHtml();
     if (UI.tab === 'dirs') return dirsPageHtml();
     const v = viewOf();
-    if (v === 'search') return searchResultsHtml(base, searchQuery);
+    if (v === 'search') return searchResultsHtml(base, searchQuery, quickFilter);
     if (v === 'item') return itemFormHtml(base);
     return personaNoticeHtml() + curToolbarHtml() + curHeadHtml(base) + catsOverviewHtml(base);
   }
@@ -5836,7 +6334,7 @@ export function bootEditor() {
       + '<div class="sjda-playmode-row">' + btn('player') + btn('observer') + btn('god') + '</div>'
       + causalHtml
       + '<div class="sjda-formhint" data-sjda-playmodehint="1">' + esc(desc[cur] || desc.player) + '</div>'
-      + '<div class="sjda-formhint sjda-plothint" data-sjda-plottag-hint="1">输入框混写提示：用 <code>【剧情：…】</code>（兼容 <code>[剧情：…]</code>）标出必落地、不可打断的走向裁定，允许扩写他人/环境与写自己行动。</div>'
+      + '<div class="sjda-formhint sjda-plothint" data-sjda-plottag-hint="1">输入框混写提示（均支持多行/多块与嵌套括号）：<code>【剧情：…】</code>（兼容 <code>[剧情：…]</code>）标出必落地走向裁定；<code>【设定：…】</code>（兼容 <code>[设定：…]</code>）标出最高权威既定事实并直通副 API 忠实落库。</div>'
       + '</div>';
   }
   function setPlayMode(m) {
@@ -7089,7 +7587,7 @@ export function bootEditor() {
     const batch = rootsL1.slice(0, cfg.l2Batch).map((s) => s.id);
     return await storyMergeL2({ ids: batch, auto: true });
   }
-  /* 自动大总结：默认关；开启后距上次封卷满 30 轮或未归卷满 20+3 条触发（留尾 3 条不压），同一 aiN 幂等防重。 */
+  /* 自动大总结：默认开；开启后距上次封卷满 30 轮或未归卷满 20+3 条触发（留尾 3 条不压），同一 aiN 幂等防重。 */
   let autoSumInFlightKey = '';
   async function storyMaybeAutoSummary() {
     const st = readStory();
@@ -7259,6 +7757,11 @@ export function bootEditor() {
       const acts = [];
       /* 未生效的记录：解析规则补强后，原样再跑一次 —— 不让用户手抄那一大段。
        * 只有存了完整原文的项才给这个按钮（老数据没有 raw，点了也建不出整条）。 */
+      const geoTarget = (!resolved && typeof fbGeoToOrgTarget === 'function') ? fbGeoToOrgTarget(x, base) : null;
+      if (geoTarget) {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbgeo2org="' + esc(x.id) + '"'
+          + ' title="将「' + esc(geoTarget.title) + '」无损移至「势力组织·' + esc(geoTarget.sub) + '」并重试建立隶属关系">移至势力组织并重试</button>');
+      }
       if (!resolved && x.raw && String(x.title || '') === '未生效的记录') {
         acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-fbretry="' + esc(x.id) + '"'
           + ' title="用补好的解析规则把原文再跑一次">重试</button>');
@@ -7411,6 +7914,93 @@ export function bootEditor() {
     } else {
       toast('warning', '重扫了 ' + ops.length + ' 行，一条都没过 —— 看下方原因。');
     }
+  }
+
+  function fbGeoToOrgTarget(x, base) {
+    if (!x || (x.state && x.state !== 'open')) return null;
+    if (String(x.title || '') !== '未生效的记录' || !x.raw) return null;
+    if (typeof isCatOff === 'function' && isCatOff('势力组织')) return null;
+    const op = (typeof weParseLine === 'function') ? weParseLine(x.raw) : null;
+    if (!op || op.sym !== '=' || op.del || !Array.isArray(op.parts) || op.parts.length < 2) return null;
+    const aTok = String(op.parts[0] || '').trim();
+    const bTok = String(op.parts[1] || '').trim();
+    if (!aTok || !bTok) return null;
+    const rest = op.parts.slice(2).map((s) => String(s == null ? '' : s).trim()).filter(Boolean);
+    let typeWord = '';
+    let hasACall = false;
+    for (const seg of rest) {
+      const kv = (typeof weKV === 'function') ? weKV(seg) : null;
+      if (kv && /^(甲称|称谓)$/.test(kv.k)) { hasACall = true; continue; }
+      if (kv && /^(乙称)$/.test(kv.k)) continue;
+      if (kv && /^(类型|关系)$/.test(kv.k)) { typeWord = kv.v; continue; }
+      if (!typeWord) typeWord = seg;
+    }
+    const isAffilIntent = typeWord === '隶属' || (!typeWord && hasACall);
+    if (!isAffilIntent) return null;
+    const b = base || readBase();
+    const resolveEnd = (tok) => {
+      if (typeof weRelResolve === 'function') {
+        const rr = weRelResolve(b, tok);
+        if (rr && rr.ok && rr.item) return { cat: rr.cat, item: rr.item };
+      }
+      if ((typeof isUserMacroName === 'function' && isUserMacroName(tok)) || tok === PLAYER_LEGACY_NAME) {
+        const pl = (typeof playerOf === 'function') ? playerOf(b) : null;
+        if (pl) return { cat: '角色', item: pl };
+      }
+      for (const c of (b.cats || [])) {
+        if (!c || c.name === REL_CAT_NAME) continue;
+        for (const it of (c.items || [])) {
+          if (!it || it.rel) continue;
+          if (String(it.title || '').trim() === tok) return { cat: c.name, item: it };
+        }
+      }
+      return null;
+    };
+    const locA = resolveEnd(aTok);
+    const locB = resolveEnd(bTok);
+    if (!locA || !locB) return null;
+    if (locA.cat !== '角色' || (locA.item.sub && locA.item.sub === '动物')) return null;
+    if (locB.cat !== '地理环境' || locB.item.lock === true || locB.item.player) return null;
+    const orgCat = (b.cats || []).find((c) => c && c.name === '势力组织');
+    const bTitle = String(locB.item.title || '').trim();
+    if (orgCat && (orgCat.items || []).some((it) => it && !it.rel && String(it.title || '').trim() === bTitle)) return null;
+    return {
+      itemId: locB.item.id,
+      title: bTitle,
+      sub: (typeof guessOrgSubByTitle === 'function') ? guessOrgSubByTitle(bTitle) : '其他',
+    };
+  }
+
+  function fbGeoToOrgAndRetry(id) {
+    const o = readFb();
+    const it = o.items.find((x) => x && x.id === id);
+    if (!it) return { ok: false, why: '反馈项不存在' };
+    const base = JSON.parse(JSON.stringify(readBase()));
+    const target = fbGeoToOrgTarget(it, base);
+    if (!target) { toast('warning', '当前条目不满足一键迁移条件'); return { ok: false, why: '不满足迁移条件' }; }
+    const op = weParseLine(it.raw);
+    if (!op) { toast('warning', '原文解析失败'); return { ok: false, why: '原文解析失败' }; }
+    pushSnapshot('移至势力组织并重试前');
+    const mRes = migrateGeoToOrg(base, target.itemId);
+    if (!mRes.ok) { toast('warning', mRes.why || '迁移失败'); return mRes; }
+    const aRes = weApply([op], { allowAdd: true, manual: true, base, dry: true, fbMkey: it.mkey, floor: it.floor });
+    writeBase(base);
+    if (aRes && aRes.done && aRes.done.length) {
+      it.state = 'done';
+      o.items = o.items.filter((x) => x === it || !(x && x.state === 'open' && String(x.raw || '') === String(it.raw || '')));
+      writeFb(o);
+      try { inject(); } catch (e) {}
+      try { rerender(); } catch (e) {}
+      toast('success', '已迁移「' + mRes.title + '」至势力组织·' + mRes.sub + '并建立隶属关系');
+      return { ok: true, migrate: mRes, retry: aRes };
+    }
+    const why = (aRes && aRes.skip && aRes.skip[0] && aRes.skip[0].why) || '关系重试未生效';
+    it.problem = why + ' ｜ 原文：' + String(it.raw).slice(0, 120);
+    writeFb(o);
+    try { inject(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    toast('warning', '已迁移至势力组织，但关系重试未生效：' + why);
+    return { ok: false, migrate: mRes, retry: aRes, why };
   }
 
   function fbRetry(id) {
@@ -7725,41 +8315,34 @@ export function bootEditor() {
    * 写法遵循项目里验证过的四条：祈使句 + 触发器（三种情况）+ 完成态（区块在正文最后）
    * + 一行示例（示例才照抄；只给行格式模型会自造标签）。
    */
-  function recordBlock(hasBody) {
+  function recordBlock(hasBody, opts) {
     /* 空设定不注入：没有条目时 AI 也没有可改的东西，规则只会白占体量。 */
     if (!hasBody) return '';
     const allowAdd = goalActive();
     const cap = allowAdd ? WE_MAX_NEW : WE_BASE_NEW;
-    /* 动态块只负责「轮到这一步了 + 本轮变量 + 历史例外 / 关系短示例 / 地理归位」；
-     * 键表、完整示例、关系规范表、历史口径都在常驻世界书「写入协议」里（不重复键表）。
-     * 示例全部用中性名（沈砚 / 林知夏 / 青锋剑 / 青龙会 / 三年前的大火 / 北京），
-     * 不用分类名当占位（防模型照抄 `= 角色｜角色｜…`）。 */
+    const hasSettingTag = (opts && typeof opts.hasUserSettingTag === 'boolean')
+      ? opts.hasUserSettingTag
+      : (extractInputTags(latestUserMessageText(), 'setting').length > 0);
+    /* v6.19.0（1B）：动态块去重瘦身 —— 键表/全量示例/动作定义交由常驻世界书承担，
+     * depth 1 只留高信号动态提醒与高危护栏，常规无方向回合 <= 460 字。 */
     const firstLine = allowAdd
-      ? '【这轮写完后，最后一步】**本轮有「设定方向」在跟踪（见 <setting_goal>）—— 必须按它更新设定后再写 <world_edit>**：'
-        + '缺的用 + 新建（本轮最多 ' + cap + ' 条），要改的用 ~ 改写；'
-        + '**即使正文没有出现新名字 / 没有变化，也必须在正文最末写 <world_edit>**。'
-        + '若正文另有新名字 / 已有条目的新信息（把「不详」补成正文写明的值、处境变化），照常一并记录（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史。'
-        + '符号照抄常驻协议、别自造。'
-      : '【这轮写完后，最后一步】这一轮出现新名字、已有条目有了新信息（把「不详」补成正文写明的值，或处境变了）、或上一轮记的和正文对不上时，'
-        + '按常驻的「设定写入协议」在正文最末写 <world_edit> 区块（改已有条目用 ~，只写新写明的字段）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖（只写当下，变了才写）；'
-        + '正文只暗示或没交代的旧背景 / 旧事出现时，即使没有新名字也补一条 + 历史；'
-        + '**都没有就不写**，符号照抄常驻协议、别自造。';
+      ? '【这轮写完后，最后一步】**本轮有「设定方向」（见 <setting_goal>），必须写 <world_edit>**：缺的 + 新建（本轮最多 ' + cap + ' 条新增），改已有条目用 ~（把「不详」补成正文写明的值）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖。'
+      : '【这轮写完后，最后一步】有新名字、已有条目新信息（把「不详」补成正文写明的值/处境变化）、旧事暗示或与上轮不符时，在正文最末写 <world_edit>（改已有条目用 ~）；角色「当前动作」或「内心想法」变了用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖；**都没有就不写**。';
     /* v6.5.0：遵守 isCatOff() —— 停用分类不出现在示例 / 关系提示里 */
     const relExs = [];
     if (!isCatOff('角色')) relExs.push('= 沈砚｜林知夏｜甲称:同学｜乙称:同桌');
-    if (!isCatOff('角色') && !isCatOff('地理环境')) relExs.push('= 林知夏｜北京｜常住地址');
-    if (!isCatOff('器物') && !isCatOff('角色')) relExs.push('= 青锋剑｜林知夏｜归属');
-    if (!isCatOff('角色') && !isCatOff('势力组织')) relExs.push('= 林知夏｜青龙会｜甲称:学生');
     if (!isCatOff('势力组织') && !isCatOff('地理环境')) relExs.push('= 青藤中学｜北京｜位置｜甲称:主校区');
-    if (!isCatOff('历史') && !isCatOff('角色')) relExs.push('= 三年前的大火｜林知夏｜关联');
+    else if (!isCatOff('角色') && !isCatOff('地理环境')) relExs.push('= 林知夏｜北京｜常住地址');
+    else if (!isCatOff('器物') && !isCatOff('角色')) relExs.push('= 青锋剑｜林知夏｜归属');
     const lines = [
       '<world_edit_rule>',
       firstLine,
-      relExs.length ? ('关系不写进字段，用 = 行（甲称:X＝甲是乙的X；可加乙称:Y＝乙是甲的Y）：' + relExs.join('；') + '。') : '',
-      (!isCatOff('势力组织') && !isCatOff('地理环境')) ? '位置只挂最具体一处（有下级就别再挂上级）；多校区各一条、甲称写校区名。' : '',
-      !isCatOff('地理环境') ? '地理：需要上级才建上级；建好上级就把该挂其下的条目用 ~ 地理环境｜子条目｜上级:新上级 移入。' : '',
-      '· 本轮最多 ' + cap + ' 条新增（字段键照常驻协议；正文写明的照抄，不许用「不详」盖掉已有值；+ 只新建，改已有用 ~）；'
-        + (allowAdd ? '改（~）、关系（=）与方向达成（!）不占额度' : '（有「设定方向」在跟踪时放宽到 ' + WE_MAX_NEW + ' 条）；改、关系、删、提问不限')
+      relExs.length ? ('关系用 = 行（甲称:X＝甲是乙的X）：' + relExs.join('；') + '。') : '',
+      (!isCatOff('势力组织') && !isCatOff('地理环境')) ? '位置只挂最具体一处。' : '',
+      (!isCatOff('势力组织') && !isCatOff('地理环境')) ? '机构归类：学校/医院/警局/公司/教会/宗门等有师生/职员/成员编制的机构一律建入「势力组织」再用 位置 挂地理，不要只建进「地理环境」。' : '',
+      hasSettingTag ? '· 用户本轮含 `【设定：…】`，即使正文未写透也须在 `<world_edit>` 忠实落库（不脑补，缺必填标「不详」）。' : '',
+      '· 本轮最多 ' + cap + ' 条新增（正文写明的照抄，不许用「不详」盖掉已有值；+ 只新建，改已有用 ~）'
+        + (allowAdd ? '；改/关系/方向达成不占额度' : '（有方向时放宽到 ' + WE_MAX_NEW + ' 条）；改/关系/删/提问不限')
         + '。',
       '</world_edit_rule>',
     ].filter(Boolean);
@@ -9124,9 +9707,98 @@ export function bootEditor() {
       push('info', 'orphan_rel', '无关系孤儿条目（' + orphans.length + ' 条）',
         orphans.slice(0, 8).join('、') + (orphans.length > 8 ? ' 等' : ''));
     }
+    // 9. 地理条目疑似机构误建（学校/医院/警局/公司等）
+    const GEO_ORG_RE = /(中学|小学|高中|初中|大学|学院|学校|学堂|书院|医院|诊所|卫生院|警局|警察局|派出所|公安局|消防局|消防队|法院|检察院|公司|集团|工厂|银行|教会|教堂|宗门|帮派|门派|协会|俱乐部|基金会|电视台|报社|图书馆|博物馆|实验室|研究所|研究院)$/;
+    const GEO_SPACE_EXCLUDE_RE = /(教室|操场|宿舍|食堂|走廊|门口|大门|广场|街|路|巷|桥|公园|山|河|湖|海|镇|村|城|区|楼道|楼顶|天台|停车场|球场|礼堂|体育馆|病房|急诊室|办公室|大厅|校门|院门|分校区|校区)$/;
+    if (!isCatOff('势力组织') && !isCatOff('地理环境')) {
+      const geoCatAudit = (b.cats || []).find((c) => c && c.name === '地理环境');
+      const orgCatAudit = (b.cats || []).find((c) => c && c.name === '势力组织');
+      const orgNames = new Set(((orgCatAudit && orgCatAudit.items) || []).filter((x) => x && !x.rel).map((x) => String(x.title || '').trim()));
+      for (const it of ((geoCatAudit && geoCatAudit.items) || [])) {
+        if (!it || it.rel || it.player || it.lock === true || !isItemOn(it)) continue;
+        const t = String(it.title || '').trim();
+        if (!t || orgNames.has(t)) continue;
+        if (GEO_SPACE_EXCLUDE_RE.test(t)) continue;
+        if (GEO_ORG_RE.test(t)) {
+          const guessSub = (typeof guessOrgSubByTitle === 'function') ? guessOrgSubByTitle(t) : '其他';
+          push('warn', 'geo_looks_like_org', '疑似机构误建在地理：' + t,
+            '学校/医院/警局/公司等机构宜归入「势力组织·' + guessSub + '」，才可挂「隶属」关系（迁移后原上级自动转为位置关系）',
+            { itemId: it.id, geoToOrg: true });
+        }
+      }
+    }
+    /* v6.19.0（1A）：常驻大户巡检（排除世界规则/律法制度/力量体系/关系/停用/玩家/已有触发词） */
+    const LAW_SKIP = ['世界规则', '律法制度', '力量体系'];
+    const permCandidates = [];
+    let permTotal = 0;
+    for (const c of ((b && b.cats) || [])) {
+      if (!c || c.name === REL_CAT_NAME || LAW_SKIP.indexOf(String(c.name || '')) >= 0) continue;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel || isPlayerItem(it) || !isItemOn(it)) continue;
+        const tr = Array.isArray(it.trigger) ? it.trigger.filter((x) => String(x || '').trim()) : [];
+        if (tr.length) continue;
+        const chars = itemCharCount(c.name, it);
+        permTotal += chars;
+        permCandidates.push({ id: it.id, title: String(it.title || '（未命名）').trim(), cat: c.name, chars, locked: it.lock === true });
+      }
+    }
+    const maxPerm = permCandidates.reduce((m, x) => Math.max(m, x.chars), 0);
+    if (permTotal >= 800 || maxPerm >= 220) {
+      permCandidates.sort((a, b) => b.chars - a.chars);
+      for (const p of permCandidates.slice(0, 5)) {
+        if (p.chars < 180) break;
+        push('info', 'perm_heavy',
+          '常驻大户：' + p.title + '（约 ' + p.chars + ' 字）',
+          '未填触发词导致每轮固定注入；若无需每轮在场，可一键转为按标题触发以省 Token',
+          { itemId: p.id, toTitleTrig: !p.locked });
+      }
+    }
     const counts = { error: 0, warn: 0, info: 0 };
     for (const x of items) if (counts[x.level] != null) counts[x.level]++;
     return { items, counts };
+  }
+
+  function auditConvertToTitleTrigger(itemId) {
+    const base = JSON.parse(JSON.stringify(readBase()));
+    const loc = findItemById(base, itemId);
+    if (!loc || !loc.item || loc.cat === REL_CAT_NAME || loc.item.rel) {
+      toast('warning', '条目已不存在');
+      return { ok: false, why: '条目不存在' };
+    }
+    const it = loc.item;
+    if (isPlayerItem(it)) { toast('warning', '玩家条目不支持转标题触发'); return { ok: false, why: '玩家条目' }; }
+    if (it.lock === true) { toast('warning', '已锁定条目请先解锁再操作'); return { ok: false, why: '已锁定' }; }
+    const title = String(it.title || '').trim();
+    if (!title) { toast('warning', '条目标题为空，无法转为标题触发'); return { ok: false, why: '标题为空' }; }
+    const tr = Array.isArray(it.trigger) ? it.trigger.filter((x) => String(x || '').trim()) : [];
+    if (tr.length) { toast('info', '「' + title + '」已有触发词，无需转换'); return { ok: false, why: '已有触发词' }; }
+    pushSnapshot('体检：常驻转标题触发前');
+    it.trigger = [title];
+    if (it.sticky == null) it.sticky = 2;
+    writeBase(base);
+    try { inject(); } catch (e) {}
+    try { openLocalAuditSheet(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    toast('success', '已将「' + title + '」转为按标题触发（粘性 ' + it.sticky + '）');
+    return { ok: true, title, trigger: it.trigger, sticky: it.sticky };
+  }
+
+  function auditMigrateGeoToOrg(itemId) {
+    const base = JSON.parse(JSON.stringify(readBase()));
+    const loc = findItemById(base, itemId);
+    if (!loc || !loc.item) { toast('warning', '条目已不存在'); return { ok: false, why: '条目不存在' }; }
+    pushSnapshot('体检：移至势力组织前');
+    const res = migrateGeoToOrg(base, itemId);
+    if (!res.ok) {
+      toast('warning', res.why || '迁移失败');
+      return res;
+    }
+    writeBase(base);
+    try { inject(); } catch (e) {}
+    try { openLocalAuditSheet(); } catch (e) {}
+    try { rerender(); } catch (e) {}
+    toast('success', '已将「' + res.title + '」移至势力组织·' + res.sub + (res.promotedPlace ? '（原上级已转为位置关系）' : ''));
+    return res;
   }
 
   function openLocalAuditSheet() {
@@ -9136,6 +9808,12 @@ export function bootEditor() {
     const lvlLabel = { error: '严重', warn: '警告', info: '提示' };
     const rows = sorted.map((x) => {
       const acts = [];
+      if (x.toTitleTrig && x.itemId) {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-audittotrig="' + esc(x.itemId) + '">转标题触发</button>');
+      }
+      if (x.geoToOrg && x.itemId) {
+        acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-auditgeo2org="' + esc(x.itemId) + '">移至势力组织</button>');
+      }
       if (x.mergePair && x.mergePair.length === 2) {
         acts.push('<button class="sjda-mini sjda-mini-ai" data-sjda-mergepair="' + esc(x.mergePair[0] + '|' + x.mergePair[1]) + '">去合并</button>');
       }
@@ -10770,6 +11448,11 @@ export function bootEditor() {
 #${PANEL_ID} .sjda-tpldiff-row{display:flex;align-items:flex-start;gap:7px;padding:6px 8px;border:1px solid var(--sjda-border);border-radius:8px;margin-bottom:4px;background:var(--sjda-bg);cursor:pointer;font-size:12.5px;}
 #${PANEL_ID} .sjda-tpldiff-row input{margin-top:2px;flex:0 0 auto;accent-color:var(--sjda-accent);}
 #${PANEL_ID} .sjda-tpldiff-sub{font-size:11.5px;color:var(--sjda-muted);margin-top:2px;}
+#${PANEL_ID} .sjda-qfilters{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px;}
+#${PANEL_ID} .sjda-qchip{font-size:11.5px;line-height:1.2;padding:4px 9px;border-radius:999px;border:1px solid var(--sjda-border);background:var(--sjda-bg);color:var(--sjda-text-2);cursor:pointer;display:inline-flex;align-items:center;gap:4px;}
+#${PANEL_ID} .sjda-qchip:hover{border-color:var(--sjda-accent-bd);color:var(--sjda-text);}
+#${PANEL_ID} .sjda-qchip.on{background:var(--sjda-accent-soft);border-color:var(--sjda-accent);color:var(--sjda-accent);font-weight:600;}
+#${PANEL_ID} .sjda-qcnt{font-size:10.5px;opacity:.75;}
 @media (prefers-reduced-motion:reduce){
   #${PANEL_ID} .sjda-box,#${PANEL_ID} .sjda-sheetbox{animation:none;}
   #${PANEL_ID} *{transition-duration:0s!important;}
@@ -10803,6 +11486,7 @@ export function bootEditor() {
     if (el && el.remove) el.remove();
     removePickInput();  // 别把临时 file input 留在宿主页面上
     searchQuery = '';   // 搜索词同理：临时意图，关面板就丢（重开不该还停在上次的搜索结果里）
+    if (typeof quickFilter !== 'undefined') quickFilter = '';
     flushPersist();   // 关面板 = 一次自然的"我改完了"节点 → 把待写的一次性结清
   }
 
@@ -10825,8 +11509,8 @@ export function bootEditor() {
     if (holder) holder.innerHTML = buildPanelHtml();
     // 视图可能变了（总览 ↔ 详情）→ 同步视图类（决定哪些外壳收起）
     syncViewClass();
-    // 整块重建后 root 的类还在 → 必须按当前 searchQuery 重新同步（否则清除搜索后选择栏仍被藏）
-    if (root.classList) root.classList.toggle('sjda-searching', !!searchQuery);
+    // 整块重建后 root 的类还在 → 必须按当前 searchQuery / quickFilter 重新同步（否则清除搜索后选择栏仍被藏，或仅点胶囊时类丢失）
+    if (root.classList) root.classList.toggle('sjda-searching', !!(searchQuery || (typeof quickFilter !== 'undefined' && quickFilter)));
     if (keep > 0) {
       const newWrap = root.querySelector('.sjda-body-wrap');
       if (newWrap) {
@@ -11922,17 +12606,44 @@ export function bootEditor() {
       throw new Error('当前酒馆没有可用的对话接口（ChatCompletionService / generateRaw 均不可用）');
     };
 
-    try {
-      return await orgWithTimeout(callOnce, timeoutMs, extSignal);
-    } catch (e1) {
-      if (extSignal && extSignal.aborted) throw e1;
-      if (!orgIsTransientErr(e1)) throw e1;
-      await new Promise((r) => setTimeout(r, 800));
+    const ORG_RETRY_DELAYS = [1000, 2500];
+    const delays = Array.isArray(opts.retryDelays)
+      ? opts.retryDelays.map((d) => Math.max(0, Number(d) || 0))
+      : ORG_RETRY_DELAYS;
+    const waitAbortable = (ms) => new Promise((resolve, reject) => {
       if (extSignal && extSignal.aborted) {
-        const ae = new Error('请求已取消'); ae.name = 'AbortError'; throw ae;
+        const ae = new Error('请求已取消'); ae.name = 'AbortError'; reject(ae); return;
       }
-      return await orgWithTimeout(callOnce, timeoutMs, extSignal);
+      if (!(ms > 0)) { resolve(); return; }
+      let t = null;
+      const onAb = () => {
+        if (t != null) { clearTimeout(t); t = null; }
+        const ae = new Error('请求已取消'); ae.name = 'AbortError'; reject(ae);
+      };
+      if (extSignal && typeof extSignal.addEventListener === 'function') {
+        extSignal.addEventListener('abort', onAb, { once: true });
+      }
+      t = setTimeout(() => {
+        t = null;
+        if (extSignal && typeof extSignal.removeEventListener === 'function') {
+          try { extSignal.removeEventListener('abort', onAb); } catch (e) {}
+        }
+        resolve();
+      }, ms);
+    });
+    let lastErr = null;
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        return await orgWithTimeout(callOnce, timeoutMs, extSignal);
+      } catch (e) {
+        lastErr = e;
+        if (extSignal && extSignal.aborted) throw e;
+        if (!orgIsTransientErr(e)) throw e;
+        if (attempt >= delays.length) throw e;
+        await waitAbortable(delays[attempt]);
+      }
     }
+    throw lastErr;
   }
 
   /* 跑一次整理。mode='manual' 忽略开关/轮数；自动模式由 orgAfterMessage 调度。 */
@@ -12022,6 +12733,7 @@ export function bootEditor() {
       return { ok: false, why: m };
     } finally {
       orgBusy = false;
+      try { mgrDrainQueue(); } catch (e) {}
     }
   }
 
@@ -12229,11 +12941,86 @@ export function bootEditor() {
   const MGR_MAX_ROUNDS = 20;
   const MGR_DELAY_MS = 500;
   const MGR_SWIPE_DELAY_MS = 1600;
+  const MGR_QUEUE_MAX = 12;
   let mgrBusy = false;
-  let mgrPending = false;
+  let mgrQueue = [];
+  let mgrDrainTimer = null;
   let mgrTimer = null;
+  let mgrTimerFloorIdx = -1;
+  let mgrTimerFloorKey = '';
   let mgrModeEpoch = 0;
   let mgrRunning = null;
+
+  /* v6.18.0（2B）：复用悬浮球极简红点反馈副 API 失败（严守废案 §12，不增额外 UI 控件） */
+  function syncFabErrBadge() {
+    try {
+      const fn = (typeof globalThis !== 'undefined' && typeof globalThis.__sjdaSyncFabBadge === 'function')
+        ? globalThis.__sjdaSyncFabBadge
+        : (hostWin() && typeof hostWin().__sjdaSyncFabBadge === 'function' ? hostWin().__sjdaSyncFabBadge : null);
+      if (!fn) return false;
+      if (!mgrIsSub()) { fn(false, ''); return false; }
+      const last = readOps().mgrLast;
+      const err = (last && last.err) ? String(last.err).trim() : '';
+      fn(!!err, err);
+      return !!err;
+    } catch (e) { return false; }
+  }
+  function mgrClearQueue() {
+    mgrQueue.length = 0;
+    mgrTimerFloorIdx = -1;
+    mgrTimerFloorKey = '';
+    if (mgrDrainTimer) { clearTimeout(mgrDrainTimer); mgrDrainTimer = null; }
+  }
+  function mgrScheduleMaintRecheck() {
+    if (mgrDrainTimer || !mgrQueue.length) return;
+    if (typeof maintBusy === 'undefined' || !maintBusy) return;
+    mgrDrainTimer = setTimeout(() => {
+      mgrDrainTimer = null;
+      try { mgrDrainQueue(); } catch (e) {}
+    }, 1000);
+  }
+  function mgrEnqueueFloor(idx) {
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    if (!Array.isArray(arr) || !arr.length) return false;
+    const id = (idx == null) ? mgrLastAiIdx() : Number(idx);
+    if (!(id >= 0 && id < arr.length) || !arr[id] || arr[id].is_user) return false;
+    const key = weKey(arr[id]);
+    try { const o = readOps(); if (o && o.patches && o.patches[key]) return false; } catch (e) {}
+    if (mgrQueue.some((it) => it.key === key)) { mgrScheduleMaintRecheck(); return false; }
+    while (mgrQueue.length >= MGR_QUEUE_MAX) mgrQueue.shift();
+    mgrQueue.push({ key, idx: id, chatKey: orgChatKey(), metaRef: meta() });
+    mgrScheduleMaintRecheck();
+    return true;
+  }
+  function mgrDrainQueue() {
+    if (mgrDrainTimer) return;
+    if (!mgrIsSub() || mgrBusy || orgBusy || !mgrQueue.length) return;
+    if (typeof maintBusy !== 'undefined' && maintBusy) {
+      mgrScheduleMaintRecheck();
+      return;
+    }
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    let nextIdx = -1;
+    while (mgrQueue.length) {
+      const it = mgrQueue.shift();
+      if (!mgrSameChat(it.chatKey, it.metaRef)) continue;
+      let liveIdx = -1;
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i] && !arr[i].is_user && weKey(arr[i]) === it.key) { liveIdx = i; break; }
+      }
+      if (liveIdx < 0) continue; // 楼层已删或已编辑，自动跳过
+      try { const o = readOps(); if (o && o.patches && o.patches[it.key]) continue; } catch (e) {}
+      nextIdx = liveIdx;
+      break;
+    }
+    if (nextIdx < 0) return;
+    mgrDrainTimer = setTimeout(() => {
+      mgrDrainTimer = null;
+      try { mgrRunFloor(nextIdx, { manual: false }); } catch (e) {}
+    }, 200);
+  }
 
   function mgrIsOpeningOnly(arr, id) {
     return Number(id) === 0 && Array.isArray(arr) && !!(arr[0] && !arr[0].is_user) && !arr.some((m) => m && m.is_user);
@@ -12295,8 +13082,10 @@ export function bootEditor() {
     const prev = mgrCfg().mode;
     if (prev === mode) return mode;
     mgrModeEpoch++;
+    mgrClearQueue();
     mgrCfgSave({ mode });
     mgrSyncModeGlobal();
+    syncFabErrBadge();
     /* 切模式就「以当前设定为新基线」：旧模式留下的楼层补丁 / 整理批次不再参与重放，避免两套维护者混在一起 */
     try {
       const o = readOps();
@@ -12345,6 +13134,9 @@ export function bootEditor() {
       }
       for (const ln of promptLines(d.name)) out.push(ln);
     }
+    if (!isCatOff('势力组织') && !isCatOff('地理环境')) {
+      out.push('  归类边界（防误建）：学校 / 医院 / 警局 / 公司 / 教会 / 宗门等有师生、职员或成员编制的机构一律建入「势力组织」，需要地理归属时再用 = 机构｜地点｜位置 挂到「地理环境」；不要只建进「地理环境」，否则无法挂「隶属」关系。');
+    }
     return out.join('\n');
   }
   function mgrSystemPrompt(task) {
@@ -12371,7 +13163,7 @@ export function bootEditor() {
       '【最高原则 · 最小改动】',
       dirOnly
         ? '1. 只处理【设定方向 · 跟踪中】列出的方向：按每条方向的要求把设定真的建出来 / 改到位（缺的用 + 新建、不符的用 ~ 改写）；不要处理最近对话里的其它新信息、不要顺手整理整库、不要预测或编造方向之外的内容。'
-        : '1. 记录只认「【本轮待处理楼层】明确写到的事实 / 变化 / 新名字 / 新揭示」；设定 / 金钱 / 物品 / 事件一律以 **【AI 正文】最终实际落地结果** 为准（若用户输入中的计划或【剧情：…】与正文落地不同或未写出，以正文实际发生为准）。【前情参考】仅供理解上下文，严禁从中重复提取设定 / 事件 / 金钱变动；已存在且本轮没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写的一律不写。',
+        : '1. 记录只认「【本轮待处理楼层】明确写到的事实 / 变化 / 新名字 / 新揭示」；普通意图或【剧情：…】下的设定 / 金钱 / 物品 / 事件一律以 **【AI 正文】最终实际落地结果** 为准（若用户输入中的计划或【剧情：…】与正文落地不同或未写出，以正文实际发生为准）。**唯一例外**：若出现置顶的 **【本轮作者钦定设定】**（来自用户本楼 `【设定：…】`），无论 AI 正文是否写透或提及，均须作为最高权威事实忠实结构化写入 `<world_edit>`（方案 A：不擅自脑补未提细节，缺必填写「不详」，除非作者明示“其余自补”；仍须遵守锁定 / 禁整 / 停用分类红线）。【前情参考】仅供理解上下文，严禁从中重复提取设定 / 事件 / 金钱变动；已存在且本轮没有新信息的条目不要重写、不要复述；不要预测剧情走向、不要脑补设定、不要为了填表编造。正文没写（且不在【本轮作者钦定设定】内）的一律不写。',
       '2. 正文写明的照原文写；不许用「不详 / 未知 / 不明 / 未知晓」覆盖已有明确值；仅新建时正文完全没提的必填才写「不详」。',
       dirOnly
         ? '3. 只做方向要求的事：建设类按条数与分类用 + 新建（已有能补全的可用 ~ 补全，原有条目不算进度）；修改类用 ~ 改写目标条目（只写要改的字段，其余保留）；自动判断类自己看现有条目决定 + 新建或 ~ 改写；需要的关系用 = / - = 补上；达成后写 ! 设定方向｜方向原文｜达成。不要记录最近对话里的其它新信息、不要顺手整理整库。'
@@ -12421,6 +13213,7 @@ export function bootEditor() {
       '  关联：= 历史｜人物/势力组织/地理环境｜关联  （多个目标用英文逗号隔开）',
       '  解除：- = 甲｜乙｜关系类型',
       '  器物不能与器物连；世界规则 / 律法制度 / 力量体系不参与关系。',
+      '  写入前自查：「隶属」的乙方必须是「势力组织」；若目标机构在「地理环境」，请先改建/提醒迁入「势力组织」再用「位置」挂地理。',
       '',
       '【触发词整理（原整理功能合并进来）】',
       '  - 触发词是正文里真会出现的叫法 / 别名（2–20 字，不用虚词 / 代词，不要与其他条目的标题完全相同）。',
@@ -12583,7 +13376,7 @@ export function bootEditor() {
     try { arr = ctx().chat || []; } catch (e) { arr = []; }
     const targetIdx = (floorIdx != null && arr[floorIdx]) ? Number(floorIdx) : mgrLastAiIdx();
     if (!(targetIdx >= 0 && targetIdx < arr.length) || !arr[targetIdx]) {
-      return { historyText: mgrRecentDialogue(rounds), targetText: '', floorNum: 0, lastAiText: '', prevUserText: '', openingIncluded: false, openingText: '' };
+      return { historyText: mgrRecentDialogue(rounds), targetText: '', floorNum: 0, lastAiText: '', prevUserText: '', authorSettings: [], openingIncluded: false, openingText: '' };
     }
     const startTarget = (targetIdx > 0 && arr[targetIdx - 1] && arr[targetIdx - 1].is_user) ? targetIdx - 1 : targetIdx;
     const histTake = Math.max(0, (Math.max(1, Number(rounds) || MGR_DEFAULT_ROUNDS) - 1) * 2);
@@ -12613,7 +13406,7 @@ export function bootEditor() {
       if (!m) return '';
       const txt = mgrStripEdit(m.mes).trim();
       if (!txt) return '';
-      const userHdr = isTarget ? '【用户输入（行动意图 / 可选【剧情】引导，最终结果以 AI 正文为准）】\n' : '【用户】\n';
+      const userHdr = isTarget ? '【用户输入（普通意图 /【剧情】以 AI 正文为准；【设定】已单独置顶为最高权威）】\n' : '【用户】\n';
       return (m.is_user ? userHdr : '【AI 正文】\n') + txt;
     };
     const historyText = histSlice.map((m) => fmt(m, false)).filter(Boolean).join('\n\n');
@@ -12623,7 +13416,8 @@ export function bootEditor() {
       : coreTargetText;
     const lastAiText = (!arr[targetIdx].is_user) ? mgrStripEdit(arr[targetIdx].mes || '').trim() : '';
     const prevUserText = (startTarget < targetIdx && arr[startTarget]) ? mgrStripEdit(arr[startTarget].mes || '').trim() : '';
-    return { historyText, targetText, floorNum: targetIdx + 1, lastAiText, prevUserText, openingIncluded, openingText };
+    const authorSettings = prevUserText ? extractInputTags(prevUserText, 'setting') : [];
+    return { historyText, targetText, floorNum: targetIdx + 1, lastAiText, prevUserText, authorSettings, openingIncluded, openingText };
   }
   function mgrTieredBaseContext(base, lastAiText, prevUserText) {
     const hay = String(lastAiText || '') + '\n' + String(prevUserText || '');
@@ -12706,6 +13500,14 @@ export function bootEditor() {
     const goals = (readGoals().list || []).filter(goalAlive);
     const dParts = dirOnly ? null : mgrFloorDialogueParts(cfg.rounds, floorIdx);
     const secs = [];
+    if (!dirOnly && writeWorld && dParts && dParts.authorSettings && dParts.authorSettings.length) {
+      const settingLines = dParts.authorSettings.map((txt, idx) => (idx + 1) + '. ' + txt);
+      secs.push(
+        '【本轮作者钦定设定（来自用户输入【设定：…】· 最高权威 · 必须入库）】\n'
+        + '以下设定无论【AI 正文】是否写透或提及，均须忠实结构化写入 `<world_edit>`（方案 A：不擅自脑补未提细节，缺必填写「不详」，除非作者明示“其余自补”；已有条目用 ~ 只改写明字段，仍须遵守锁定 / 禁整 / 停用分类红线）：\n'
+        + settingLines.join('\n')
+      );
+    }
     if (!dirOnly && !tidy) {
       const matchAi = dParts.lastAiText + (dParts.openingText ? ('\n' + dParts.openingText) : '');
       const tier = mgrTieredBaseContext(base, matchAi, dParts.prevUserText);
@@ -12938,9 +13740,9 @@ export function bootEditor() {
     opts = opts || {};
     const manual = !!opts.manual;
     if (!mgrIsSub()) { if (manual) toast('warning', '当前是「主 API 写入」模式；切到副 API 接管后才用管理员。'); return { ok: false, why: 'not_sub' }; }
-    if (orgBusy) { if (manual) toast('info', '正在整理，稍等…'); return { ok: false, why: 'busy' }; }
-    if (typeof maintBusy !== 'undefined' && maintBusy) { if (manual) toast('info', '正在整库维护，稍等…'); return { ok: false, why: 'busy' }; }
-    if (mgrBusy) { mgrPending = true; if (manual) toast('info', '正在管理，稍等…'); return { ok: false, why: 'busy' }; }
+    if (orgBusy) { if (manual) toast('info', '正在整理，稍等…'); else mgrEnqueueFloor(idx); return { ok: false, why: 'busy' }; }
+    if (typeof maintBusy !== 'undefined' && maintBusy) { if (manual) toast('info', '正在整库维护，稍等…'); else mgrEnqueueFloor(idx); return { ok: false, why: 'busy' }; }
+    if (mgrBusy) { if (manual) toast('info', '正在管理，稍等…'); else mgrEnqueueFloor(idx); return { ok: false, why: 'busy' }; }
     if (isLegacyChat()) { if (manual) toast('warning', '旧结构（只读）不参与副 API 管理。'); return { ok: false, why: 'legacy' }; }
     let arr = [];
     try { arr = ctx().chat || []; } catch (e) { arr = []; }
@@ -12987,7 +13789,7 @@ export function bootEditor() {
         forcedBase = baseNext;
       }
       if (o0.basis && !forcedBase) weAdoptExternal(o0, id);
-      const baseSig0 = weStable(normBase(readBase()));
+      const baseSig0 = readBaseStableSig();
       const sceneAt0 = Number((readStory().scene || {}).at) || 0;
       let rawTxt = await orgCallModel(mgrSystemPrompt(), mgrUserPrompt('floor', id, forcedBase || null));
       if (!mgrIsSub() || mgrModeEpoch !== modeEpoch0) { log('[副API管理] 模式已切换，丢弃本次结果'); return { ok: false, why: 'mode_changed' }; }
@@ -13013,12 +13815,13 @@ export function bootEditor() {
         const err = '返回里没有 <world_edit> / <story_edit> 区块（' + String(rawTxt || '').slice(0, 80).replace(/\s+/g, ' ') + '）';
         o.mgrLast = { floor: id + 1, at: Date.now(), n: 0, worldN: 0, storyN: 0, sceneCh: false, evN: 0, skipN: 0, raw: 0, model: orgModelLabel(), err, briefs: [], skips: [] };
         writeOps(o);
+        syncFabErrBadge();
         log('[副API管理] 失败：' + err);
         if (manual) toast('warning', '副 API 管理失败：' + err);
         return { ok: false, why: err };
       }
       const curBaseNow = normBase(readBase());
-      const baseEditedWhileWaiting = weStable(curBaseNow) !== baseSig0;
+      const baseEditedWhileWaiting = readBaseStableSig() !== baseSig0;
       const sceneEditedWhileWaiting = (Number((readStory().scene || {}).at) || 0) !== sceneAt0;
       const st = forcedBase ? { base: forcedBase } : (weRebuild(id, o) || { base: normBase(JSON.parse(JSON.stringify(curBaseNow))) });
       /* v5.3.4：同一层重跑 → 先清掉这层上次留下的反馈 */
@@ -13099,9 +13902,9 @@ export function bootEditor() {
       const idxs = r.done.map((x) => x.idx);
       if (r.changed || forcedBase) weCommit({ base: work });
       if ((ops.length && lines.length) || storyN) {
-        o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}) };
+        o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}), ...(!writeWorld ? { worldOff: true } : {}) };
       } else {
-        o.patches[key] = { fp: weFp(msg, id), lines: [], idxs: [], at: Date.now(), src: 'sub', noop: true, cap: MGR_MAX_OPS, model: orgModelLabel() };
+        o.patches[key] = { fp: weFp(msg, id), lines: [], idxs: [], at: Date.now(), src: 'sub', noop: true, cap: MGR_MAX_OPS, model: orgModelLabel(), ...(!writeWorld ? { worldOff: true } : {}) };
       }
       const briefs = [];
       for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(String(b).slice(0, 80)); }
@@ -13115,7 +13918,9 @@ export function bootEditor() {
         raw: ops.length, model: orgModelLabel(), err: '',
         briefs: briefs.slice(0, 8), skips: skipBriefs,
       };
+      try { weCompactOps(o, arr); } catch (e) {}
       writeOps(o);
+      syncFabErrBadge();
       mgrRecordSkips(r, msg, id);
       try {
         if (ops.length || r.changed || storyN || nSkip) {
@@ -13142,6 +13947,7 @@ export function bootEditor() {
         const oe = readOps();
         oe.mgrLast = { floor: id + 1, at: Date.now(), n: 0, worldN: 0, storyN: 0, sceneCh: false, evN: 0, skipN: 0, raw: 0, model: orgModelLabel(), err: msgErr, briefs: [], skips: [] };
         writeOps(oe);
+        syncFabErrBadge();
       } catch (e2) {}
       warn('[副API管理] 失败：' + msgErr);
       if (manual) toast('warning', '副 API 管理失败：' + msgErr);
@@ -13150,10 +13956,7 @@ export function bootEditor() {
       mgrBusy = false;
       mgrRunning = null;
       try { if (panelRoot()) rerender(); } catch (e) {}
-      if (mgrPending) {
-        mgrPending = false;
-        setTimeout(() => { try { mgrAfterMessage(); } catch (e) {} }, 200);
-      }
+      mgrDrainQueue();
     }
   }
   /* v5.2.0 优化 4：「设定方向 · 立即执行」—— 用户拍板（设定方向走副 API 会晚一轮）。
@@ -13175,6 +13978,7 @@ export function bootEditor() {
     const anchorKey = anchorMsg ? weKey(anchorMsg) : '';
     mgrBusy = true;
     const chatKey0 = orgChatKey();
+    const metaRef0 = meta();
     const modeEpoch0 = mgrModeEpoch;
     try {
       const o0 = readOps();
@@ -13192,8 +13996,8 @@ export function bootEditor() {
       /* 等待期间若设定被手动改动（基线与当前不一致）→ 丢弃结果，避免覆盖用户手改 */
       if (o.basis) {
         const stChk = weRebuild(chatLen(), o);
-        let curBase = null; try { curBase = normBase(readBase()); } catch (e) { curBase = null; }
-        if (!stChk || !curBase || weStable(stChk.base) !== weStable(curBase)) {
+        let curBaseSig = ''; try { curBaseSig = readBaseStableSig(); } catch (e) { curBaseSig = ''; }
+        if (!stChk || !curBaseSig || weStable(stChk.base) !== curBaseSig) {
           const err0 = '设定在等待期间被修改，已丢弃本次方向执行结果';
           o.dirLast = { at: Date.now(), n: 0, skipN: 0, raw: 0, model: orgModelLabel(), err: err0 };
           writeOps(o);
@@ -13282,23 +14086,42 @@ export function bootEditor() {
       return { ok: false, why: msgErr };
     } finally {
       mgrBusy = false;
-      if (mgrPending) {
-        mgrPending = false;
-        setTimeout(() => { try { mgrAfterMessage(); } catch (e) {} }, 200);
-      }
+      mgrDrainQueue();
     }
   }
   function mgrAfterMessage(opts) {
     if (!mgrIsSub()) return;
-    if (mgrTimer) { clearTimeout(mgrTimer); mgrTimer = null; }
+    let arr = [];
+    try { arr = ctx().chat || []; } catch (e) { arr = []; }
+    const id = (opts && opts.idx != null) ? Number(opts.idx) : mgrLastAiIdx();
+    const valid = (id >= 0 && id < arr.length && arr[id] && !arr[id].is_user);
+    const curKey = valid ? weKey(arr[id]) : '';
+    const isBusy = mgrBusy || orgBusy || (typeof maintBusy !== 'undefined' && maintBusy);
+    if (isBusy) {
+      if (valid) mgrEnqueueFloor(id);
+      return;
+    }
+    if (mgrTimer) {
+      if (mgrTimerFloorKey && curKey && mgrTimerFloorKey !== curKey && mgrTimerFloorIdx >= 0) {
+        if (valid) mgrEnqueueFloor(id);
+        return;
+      }
+      clearTimeout(mgrTimer);
+      mgrTimer = null;
+    }
+    mgrTimerFloorIdx = valid ? id : -1;
+    mgrTimerFloorKey = curKey;
     const waitMs = (opts && Number.isFinite(Number(opts.delayMs)) && Number(opts.delayMs) >= 0) ? Number(opts.delayMs) : MGR_DELAY_MS;
     const chatKey0 = orgChatKey();
     mgrTimer = setTimeout(() => {
+      const targetIdx = mgrTimerFloorIdx;
       mgrTimer = null;
+      mgrTimerFloorIdx = -1;
+      mgrTimerFloorKey = '';
       try {
         if (!mgrIsSub()) return;
         if (chatKey0 && orgChatKey() !== chatKey0) return;
-        mgrRunFloor(null, { manual: false });
+        mgrRunFloor(targetIdx >= 0 ? targetIdx : null, { manual: false });
       } catch (e) {}
     }, waitMs);
   }
@@ -16254,11 +17077,91 @@ export function bootEditor() {
     }).join('');
     return head + '<div class="sjda-loglist">' + rows + '</div>';
   }
+  /* v6.19.0（4C）：一键脱敏排障报告 —— 仅输出版本/模式/统计/LOD/ops概览/体检分级/脱敏日志摘要，
+   * 严禁包含任何条目标题、字段正文、秘密正文、玩家名/资料或原始 e.d / e.s。 */
+  function diagSanitizeErrText(s) {
+    return String(s || '')
+      .replace(/[「“"][^」”"]*[」”"]/g, '「*」')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 100);
+  }
+  function diagSanitizedReport() {
+    const base = readBase();
+    const o = readOps();
+    const lines = [
+      '=== 世界基底（自动）脱敏排障报告 ===',
+      '版本：v' + VERSION + ' ｜ Schema：v' + SCHEMA_VER,
+      '维护模式：' + (mgrIsSub() ? '副 API 接管' : '主 API 写入') + ' ｜ 叙事视角：' + readPlayMode(),
+      '聊天楼层数：' + chatLen(),
+    ];
+    let permCnt = 0, trigCnt = 0, lockCnt = 0, secretCnt = 0, relCnt = 0;
+    const catParts = [];
+    for (const c of ((base && base.cats) || [])) {
+      if (!c) continue;
+      if (c.name === REL_CAT_NAME) {
+        relCnt += (c.items || []).filter((x) => x && x.rel).length;
+        continue;
+      }
+      let onN = 0, offN = 0;
+      for (const it of (c.items || [])) {
+        if (!it || it.rel || it.player) continue;
+        if (it.on === false) offN++; else onN++;
+        const tr = Array.isArray(it.trigger) ? it.trigger.filter((x) => String(x || '').trim()) : [];
+        if (tr.length) trigCnt++; else permCnt++;
+        if (it.lock === true) lockCnt++;
+        if (Array.isArray(it.secrets)) secretCnt += it.secrets.length;
+      }
+      catParts.push(String(c.name || '?') + ':' + onN + (offN ? '/' + offN + '停' : ''));
+    }
+    lines.push('分类计数（启用/停用）：' + (catParts.join(' ｜ ') || '空'));
+    lines.push('汇总：常驻=' + permCnt + ' ｜ 触发=' + trigCnt + ' ｜ 关系=' + relCnt + ' ｜ 锁定=' + lockCnt + ' ｜ 秘密=' + secretCnt);
+    const lod = (typeof lastInjectLod !== 'undefined' && lastInjectLod) ? lastInjectLod : { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+    lines.push('最近注入 LOD：L' + (lod.level || 0) + '（原始 ' + (lod.rawLen || 0) + ' 字 → 最终 ' + (lod.finalLen || 0) + ' 字，节省 ' + (lod.saved || 0) + ' 字）');
+    const qLen = (typeof mgrQueue !== 'undefined' && Array.isArray(mgrQueue)) ? mgrQueue.length : 0;
+    const ml = o && o.mgrLast;
+    lines.push('sjda_ops：basis=' + (o && o.basis ? '有' : '无')
+      + ' ｜ patches=' + Object.keys((o && o.patches) || {}).length
+      + ' ｜ dirPatches=' + Object.keys((o && o.dirPatches) || {}).length
+      + ' ｜ org=' + (Array.isArray(o && o.org) ? o.org.length : 0)
+      + ' ｜ mgrQueue=' + qLen);
+    if (ml) {
+      lines.push('最近副 API：楼层=' + (ml.floor || 0) + ' ｜ 生效=' + (ml.n || 0) + ' ｜ 跳过=' + (ml.skipN || 0)
+        + (ml.err ? (' ｜ 错误=' + diagSanitizeErrText(ml.err)) : ' ｜ 错误=无'));
+    }
+    try {
+      const aud = auditBaseLocal(base, readStory());
+      lines.push('本地体检：严重=' + aud.counts.error + ' ｜ 警告=' + aud.counts.warn + ' ｜ 提示=' + aud.counts.info);
+    } catch (e) {}
+    const dObj = readDiag();
+    const logs = (Array.isArray(dObj) ? dObj : ((dObj && Array.isArray(dObj.list)) ? dObj.list : [])).slice(-10);
+    lines.push('最近日志摘要（' + logs.length + ' 条，已脱敏）：');
+    for (const e of logs) {
+      const dt = new Date(Number(e && e.t) || 0);
+      const ts = isNaN(dt.getTime()) ? '--:--' : (String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0'));
+      const k = String((e && e.k) || '?');
+      const brief = k === 'r'
+        ? ('f=' + (e.f || 0) + ' n=' + (e.n || 0) + ' ok=' + (e.ok || 0) + ' sk=' + (e.sk || 0))
+        : (k === 'i'
+          ? ('n=' + (e.n || 0) + ' chars=' + (e.c || 0) + (e.g ? ' goal=1' : ''))
+          : (k === 'w'
+            ? ('warn=' + diagSanitizeErrText(e.m || ''))
+            : ''));
+      lines.push('- [' + ts + '] [' + k + ']' + (brief ? ' ' + brief : ''));
+    }
+    return lines.join('\n');
+  }
+  function diagCopySanitized() {
+    const ok = copyText(diagSanitizedReport());
+    toast(ok ? 'success' : 'warning', ok ? '脱敏排障报告已复制，不含正文与隐私。' : '复制失败：当前环境不支持剪贴板。');
+  }
+
   function openDiagLogSheet() {
     openSheet({
       title: '诊断日志',
       body: diagSheetBodyHtml(),
-      foot: '<button class="sjda-btn" data-sjda-logcopy="1">复制日志</button>'
+      foot: '<button class="sjda-btn sjda-btn-ai" data-sjda-logreport="1">复制脱敏报告</button>'
+        + '<button class="sjda-btn" data-sjda-logcopy="1">复制日志</button>'
         + '<button class="sjda-btn" data-sjda-logexport="1">保存为文件</button>'
         + '<button class="sjda-btn" data-sjda-logclear="1" style="color:var(--sjda-danger)">清空</button>'
         + '<button class="sjda-btn sjda-btn-primary" data-sjda-sheetclose="1">关闭</button>',
@@ -16723,10 +17626,10 @@ export function bootEditor() {
       if (v === searchQuery) return;
       searchQuery = v;
       const clr = root.querySelector('[data-sjda-searchclear]');
-      if (clr) { if (searchQuery) clr.removeAttribute('hidden'); else clr.setAttribute('hidden', 'hidden'); }
+      if (clr) { if (searchQuery || quickFilter) clr.removeAttribute('hidden'); else clr.setAttribute('hidden', 'hidden'); }
       /* 选择栏在 body 之外、不会被重绘，所以用**类**控制显隐（不删节点）：
        * 删了它，refreshSelBar 会找不到容器；而搜索时本来也不该显示"勾选"这条栏。 */
-      if (root.classList) root.classList.toggle('sjda-searching', !!searchQuery);
+      if (root.classList) root.classList.toggle('sjda-searching', !!(searchQuery || quickFilter));
       rerenderBody();
     });
 
@@ -16922,7 +17825,7 @@ export function bootEditor() {
         }
         return;
       }
-      /* v6.0.0 P4 / v6.12.0：自动分卷总结开关（按聊天存 sjda_story.autoSum；默认关） */
+      /* v6.0.0 P4 / v6.12.0：自动分卷总结开关（按聊天存 sjda_story.autoSum；默认开） */
       if (t.getAttribute('data-sjda-sumauto') != null) {
         const stS = readStory();
         const cfgS = storySumCfgNorm(stS.sumCfg);
@@ -17154,6 +18057,7 @@ export function bootEditor() {
         'data-sjda-sheetok':    () => doImportCommit(false),
         'data-sjda-sheetmerge': () => doImportCommit(true),
         'data-sjda-diaglog':    () => openDiagLogSheet(),
+        'data-sjda-logreport':  () => diagCopySanitized(),
         'data-sjda-logcopy':    () => diagCopy(),
         'data-sjda-logexport':  () => diagExport(),
         'data-sjda-logclear':   () => {
@@ -17325,6 +18229,25 @@ export function bootEditor() {
         'data-sjda-weundo':     (v) => weUndoFloor(v),
         'data-sjda-welock':     (v) => weToggleLock(v),
         'data-sjda-fbnew':      (v) => fbNewFrom(v),
+        'data-sjda-fbgeo2org':  (v) => fbGeoToOrgAndRetry(v),
+        'data-sjda-auditgeo2org': (v) => auditMigrateGeoToOrg(v),
+        'data-sjda-audittotrig':  (v) => auditConvertToTitleTrigger(v),
+        'data-sjda-qfilter': (v) => {
+          const fk = String(v || '');
+          quickFilter = (quickFilter === fk) ? '' : fk;
+          const root = panelRoot();
+          if (root) {
+            if (root.querySelectorAll) {
+              Array.from(root.querySelectorAll('[data-sjda-qfilter]')).forEach((el) => {
+                if (el.classList) el.classList.toggle('on', el.getAttribute('data-sjda-qfilter') === quickFilter);
+              });
+            }
+            const clr = root.querySelector('[data-sjda-searchclear]');
+            if (clr) { if (searchQuery || quickFilter) clr.removeAttribute('hidden'); else clr.setAttribute('hidden', 'hidden'); }
+            if (root.classList) root.classList.toggle('sjda-searching', !!(searchQuery || quickFilter));
+          }
+          rerenderBody();
+        },
         'data-sjda-fbretry':    (v) => fbRetry(v),
         'data-sjda-fbrescan':   () => fbRescanLast(),
         'data-sjda-fbdone':     (v) => fbMark(v, 'done'),
@@ -17349,6 +18272,7 @@ export function bootEditor() {
           UI.itemId = null;
           UI.prefill = null;
           searchQuery = '';             // 搜索是「当前设定」页的临时状态，切走就清
+          quickFilter = '';             // v6.19.0：快捷筛选同步清空
           plotEdit = null;              // 切页时退出方向的编辑态，避免下次进来停在半截表单
           UI.subDraft = ''; UI.parentDraft = ''; UI.formDraft = null;
           if (nx === 'player') ensurePlayerForPanel();   // v5.0.0：首次进玩家页自动建
@@ -17369,7 +18293,7 @@ export function bootEditor() {
         'data-sjda-itemtoggle': (v) => toggleItem(v),
         'data-sjda-forceitem':  (v) => toggleForce(v),   // v5.3.3：本轮强制注入（再点取消）
         'data-sjda-canceledit': () => { UI.itemId = null; UI.prefill = null; UI.parentDraft = ''; UI.subDraft = ''; UI.formDraft = null; rerender({ top: true }); },
-        'data-sjda-searchclear': () => { searchQuery = ''; rerender({ top: true }); },
+        'data-sjda-searchclear': () => { searchQuery = ''; quickFilter = ''; rerender({ top: true }); },
         'data-sjda-restoretrash': (v) => {
           const r = restoreTrash(parseInt(v, 10));
           paintTrashSheet();          // v1.12：记录在浮层里，恢复后要重绘浮层（面板同步 rerender）
@@ -18795,7 +19719,14 @@ export function bootEditor() {
     if (relEndsOk(kind, locB, locA)) {
       return { why: both() + '之间「' + tw + '」方向反了：把「甲」写在前面（甲称:X 表示甲是乙的X；如 = 角色｜势力｜甲称:学生）' };
     }
-    return { why: both() + '之间不允许「' + tw + '」关系；可用：' + relAllowedHint(locA, locB) };
+    const catA = relEndLabel(locA), catB = relEndLabel(locB);
+    let extra = '';
+    if (kind === 'affil' && ((locA.cat === '角色' && locB.cat === '地理环境') || (locB.cat === '角色' && locA.cat === '地理环境'))) {
+      extra = '；目标在「地理环境」，学校/医院/公司等机构需放「势力组织」才可挂「隶属」（可点反馈卡「移至势力组织并重试」）';
+    } else if (kind === 'place' && locA.cat === '地理环境' && locB.cat === '地理环境') {
+      extra = '；两个条目都在「地理环境」，纯上下级请改用 ~ 地理环境｜子条目｜上级:父条目，机构则先移至「势力组织」';
+    }
+    return { why: '「' + na + '」（' + catA + '）与「' + nb + '」（' + catB + '）之间不允许「' + tw + '」关系；可用：' + relAllowedHint(locA, locB) + extra };
   }
 
   /* `=` 行：建固定关系（多目标仅「关联」支持逗号分隔）。 */
@@ -19364,6 +20295,55 @@ export function bootEditor() {
     try { return JSON.stringify(walk(v)); } catch (e) { return ''; }
   }
 
+  /* v6.18.0（2A）：事件溯源滚动基线压缩（Rolling Compaction）。
+   * 存活有补丁的非用户楼层数超过 trigger（默认 40）时，将早期补丁折叠进 o.basis，
+   * 仅保留最后 keep（默认 20）个有补丁楼层的 patches/dirPatches 供删楼/swipe 回退。
+   * 存在活跃 o.org（自动整理批次）时跳过，以免破坏撤销链。 */
+  const WE_COMPACT_TRIGGER = 40;
+  const WE_COMPACT_KEEP = 20;
+  function weCompactOps(o, arr, opts) {
+    if (!o || !o.basis || !o.basis.base) return { compacted: false, folded: 0 };
+    if (Array.isArray(o.org) && o.org.length > 0) return { compacted: false, folded: 0 };
+    if (!Array.isArray(arr) || !arr.length) return { compacted: false, folded: 0 };
+    const rawTrig = opts && Number(opts.trigger);
+    const rawKeep = opts && Number(opts.keep);
+    const trigger = (Number.isFinite(rawTrig) && rawTrig >= 1) ? Math.floor(rawTrig) : WE_COMPACT_TRIGGER;
+    const keep = (Number.isFinite(rawKeep) && rawKeep >= 1) ? Math.floor(rawKeep) : WE_COMPACT_KEEP;
+    const patches = (o.patches && typeof o.patches === 'object') ? o.patches : (o.patches = {});
+    const dirPatches = (o.dirPatches && typeof o.dirPatches === 'object') ? o.dirPatches : (o.dirPatches = {});
+    const aliveKeys = Object.create(null);
+    const patchedFloors = [];
+    for (let i = 0; i < arr.length; i++) {
+      const msg = arr[i];
+      if (!msg || msg.is_user) continue;
+      const mk = weKey(msg);
+      aliveKeys[mk] = 1;
+      const hasP = !!patches[mk];
+      const hasD = Array.isArray(dirPatches[mk]) && dirPatches[mk].length > 0;
+      if (hasP || hasD) patchedFloors.push({ idx: i, key: mk });
+    }
+    const pruneDead = () => {
+      for (const k of Object.keys(patches)) { if (!aliveKeys[k]) delete patches[k]; }
+      for (const k of Object.keys(dirPatches)) { if (!aliveKeys[k]) delete dirPatches[k]; }
+    };
+    if (patchedFloors.length <= trigger || patchedFloors.length <= keep) {
+      pruneDead();
+      return { compacted: false, folded: 0 };
+    }
+    const keepFrom = patchedFloors.length - keep;
+    const cutoffIdx = patchedFloors[keepFrom].idx;
+    const foldedSt = weRebuild(cutoffIdx, o);
+    if (!foldedSt || !foldedSt.base) return { compacted: false, folded: 0 };
+    o.basis = { base: foldedSt.base, at: Date.now(), n: cutoffIdx };
+    for (let j = 0; j < keepFrom; j++) {
+      const dk = patchedFloors[j].key;
+      if (dk in patches) delete patches[dk];
+      if (dk in dirPatches) delete dirPatches[dk];
+    }
+    pruneDead();
+    return { compacted: true, folded: keepFrom, kept: keep, cutoffIdx: cutoffIdx };
+  }
+
   /* 外部写入守卫（v1.9.0）。
    * 重放的前提是"元数据里的设定 = 基线与补丁算出来的结果"。一旦有人绕过 writeBase
    * 直接改 chatMetadata（别的脚本、手动改聊天文件、桌面编辑器的导入），这个前提就破了 ——
@@ -19375,8 +20355,9 @@ export function bootEditor() {
     const st = weRebuild(idx, o);
     if (!st) return false;
     let cur = null;
-    try { cur = normBase(readBase()); } catch (e) { return false; }
-    if (weStable(st.base) === weStable(cur)) return false;
+    let curSig = '';
+    try { cur = normBase(readBase()); curSig = readBaseStableSig(); } catch (e) { return false; }
+    if (weStable(st.base) === curSig) return false;
     orgSealOps(o);     // v5.1.0：当前内容成新基线（已含整理结果）→ 封存活跃整理批次，别再重放二次套用
     o.basis = { base: cur, at: Date.now(), n: chatLen() };
     o.patches = {};
@@ -19503,9 +20484,9 @@ export function bootEditor() {
         for (const mm of arr) if (mm && !mm.is_user) alive[weKey(mm)] = 1;
         if (!alive[prevLastKey]) {
           const stPre = weRebuild(idx, o);
-          let curNow = null;
-          try { curNow = normBase(readBase()); } catch (e) {}
-          if (stPre && curNow && weStable(stPre.base) !== weStable(curNow)) {
+          let curSigNow = '';
+          try { curSigNow = readBaseStableSig(); } catch (e) {}
+          if (stPre && curSigNow && weStable(stPre.base) !== curSigNow) {
             const stPrevBase = normBase(JSON.parse(JSON.stringify(stPre.base)));
             const pp = o.patches[prevLastKey];
             if (pp && Array.isArray(pp.lines) && pp.lines.length) {
@@ -19523,7 +20504,7 @@ export function bootEditor() {
             const dp = (o.dirPatches && Array.isArray(o.dirPatches[prevLastKey])) ? o.dirPatches[prevLastKey] : [];
             if (dp.length) weApplyDirBatches(stPrevBase, dp);
             try { for (const b of (Array.isArray(o.org) ? o.org : [])) orgApplyBatch(stPrevBase, b); } catch (e) {}
-            if (weStable(normBase(stPrevBase)) === weStable(curNow)) {
+            if (weStable(normBase(stPrevBase)) === curSigNow) {
               delete o.patches[prevLastKey];
               if (o.dirPatches && o.dirPatches[prevLastKey]) delete o.dirPatches[prevLastKey];
               try { fbDropFloorKeys([prevLastKey]); } catch (e) {}
@@ -19542,9 +20523,9 @@ export function bootEditor() {
       /* 没有任何区块。**这里不能直接 return** —— 重新生成后 AI 没写区块是常见情形，
        * 此时必须把设定退回"上一层"的状态，否则上一轮的改动就永久留下了（v1.8.0 的缺陷）。 */
       const st = weRebuild(idx, o);
-      let curNow = null;
-      try { curNow = normBase(readBase()); } catch (e) {}
-      if (st && curNow && weStable(st.base) !== weStable(curNow)) {
+      let curSigNow = '';
+      try { curSigNow = readBaseStableSig(); } catch (e) {}
+      if (st && curSigNow && weStable(st.base) !== curSigNow) {
         weCommit(st);
         o.last = { mesId: idx, key: key, fp: weFp(m, idx), snap: '', at: Date.now(), n: 0, skipN: 0, raw: 0, patched: 0, lines: [] };
         writeOps(o);
@@ -19557,8 +20538,8 @@ export function bootEditor() {
 
     /* 先把状态重放到"本层之前"，再应用本层的新记录 —— 相当于旧的"先回滚再应用"，但不依赖快照。 */
     const st = weRebuild(idx, o) || { base: normBase(readBase()) };
-    let curBeforeApply = null;
-    try { curBeforeApply = normBase(readBase()); } catch (e) {}
+    let sigBeforeApply = '';
+    try { sigBeforeApply = readBaseStableSig(); } catch (e) {}
     const ops = [];
     for (const ln of String(body == null ? '' : body).split(/\r?\n/)) {
       const one = weParseLine(ln);
@@ -19578,8 +20559,9 @@ export function bootEditor() {
     const idxs = r.done.map((x) => x.idx);
     if (lines.length) {
       o.patches[key] = { fp: weFp(m, idx), lines: lines, idxs: idxs, at: Date.now() };
+      try { weCompactOps(o, arr); } catch (e) {}
     }
-    const rolledBackDiff = !!(curBeforeApply && weStable(normBase(st.base)) !== weStable(curBeforeApply));
+    const rolledBackDiff = !!(sigBeforeApply && weStable(normBase(st.base)) !== sigBeforeApply);
     if (r.changed || rolledBackDiff) weCommit(st);
 
     o.last = {
@@ -21501,6 +22483,7 @@ export function bootEditor() {
       if (bootToastTimer) { clearTimeout(bootToastTimer); bootToastTimer = null; }
       if (orgSchedTimer) { clearTimeout(orgSchedTimer); orgSchedTimer = null; }
       if (typeof mgrTimer !== 'undefined' && mgrTimer) { clearTimeout(mgrTimer); mgrTimer = null; }
+      if (typeof mgrClearQueue === 'function') mgrClearQueue();
       if (typeof assistAbortCtrl !== 'undefined' && assistAbortCtrl) { try { assistAbortCtrl.abort(); } catch (e2) {} assistAbortCtrl = null; }
       if (typeof assistBusy !== 'undefined') assistBusy = false;
       if (typeof maintAbortCtrl !== 'undefined' && maintAbortCtrl) { try { maintAbortCtrl.abort(); } catch (e2) {} maintAbortCtrl = null; }
@@ -21563,6 +22546,15 @@ export function bootEditor() {
         if (win && win.__sjdaAssistSetPerm) win.__sjdaAssistSetPerm = null;
         if (win && win.__sjdaAssistState) win.__sjdaAssistState = null;
         if (win && win.__sjdaAssistOpen) win.__sjdaAssistOpen = null;
+        if (win && win.__sjdaWeCompact) win.__sjdaWeCompact = null;
+        if (win && win.__sjdaMgrQueueState) win.__sjdaMgrQueueState = null;
+        if (win && win.__sjdaMgrCallModel) win.__sjdaMgrCallModel = null;
+        if (win && win.__sjdaMgrRunFloor) win.__sjdaMgrRunFloor = null;
+        if (win && win.__sjdaSyncFabErrBadge) win.__sjdaSyncFabErrBadge = null;
+        if (win && win.__sjdaReadBaseStableSig) win.__sjdaReadBaseStableSig = null;
+        if (win && win.__sjdaDiagReport) win.__sjdaDiagReport = null;
+        if (win && win.__sjdaLastInjectLod) win.__sjdaLastInjectLod = null;
+        if (win && win.__sjdaAuditToTrig) win.__sjdaAuditToTrig = null;
       } catch (e) {}
       try {
         if (globalThis.$ && typeof globalThis.$(window).off === 'function') globalThis.$(window).off('pagehide', teardown);
@@ -21638,6 +22630,17 @@ export function bootEditor() {
   try { hostWin().__sjdaAssistSetPerm = (p) => assistSetPerm(p); } catch (e) {}
   try { hostWin().__sjdaAssistState = () => ({ chat: assistReadChat(), snap: assistReadSnap(), busy: assistBusy, err: assistLastErr, checks: assistChecks }); } catch (e) {}
   try { hostWin().__sjdaAssistOpen = (entry) => openAssistSheet(entry); } catch (e) {}
+  /* v6.18.0 排查/测试入口：滚动压缩 / 副 API 队列与退避 / 红点同步 / 稳定签名缓存 */
+  try { hostWin().__sjdaWeCompact = (opts) => { const o = readOps(); let arr = []; try { arr = ctx().chat || []; } catch (e) {} const res = weCompactOps(o, arr, opts || {}); if (res && res.compacted) writeOps(o); return res; }; } catch (e) {}
+  try { hostWin().__sjdaMgrQueueState = () => ({ busy: mgrBusy, len: mgrQueue.length, keys: mgrQueue.map((x) => x.key), idxs: mgrQueue.map((x) => x.idx) }); } catch (e) {}
+  try { hostWin().__sjdaMgrCallModel = (sys, user, opts) => orgCallModel(sys, user, opts || {}); } catch (e) {}
+  try { hostWin().__sjdaMgrRunFloor = (idx, opts) => mgrRunFloor(idx, opts || {}); } catch (e) {}
+  try { hostWin().__sjdaSyncFabErrBadge = () => syncFabErrBadge(); } catch (e) {}
+  try { hostWin().__sjdaReadBaseStableSig = () => readBaseStableSig(); } catch (e) {}
+  /* v6.19.0 排查/测试入口：脱敏报告 / 最近 LOD 档位 / 体检一键转标题触发 */
+  try { hostWin().__sjdaDiagReport = () => diagSanitizedReport(); } catch (e) {}
+  try { hostWin().__sjdaLastInjectLod = () => Object.assign({}, lastInjectLod); } catch (e) {}
+  try { hostWin().__sjdaAuditToTrig = (id) => auditConvertToTitleTrigger(id); } catch (e) {}
   try { mgrSyncModeGlobal(); } catch (e) {}
 
   refreshButton();
@@ -21663,6 +22666,7 @@ export function bootEditor() {
     // 先看有没有「默认模板」可带入（只在完全没有设定时才动），没有才退回"预置默认分类"
     if (!applyTemplateIfEmpty()) seedIfEmpty();
     inject();
+    try { syncFabErrBadge(); } catch (e) {}
     /* 旧版留下的 <mind_now> 隐藏正则：启动就清一次（幂等）。
      * 只在「打开面板」时清的话，没开过面板的那一局里它会一直躺在正则表里。 */
     try { cleanupMindNowRegex(); } catch (e) { /* 旧版遗留正则，清不掉也无妨 */ }

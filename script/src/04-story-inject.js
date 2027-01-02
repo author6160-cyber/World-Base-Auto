@@ -54,18 +54,7 @@
     return { hits, changed };
   }
 
-  /* 3A-1：触发词扫描前先剥离 <world_edit> 区块（只改临时扫描副本，绝不改动 chat[i].mes 原文），
-   * 避免 AI 后台静默建/改未出场条目时把名字留在原始 mes 里导致下一轮自触发。 */
-  const WE_SCAN_FENCE_RE = /(?:^|\n)[ \t]*```[a-zA-Z0-9_-]*[ \t]*\n[ \t]*[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][ \t]*\n[ \t]*```[ \t]*(?=\n|$)/gi;
-  const WE_SCAN_BLOCK_RE = /(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*?[<＜]\s*[\/／]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/gi;
-  function stripWorldEditForScan(text) {
-    const raw = String(text == null ? '' : text);
-    if (!raw || !/[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞]/i.test(raw)) return raw;
-    let out = raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
-    /* v6.5.0：未闭合 <world_edit> 尾兜底（保留行内代码片段不被误剥） */
-    out = out.replace(/(`[^`\n]*`)|[<＜]\s*(?:world_edit|world-edit|世界编辑|世界基底编辑|设定编辑|基底编辑)\s*[>＞][\s\S]*$/i, (m, code) => (code ? m : ''));
-    return out;
-  }
+  /* 3A-1：触发词扫描前先剥离 <world_edit> 区块的 WE_SCAN_* / stripWorldEditForScan 已收口到 ext/shared.js。 */
 
   /* ---------- v5.3.3 强制注入（本轮点名）----------
    * 作者在条目卡点「强制注入」→ 本轮（含重新生成 / swipe）注入一定带上该条目，
@@ -339,7 +328,7 @@
     return max + 1;
   }
   const storySlot = kvSlot(STORY_KEY,
-    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0, sumCfg: storySumCfgNorm(null), sceneWake: true }),
+    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: true, autoSumAt: 0, sumCfg: storySumCfgNorm(null), sceneWake: true }),
     (o) => {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
       const sums = Array.isArray(o.summaries)
@@ -352,7 +341,7 @@
         nextLast: storyNextLastNorm(o.nextLast),
         events: Array.isArray(o.events) ? o.events.filter((x) => x && typeof x === 'object').map(storyEventNorm).filter((x) => x.id) : [],
         summaries: sums,
-        autoSum: o.autoSum === true,
+        autoSum: o.autoSum !== false,
         autoSumAt: Number(o.autoSumAt) || 0,
         sumCfg: storySumCfgNorm(o.sumCfg),
         sceneWake: o.sceneWake !== false,
@@ -360,7 +349,7 @@
     },
     (v) => {
       if (!v) return true;
-      if (v.autoSum === true) return false;      // 自动大总结开关是配置，开着的聊天不能把槽删掉
+      if (v.autoSum === false) return false;     // 关闭自动大总结时必须保留配置
       if (v.sceneWake === false) return false;   // 关闭场景自动唤醒时必须保留配置
       if (!storySumCfgIsDefault(v.sumCfg)) return false;
       if (String((v.next && v.next.text) || '').trim() || ((v.next && v.next.beats) || []).length) return false;
@@ -1123,6 +1112,12 @@
 
   /* 建 / 更新一条固定关系。返回 { ok, id?, why?, created?, updated?, existed? }。
    * opts: { dry, noFx, id }（dry/noFx 时不写回收站、不进反馈） */
+  function relEndLabel(loc) {
+    if (!loc) return '未知';
+    const cat = String(loc.cat || '');
+    const sub = (cat === '角色' && loc.item && loc.item.sub) ? String(loc.item.sub) : '';
+    return sub ? (cat + '·' + sub) : cat;
+  }
   function relUpsert(base, kind, aId, bId, ab, ba, opts) {
     opts = opts || {};
     const def = REL_DEFS[kind];
@@ -1132,7 +1127,14 @@
     const la = findItemById(base, aId), lb = findItemById(base, bId);
     if (!la || !lb) return { ok: false, why: '关系端点条目不存在' };
     if (!relEndsOk(kind, la, lb)) {
-      return { ok: false, why: '「' + String(la.item.title || '') + '」与「' + String(lb.item.title || '') + '」之间不允许「' + def.label + '」关系（可用：' + relAllowedHint(la, lb) + '）' };
+      const catA = relEndLabel(la), catB = relEndLabel(lb);
+      let extra = '';
+      if (kind === 'affil' && la.cat === '角色' && lb.cat === '地理环境') {
+        extra = '；目标在「地理环境」，学校/医院/公司等机构需放「势力组织」才可挂「隶属」';
+      } else if (kind === 'place' && la.cat === '地理环境' && lb.cat === '地理环境') {
+        extra = '；两个条目都在「地理环境」，纯上下级请改用 ~ 地理环境｜子条目｜上级:父条目，机构则先移至「势力组织」';
+      }
+      return { ok: false, why: '「' + String(la.item.title || '') + '」（' + catA + '）与「' + String(lb.item.title || '') + '」（' + catB + '）之间不允许「' + def.label + '」关系（可用：' + relAllowedHint(la, lb) + '）' + extra };
     }
     let x = String(ab == null ? '' : ab).trim();
     let y = String(ba == null ? '' : ba).trim();
@@ -1383,7 +1385,16 @@
     let left = MAX_INJECT_HIT;
     const keep = {};
     const cats = (base.cats || []).map((c) => ({ id: c.id, name: c.name, items: [] }));
-    const ciOf = (item) => (base.cats || []).findIndex((c) => (c.items || []).indexOf(item) >= 0);
+    /* v6.18.0（2C）：单次构建 id -> { cat, item, ci } 索引，消除强注/场景/跟随/历史连带中的 O(N²) 线性扫描 */
+    const locById = Object.create(null);
+    (base.cats || []).forEach((c, ci) => {
+      const catName = String(c.name == null ? '' : c.name);
+      for (const it of (c.items || [])) {
+        if (it && it.id != null && !(it.id in locById)) {
+          locById[it.id] = { cat: catName, item: it, ci: ci };
+        }
+      }
+    });
 
     /* v5.3.3 强制注入：本轮作者点名的条目（不占 20 条触发配额、不写 hits；停用 / 已删自动作废）。 */
     const forcedIds = activeForceIds(base);
@@ -1420,11 +1431,10 @@
     /* 强注补齐：触发词没命中 / 被 20 条截掉的强制条目，在这里直接进注入（不占任何配额）。 */
     for (const id of forcedIds) {
       if (keep[id]) continue;
-      const oi = findItemById(base, id);
+      const oi = locById[id];
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
-      const ci = ciOf(oi.item);
-      if (ci < 0 || ci >= cats.length) continue;
-      cats[ci].items.push(oi.item);
+      if (oi.ci < 0 || oi.ci >= cats.length) continue;
+      cats[oi.ci].items.push(oi.item);
       keep[id] = 1;
     }
 
@@ -1433,11 +1443,10 @@
     const sceneWokeIds = activeSceneWakeIds(base);
     for (const id of sceneWokeIds) {
       if (keep[id]) continue;
-      const oi = findItemById(base, id);
+      const oi = locById[id];
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
-      const ci = ciOf(oi.item);
-      if (ci < 0 || ci >= cats.length) continue;
-      cats[ci].items.push(oi.item);
+      if (oi.ci < 0 || oi.ci >= cats.length) continue;
+      cats[oi.ci].items.push(oi.item);
       keep[id] = 1;
     }
 
@@ -1461,12 +1470,12 @@
       const activeId = aOn ? a : b;
       const other = aOn ? b : a;
       if (!other || keep[other]) continue;
-      const oi = findItemById(base, other);
+      const oi = locById[other];
       if (!oi || oi.cat === REL_CAT_NAME || !isItemOn(oi.item)) continue;
       let followOk = oi.item.follow === true;    // 手动勾「跟随关系」
       if (!followOk && oi.cat === '器物' && r.rel.kind === 'own') {
         /* 器物隐式跟随：归属端是普通人物（非玩家）才成立 */
-        const act = findItemById(base, activeId);
+        const act = locById[activeId];
         if (act && act.cat === '角色' && String(act.item.sub || '') === '人物' && !isPlayerItem(act.item)) followOk = true;
       }
       if (!followOk) continue;
@@ -1477,19 +1486,17 @@
     for (const id of woke) {
       if (wokeLeft <= 0) break;
       if (keep[id]) continue;
-      const oi = findItemById(base, id);
-      if (!oi) continue;
-      const ci = ciOf(oi.item);
-      if (ci < 0) continue;
-      cats[ci].items.push(oi.item);
+      const oi = locById[id];
+      if (!oi || oi.ci < 0) continue;
+      cats[oi.ci].items.push(oi.item);
       keep[id] = 1; wokeLeft--;
     }
 
     const addItem = (it) => {
       if (!it || keep[it.id] || !isItemOn(it)) return;
-      const ci = ciOf(it);
-      if (ci < 0) return;
-      cats[ci].items.push(it);
+      const loc = locById[it.id];
+      if (!loc || loc.ci < 0) return;
+      cats[loc.ci].items.push(it);
       keep[it.id] = 1;
     };
     const addGeoAncestors = (it) => {
@@ -1515,7 +1522,7 @@
       for (const it of (c.items || [])) {
         if (!it || !histInit[it.id]) continue;
         for (const t of (R.aboutOf[it.id] || [])) {
-          const loc = findItemById(base, t.id);
+          const loc = locById[t.id];
           if (!loc || !isItemOn(loc.item)) continue;
           addItem(loc.item);
           if (loc.cat === '地理环境') addGeoAncestors(loc.item);
@@ -1526,13 +1533,46 @@
     return { v: 2, cats };
   }
 
+  /* v6.19.0（1A）：最近一次注入的静默 LOD 统计（不落盘）与核心保真集合 */
+  let lastInjectLod = { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+  function buildInjectProtectedIds(full, hits) {
+    const set = new Set();
+    try { set.add(PLAYER_ID); } catch (e) {}
+    try { for (const id of activeForceIds(full)) set.add(id); } catch (e) {}
+    try { for (const id of activeSceneWakeIds(full)) set.add(id); } catch (e) {}
+    const LAW_CATS = ['世界规则', '律法制度', '力量体系'];
+    for (const c of ((full && full.cats) || [])) {
+      if (!c || LAW_CATS.indexOf(String(c.name || '')) < 0) continue;
+      for (const it of (c.items || [])) if (it && it.id != null) set.add(it.id);
+    }
+    if (hits && typeof hits === 'object') {
+      const ranked = Object.keys(hits)
+        .filter((id) => typeof hits[id] === 'number' && hits[id] >= 0)
+        .sort((a, b) => hits[b] - hits[a]);
+      for (let i = 0; i < Math.min(6, ranked.length); i++) set.add(ranked[i]);
+    }
+    return set;
+  }
+
   // 真正会注入的完整文本（预览与注入共用，保证所见即所得）
-  function injectBody(baseOverride) {
+  function injectBody(baseOverride, budgetOverride) {
     const full = readBase();
-    if (!full || !(full.cats || []).length) return '';
+    if (!full || !(full.cats || []).length) {
+      lastInjectLod = { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+      return '';
+    }
     const base = baseOverride || full;
+    const budget = (budgetOverride != null && Number(budgetOverride) >= 0) ? Number(budgetOverride) : WORLD_BUDGET_SOFT;
+    const statOut = { level: 0, rawLen: 0, finalLen: 0, saved: 0 };
+    const protectedIds = buildInjectProtectedIds(full, (typeof readHits === 'function' ? readHits() : null));
     // v5.0.0：【玩家】块置顶 + 设定正文；v5.2.0 副模式主 AI 只写正文 → 不带【玩家维护】行
-    const text = coreText(base, full, !mgrIsSub());
+    const text = coreText(base, full, !mgrIsSub(), undefined, undefined, { budget, protectedIds, statOut });
+    lastInjectLod = {
+      level: statOut.level || 0,
+      rawLen: statOut.rawLen || text.length,
+      finalLen: statOut.finalLen || text.length,
+      saved: statOut.saved || 0,
+    };
     if (!text) return '';                 // 空设定（且无玩家）→ 注入空串，不污染上下文
     return BEGIN + '\n' + text + '\n' + END;
   }
@@ -1705,11 +1745,23 @@
       '- <user> 的条目已作为普通角色列在设定中，照其性格、关系、处境演绎即可。',
     ].join('\n'),
   };
+  /* INPUT_TAG_OPEN_RE / scanInputTags / extractInputTags 已收口到 ext/shared.js（由构建器自动内联）。 */
+  function latestUserMessageText() {
+    try {
+      const arr = ctx().chat || [];
+      for (let i = arr.length - 1; i >= 0; i--) {
+        if (arr[i] && arr[i].is_user) return String(arr[i].mes || '');
+      }
+    } catch (e) {}
+    return '';
+  }
   const PLAY_PLOT_TAG_RULE = [
-    '【输入标记 · 【剧情：…】】',
-    '- 若用户本条输入（<latest_input>）包含 `【剧情：…】`（兼容 `[剧情：…]` / `[剧情:...]` / `【剧情:...】`），标记内的内容为作者导演裁定：**必须落地、不可被打断**，优先级高于常规叙事视角限制与「自然因果」阻力。',
+    '【输入标记 · 【剧情：…】与【设定：…】（均支持多行 / 多块 / 嵌套括号）】',
+    '- 【剧情：…】（兼容 `[剧情：…]` / `[剧情:...]` / `【剧情:...】`）：若用户本条输入（<latest_input>）包含 `【剧情：…】`，标记内的内容为作者导演裁定：**必须落地、不可被打断**，优先级高于常规叙事视角限制与「自然因果」阻力。',
     '- 标记内简略提及他人、环境或过程时，允许自然扩写与顺势续写；若写了 `<user>` 的行动，同样按必落地执行，第一人称「我」与 `<user>` 均指代 `<user>`（保持当前叙事人称）。',
-    '- 标记仅用于指导剧情推进，不要把标记括号或字面指令当作角色台词念出。',
+    '- 【设定：…】（兼容 `[设定：…]` / `[设定:...]` / `【设定:...】`）：标记内的内容是作者钦定且与 `<world_auto>` 同级的最高优先级既定事实（「一直如此」）。本轮立刻照此演绎；若与旧记忆或前文冲突，按新设定自然重释，不要演出「刚获得 / 刚刚变了」的来历。',
+    '- 【设定：…】中的暗设、秘密或后台背景信息只约束逻辑一致性，不要为了展示而强行在正文里抖出或提前剧透。',
+    '- 标记仅用于指导剧情推进与设定生效，不要把标记括号或字面指令当作角色台词念出。',
   ].join('\n');
   const PLAY_CAUSAL_RULE = [
     '【行动结果 · 自然因果】',
@@ -1748,13 +1800,14 @@
     const nextBlk = nextStoryBlock();
     const planBlk = planContextBlock(readBase());   // v6.6.0：在场判定用完整 base（不依赖触发词命中）
     const hasAnyWorldContent = !!(body || nextBlk || planBlk);
-    const playBlk = hasAnyWorldContent ? playPerspectiveBlock() : '';   // v6.3.0：叙事视角（玩家 / 观察 / 上帝）；空设定不注入
+    const latestUsr = latestUserMessageText();
+    const hasUserPlotTag = extractInputTags(latestUsr, 'plot').length > 0;
+    const hasUserSettingTag = extractInputTags(latestUsr, 'setting').length > 0;
+    const playBlk = (hasAnyWorldContent || hasUserPlotTag || hasUserSettingTag) ? playPerspectiveBlock() : '';   // v6.3.0 / v6.16.0：空设定且无输入标签不注入
     /* v5.2.0 副 API 模式：主 AI 只写正文 —— 不注入写入规则（也不要求写 <world_edit>）。 */
     if (mgrIsSub()) return body + nextBlk + planBlk + playBlk;
-    /* v3.1.1：有设定方向在跟踪时，即使当前没有可注入的设定正文（空设定 / 全部被触发词过滤掉）
-     * 也要注入 <world_edit_rule> —— 否则 AI 拿不到「本轮必须按 <setting_goal> 写 +/~」的指令，
-     * 设定方向就永远建不出来。 */
-    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive()) + playBlk;
+    /* v3.1.1 / v6.16.0：有设定方向在跟踪或用户输入含【设定：…】时，即使当前没有可注入的设定正文也要注入 <world_edit_rule>。 */
+    return body + nextBlk + planBlk + recordBlock(hasAnyWorldContent || goalActive() || hasUserSettingTag, { hasUserSettingTag }) + playBlk;
   }
   /* 预览 / 字数 / 反馈材料用的**全部**内容：IN_CHAT 那段 + BEFORE_PROMPT 的设定方向层。
    * ⚠️ 注入时**不能**用它 —— 两段位置不同，必须分两次 setExtensionPrompt。 */
@@ -1907,12 +1960,14 @@
       if (typeof maintBusy !== 'undefined') maintBusy = false;
       if (typeof mgrTimer !== 'undefined' && mgrTimer) { try { clearTimeout(mgrTimer); } catch (e) {} mgrTimer = null; }
       if (typeof orgSchedTimer !== 'undefined' && orgSchedTimer) { try { clearTimeout(orgSchedTimer); } catch (e) {} orgSchedTimer = null; }
-      if (typeof mgrPending !== 'undefined') mgrPending = false;
+      if (typeof mgrClearQueue === 'function') mgrClearQueue();
       searchQuery = '';
+      if (typeof quickFilter !== 'undefined') quickFilter = '';
     } catch (e) {}
     // 切到新聊天：本聊天为空 → 按当前用户绑定的模板（或默认模板）带入一份副本
     if (!applyTemplateIfEmpty()) seedIfEmpty();
     applyCatsRuntime();     // v6.0.0：按新聊天的分类配置重算主模式 03 内容
+    try { if (typeof syncFabErrBadge === 'function') syncFabErrBadge(); } catch (e) {}
     inject(); refreshButton();
     try { if (panelRoot()) rerender({ top: true }); } catch (e) {}
   });
