@@ -4,15 +4,16 @@
 
 - **活跃分支**：`dev`（`main` 停在 `v6.21.0` 且保持禁推）
 - **当前目标**：`T-016`（`v6.22.0`）落地交易标价与自动扣款闭环、结构化时间与年龄自动联动、及 MVU 角色卡共存保护
-- **当前状态**：`进行中`（Planner 规划完成 → `READY_FOR_DEV`，待 Worker 接单实施）
+- **当前状态**：`待验收`（Worker 完成 `T-016` 开发与全量验证 → `READY_FOR_REVIEW`，待 Planner 验收）
 - **最近更新**：2027-01-02
 
 ## 已完成（近期里程碑）
 - `3f11f37`：`v6.21.0` 发版归零完成（`main = dev` 基线）。
-- 本轮规划：已归档 `_docs/方案-v6.22.0-交易自动扣款与时间年龄联动.md`，并写入 `_agents/handoff/plan.md` 与 `state.json`（`T-016`）。
+- `c3ae61a`：Planner 规划完成（`_docs/方案-v6.22.0-交易自动扣款与时间年龄联动.md`）。
+- 本轮开发：Worker 完成 `T-016`（`v6.22.0`）全部代码、构建、专项测试 `_test/test-trade-age.mjs`（42/0）与全量 32/32 通过（0 SKIP），详见 `_agents/handoff/report.md`。
 
 ## 下一步最小动作（Next Action）
-- Worker 切入后先跑 `node _agents/scripts/relay.mjs status` 拉齐 `dev`，按 `_agents/handoff/plan.md` 实现 `ext/shared.js`、`script/src/*`、`books/frag/03-写入格式.md`、`_test/check-world.mjs` 与 `_test/test-trade-age.mjs`，跑 `npm run build && npm run check && npm run test:strict` 后推送回交验收。
+- Planner 拉齐 `dev` 后审阅 `_agents/handoff/report.md` 与 `git diff --stat`，核对 `plan.md` 验收标准并写入 `_agents/handoff/review.md`。
 
 ## 已拍板决策与避坑（勿推翻）
 - **`main` 禁推有效**：未经用户明确解禁，严禁向 `main` 推送 / 合并 / 打 tag。

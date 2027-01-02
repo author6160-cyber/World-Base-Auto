@@ -143,7 +143,7 @@ check('输入框 placeholder 不含字段名', (inpGender.getAttribute('placehol
 check('必填字段带 * 标记', !!fGender.querySelector('.sjda-freq'));
 const fieldNames = Array.from(P().querySelectorAll('.sjda-field')).map((d) => d.getAttribute('data-sjda-field')).filter(Boolean);
 check('人物字段全渲染：直填字段在上（性别…外貌、衣装、技能、爱好、习惯、性癖、补充、当前动作、内心想法、长期规划、规划进展、秘密），关系字段在下（所属势力组织、器物、宠物、常住地址、关系）',
-  fieldNames.join('|') === '二级|标题|性别|年龄|性格|种族|外貌|衣装|技能|爱好|习惯|性癖|补充|当前动作|内心想法|长期规划|规划进展|秘密|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
+  fieldNames.join('|') === '二级|标题|性别|年龄|生日|性格|种族|外貌|衣装|技能|爱好|习惯|性癖|补充|当前动作|内心想法|长期规划|规划进展|秘密|所属势力组织|器物|宠物|常住地址|关系', fieldNames.join('|'));
 check('「习惯 / 性癖」可空（没带必填 *），紧跟「爱好」之后、补充之前（v6.1.0）',
   ['习惯', '性癖'].every((k, i) => !!P().querySelector('.sjda-field[data-sjda-field="' + k + '"] [data-sjda-f="' + k + '"]') && !P().querySelector('.sjda-field[data-sjda-field="' + k + '"] .sjda-freq')
     && fieldNames.indexOf(k) === fieldNames.indexOf('爱好') + 1 + i && fieldNames.indexOf(k) < fieldNames.indexOf('补充')));

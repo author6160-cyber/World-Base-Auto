@@ -257,15 +257,15 @@
       '= 甲｜乙｜甲称:称谓｜乙称:称谓       （关系；按下方八种写）',
       '- = 甲｜乙｜关系类型                 （解除关系）',
       '% 角色名｜秘密内容｜知晓:人1,人2      （新增/合并人物或玩家秘密；省略或「仅本人」= 仅本人；追加知晓人用 知晓+:人名；禁删秘密、动物无秘密）',
-      '$ 金钱｜账户｜±金额                 （改已有账户余额，例：$ 金钱｜现金｜-30元；余额不足会被挡下）',
+      '$ 金钱｜账户｜±金额                 （改已有账户余额，例：$ 金钱｜现金｜-30元；交易自检：买东西/点餐/缴费/打车/住店等消费或收款写出金额时，须与 $ 物品｜+ 成对输出，未点明具体账户可省写账户名用 $ 金钱｜-金额 走默认账户；余额不足会被挡下）',
       '$ 金钱｜+ 账户名｜币种｜余额:金额     （新建账户；币种照【玩家 · 金钱账户与币种】写；余额可省=0；若这笔钱来自已有账户，同批再写一行 $ 金钱｜原账户｜-金额 扣掉来源）',
       '$ 金钱｜~ 旧账户名｜改名:新账户名     （账户改名；余额与币种不变）',
       '$ 金钱｜- 账户名｜转入:目标账户       （删除账户；余额不为 0 必须写 转入:同币种另一已有账户，引擎把余额全额转入后删除；不写会被挡下，不能虚空删）',
-      '$ 负债｜债主｜±金额｜说明:…          （正数=借入/增加，负数=还款；只在正文明确发生借贷/还款时写）',
+      '$ 负债｜债主｜±金额｜说明:…          （正数=借入/增加，负数=还款；余额不足且正文演出赊账/欠款时写此行；只在正文明确发生借贷/还款/赊账时写）',
       '$ 物品｜+ 名称｜随身｜数量:1｜说明:…  （+ 加 / - 减 / ~ 改；位置写 位置:地点 或 随身；可选 器物:器物名；改位置另有 原位置:…）',
       '! 设定方向｜方向原文｜达成            （只有正文/设定确实达成该方向时才写）',
       '? 对象｜问题                         （拿不准要不要记时提问，不改设定）',
-      '@ 场景｜时间:…｜地点:…｜在场:…｜备注:…（更新当前场景：只写有变化的字段，未写的字段保留；也可用 在场+:新入场人 / 在场-:离场人 增量调整）',
+      '@ 场景｜时间:…｜地点:…｜在场:…｜备注:…（更新当前场景：只写有变化的字段，未写的字段保留；也可用 在场+:新入场人 / 在场-:离场人 增量调整；若发生跨年或日期跳跃，须把新纪年/日期写入 时间:…；角色「生日」仅正文明确交代时填写）',
       '@ 事件｜时间｜地点｜事件内容          （记本轮正文已演、会影响后续的 1–2 条大事；没有就不写）',
       '（除以上符号外不要写别的行，也不要写 # 行。）',
       '',
@@ -359,7 +359,7 @@
   }
 
   function mgrStripEdit(s) {
-    const raw = String(s == null ? '' : s);
+    const raw = stripMvuBlocks(String(s == null ? '' : s));
     if (!raw) return '';
     try {
       return raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
@@ -669,7 +669,7 @@
       secs.push('【本轮待处理楼层（第 ' + (dParts.floorNum || '?') + ' 楼 · 唯一写入依据）】\n' + (dParts.targetText || '（没有对话）'));
       const tasks = [];
       if (writeWorld) {
-        tasks.push('① 按「最高原则 · 最小改动」在 <world_edit>…</world_edit> 里记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）；角色的长期规划有实际推进写 ~ 分类｜标题｜规划进展:已发生的事实（只写正文已发生的事；没发生不写；不得改 长期规划）；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 旧账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）');
+        tasks.push('① 按「最高原则 · 最小改动」在 <world_edit>…</world_edit> 里记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）；角色的长期规划有实际推进写 ~ 分类｜标题｜规划进展:已发生的事实（只写正文已发生的事；没发生不写；不得改 长期规划）；买卖/消费/收款务必成对核对 $ 金钱 与 $ 物品，玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额（或省写账户名 $ 金钱｜-金额）、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 旧账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）');
         if (tidy) tasks.push('② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写');
         else tasks.push('② 本轮只记录本轮新出现 / 新变化 / 新揭示的设定与剧情，不顺手扫描整理无关旧条目（仅对本轮新建或修改的条目补全最短不重叠触发词与明确关系）');
       }
@@ -937,6 +937,7 @@
       let storyN = 0;
       let evN = 0;
       let sceneCh = false;
+      const prevSceneTime = String(((readStory() || {}).scene || {}).time || '');
       {
         for (const ln of atLines) {
           const pp = storyAtParse(ln);
@@ -968,14 +969,54 @@
           for (const w of (res.warns || [])) storySkips.push({ raw: ln, why: w });
         }
       }
+      /* v6.22.0：@ 场景 时间推进 → 自动生成标准 ~ 角色｜<名>｜年龄:<新值> 写入 work 与 r.done（随 o.patches 精确回滚） */
+      let autoAgeN = 0;
+      if (sceneCh && readAutoAge()) {
+        try {
+          const nextSceneTime = String(((readStory() || {}).scene || {}).time || '');
+          if (nextSceneTime && nextSceneTime !== prevSceneTime) {
+            const skipAgeSet = new Set();
+            for (const d of r.done) {
+              const rw = String((d && d.raw) || '');
+              if (/^[~～]\s*角色\s*[｜|]/.test(rw) && /[｜|]\s*年龄\s*[:：]/.test(rw)) {
+                const segs = rw.split(/[｜|]/);
+                if (segs[1]) skipAgeSet.add(segs[1].trim());
+                if (d.title) skipAgeSet.add(String(d.title).trim());
+              }
+            }
+            const autoAge = buildAutoAgeOps(work, prevSceneTime, nextSceneTime, skipAgeSet);
+            if (autoAge.ops.length) {
+              const ar = weApply(autoAge.ops, { allowAdd: false, manual: true, base: work, dry: true, layerKey: key, floor: id + 1, fbMkey: key, maxOps: 100, maxNew: 0 });
+              if (ar && ar.done && ar.done.length) {
+                for (const x of ar.done) r.done.push(x);
+                r.changed = true;
+                autoAgeN = ar.done.length;
+              }
+            }
+          }
+        } catch (e) { warn('自动年龄联动异常', e); }
+      }
       for (const s of preSkip) r.skip.push(s);
       for (const s of storySkips) r.skip.push(s);
       const worldN = r.done.length;
       const nDone = worldN + storyN, nSkip = r.skip.length;
       const lines = r.done.map((x) => x.raw).filter(Boolean);
       const idxs = r.done.map((x) => x.idx);
+      /* v6.22.0：交易漏扣审计（副 API 路径，仅在有账户且开关开启时触发） */
+      try {
+        if (isTradeRuleActive(work)) {
+          const plT = playerOf(work);
+          const mnyT = plT && plT.playerExt && plT.playerExt.money;
+          const daT = mnyT ? resolveDefaultAccount(mnyT) : null;
+          const cleanBodyT = mgrStripEdit(msg.mes);
+          const tradeWarn = detectUnpaidTrade(cleanBodyT, lines, daT ? daT.name : '');
+          if (tradeWarn && tradeWarn.suspect) {
+            r.skip.push({ raw: tradeWarn.suggestRaw, why: tradeWarn.why });
+          }
+        }
+      } catch (e) {}
       if (r.changed || forcedBase) weCommit({ base: work });
-      if ((ops.length && lines.length) || storyN) {
+      if (((ops.length || autoAgeN) && lines.length) || storyN) {
         o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}), ...(!writeWorld ? { worldOff: true } : {}) };
       } else {
         o.patches[key] = { fp: weFp(msg, id), lines: [], idxs: [], at: Date.now(), src: 'sub', noop: true, cap: MGR_MAX_OPS, model: orgModelLabel(), ...(!writeWorld ? { worldOff: true } : {}) };
@@ -983,6 +1024,7 @@
       const briefs = [];
       for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(String(b).slice(0, 80)); }
       if (sceneCh) briefs.push('@ 场景已更新');
+      if (autoAgeN) briefs.push('随时间上调 ' + autoAgeN + ' 位角色年龄');
       if (evN) briefs.push('@ 事件 ' + evN + ' 条');
       const skipBriefs = r.skip.slice(0, 6).map((x) => String(x.why || x.raw || '').slice(0, 120));
       o.last = { mesId: id, key: key, fp: weFp(msg, id), snap: '', at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length, lines, src: 'sub' };

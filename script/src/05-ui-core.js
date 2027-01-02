@@ -1435,6 +1435,20 @@
   }
   function playerEditExit() { UI.playerEdit = false; playerDraft = null; }
   function playerEditCancel() { playerEditExit(); rerender({ top: true }); }
+  function playerAcctSetDefault(id) {
+    const base0 = readBase(); const pl0 = playerOf(base0);
+    if (!pl0) { toast('warning', '还没有玩家。'); return; }
+    const ext0 = normPlayerExt(pl0.playerExt);
+    const a0 = ext0.money.accounts.find((a) => a.id === id);
+    if (!a0) { toast('warning', '找不到这个账户。'); return; }
+    if (ext0.money.defAcct === id) { toast('info', '这已经是默认账户。'); return; }
+    playerMutate((base, pl, ext) => {
+      const a = ext.money.accounts.find((x) => x.id === id);
+      if (!a) return { ok: false, why: '找不到这个账户。' };
+      ext.money.defAcct = a.id;
+      return { ok: true };
+    }, '已将「' + a0.name + '」设为默认消费账户。');
+  }
   /* v6.3.0：叙事视角（玩法模式）三选一 —— 放玩家页最顶 */
   function playModeBarHtml() {
     const cur = readPlayMode();
@@ -1451,10 +1465,16 @@
       + '<span>允许行动受阻（自然因果）</span>'
       + '</label>'
     );
+    const tradeOn = readPlayTrade();
+    const tradeHtml = '<label class="sjda-playcausal">'
+      + '<input type="checkbox" data-sjda-playtrade="1"' + (tradeOn ? ' checked' : '') + '>'
+      + '<span>交易标价与自动扣款（有账户时生效；玩 MVU 卡可关）</span>'
+      + '</label>';
     return '<div class="sjda-pfcard sjda-playmodecard" data-sjda-playmodebar="1">'
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">叙事视角</span><span class="sjda-pftag">每局独立 · 当前：' + esc(PLAY_MODE_LABEL[cur]) + '</span></div>'
       + '<div class="sjda-playmode-row">' + btn('player') + btn('observer') + btn('god') + '</div>'
       + causalHtml
+      + tradeHtml
       + '<div class="sjda-formhint" data-sjda-playmodehint="1">' + esc(desc[cur] || desc.player) + '</div>'
       + '<div class="sjda-formhint sjda-plothint" data-sjda-plottag-hint="1">输入框混写提示（均支持多行/多块与嵌套括号）：<code>【剧情：…】</code>（兼容 <code>[剧情：…]</code>）标出必落地走向裁定；<code>【设定：…】</code>（兼容 <code>[设定：…]</code>）标出最高权威既定事实并直通副 API 忠实落库。</div>'
       + '</div>';
@@ -1561,8 +1581,10 @@
     }).join('');
     const acctRows = mny.accounts.map((a) => {
       const c = curById[a.cur];
-      return playerRow(esc(a.name) + ' · ' + esc(c ? fmtMoney(c, a.balance) : String(a.balance)),
-        '<button class="sjda-mini" data-sjda-pacctedit="' + esc(a.id) + '">改</button>'
+      const isDef = mny.defAcct === a.id || (!mny.defAcct && mny.accounts.length === 1);
+      return playerRow(esc(a.name) + (isDef ? '（默认）' : '') + ' · ' + esc(c ? fmtMoney(c, a.balance) : String(a.balance)),
+        (isDef ? '' : '<button class="sjda-mini" data-sjda-mdefacct="' + esc(a.id) + '">设为默认</button>')
+        + '<button class="sjda-mini" data-sjda-pacctedit="' + esc(a.id) + '">改</button>'
         + '<button class="sjda-mini sjda-mini-danger" data-sjda-pacctdel="' + esc(a.id) + '">删</button>');
     }).join('');
     const debtRows = mny.debts.map((d) => {
@@ -1981,6 +2003,7 @@
       + '<span class="sjda-grow"></span><button class="sjda-mini" data-sjda-sceneedit="1" title="手动修改当前场景：时间 / 地点 / 在场角色 / 备注">改</button></div>'
       + kv('时间', sc.time) + kv('地点', sc.place) + kv('在场', names.join('、')) + kv('备注', sc.note)
       + '<label class="sjda-secrow" style="margin:6px 0 0"><input type="checkbox" data-sjda-scenewake="1"' + (st.sceneWake !== false ? ' checked' : '') + '> 在场人物与地点自动注入<span>（不占 20 条触发配额）</span></label>'
+      + '<label class="sjda-secrow" style="margin:4px 0 0"><input type="checkbox" data-sjda-autoage="1"' + (readAutoAge() ? ' checked' : '') + '> 场景时间跨年/过生日时自动上调年龄<span>（玩自带时间系统的 MVU 卡可关）</span></label>'
       + '</div>';
   }
   function openSceneSheet() {
@@ -2019,11 +2042,29 @@
     const present = Array.from(sh.querySelectorAll('[data-sjda-scenep]')).filter((el) => el.checked)
       .map((el) => String(el.getAttribute('data-sjda-scenep') || '')).filter(Boolean);
     const st = readStory();
-    st.scene = storySceneNorm({ time: val('data-sjda-scenetime'), place: val('data-sjda-sceneplace'), present, note: val('data-sjda-scenenote'), at: Date.now() });
+    const oldTime = String((st.scene && st.scene.time) || '');
+    const newTime = val('data-sjda-scenetime');
+    st.scene = storySceneNorm({ time: newTime, place: val('data-sjda-sceneplace'), present, note: val('data-sjda-scenenote'), at: Date.now() });
     writeStory(st);
+    let ageMsg = '';
+    if (newTime && newTime !== oldTime && readAutoAge()) {
+      try {
+        const base = normBase(readBase());
+        const autoAge = buildAutoAgeOps(base, oldTime, newTime);
+        if (autoAge.ops.length) {
+          const ar = weApply(autoAge.ops, { allowAdd: false, manual: true, base, dry: true, maxOps: 100, maxNew: 0 });
+          if (ar && ar.changed && ar.done && ar.done.length) {
+            writeBase(base);
+            try { weMarkBasis(base); } catch (e) {}
+            const sample = autoAge.changes.slice(0, 3).map((c) => c.title + ' ' + c.from + '→' + c.to).join('、');
+            ageMsg = '；已自动上调 ' + ar.done.length + ' 位角色年龄（' + sample + (autoAge.changes.length > 3 ? '…' : '') + '）';
+          }
+        }
+      } catch (e) { warn('手动改场景时间触发自动年龄异常', e); }
+    }
     closeSheet();
     inject(); rerender();
-    toast('success', '当前场景已保存。');
+    toast('success', '当前场景已保存' + ageMsg + '。');
   }
 
   /* ---- 事件流水 ---- */

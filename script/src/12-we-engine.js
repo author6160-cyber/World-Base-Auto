@@ -885,6 +885,23 @@
       const other = parts.slice(2).map((x) => String(x == null ? '' : x).trim()).filter(Boolean);
       const acctHint = '金钱行写法：$ 金钱｜账户名｜±金额（例：$ 金钱｜现金｜-30元）；新建 $ 金钱｜+ 账户名｜币种｜余额:金额（余额可省=0）；改名 $ 金钱｜~ 账户名｜改名:新名；删除 $ 金钱｜- 账户名｜转入:另一同币种账户';
       if (!acctName) return { ok: false, why: acctHint };
+      /* ---- 2 段简写（v6.22.0）：$ 金钱｜-30元 / $ 金钱｜+50元（不匹配已有账户名且含数字） ---- */
+      if (other.length === 0 && (acctOp === '-' || acctOp === '+') && /\d/.test(acctName)) {
+        const isExisting = mny.accounts.some((a) => a.name === acctName);
+        if (!isExisting && (acctOp === '-' || /^[+＋]\s*\d/.test(first))) {
+          const shortCur = currencyForExpr(mny, first);
+          const shortPs = shortCur ? parseSignedMoney(shortCur, first) : null;
+          if (shortCur && shortPs) {
+            const defAcct = resolveDefaultAccount(mny, shortCur);
+            if (!defAcct) return { ok: false, why: '找不到币种「' + shortCur.name + '」对应的默认账户（请先新建该币种账户或写明账户名）' };
+            const nb = defAcct.balance + shortPs.sign * shortPs.minor;
+            if (nb < 0) return { ok: false, why: '余额不足：' + defAcct.name + ' 只有 ' + fmtMoney(shortCur, defAcct.balance) + '，不能支付 ' + fmtMoney(shortCur, shortPs.minor) };
+            defAcct.balance = nb;
+            save();
+            return { ok: true, title: '金钱 ' + defAcct.name + ' ' + (shortPs.sign > 0 ? '+' : '-') + fmtMoney(shortCur, shortPs.minor) + ' → ' + fmtMoney(shortCur, nb) + '（默认账户）', player: true };
+          }
+        }
+      }
       /* ---- 新建账户（v5.2.0 优化 3）：如剧情里开户 / 办银行卡 / 新钱包 ---- */
       if (acctOp === '+') {
         if (!mny.currencies.length) return { ok: false, why: '还没有币种：先在面板「玩家」页 · 金钱 → ＋ 币种 添加币种，再新建账户' };
@@ -963,6 +980,7 @@
           const moved = acct.balance;
           to.balance += moved;
           mny.accounts = mny.accounts.filter((a) => a !== acct);
+          if (mny.defAcct === acct.id) delete mny.defAcct;
           save();
           return { ok: true, title: '金钱 - 账户 ' + acct.name + (moved > 0 ? ('（余额 ' + fmtMoney(cur, moved) + ' 转入「' + to.name + '」）') : ''), player: true };
         }
@@ -970,24 +988,35 @@
           return { ok: false, why: '账户「' + acct.name + '」还有 ' + fmtMoney(cur, acct.balance) + '，不能直接删除（钱不能虚空消失）；写 转入:另一同币种账户 把余额转过去，或先把余额转走' };
         }
         mny.accounts = mny.accounts.filter((a) => a !== acct);
+        if (mny.defAcct === acct.id) delete mny.defAcct;
         save();
         return { ok: true, title: '金钱 - 账户 ' + acct.name + '（余额 0）', player: true };
       }
-      /* ---- 普通 ±金额：改已有账户余额 ---- */
+      /* ---- 普通 ±金额：改已有账户余额（v6.22.0 支持泛称别名兜底到默认账户） ---- */
       const expr = String(parts[2] || '').trim();
-      const acct = mny.accounts.find((a) => a.name === acctName);
+      let acct = mny.accounts.find((a) => a.name === acctName);
+      let usedFallback = false;
+      if (!acct && expr && /^(默认|默认账户|钱包|账户|余额|现金|支付|付款|消费|主账户|随身现金)$/.test(acctName)) {
+        const fbCur = currencyForExpr(mny, expr);
+        const fbAcct = resolveDefaultAccount(mny, fbCur);
+        if (fbAcct) { acct = fbAcct; usedFallback = true; }
+      }
       if (!acct) {
         const have = mny.accounts.map((a) => a.name).join('、') || '无';
         return { ok: false, why: '没有账户「' + acctName + '」（现有：' + have + '）；新建写 $ 金钱｜+ ' + acctName + '｜币种｜余额:金额' + (mny.currencies.length ? '' : '（先在面板「玩家」页 · 金钱 → ＋ 币种 加币种）') };
       }
       if (!expr) return { ok: false, why: acctHint };
       const cur = curById[acct.cur];
-      if (!cur) return { ok: false, why: '账户「' + acctName + '」的币种不存在' };
+      if (!cur) return { ok: false, why: '账户「' + acct.name + '」的币种不存在' };
       const ps = parseSignedMoney(cur, expr);
       if (!ps) return { ok: false, why: '金额写不对：「' + expr + '」（如 -30元 / +2金加隆 3银西可 / +500）' };
       const nb = acct.balance + ps.sign * ps.minor;
-      if (nb < 0) return { ok: false, why: '余额不足：' + acctName + ' 只有 ' + fmtMoney(cur, acct.balance) + '，不能支付 ' + fmtMoney(cur, ps.minor) };
+      if (nb < 0) return { ok: false, why: '余额不足：' + acct.name + ' 只有 ' + fmtMoney(cur, acct.balance) + '，不能支付 ' + fmtMoney(cur, ps.minor) };
       acct.balance = nb;
+      if (usedFallback) {
+        save();
+        return { ok: true, title: '金钱 ' + acct.name + ' ' + (ps.sign > 0 ? '+' : '-') + fmtMoney(cur, ps.minor) + ' → ' + fmtMoney(cur, nb) + '（兜底自「' + acctName + '」）', player: true };
+      }
       save();
       return { ok: true, title: '金钱 ' + acctName + ' ' + expr, player: true };
     }
@@ -1978,6 +2007,20 @@
       : { done: [], skip: [], changed: false };
     const nDone = r.done.length;
     const nSkip = r.skip.length;
+
+    /* v6.22.0：交易漏扣审计（主 API 路径） */
+    try {
+      if (isTradeRuleActive(st.base)) {
+        const plT = playerOf(st.base);
+        const mnyT = plT && plT.playerExt && plT.playerExt.money;
+        const daT = mnyT ? resolveDefaultAccount(mnyT) : null;
+        const cleanBodyT = stripWorldEditForScan(m.mes);
+        const tradeWarn = detectUnpaidTrade(cleanBodyT, r.done.map((x) => x.raw), daT ? daT.name : '');
+        if (tradeWarn && tradeWarn.suspect) {
+          r.skip.push({ raw: tradeWarn.suggestRaw, why: tradeWarn.why });
+        }
+      }
+    } catch (e) {}
 
     /* patch 只存**成功行原文**：
      *   · 存整块会把当初被挡下的行也带进去，重放时额度/分类状态变了可能"莫名其妙生效"；

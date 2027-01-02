@@ -993,6 +993,7 @@
         'data-sjda-pcutedit':   (v) => openPlayerCurSheet(v),
         'data-sjda-pcutdel':    (v) => playerCurDel(v),
         'data-sjda-pcurbase':   (v) => playerCurSetBase(v),
+        'data-sjda-mdefacct':   (v) => playerAcctSetDefault(v),
         'data-sjda-pacctnew':   () => openPlayerAcctSheet(''),
         'data-sjda-pacctedit':  (v) => openPlayerAcctSheet(v),
         'data-sjda-pacctdel':   (v) => playerAcctDel(v),

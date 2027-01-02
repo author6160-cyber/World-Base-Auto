@@ -349,14 +349,14 @@
   const PLAYER_DEFAULT_NAME = '<user>';
   const PLAYER_LEGACY_NAME = '玩家';       // 初版默认名：迁移用 + AI 写 `~ 角色｜玩家｜…` 的兼容别名
   const PLAYER_FIELDS = [
-    { k: '性别', t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' }, { k: '种族', t: 'line' },
+    { k: '性别', t: 'line' }, { k: '年龄', t: 'line' }, { k: '生日', t: 'line' }, { k: '性格', t: 'line' }, { k: '种族', t: 'line' },
     { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' }, { k: '技能', t: 'text' }, { k: '爱好', t: 'line' }, { k: '习惯', t: 'line' }, { k: '性癖', t: 'line' }, { k: '补充', t: 'text' },
     /* v6.3.0：补 性格 / 内心想法；内心想法仅上帝模式（用户不扮演该角色时）可写、注入、显示 */
     { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' },
     /* v6.6.0：长期规划（作者锁定）/ 规划进展（副 API 记已发生；只注入在场） */
     { k: '长期规划', t: 'text' }, { k: '规划进展', t: 'text' },
   ];
-  const PLAYER_AI_FIELDS = ['年龄', '性格', '种族', '外貌', '衣装', '技能', '爱好', '习惯', '性癖', '补充', '当前动作', '规划进展'];   // AI 可写；名称 / 性别 / 长期规划 禁改（上帝模式放开常规字段，见 weUpdV2Player）
+  const PLAYER_AI_FIELDS = ['年龄', '生日', '性格', '种族', '外貌', '衣装', '技能', '爱好', '习惯', '性癖', '补充', '当前动作', '规划进展'];   // AI 可写；名称 / 性别 / 长期规划 禁改（上帝模式放开常规字段，见 weUpdV2Player）
   const ROLE_STATE_FIELDS = ['当前动作', '内心想法'];
   const STATE_FIELD_LIMIT = { '当前动作': 30, '内心想法': 30 };
   const PLAYER_INJECT_KEY = 'sjda_pinject';                                  // 全局开关（默认开；'0' 关）
@@ -391,6 +391,55 @@
     if (on) delete m[PLAY_CAUSAL_KEY];
     else m[PLAY_CAUSAL_KEY] = JSON.stringify(false);
     schedulePersist();
+  }
+  /* v6.22.0 交易标价与自动扣款开关：按聊天存（sjda_playtrade，默认开；玩 MVU 卡可关） */
+  const PLAY_TRADE_KEY = 'sjda_playtrade';
+  function readPlayTrade() {
+    try {
+      const raw = meta()[PLAY_TRADE_KEY];
+      if (raw === undefined || raw === null || raw === '') return true;
+      const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (o === false || o === 'false' || o === 0) return false;
+      return true;
+    } catch (e) { return true; }
+  }
+  function writePlayTrade(on) {
+    const m = meta();
+    if (on) delete m[PLAY_TRADE_KEY];
+    else m[PLAY_TRADE_KEY] = JSON.stringify(false);
+    schedulePersist();
+  }
+  function hasPlayerAccount(base) {
+    const pl = playerOf(base);
+    if (!pl || !isItemOn(pl)) return false;
+    const accts = (((pl.playerExt || {}).money || {}).accounts) || [];
+    return accts.length > 0;
+  }
+  function resolveDefaultAccount(mny, cur) {
+    const accts = (mny && Array.isArray(mny.accounts)) ? mny.accounts : [];
+    if (!accts.length) return null;
+    const defId = String((mny && mny.defAcct) || '').trim();
+    if (cur && cur.id) {
+      if (defId) {
+        const hit = accts.find((a) => a.id === defId && a.cur === cur.id);
+        if (hit) return hit;
+      }
+      return accts.find((a) => a.cur === cur.id) || null;
+    }
+    if (defId) {
+      const hit = accts.find((a) => a.id === defId);
+      if (hit) return hit;
+    }
+    if (accts.length === 1) return accts[0];
+    const baseId = String((mny && mny.base) || '').trim();
+    if (baseId) {
+      const bh = accts.find((a) => a.cur === baseId);
+      if (bh) return bh;
+    }
+    return accts[0];
+  }
+  function isTradeRuleActive(base) {
+    return !!(readPlayTrade() && playerInjectOn() && hasPlayerAccount(base));
   }
 
   function isPlayerItem(it) { return !!(it && it.player === true); }
@@ -467,6 +516,8 @@
       if (!cur) return;
       money.accounts.push({ id: String(a0.id || '').trim() || ('a' + (ai + 1)), name, cur, balance: Math.max(0, Math.floor(Number(a0.balance) || 0)) });
     });
+    const rawDefAcct = String(msrc.defAcct || '').trim();
+    if (rawDefAcct && money.accounts.some((a) => a.id === rawDefAcct)) money.defAcct = rawDefAcct;
     (Array.isArray(msrc.debts) ? msrc.debts : []).forEach((d0, di) => {
       if (!d0 || typeof d0 !== 'object') return;
       const cred = String(d0.creditor == null ? '' : d0.creditor).trim();
@@ -701,7 +752,7 @@
       lines.push(k + '：' + ps[0]);
       for (let i = 1; i < ps.length; i++) lines.push('　' + ps[i]);
     };
-    pushF('性格'); pushF('外貌'); pushF('衣装'); pushF('技能'); pushF('爱好'); pushF('习惯'); pushF('性癖'); pushF('补充'); pushF('当前动作');
+    pushF('生日'); pushF('性格'); pushF('外貌'); pushF('衣装'); pushF('技能'); pushF('爱好'); pushF('习惯'); pushF('性癖'); pushF('补充'); pushF('当前动作');
     const withLabel = (x) => x.name + (x.label ? '（' + x.label + '）' : '');
     const aff = (R.affilBy[pl.id] || []).map(withLabel).join('、');
     if (aff) lines.push('所属：' + aff);

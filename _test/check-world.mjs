@@ -32,7 +32,7 @@ const FIELDS = {
   '律法制度': [ { k: '内容', req: true }, { k: '适用范围', req: true } ],
   '势力组织': [ { k: '介绍', req: true }, { k: '位置', rel: 'place' }, { k: '主要成员', rel: 'member' } ],
   '角色': {
-    '人物': [ { k: '性别', req: true }, { k: '年龄', req: true }, { k: '性格', req: true }, { k: '种族', req: true }, { k: '外貌', req: true },
+    '人物': [ { k: '性别', req: true }, { k: '年龄', req: true }, { k: '生日' }, { k: '性格', req: true }, { k: '种族', req: true }, { k: '外貌', req: true },
       { k: '衣装' }, { k: '技能' }, { k: '所属势力组织', rel: 'affil' }, { k: '器物', rel: 'own' }, { k: '爱好' }, { k: '习惯' }, { k: '性癖' }, { k: '宠物', rel: 'pet' }, { k: '长期规划' }, { k: '规划进展' }, { k: '补充' }, { k: '当前动作' }, { k: '内心想法' } ],
     '动物': [ { k: '性别', req: true }, { k: '年龄' }, { k: '性格' }, { k: '种族', req: true }, { k: '外貌' }, { k: '衣装' }, { k: '习惯' }, { k: '主人', rel: 'master' }, { k: '补充' }, { k: '当前动作' }, { k: '内心想法' } ],
   },

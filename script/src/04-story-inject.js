@@ -1769,6 +1769,60 @@
     '- 仅当**标记外**的行动触及 <world_auto> 已有角色的性格、立场、戒心、利益或当前场景的客观限制时，才按人设独立回应，允许拒绝、盘问、提条件、打断或只部分达成。',
     '- 严禁凭空编造无铺垫的意外或刻意刁难；`【剧情：…】` 标记内的内容免疫上述阻力。',
   ].join('\n');
+  /* v6.22.0：交易写实轻量规则（仅在玩家有账户且开关开启时注入，无账户或 MVU 关闭时静默） */
+  const PLAY_TRADE_RULE = [
+    '【日常交易 · 明码标价】',
+    '- 涉及买卖、点餐、消费、缴费、雇佣或收支时，在正文或对话中自然写出合理单价/总价（沿用【玩家】金钱已有币种单位）与付款方式/账户。',
+    '- 玩家当前余额不足支付时，按自然因果演绎被拒、讨价还价、改选低价品或明确赊账/借钱，不得无视余额直接付清。',
+  ].join('\n');
+  /* v6.22.0：场景时间推进自动上调年龄开关（按聊天存，默认开；玩自带时间系统的 MVU 卡可关） */
+  const AUTO_AGE_KEY = 'sjda_autoage';
+  function readAutoAge() {
+    try {
+      const raw = meta()[AUTO_AGE_KEY];
+      if (raw === undefined || raw === null || raw === '') return true;
+      const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (o === false || o === 'false' || o === 0) return false;
+      return true;
+    } catch (e) { return true; }
+  }
+  function writeAutoAge(on) {
+    const m = meta();
+    if (on) delete m[AUTO_AGE_KEY];
+    else m[AUTO_AGE_KEY] = JSON.stringify(false);
+    schedulePersist();
+  }
+  function buildAutoAgeOps(base, oldTimeStr, newTimeStr, skipSet) {
+    const oldD = parseSceneDate(oldTimeStr);
+    const newD = parseSceneDate(newTimeStr);
+    if (!oldD || !newD) return { ops: [], changes: [] };
+    const skip = (skipSet instanceof Set) ? skipSet : new Set(Array.isArray(skipSet) ? skipSet : []);
+    const roleCat = ((base && base.cats) || []).find((c) => c && c.name === '角色');
+    if (!roleCat || !Array.isArray(roleCat.items)) return { ops: [], changes: [] };
+    const ops = [];
+    const changes = [];
+    for (const it of roleCat.items) {
+      if (!it || it.rel || !isItemOn(it) || it.lock === true) continue;
+      const id = String(it.id || '').trim();
+      const title = String(it.title || '').trim();
+      if (!title) continue;
+      if (skip.has(id) || skip.has(title) || (isPlayerItem(it) && (skip.has('player') || skip.has(PLAYER_LEGACY_NAME) || skip.has(PLAYER_DEFAULT_NAME)))) continue;
+      const f = it.fields || {};
+      const rawAge = String(f['年龄'] || '').trim();
+      if (!rawAge) continue;
+      const bday = parseBirthday(f['生日']);
+      const delta = calcAgeDelta(oldD, newD, bday);
+      if (delta <= 0) continue;
+      const nextAge = advanceAgeText(rawAge, delta);
+      if (!nextAge || nextAge === rawAge) continue;
+      const rawLine = '~ 角色｜' + title + '｜年龄:' + nextAge;
+      const parsed = weParseLine(rawLine);
+      if (!parsed) continue;
+      ops.push(parsed);
+      changes.push({ id, title, from: rawAge, to: nextAge, delta });
+    }
+    return { ops, changes };
+  }
   function playPerspectiveText() {
     const mode = readPlayMode();
     let txt = PLAY_MODE_PROMPT[mode] || PLAY_MODE_PROMPT.player;
@@ -1778,6 +1832,7 @@
       txt = txt.replace('把用户的意图自然演活', '把 <user> 发起的言行与试探自然展开');
     }
     if (causal) txt += '\n\n' + PLAY_CAUSAL_RULE;
+    if (isTradeRuleActive(readBase())) txt += '\n\n' + PLAY_TRADE_RULE;
     txt += '\n\n' + PLAY_PLOT_TAG_RULE;
     try {
       const pl = playerOf(readBase());

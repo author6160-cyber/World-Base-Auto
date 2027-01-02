@@ -39,7 +39,7 @@
 
   /* 版本线从 1.0.0 起：本版是独立产品线，不与「世界基底」的 2.x 共享版本号。
    * 面板标题旁显示的就是这里 —— 排查"装的是哪一版"时先看它。 */
-  const VERSION = '6.21.0';
+  const VERSION = '6.22.0';
   const TAG        = '[世界基底（自动）]';
   const KEY        = 'sjda_base';      // 本聊天元数据键（独立命名空间，不碰 MVU）
   const TAG_INJECT = 'sjda_base';      // 提示词注入标识（设定 + 写入规则）
@@ -153,7 +153,7 @@
   }
 
   function stripWorldEditForScan(text) {
-    const raw = String(text == null ? '' : text);
+    const raw = stripMvuBlocks(String(text == null ? '' : text));
     if (!raw || !WE_OPEN_RE.test(raw)) return raw;
     let out = raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
     /* v6.5.0：未闭合 <world_edit> 尾兜底（保留行内代码片段不被误剥） */
@@ -337,6 +337,236 @@
     }
     return out;
   }
+
+  /* v6.22.0：MVU（MagVarUpdate）变量更新块剥离 —— 防止变量脚本污染副 API 语境与触发词扫描 */
+  const MVU_BLOCK_RE = /<UpdateVariable\b[^>]*>[\s\S]*?<\/UpdateVariable>/gi;
+  const MVU_TAIL_RE = /<UpdateVariable\b[^>]*>[\s\S]*$/i;
+
+  function stripMvuBlocks(text) {
+    const raw = String(text == null ? '' : text);
+    if (!raw || !/<UpdateVariable\b/i.test(raw)) return raw;
+    let out = raw.replace(MVU_BLOCK_RE, '');
+    if (/<UpdateVariable\b/i.test(out)) out = out.replace(MVU_TAIL_RE, '');
+    return out;
+  }
+
+  /* v6.22.0：结构化中文/阿拉伯数字与历法时间解析、生日与年龄联动纯函数 */
+  const CN_DIGIT_MAP = {
+    '零': 0, '〇': 0, '洞': 0, '0': 0,
+    '一': 1, '壹': 1, '元': 1, '1': 1,
+    '二': 2, '贰': 2, '两': 2, '2': 2,
+    '三': 3, '叁': 3, '3': 3,
+    '四': 4, '肆': 4, '4': 4,
+    '五': 5, '伍': 5, '5': 5,
+    '六': 6, '陆': 6, '6': 6,
+    '七': 7, '柒': 7, '7': 7,
+    '八': 8, '捌': 8, '8': 8,
+    '九': 9, '玖': 9, '9': 9,
+  };
+  const CN_UNIT_MAP = { '十': 10, '拾': 10, '百': 100, '佰': 100, '千': 1000, '仟': 1000 };
+
+  function parseCnInt(str) {
+    const s = String(str == null ? '' : str).trim();
+    if (!s) return NaN;
+    if (/^\d+$/.test(s)) return parseInt(s, 10);
+    if (s === '元') return 1;
+    // 纯逐位数字（如 二〇二六 / 一九九八）
+    let allDigits = true;
+    for (let i = 0; i < s.length; i++) {
+      if (CN_DIGIT_MAP[s[i]] === undefined) { allDigits = false; break; }
+    }
+    if (allDigits) {
+      let n = 0;
+      for (let i = 0; i < s.length; i++) n = n * 10 + CN_DIGIT_MAP[s[i]];
+      return n;
+    }
+    // 含十/百/千的中文整数
+    let total = 0;
+    let num = 0;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (CN_DIGIT_MAP[ch] !== undefined) {
+        num = CN_DIGIT_MAP[ch];
+      } else if (CN_UNIT_MAP[ch] !== undefined) {
+        const unit = CN_UNIT_MAP[ch];
+        if (num === 0) num = 1;
+        total += num * unit;
+        num = 0;
+      } else {
+        return NaN;
+      }
+    }
+    return total + num;
+  }
+
+  const SEASON_DAY_MAP = {
+    '春': { month: 3, day: 15 }, '初春': { month: 2, day: 15 }, '仲春': { month: 3, day: 15 }, '暮春': { month: 4, day: 15 }, '早春': { month: 2, day: 15 },
+    '夏': { month: 6, day: 15 }, '初夏': { month: 5, day: 15 }, '仲夏': { month: 6, day: 15 }, '盛夏': { month: 7, day: 15 }, '暮夏': { month: 7, day: 25 },
+    '秋': { month: 9, day: 15 }, '初秋': { month: 8, day: 15 }, '仲秋': { month: 9, day: 15 }, '深秋': { month: 10, day: 15 }, '晚秋': { month: 10, day: 20 },
+    '冬': { month: 12, day: 15 }, '初冬': { month: 11, day: 15 }, '仲冬': { month: 12, day: 15 }, '深冬': { month: 1, day: 15 }, '隆冬': { month: 1, day: 15 }, '寒冬': { month: 1, day: 15 },
+  };
+
+  const DATE_NUM_RE = '(元(?![\\d零〇一二三四五六七八九十百千壹贰叁肆伍陆柒捌玖拾佰仟两])|[\\d零〇一二三四五六七八九十百千壹贰叁肆伍陆柒捌玖拾佰仟两]+)';
+  const SCENE_ISO_RE = /(?:([\u4e00-\u9fa5A-Za-z]{1,6}(?:历|纪元|年号)?)\s*)?(\d{3,5})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})(?!\d)/;
+  const SCENE_YM_RE = new RegExp('([\\u4e00-\\u9fa5]{1,6}?|公元|新历|星历|旧历|帝国历|联邦历)?\\s*' + DATE_NUM_RE + '\\s*年(?:\\s*' + DATE_NUM_RE + '\\s*月(?:\\s*' + DATE_NUM_RE + '\\s*[日号])?)?');
+  const SCENE_DI_YEAR_RE = new RegExp('第\\s*' + DATE_NUM_RE + '\\s*年(?:\\s*' + DATE_NUM_RE + '\\s*月(?:\\s*' + DATE_NUM_RE + '\\s*[日号])?)?');
+
+  function normEraLabel(raw) {
+    const e = String(raw || '').trim().replace(/^第$/, '');
+    if (!e || e === '公元' || e === '公历' || e === '西历' || e === '现代') return 'AD';
+    return e;
+  }
+
+  function parseSceneDate(timeStr) {
+    const s = String(timeStr == null ? '' : timeStr).trim();
+    if (!s) return null;
+
+    // 1) ISO / 斜杠 / 点号格式：1998-05-12 / 1998/5/12 / 1998.5.12
+    const iso = SCENE_ISO_RE.exec(s);
+    if (iso) {
+      const year = parseInt(iso[2], 10);
+      const month = parseInt(iso[3], 10);
+      const day = parseInt(iso[4], 10);
+      if (year >= 1 && year <= 99999 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        return { era: normEraLabel(iso[1]), year, month, day };
+      }
+    }
+
+    // 2) 第X年Y月Z日
+    const di = SCENE_DI_YEAR_RE.exec(s);
+    if (di) {
+      const year = parseCnInt(di[1]);
+      if (Number.isFinite(year) && year >= 1 && year <= 99999) {
+        let month = di[2] ? parseCnInt(di[2]) : null;
+        let day = di[3] ? parseCnInt(di[3]) : null;
+        if (month !== null && (!Number.isFinite(month) || month < 1 || month > 12)) month = null;
+        if (day !== null && (!Number.isFinite(day) || day < 1 || day > 31)) day = null;
+        return { era: '第', year, month, day };
+      }
+    }
+
+    // 3) [纪年]X年[Y月[Z日]]，如 1998年5月12日 / 公元2025年 / 庆历三年五月十二日 / 天元12年3月 / 1998年春
+    const ym = SCENE_YM_RE.exec(s);
+    if (ym) {
+      // 排除纯相对词如 "去年"、"今年"、"明年"、"前年"、"那年"、"当年"、"几年"、"多年"
+      const rawEra = String(ym[1] || '').trim();
+      const rawYear = String(ym[2] || '').trim();
+      if (/^(去|今|明|前|后|那|当|这|每|某|少|多|半|全|整|跨|过|近|数|几)$/.test(rawYear)) {
+        return null;
+      }
+      const year = parseCnInt(rawYear);
+      if (!Number.isFinite(year) || year < 1 || year > 99999) return null;
+      let month = ym[3] ? parseCnInt(ym[3]) : null;
+      let day = ym[4] ? parseCnInt(ym[4]) : null;
+      if (month !== null && (!Number.isFinite(month) || month < 1 || month > 12)) month = null;
+      if (day !== null && (!Number.isFinite(day) || day < 1 || day > 31)) day = null;
+      // 无月日时尝试识别紧跟的季节词（如 1998年春）
+      if (month === null) {
+        const tail = s.slice(ym.index + ym[0].length).trim();
+        const sm = /^(初春|仲春|暮春|早春|初夏|仲夏|盛夏|暮夏|初秋|仲秋|深秋|晚秋|初冬|仲冬|深冬|隆冬|寒冬|春|夏|秋|冬)/.exec(tail);
+        if (sm && SEASON_DAY_MAP[sm[1]]) {
+          month = SEASON_DAY_MAP[sm[1]].month;
+          day = SEASON_DAY_MAP[sm[1]].day;
+        }
+      }
+      return { era: normEraLabel(rawEra), year, month, day };
+    }
+
+    return null;
+  }
+
+  const BDAY_FULL_RE = new RegExp('(?:\\d{3,4}\\s*[-/.年]\\s*)?' + DATE_NUM_RE + '\\s*[月\\-/.]\\s*' + DATE_NUM_RE + '\\s*[日号]?');
+
+  function parseBirthday(bdayStr) {
+    const s = String(bdayStr == null ? '' : bdayStr).trim();
+    if (!s) return null;
+    const m = BDAY_FULL_RE.exec(s);
+    if (!m) return null;
+    const month = parseCnInt(m[1]);
+    const day = parseCnInt(m[2]);
+    if (!Number.isFinite(month) || !Number.isFinite(day)) return null;
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    return { month, day };
+  }
+
+  function cmpDateTuple(aY, aM, aD, bY, bM, bD) {
+    if (aY !== bY) return aY - bY;
+    if (aM !== bM) return aM - bM;
+    return aD - bD;
+  }
+
+  function calcAgeDelta(oldDate, newDate, birthday) {
+    if (!oldDate || !newDate) return 0;
+    if (oldDate.era !== newDate.era) return 0;
+    const yearDiff = newDate.year - oldDate.year;
+    if (yearDiff < 0 || yearDiff > 100) return 0;
+
+    const hasFull =
+      birthday && birthday.month >= 1 && birthday.day >= 1 &&
+      oldDate.month != null && oldDate.day != null &&
+      newDate.month != null && newDate.day != null;
+
+    if (hasFull) {
+      if (cmpDateTuple(newDate.year, newDate.month, newDate.day, oldDate.year, oldDate.month, oldDate.day) <= 0) {
+        return 0;
+      }
+      let delta = 0;
+      for (let y = oldDate.year; y <= newDate.year; y++) {
+        const afterOld = cmpDateTuple(y, birthday.month, birthday.day, oldDate.year, oldDate.month, oldDate.day) > 0;
+        const notAfterNew = cmpDateTuple(y, birthday.month, birthday.day, newDate.year, newDate.month, newDate.day) <= 0;
+        if (afterOld && notAfterNew) delta++;
+      }
+      return delta;
+    }
+
+    // 无生日或日期缺月/日时，回退到跨年差值（同一年不误加，避免仅推进月份反复加岁）
+    if (yearDiff === 0) return 0;
+    return yearDiff;
+  }
+
+  const EXACT_AGE_RE = /^(\d{1,4})(\s*(?:周岁|虚岁|岁|年))?$/;
+
+  function advanceAgeText(rawAge, delta) {
+    if (!delta || delta <= 0) return null;
+    const s = String(rawAge == null ? '' : rawAge).trim();
+    if (!s) return null;
+    const m = EXACT_AGE_RE.exec(s);
+    if (!m) return null;
+    const baseAge = parseInt(m[1], 10);
+    if (!Number.isFinite(baseAge) || baseAge < 0 || baseAge > 9999) return null;
+    return String(baseAge + delta) + (m[2] || '');
+  }
+
+  /* v6.22.0：交易漏扣审计 —— 新增物品但未伴随金钱/负债变化且正文命中消费/标价关键词时提醒 */
+  const TRADE_ITEM_ADD_RE = /^\s*\$\s*物品\s*[｜|]\s*[+＋]\s*(.+)$/;
+  const TRADE_MONEY_LINE_RE = /^\s*\$\s*(?:金钱|负债)\s*[｜|]/;
+  const TRADE_KEYWORD_RE = /(买下|购买|购得|买单|结账|付款|付了|付钱|支付|花了|花费|售价|单价|标价|价格|总共|合计|找零|掏钱|刷卡|转账|点餐|点了.{0,8}(?:份|杯|碗|盘|个|套)|住店|开房|打车|乘车|车费|门票|缴费|雇佣|租下|赊账|欠款|银子|铜板|金币|银币|元|块钱|块)/;
+
+  function detectUnpaidTrade(cleanAiText, appliedLines, defAcctName) {
+    const lines = Array.isArray(appliedLines) ? appliedLines : [];
+    const items = [];
+    let hasMoneyOp = false;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = String(lines[i] || '').trim();
+      if (!ln) continue;
+      if (TRADE_MONEY_LINE_RE.test(ln)) {
+        hasMoneyOp = true;
+        continue;
+      }
+      const im = TRADE_ITEM_ADD_RE.exec(ln);
+      if (im) items.push(im[1].split(/[｜|]/)[0].trim());
+    }
+    if (!items.length || hasMoneyOp) return null;
+    const body = String(cleanAiText == null ? '' : cleanAiText);
+    if (!body || !TRADE_KEYWORD_RE.test(body)) return null;
+    const acct = String(defAcctName || '').trim() || '现金';
+    return {
+      suspect: true,
+      items,
+      suggestRaw: '$ 金钱｜' + acct + '｜-金额',
+      why: '本轮新增物品（' + items.slice(0, 3).join('、') + '）且正文含消费/标价描述，但未见 `$ 金钱` 或 `$ 负债` 变动',
+    };
+  }
   /* ---- [end ext/shared.js] ---- */
   const SCHEMA_VER = 2;
   const CAT_DEFS = [
@@ -348,7 +578,7 @@
       { k: '主要成员', t: 'rel', rel: 'member', agg: true } ] },
     { name: '角色', subs: ['人物', '动物'], defaultSub: '人物', subFields: {
       '人物': [
-        { k: '性别', req: true, t: 'line' }, { k: '年龄', req: true, t: 'line' }, { k: '性格', req: true, t: 'line' },
+        { k: '性别', req: true, t: 'line' }, { k: '年龄', req: true, t: 'line' }, { k: '生日', t: 'line' }, { k: '性格', req: true, t: 'line' },
         { k: '种族', req: true, t: 'line' }, { k: '外貌', req: true, t: 'text' },
         { k: '衣装', t: 'text' },      // v5.2.0 优化 6：衣装从玩家独有扩为所有角色可空字段（放在 外貌 后、关系字段前）
         { k: '技能', t: 'text' },      // v6.13.0：纯文字事实能力/专长/境界（仅限人物与玩家；动物无此项）
@@ -380,7 +610,7 @@
     "地理环境": "地理环境（必填：介绍。可写 位置:方位、上级:地名 —— 地理是树，子条目挂上级下；仅纯地域/建筑空间，学校/医院/警局/公司等有人员编制的机构勿只建进地理环境）\n地理：需要上级时才建上级；建好上级，就把该挂其下的现有条目用 ~ 地理环境｜子条目｜上级:新上级 移入。",
     "律法制度": "律法制度（必填：内容、适用范围）",
     "势力组织": "势力组织（必填：介绍。可写 类型:国家 / 政府机构 / 军队 / 协会 / 宗门帮派 / 教会 / 家族 / 公司 / 学校 / 医院 / 基金会 / 俱乐部 / 其他；凡有师生/职员/成员编制的机构一律建入本类再用 位置 挂地理）",
-    "角色": "角色（可写 类别:人物 / 动物。人物必填：性别、年龄、性格、种族、外貌，另有 衣装、技能、爱好、习惯、性癖、补充、当前动作、内心想法。动物必填：性别、种族，另有 年龄、性格、外貌、衣装、习惯、补充、当前动作、内心想法；动物没有技能和性癖）\n衣装：此刻穿着；换装 / 衣着明显变化时 ~ 角色｜名｜衣装:当前穿戴（不写换衣过程，不把衣服写进外貌）。\n技能：事实能力 / 专长 / 境界（只写人物与玩家，无数值等级；动物没有技能）；正文明确展示、习得或变动时 ~ 角色｜名｜技能:…，没写到空着不编造。\n秘密：客观隐藏事实（只写人物与玩家，动物无秘密）；仅在正文明确交代秘密或有人明确得知秘密时写 % 角色名｜秘密内容｜知晓:人1,人2（省略或「仅本人」= 仅本人；追加知晓人用 % 角色名｜关键词｜知晓+:新知晓人）；严禁编造或删除秘密。\n习惯与性癖：习惯 = 长期稳定的日常小习惯 / 癖好，性癖 = 亲密关系里的长期偏好（只写人物与玩家，动物没有性癖）；正文明确写到或新揭示时用 ~ 角色｜名｜习惯:…（或 性癖:…）补写 / 覆盖；没写到就空着，不编造、不每轮复述。\n当前状态：当前动作 = 此刻正在做的事 / 处境（客观可见）；内心想法 = 此刻心里的念头（未必说出口）；都只写当下、二三十字以内，不复述性格。变了才用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖，没变不要每轮复述。",
+    "角色": "角色（可写 类别:人物 / 动物。人物必填：性别、年龄、性格、种族、外貌，另有 生日、衣装、技能、爱好、习惯、性癖、补充、当前动作、内心想法。动物必填：性别、种族，另有 年龄、性格、外貌、衣装、习惯、补充、当前动作、内心想法；动物没有技能和性癖）\n衣装：此刻穿着；换装 / 衣着明显变化时 ~ 角色｜名｜衣装:当前穿戴（不写换衣过程，不把衣服写进外貌）。\n技能：事实能力 / 专长 / 境界（只写人物与玩家，无数值等级；动物没有技能）；正文明确展示、习得或变动时 ~ 角色｜名｜技能:…，没写到空着不编造。\n秘密：客观隐藏事实（只写人物与玩家，动物无秘密）；仅在正文明确交代秘密或有人明确得知秘密时写 % 角色名｜秘密内容｜知晓:人1,人2（省略或「仅本人」= 仅本人；追加知晓人用 % 角色名｜关键词｜知晓+:新知晓人）；严禁编造或删除秘密。\n习惯与性癖：习惯 = 长期稳定的日常小习惯 / 癖好，性癖 = 亲密关系里的长期偏好（只写人物与玩家，动物没有性癖）；正文明确写到或新揭示时用 ~ 角色｜名｜习惯:…（或 性癖:…）补写 / 覆盖；没写到就空着，不编造、不每轮复述。\n当前状态：当前动作 = 此刻正在做的事 / 处境（客观可见）；内心想法 = 此刻心里的念头（未必说出口）；都只写当下、二三十字以内，不复述性格。变了才用 ~ 角色｜名｜当前动作:…（或 内心想法:…）覆盖，没变不要每轮复述。",
     "器物": "器物（必填：介绍。可选：特殊功能）",
     "历史": "历史（必填：历史内容）\n「历史」只记正文没演出来的世界背景与旧事（只被暗示的前置旧事、从未交代的背景）；正文已写出的不记。",
     "力量体系": "力量体系（必填：体系内容、适用范围）"
@@ -486,6 +716,8 @@
     '服装': '衣装', '衣着': '衣装', '穿着': '衣装', '服饰': '衣装',
     /* v6.13.0：角色·人物 / 玩家「技能」的常见别名（动物无技能字段，normFieldKey 会自动挡下） */
     '能力': '技能', '特长': '技能', '武功': '技能', '法术': '技能', '擅长': '技能',
+    /* v6.22.0：角色·人物 / 玩家「生日」常见别名 */
+    '出生日期': '生日', '诞辰': '生日',
   };
   function normFieldKey(cat, sub, rawKey) {
     const key = String(rawKey == null ? '' : rawKey).trim();
@@ -2363,14 +2595,14 @@
   const PLAYER_DEFAULT_NAME = '<user>';
   const PLAYER_LEGACY_NAME = '玩家';       // 初版默认名：迁移用 + AI 写 `~ 角色｜玩家｜…` 的兼容别名
   const PLAYER_FIELDS = [
-    { k: '性别', t: 'line' }, { k: '年龄', t: 'line' }, { k: '性格', t: 'line' }, { k: '种族', t: 'line' },
+    { k: '性别', t: 'line' }, { k: '年龄', t: 'line' }, { k: '生日', t: 'line' }, { k: '性格', t: 'line' }, { k: '种族', t: 'line' },
     { k: '外貌', t: 'text' }, { k: '衣装', t: 'text' }, { k: '技能', t: 'text' }, { k: '爱好', t: 'line' }, { k: '习惯', t: 'line' }, { k: '性癖', t: 'line' }, { k: '补充', t: 'text' },
     /* v6.3.0：补 性格 / 内心想法；内心想法仅上帝模式（用户不扮演该角色时）可写、注入、显示 */
     { k: '当前动作', t: 'text' }, { k: '内心想法', t: 'text' },
     /* v6.6.0：长期规划（作者锁定）/ 规划进展（副 API 记已发生；只注入在场） */
     { k: '长期规划', t: 'text' }, { k: '规划进展', t: 'text' },
   ];
-  const PLAYER_AI_FIELDS = ['年龄', '性格', '种族', '外貌', '衣装', '技能', '爱好', '习惯', '性癖', '补充', '当前动作', '规划进展'];   // AI 可写；名称 / 性别 / 长期规划 禁改（上帝模式放开常规字段，见 weUpdV2Player）
+  const PLAYER_AI_FIELDS = ['年龄', '生日', '性格', '种族', '外貌', '衣装', '技能', '爱好', '习惯', '性癖', '补充', '当前动作', '规划进展'];   // AI 可写；名称 / 性别 / 长期规划 禁改（上帝模式放开常规字段，见 weUpdV2Player）
   const ROLE_STATE_FIELDS = ['当前动作', '内心想法'];
   const STATE_FIELD_LIMIT = { '当前动作': 30, '内心想法': 30 };
   const PLAYER_INJECT_KEY = 'sjda_pinject';                                  // 全局开关（默认开；'0' 关）
@@ -2405,6 +2637,55 @@
     if (on) delete m[PLAY_CAUSAL_KEY];
     else m[PLAY_CAUSAL_KEY] = JSON.stringify(false);
     schedulePersist();
+  }
+  /* v6.22.0 交易标价与自动扣款开关：按聊天存（sjda_playtrade，默认开；玩 MVU 卡可关） */
+  const PLAY_TRADE_KEY = 'sjda_playtrade';
+  function readPlayTrade() {
+    try {
+      const raw = meta()[PLAY_TRADE_KEY];
+      if (raw === undefined || raw === null || raw === '') return true;
+      const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (o === false || o === 'false' || o === 0) return false;
+      return true;
+    } catch (e) { return true; }
+  }
+  function writePlayTrade(on) {
+    const m = meta();
+    if (on) delete m[PLAY_TRADE_KEY];
+    else m[PLAY_TRADE_KEY] = JSON.stringify(false);
+    schedulePersist();
+  }
+  function hasPlayerAccount(base) {
+    const pl = playerOf(base);
+    if (!pl || !isItemOn(pl)) return false;
+    const accts = (((pl.playerExt || {}).money || {}).accounts) || [];
+    return accts.length > 0;
+  }
+  function resolveDefaultAccount(mny, cur) {
+    const accts = (mny && Array.isArray(mny.accounts)) ? mny.accounts : [];
+    if (!accts.length) return null;
+    const defId = String((mny && mny.defAcct) || '').trim();
+    if (cur && cur.id) {
+      if (defId) {
+        const hit = accts.find((a) => a.id === defId && a.cur === cur.id);
+        if (hit) return hit;
+      }
+      return accts.find((a) => a.cur === cur.id) || null;
+    }
+    if (defId) {
+      const hit = accts.find((a) => a.id === defId);
+      if (hit) return hit;
+    }
+    if (accts.length === 1) return accts[0];
+    const baseId = String((mny && mny.base) || '').trim();
+    if (baseId) {
+      const bh = accts.find((a) => a.cur === baseId);
+      if (bh) return bh;
+    }
+    return accts[0];
+  }
+  function isTradeRuleActive(base) {
+    return !!(readPlayTrade() && playerInjectOn() && hasPlayerAccount(base));
   }
 
   function isPlayerItem(it) { return !!(it && it.player === true); }
@@ -2481,6 +2762,8 @@
       if (!cur) return;
       money.accounts.push({ id: String(a0.id || '').trim() || ('a' + (ai + 1)), name, cur, balance: Math.max(0, Math.floor(Number(a0.balance) || 0)) });
     });
+    const rawDefAcct = String(msrc.defAcct || '').trim();
+    if (rawDefAcct && money.accounts.some((a) => a.id === rawDefAcct)) money.defAcct = rawDefAcct;
     (Array.isArray(msrc.debts) ? msrc.debts : []).forEach((d0, di) => {
       if (!d0 || typeof d0 !== 'object') return;
       const cred = String(d0.creditor == null ? '' : d0.creditor).trim();
@@ -2715,7 +2998,7 @@
       lines.push(k + '：' + ps[0]);
       for (let i = 1; i < ps.length; i++) lines.push('　' + ps[i]);
     };
-    pushF('性格'); pushF('外貌'); pushF('衣装'); pushF('技能'); pushF('爱好'); pushF('习惯'); pushF('性癖'); pushF('补充'); pushF('当前动作');
+    pushF('生日'); pushF('性格'); pushF('外貌'); pushF('衣装'); pushF('技能'); pushF('爱好'); pushF('习惯'); pushF('性癖'); pushF('补充'); pushF('当前动作');
     const withLabel = (x) => x.name + (x.label ? '（' + x.label + '）' : '');
     const aff = (R.affilBy[pl.id] || []).map(withLabel).join('、');
     if (aff) lines.push('所属：' + aff);
@@ -4618,6 +4901,60 @@
     '- 仅当**标记外**的行动触及 <world_auto> 已有角色的性格、立场、戒心、利益或当前场景的客观限制时，才按人设独立回应，允许拒绝、盘问、提条件、打断或只部分达成。',
     '- 严禁凭空编造无铺垫的意外或刻意刁难；`【剧情：…】` 标记内的内容免疫上述阻力。',
   ].join('\n');
+  /* v6.22.0：交易写实轻量规则（仅在玩家有账户且开关开启时注入，无账户或 MVU 关闭时静默） */
+  const PLAY_TRADE_RULE = [
+    '【日常交易 · 明码标价】',
+    '- 涉及买卖、点餐、消费、缴费、雇佣或收支时，在正文或对话中自然写出合理单价/总价（沿用【玩家】金钱已有币种单位）与付款方式/账户。',
+    '- 玩家当前余额不足支付时，按自然因果演绎被拒、讨价还价、改选低价品或明确赊账/借钱，不得无视余额直接付清。',
+  ].join('\n');
+  /* v6.22.0：场景时间推进自动上调年龄开关（按聊天存，默认开；玩自带时间系统的 MVU 卡可关） */
+  const AUTO_AGE_KEY = 'sjda_autoage';
+  function readAutoAge() {
+    try {
+      const raw = meta()[AUTO_AGE_KEY];
+      if (raw === undefined || raw === null || raw === '') return true;
+      const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (o === false || o === 'false' || o === 0) return false;
+      return true;
+    } catch (e) { return true; }
+  }
+  function writeAutoAge(on) {
+    const m = meta();
+    if (on) delete m[AUTO_AGE_KEY];
+    else m[AUTO_AGE_KEY] = JSON.stringify(false);
+    schedulePersist();
+  }
+  function buildAutoAgeOps(base, oldTimeStr, newTimeStr, skipSet) {
+    const oldD = parseSceneDate(oldTimeStr);
+    const newD = parseSceneDate(newTimeStr);
+    if (!oldD || !newD) return { ops: [], changes: [] };
+    const skip = (skipSet instanceof Set) ? skipSet : new Set(Array.isArray(skipSet) ? skipSet : []);
+    const roleCat = ((base && base.cats) || []).find((c) => c && c.name === '角色');
+    if (!roleCat || !Array.isArray(roleCat.items)) return { ops: [], changes: [] };
+    const ops = [];
+    const changes = [];
+    for (const it of roleCat.items) {
+      if (!it || it.rel || !isItemOn(it) || it.lock === true) continue;
+      const id = String(it.id || '').trim();
+      const title = String(it.title || '').trim();
+      if (!title) continue;
+      if (skip.has(id) || skip.has(title) || (isPlayerItem(it) && (skip.has('player') || skip.has(PLAYER_LEGACY_NAME) || skip.has(PLAYER_DEFAULT_NAME)))) continue;
+      const f = it.fields || {};
+      const rawAge = String(f['年龄'] || '').trim();
+      if (!rawAge) continue;
+      const bday = parseBirthday(f['生日']);
+      const delta = calcAgeDelta(oldD, newD, bday);
+      if (delta <= 0) continue;
+      const nextAge = advanceAgeText(rawAge, delta);
+      if (!nextAge || nextAge === rawAge) continue;
+      const rawLine = '~ 角色｜' + title + '｜年龄:' + nextAge;
+      const parsed = weParseLine(rawLine);
+      if (!parsed) continue;
+      ops.push(parsed);
+      changes.push({ id, title, from: rawAge, to: nextAge, delta });
+    }
+    return { ops, changes };
+  }
   function playPerspectiveText() {
     const mode = readPlayMode();
     let txt = PLAY_MODE_PROMPT[mode] || PLAY_MODE_PROMPT.player;
@@ -4627,6 +4964,7 @@
       txt = txt.replace('把用户的意图自然演活', '把 <user> 发起的言行与试探自然展开');
     }
     if (causal) txt += '\n\n' + PLAY_CAUSAL_RULE;
+    if (isTradeRuleActive(readBase())) txt += '\n\n' + PLAY_TRADE_RULE;
     txt += '\n\n' + PLAY_PLOT_TAG_RULE;
     try {
       const pl = playerOf(readBase());
@@ -6311,6 +6649,20 @@
   }
   function playerEditExit() { UI.playerEdit = false; playerDraft = null; }
   function playerEditCancel() { playerEditExit(); rerender({ top: true }); }
+  function playerAcctSetDefault(id) {
+    const base0 = readBase(); const pl0 = playerOf(base0);
+    if (!pl0) { toast('warning', '还没有玩家。'); return; }
+    const ext0 = normPlayerExt(pl0.playerExt);
+    const a0 = ext0.money.accounts.find((a) => a.id === id);
+    if (!a0) { toast('warning', '找不到这个账户。'); return; }
+    if (ext0.money.defAcct === id) { toast('info', '这已经是默认账户。'); return; }
+    playerMutate((base, pl, ext) => {
+      const a = ext.money.accounts.find((x) => x.id === id);
+      if (!a) return { ok: false, why: '找不到这个账户。' };
+      ext.money.defAcct = a.id;
+      return { ok: true };
+    }, '已将「' + a0.name + '」设为默认消费账户。');
+  }
   /* v6.3.0：叙事视角（玩法模式）三选一 —— 放玩家页最顶 */
   function playModeBarHtml() {
     const cur = readPlayMode();
@@ -6327,10 +6679,16 @@
       + '<span>允许行动受阻（自然因果）</span>'
       + '</label>'
     );
+    const tradeOn = readPlayTrade();
+    const tradeHtml = '<label class="sjda-playcausal">'
+      + '<input type="checkbox" data-sjda-playtrade="1"' + (tradeOn ? ' checked' : '') + '>'
+      + '<span>交易标价与自动扣款（有账户时生效；玩 MVU 卡可关）</span>'
+      + '</label>';
     return '<div class="sjda-pfcard sjda-playmodecard" data-sjda-playmodebar="1">'
       + '<div class="sjda-pfcard-h"><span class="sjda-pfcard-t">叙事视角</span><span class="sjda-pftag">每局独立 · 当前：' + esc(PLAY_MODE_LABEL[cur]) + '</span></div>'
       + '<div class="sjda-playmode-row">' + btn('player') + btn('observer') + btn('god') + '</div>'
       + causalHtml
+      + tradeHtml
       + '<div class="sjda-formhint" data-sjda-playmodehint="1">' + esc(desc[cur] || desc.player) + '</div>'
       + '<div class="sjda-formhint sjda-plothint" data-sjda-plottag-hint="1">输入框混写提示（均支持多行/多块与嵌套括号）：<code>【剧情：…】</code>（兼容 <code>[剧情：…]</code>）标出必落地走向裁定；<code>【设定：…】</code>（兼容 <code>[设定：…]</code>）标出最高权威既定事实并直通副 API 忠实落库。</div>'
       + '</div>';
@@ -6437,8 +6795,10 @@
     }).join('');
     const acctRows = mny.accounts.map((a) => {
       const c = curById[a.cur];
-      return playerRow(esc(a.name) + ' · ' + esc(c ? fmtMoney(c, a.balance) : String(a.balance)),
-        '<button class="sjda-mini" data-sjda-pacctedit="' + esc(a.id) + '">改</button>'
+      const isDef = mny.defAcct === a.id || (!mny.defAcct && mny.accounts.length === 1);
+      return playerRow(esc(a.name) + (isDef ? '（默认）' : '') + ' · ' + esc(c ? fmtMoney(c, a.balance) : String(a.balance)),
+        (isDef ? '' : '<button class="sjda-mini" data-sjda-mdefacct="' + esc(a.id) + '">设为默认</button>')
+        + '<button class="sjda-mini" data-sjda-pacctedit="' + esc(a.id) + '">改</button>'
         + '<button class="sjda-mini sjda-mini-danger" data-sjda-pacctdel="' + esc(a.id) + '">删</button>');
     }).join('');
     const debtRows = mny.debts.map((d) => {
@@ -6857,6 +7217,7 @@
       + '<span class="sjda-grow"></span><button class="sjda-mini" data-sjda-sceneedit="1" title="手动修改当前场景：时间 / 地点 / 在场角色 / 备注">改</button></div>'
       + kv('时间', sc.time) + kv('地点', sc.place) + kv('在场', names.join('、')) + kv('备注', sc.note)
       + '<label class="sjda-secrow" style="margin:6px 0 0"><input type="checkbox" data-sjda-scenewake="1"' + (st.sceneWake !== false ? ' checked' : '') + '> 在场人物与地点自动注入<span>（不占 20 条触发配额）</span></label>'
+      + '<label class="sjda-secrow" style="margin:4px 0 0"><input type="checkbox" data-sjda-autoage="1"' + (readAutoAge() ? ' checked' : '') + '> 场景时间跨年/过生日时自动上调年龄<span>（玩自带时间系统的 MVU 卡可关）</span></label>'
       + '</div>';
   }
   function openSceneSheet() {
@@ -6895,11 +7256,29 @@
     const present = Array.from(sh.querySelectorAll('[data-sjda-scenep]')).filter((el) => el.checked)
       .map((el) => String(el.getAttribute('data-sjda-scenep') || '')).filter(Boolean);
     const st = readStory();
-    st.scene = storySceneNorm({ time: val('data-sjda-scenetime'), place: val('data-sjda-sceneplace'), present, note: val('data-sjda-scenenote'), at: Date.now() });
+    const oldTime = String((st.scene && st.scene.time) || '');
+    const newTime = val('data-sjda-scenetime');
+    st.scene = storySceneNorm({ time: newTime, place: val('data-sjda-sceneplace'), present, note: val('data-sjda-scenenote'), at: Date.now() });
     writeStory(st);
+    let ageMsg = '';
+    if (newTime && newTime !== oldTime && readAutoAge()) {
+      try {
+        const base = normBase(readBase());
+        const autoAge = buildAutoAgeOps(base, oldTime, newTime);
+        if (autoAge.ops.length) {
+          const ar = weApply(autoAge.ops, { allowAdd: false, manual: true, base, dry: true, maxOps: 100, maxNew: 0 });
+          if (ar && ar.changed && ar.done && ar.done.length) {
+            writeBase(base);
+            try { weMarkBasis(base); } catch (e) {}
+            const sample = autoAge.changes.slice(0, 3).map((c) => c.title + ' ' + c.from + '→' + c.to).join('、');
+            ageMsg = '；已自动上调 ' + ar.done.length + ' 位角色年龄（' + sample + (autoAge.changes.length > 3 ? '…' : '') + '）';
+          }
+        }
+      } catch (e) { warn('手动改场景时间触发自动年龄异常', e); }
+    }
     closeSheet();
     inject(); rerender();
-    toast('success', '当前场景已保存。');
+    toast('success', '当前场景已保存' + ageMsg + '。');
   }
 
   /* ---- 事件流水 ---- */
@@ -13181,15 +13560,15 @@
       '= 甲｜乙｜甲称:称谓｜乙称:称谓       （关系；按下方八种写）',
       '- = 甲｜乙｜关系类型                 （解除关系）',
       '% 角色名｜秘密内容｜知晓:人1,人2      （新增/合并人物或玩家秘密；省略或「仅本人」= 仅本人；追加知晓人用 知晓+:人名；禁删秘密、动物无秘密）',
-      '$ 金钱｜账户｜±金额                 （改已有账户余额，例：$ 金钱｜现金｜-30元；余额不足会被挡下）',
+      '$ 金钱｜账户｜±金额                 （改已有账户余额，例：$ 金钱｜现金｜-30元；交易自检：买东西/点餐/缴费/打车/住店等消费或收款写出金额时，须与 $ 物品｜+ 成对输出，未点明具体账户可省写账户名用 $ 金钱｜-金额 走默认账户；余额不足会被挡下）',
       '$ 金钱｜+ 账户名｜币种｜余额:金额     （新建账户；币种照【玩家 · 金钱账户与币种】写；余额可省=0；若这笔钱来自已有账户，同批再写一行 $ 金钱｜原账户｜-金额 扣掉来源）',
       '$ 金钱｜~ 旧账户名｜改名:新账户名     （账户改名；余额与币种不变）',
       '$ 金钱｜- 账户名｜转入:目标账户       （删除账户；余额不为 0 必须写 转入:同币种另一已有账户，引擎把余额全额转入后删除；不写会被挡下，不能虚空删）',
-      '$ 负债｜债主｜±金额｜说明:…          （正数=借入/增加，负数=还款；只在正文明确发生借贷/还款时写）',
+      '$ 负债｜债主｜±金额｜说明:…          （正数=借入/增加，负数=还款；余额不足且正文演出赊账/欠款时写此行；只在正文明确发生借贷/还款/赊账时写）',
       '$ 物品｜+ 名称｜随身｜数量:1｜说明:…  （+ 加 / - 减 / ~ 改；位置写 位置:地点 或 随身；可选 器物:器物名；改位置另有 原位置:…）',
       '! 设定方向｜方向原文｜达成            （只有正文/设定确实达成该方向时才写）',
       '? 对象｜问题                         （拿不准要不要记时提问，不改设定）',
-      '@ 场景｜时间:…｜地点:…｜在场:…｜备注:…（更新当前场景：只写有变化的字段，未写的字段保留；也可用 在场+:新入场人 / 在场-:离场人 增量调整）',
+      '@ 场景｜时间:…｜地点:…｜在场:…｜备注:…（更新当前场景：只写有变化的字段，未写的字段保留；也可用 在场+:新入场人 / 在场-:离场人 增量调整；若发生跨年或日期跳跃，须把新纪年/日期写入 时间:…；角色「生日」仅正文明确交代时填写）',
       '@ 事件｜时间｜地点｜事件内容          （记本轮正文已演、会影响后续的 1–2 条大事；没有就不写）',
       '（除以上符号外不要写别的行，也不要写 # 行。）',
       '',
@@ -13283,7 +13662,7 @@
   }
 
   function mgrStripEdit(s) {
-    const raw = String(s == null ? '' : s);
+    const raw = stripMvuBlocks(String(s == null ? '' : s));
     if (!raw) return '';
     try {
       return raw.replace(WE_SCAN_FENCE_RE, '\n').replace(WE_SCAN_BLOCK_RE, (m, code) => (code ? m : ''));
@@ -13593,7 +13972,7 @@
       secs.push('【本轮待处理楼层（第 ' + (dParts.floorNum || '?') + ' 楼 · 唯一写入依据）】\n' + (dParts.targetText || '（没有对话）'));
       const tasks = [];
       if (writeWorld) {
-        tasks.push('① 按「最高原则 · 最小改动」在 <world_edit>…</world_edit> 里记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）；角色的长期规划有实际推进写 ~ 分类｜标题｜规划进展:已发生的事实（只写正文已发生的事；没发生不写；不得改 长期规划）；玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 旧账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）');
+        tasks.push('① 按「最高原则 · 最小改动」在 <world_edit>…</world_edit> 里记录本轮新出现 / 新变化 / 新揭示的设定（改已有只用 ~，只写有新信息的字段；有人换装写 ~ 分类｜标题｜衣装:当前穿戴，新揭示 / 变化的习惯或性癖写 ~ 分类｜标题｜习惯:…（或 性癖:…，动物没有性癖），角色或玩家的「当前动作」/ 角色的「内心想法」变了写 ~ 分类｜标题｜当前动作:…（或 内心想法:…）；角色的长期规划有实际推进写 ~ 分类｜标题｜规划进展:已发生的事实（只写正文已发生的事；没发生不写；不得改 长期规划）；买卖/消费/收款务必成对核对 $ 金钱 与 $ 物品，玩家正文明确的花钱 / 收钱写 $ 金钱｜已有账户名｜±金额（或省写账户名 $ 金钱｜-金额）、开户写 $ 金钱｜+ 账户名｜币种｜余额:金额、改名写 $ 金钱｜~ 旧账户名｜改名:新名、销户写 $ 金钱｜- 账户名｜转入:另一同币种账户（余额不为 0 必须转入），物品用 $ 物品）');
         if (tidy) tasks.push('② 顺手整理整库（触发词只留彼此不重叠的最短叫法、补齐明确缺失或错误的关系），没有可整理的就不写');
         else tasks.push('② 本轮只记录本轮新出现 / 新变化 / 新揭示的设定与剧情，不顺手扫描整理无关旧条目（仅对本轮新建或修改的条目补全最短不重叠触发词与明确关系）');
       }
@@ -13861,6 +14240,7 @@
       let storyN = 0;
       let evN = 0;
       let sceneCh = false;
+      const prevSceneTime = String(((readStory() || {}).scene || {}).time || '');
       {
         for (const ln of atLines) {
           const pp = storyAtParse(ln);
@@ -13892,14 +14272,54 @@
           for (const w of (res.warns || [])) storySkips.push({ raw: ln, why: w });
         }
       }
+      /* v6.22.0：@ 场景 时间推进 → 自动生成标准 ~ 角色｜<名>｜年龄:<新值> 写入 work 与 r.done（随 o.patches 精确回滚） */
+      let autoAgeN = 0;
+      if (sceneCh && readAutoAge()) {
+        try {
+          const nextSceneTime = String(((readStory() || {}).scene || {}).time || '');
+          if (nextSceneTime && nextSceneTime !== prevSceneTime) {
+            const skipAgeSet = new Set();
+            for (const d of r.done) {
+              const rw = String((d && d.raw) || '');
+              if (/^[~～]\s*角色\s*[｜|]/.test(rw) && /[｜|]\s*年龄\s*[:：]/.test(rw)) {
+                const segs = rw.split(/[｜|]/);
+                if (segs[1]) skipAgeSet.add(segs[1].trim());
+                if (d.title) skipAgeSet.add(String(d.title).trim());
+              }
+            }
+            const autoAge = buildAutoAgeOps(work, prevSceneTime, nextSceneTime, skipAgeSet);
+            if (autoAge.ops.length) {
+              const ar = weApply(autoAge.ops, { allowAdd: false, manual: true, base: work, dry: true, layerKey: key, floor: id + 1, fbMkey: key, maxOps: 100, maxNew: 0 });
+              if (ar && ar.done && ar.done.length) {
+                for (const x of ar.done) r.done.push(x);
+                r.changed = true;
+                autoAgeN = ar.done.length;
+              }
+            }
+          }
+        } catch (e) { warn('自动年龄联动异常', e); }
+      }
       for (const s of preSkip) r.skip.push(s);
       for (const s of storySkips) r.skip.push(s);
       const worldN = r.done.length;
       const nDone = worldN + storyN, nSkip = r.skip.length;
       const lines = r.done.map((x) => x.raw).filter(Boolean);
       const idxs = r.done.map((x) => x.idx);
+      /* v6.22.0：交易漏扣审计（副 API 路径，仅在有账户且开关开启时触发） */
+      try {
+        if (isTradeRuleActive(work)) {
+          const plT = playerOf(work);
+          const mnyT = plT && plT.playerExt && plT.playerExt.money;
+          const daT = mnyT ? resolveDefaultAccount(mnyT) : null;
+          const cleanBodyT = mgrStripEdit(msg.mes);
+          const tradeWarn = detectUnpaidTrade(cleanBodyT, lines, daT ? daT.name : '');
+          if (tradeWarn && tradeWarn.suspect) {
+            r.skip.push({ raw: tradeWarn.suggestRaw, why: tradeWarn.why });
+          }
+        }
+      } catch (e) {}
       if (r.changed || forcedBase) weCommit({ base: work });
-      if ((ops.length && lines.length) || storyN) {
+      if (((ops.length || autoAgeN) && lines.length) || storyN) {
         o.patches[key] = { fp: weFp(msg, id), lines, idxs, at: Date.now(), src: 'sub', cap: MGR_MAX_OPS, model: orgModelLabel(), ...(forcedBase ? { dirsFirst: true } : {}), ...(!writeWorld ? { worldOff: true } : {}) };
       } else {
         o.patches[key] = { fp: weFp(msg, id), lines: [], idxs: [], at: Date.now(), src: 'sub', noop: true, cap: MGR_MAX_OPS, model: orgModelLabel(), ...(!writeWorld ? { worldOff: true } : {}) };
@@ -13907,6 +14327,7 @@
       const briefs = [];
       for (const x of r.done) { const b = weFormatOpLabel(x.raw, x.title, x.updated).brief; if (b && briefs.indexOf(b) < 0) briefs.push(String(b).slice(0, 80)); }
       if (sceneCh) briefs.push('@ 场景已更新');
+      if (autoAgeN) briefs.push('随时间上调 ' + autoAgeN + ' 位角色年龄');
       if (evN) briefs.push('@ 事件 ' + evN + ' 条');
       const skipBriefs = r.skip.slice(0, 6).map((x) => String(x.why || x.raw || '').slice(0, 120));
       o.last = { mesId: id, key: key, fp: weFp(msg, id), snap: '', at: Date.now(), n: nDone, skipN: nSkip, raw: ops.length, patched: lines.length, lines, src: 'sub' };
@@ -16298,6 +16719,7 @@
       }) };
       if (baseCur) mo.基准币种 = baseCur.name;
       if (m.accounts.length) mo.账户 = m.accounts.map((a) => { const c = curById[a.cur]; return { 名称: a.name, 币种: c ? c.name : '', 余额: c ? fmtMoney(c, a.balance) : String(a.balance) }; });
+      if (m.defAcct) { const da = m.accounts.find((a) => a.id === m.defAcct); if (da) mo.默认账户 = da.name; }
       if (m.debts.length) mo.负债 = m.debts.map((d) => {
         const c = curById[d.cur]; const one = { 债主: d.creditor, 金额: c ? fmtMoney(c, d.amount) : String(d.amount) };
         if (c) one.币种 = c.name;
@@ -16365,6 +16787,11 @@
         if (bal == null || bal < 0) { errors.push('[' + W + '·金钱 › ' + an + '] 余额「' + a.余额 + '」解析失败'); return; }
         ext.money.accounts.push({ id: 'a' + (ai + 1), name: an, cur: c.id, balance: bal });
       });
+      const defAcctName = String(moneyIn.默认账户 == null ? '' : moneyIn.默认账户).trim();
+      if (defAcctName) {
+        const hit = ext.money.accounts.find((a) => a.name === defAcctName);
+        if (hit) ext.money.defAcct = hit.id;
+      }
       (Array.isArray(moneyIn.负债) ? moneyIn.负债 : []).forEach((d, di) => {
         if (!d || typeof d !== 'object') return;
         const cred = String(d.债主 == null ? '' : d.债主).trim();
@@ -18462,6 +18889,7 @@
         'data-sjda-pcutedit':   (v) => openPlayerCurSheet(v),
         'data-sjda-pcutdel':    (v) => playerCurDel(v),
         'data-sjda-pcurbase':   (v) => playerCurSetBase(v),
+        'data-sjda-mdefacct':   (v) => playerAcctSetDefault(v),
         'data-sjda-pacctnew':   () => openPlayerAcctSheet(''),
         'data-sjda-pacctedit':  (v) => openPlayerAcctSheet(v),
         'data-sjda-pacctdel':   (v) => playerAcctDel(v),
@@ -19455,6 +19883,23 @@
       const other = parts.slice(2).map((x) => String(x == null ? '' : x).trim()).filter(Boolean);
       const acctHint = '金钱行写法：$ 金钱｜账户名｜±金额（例：$ 金钱｜现金｜-30元）；新建 $ 金钱｜+ 账户名｜币种｜余额:金额（余额可省=0）；改名 $ 金钱｜~ 账户名｜改名:新名；删除 $ 金钱｜- 账户名｜转入:另一同币种账户';
       if (!acctName) return { ok: false, why: acctHint };
+      /* ---- 2 段简写（v6.22.0）：$ 金钱｜-30元 / $ 金钱｜+50元（不匹配已有账户名且含数字） ---- */
+      if (other.length === 0 && (acctOp === '-' || acctOp === '+') && /\d/.test(acctName)) {
+        const isExisting = mny.accounts.some((a) => a.name === acctName);
+        if (!isExisting && (acctOp === '-' || /^[+＋]\s*\d/.test(first))) {
+          const shortCur = currencyForExpr(mny, first);
+          const shortPs = shortCur ? parseSignedMoney(shortCur, first) : null;
+          if (shortCur && shortPs) {
+            const defAcct = resolveDefaultAccount(mny, shortCur);
+            if (!defAcct) return { ok: false, why: '找不到币种「' + shortCur.name + '」对应的默认账户（请先新建该币种账户或写明账户名）' };
+            const nb = defAcct.balance + shortPs.sign * shortPs.minor;
+            if (nb < 0) return { ok: false, why: '余额不足：' + defAcct.name + ' 只有 ' + fmtMoney(shortCur, defAcct.balance) + '，不能支付 ' + fmtMoney(shortCur, shortPs.minor) };
+            defAcct.balance = nb;
+            save();
+            return { ok: true, title: '金钱 ' + defAcct.name + ' ' + (shortPs.sign > 0 ? '+' : '-') + fmtMoney(shortCur, shortPs.minor) + ' → ' + fmtMoney(shortCur, nb) + '（默认账户）', player: true };
+          }
+        }
+      }
       /* ---- 新建账户（v5.2.0 优化 3）：如剧情里开户 / 办银行卡 / 新钱包 ---- */
       if (acctOp === '+') {
         if (!mny.currencies.length) return { ok: false, why: '还没有币种：先在面板「玩家」页 · 金钱 → ＋ 币种 添加币种，再新建账户' };
@@ -19533,6 +19978,7 @@
           const moved = acct.balance;
           to.balance += moved;
           mny.accounts = mny.accounts.filter((a) => a !== acct);
+          if (mny.defAcct === acct.id) delete mny.defAcct;
           save();
           return { ok: true, title: '金钱 - 账户 ' + acct.name + (moved > 0 ? ('（余额 ' + fmtMoney(cur, moved) + ' 转入「' + to.name + '」）') : ''), player: true };
         }
@@ -19540,24 +19986,35 @@
           return { ok: false, why: '账户「' + acct.name + '」还有 ' + fmtMoney(cur, acct.balance) + '，不能直接删除（钱不能虚空消失）；写 转入:另一同币种账户 把余额转过去，或先把余额转走' };
         }
         mny.accounts = mny.accounts.filter((a) => a !== acct);
+        if (mny.defAcct === acct.id) delete mny.defAcct;
         save();
         return { ok: true, title: '金钱 - 账户 ' + acct.name + '（余额 0）', player: true };
       }
-      /* ---- 普通 ±金额：改已有账户余额 ---- */
+      /* ---- 普通 ±金额：改已有账户余额（v6.22.0 支持泛称别名兜底到默认账户） ---- */
       const expr = String(parts[2] || '').trim();
-      const acct = mny.accounts.find((a) => a.name === acctName);
+      let acct = mny.accounts.find((a) => a.name === acctName);
+      let usedFallback = false;
+      if (!acct && expr && /^(默认|默认账户|钱包|账户|余额|现金|支付|付款|消费|主账户|随身现金)$/.test(acctName)) {
+        const fbCur = currencyForExpr(mny, expr);
+        const fbAcct = resolveDefaultAccount(mny, fbCur);
+        if (fbAcct) { acct = fbAcct; usedFallback = true; }
+      }
       if (!acct) {
         const have = mny.accounts.map((a) => a.name).join('、') || '无';
         return { ok: false, why: '没有账户「' + acctName + '」（现有：' + have + '）；新建写 $ 金钱｜+ ' + acctName + '｜币种｜余额:金额' + (mny.currencies.length ? '' : '（先在面板「玩家」页 · 金钱 → ＋ 币种 加币种）') };
       }
       if (!expr) return { ok: false, why: acctHint };
       const cur = curById[acct.cur];
-      if (!cur) return { ok: false, why: '账户「' + acctName + '」的币种不存在' };
+      if (!cur) return { ok: false, why: '账户「' + acct.name + '」的币种不存在' };
       const ps = parseSignedMoney(cur, expr);
       if (!ps) return { ok: false, why: '金额写不对：「' + expr + '」（如 -30元 / +2金加隆 3银西可 / +500）' };
       const nb = acct.balance + ps.sign * ps.minor;
-      if (nb < 0) return { ok: false, why: '余额不足：' + acctName + ' 只有 ' + fmtMoney(cur, acct.balance) + '，不能支付 ' + fmtMoney(cur, ps.minor) };
+      if (nb < 0) return { ok: false, why: '余额不足：' + acct.name + ' 只有 ' + fmtMoney(cur, acct.balance) + '，不能支付 ' + fmtMoney(cur, ps.minor) };
       acct.balance = nb;
+      if (usedFallback) {
+        save();
+        return { ok: true, title: '金钱 ' + acct.name + ' ' + (ps.sign > 0 ? '+' : '-') + fmtMoney(cur, ps.minor) + ' → ' + fmtMoney(cur, nb) + '（兜底自「' + acctName + '」）', player: true };
+      }
       save();
       return { ok: true, title: '金钱 ' + acctName + ' ' + expr, player: true };
     }
@@ -20548,6 +21005,20 @@
       : { done: [], skip: [], changed: false };
     const nDone = r.done.length;
     const nSkip = r.skip.length;
+
+    /* v6.22.0：交易漏扣审计（主 API 路径） */
+    try {
+      if (isTradeRuleActive(st.base)) {
+        const plT = playerOf(st.base);
+        const mnyT = plT && plT.playerExt && plT.playerExt.money;
+        const daT = mnyT ? resolveDefaultAccount(mnyT) : null;
+        const cleanBodyT = stripWorldEditForScan(m.mes);
+        const tradeWarn = detectUnpaidTrade(cleanBodyT, r.done.map((x) => x.raw), daT ? daT.name : '');
+        if (tradeWarn && tradeWarn.suspect) {
+          r.skip.push({ raw: tradeWarn.suggestRaw, why: tradeWarn.why });
+        }
+      }
+    } catch (e) {}
 
     /* patch 只存**成功行原文**：
      *   · 存整块会把当初被挡下的行也带进去，重放时额度/分类状态变了可能"莫名其妙生效"；

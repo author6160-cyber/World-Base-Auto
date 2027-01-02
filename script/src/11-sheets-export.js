@@ -782,6 +782,7 @@
       }) };
       if (baseCur) mo.基准币种 = baseCur.name;
       if (m.accounts.length) mo.账户 = m.accounts.map((a) => { const c = curById[a.cur]; return { 名称: a.name, 币种: c ? c.name : '', 余额: c ? fmtMoney(c, a.balance) : String(a.balance) }; });
+      if (m.defAcct) { const da = m.accounts.find((a) => a.id === m.defAcct); if (da) mo.默认账户 = da.name; }
       if (m.debts.length) mo.负债 = m.debts.map((d) => {
         const c = curById[d.cur]; const one = { 债主: d.creditor, 金额: c ? fmtMoney(c, d.amount) : String(d.amount) };
         if (c) one.币种 = c.name;
@@ -849,6 +850,11 @@
         if (bal == null || bal < 0) { errors.push('[' + W + '·金钱 › ' + an + '] 余额「' + a.余额 + '」解析失败'); return; }
         ext.money.accounts.push({ id: 'a' + (ai + 1), name: an, cur: c.id, balance: bal });
       });
+      const defAcctName = String(moneyIn.默认账户 == null ? '' : moneyIn.默认账户).trim();
+      if (defAcctName) {
+        const hit = ext.money.accounts.find((a) => a.name === defAcctName);
+        if (hit) ext.money.defAcct = hit.id;
+      }
       (Array.isArray(moneyIn.负债) ? moneyIn.负债 : []).forEach((d, di) => {
         if (!d || typeof d !== 'object') return;
         const cred = String(d.债主 == null ? '' : d.债主).trim();

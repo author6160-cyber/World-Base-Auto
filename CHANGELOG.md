@@ -1,9 +1,16 @@
 # 变更日志（CHANGELOG）
 
-> 本文件记录「世界基底（自动）」（World-Base-Auto）主线版本的完整演进历史（`v4.0.0` → `v6.21.0`）。
+> 本文件记录「世界基底（自动）」（World-Base-Auto）主线版本的完整演进历史（`v4.0.0` → `v6.22.0`）。
 > 玩家向快速安装、能力概览与开发命令请返回 [README.md](./README.md)。
 >
 > **版本号口径**：当前主线在 `v3.2.0` 基线上封存旧 `archive/v4` / `archive/v5`（已废弃、分支已删除，仅留历史 tag `v4.4.6` / `v5.0.2`）后重建并重新编号；文中「v2 / v1 结构」指 `sjda_base` 的 schema 版本，不是主线版本号。
+
+## v6.22.0 改了什么（2027-01-02，交易自动扣款闭环、时间年龄联动与 MVU 共存保护）
+
+- **交易标价与自动扣款闭环**：新增按聊天开关 `sjda_playtrade`（仅玩家有账户且开关开启时注入 `PLAY_TRADE_RULE`，无账户自动静默）；`playerExt.money` 新增可选 `defAcct` 默认消费账户（支持 UI「设为默认」与便携 JSON `金钱.默认账户` 导入导出）；`$ 金钱` 支持 2 段简写（`$ 金钱｜-30元` / `+50元`）与泛称别名兜底到默认账户（保留删除账户与专有未知账户拦截语义）；新增 `detectUnpaidTrade` 在主/副 API 应用后检测“买东西新增物品但漏扣款”并写入反馈提醒。
+- **结构化历法时间与年龄自动联动**：`角色·人物` 与玩家模板新增可选 `生日` 字段（同步 `03-写入格式.md`、`FIELD_ALIAS` 与 `check-world.mjs`）；`ext/shared.js` 新增 `parseCnInt`、`parseSceneDate`、`parseBirthday`、`calcAgeDelta`、`advanceAgeText` 纯函数（兼容公历、中文/架空纪年、季节与闰日跨生日精确计数，不误改模糊年龄或锁定条目）；新增按聊天开关 `sjda_autoage`；副 API `@ 场景` 时间推进自动生成标准 `~ 角色｜<名>｜年龄:<新值>` 写入 `o.patches[key].lines`（删楼/Swipe/`weRebuild` 精确回滚，跳过同轮 AI 已改年龄角色），手动编辑场景时间同步联动。
+- **MVU 角色卡共存加固**：`ext/shared.js` 新增 `stripMvuBlocks` 并在 `stripWorldEditForScan` 与 `mgrStripEdit` 中剥离 `<UpdateVariable>`；双开关按聊天独立可关，不碰 `stat_data`。
+- **专项测试**：新增 `_test/test-trade-age.mjs` 覆盖上述全部能力与回滚路径。
 
 ## v6.21.0 改了什么（2027-01-01，第四期收官：文档精简重构与发版筹备）
 
