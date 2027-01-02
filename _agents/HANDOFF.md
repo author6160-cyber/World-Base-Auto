@@ -12,6 +12,7 @@
 - `d3a1e23` → `a4e9eba`：**T-013（v6.19.0）** 第二期 Token 预算分级压缩、动态规则瘦身（-45.6%，397 字）与高频体验打磨（`APPROVED / DONE`）
 - `1e2393e` → `6f52a48`：**T-014 / T-014b（v6.20.0）** 第三期工程防退化基建、单源共享、模块拆薄、桌面端退役与 CI 全量 jsdom 门禁转绿（`APPROVED / DONE`）
 - `535c83b` → `be82de7`：**T-015（v6.21.0）** 第四期收官——拆分 `CHANGELOG.md`、精简重构 `README.md`（9504 B ≤ 15 KB）、同步 `经验库/README.md`、升级 `test-drift.mjs §8` 文档守卫、出具真机验收清单与合入 SOP（`Round 1 APPROVED / DONE`）
+- **微调（`FAST_TRACK`）**：将「允许行动受阻（自然因果，`sjda_playcausal`）」与「每 30 轮自动大总结（`sjda_story.autoSum`）」默认改为**开启**（手动关闭均持久化 `false` 且不被 `kvSlot` 回退覆盖）；同步更新 `test-v2`（623/0）、`test-ui-v2`（374/0）与 `test-drift`（79/0）。
 
 ## 下一步最小动作（Next Action）
 1. 用户在酒馆（TauriTavern / 上游 ST）切换扩展至 `dev` 分支（`v6.21.0`），按 `_docs/方案-v6.21.0-文档精简与发版筹备.md` §三 逐项真机验收；若遇小问题可直接找 Worker 微调直修。

@@ -328,7 +328,7 @@
     return max + 1;
   }
   const storySlot = kvSlot(STORY_KEY,
-    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0, sumCfg: storySumCfgNorm(null), sceneWake: true }),
+    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: true, autoSumAt: 0, sumCfg: storySumCfgNorm(null), sceneWake: true }),
     (o) => {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
       const sums = Array.isArray(o.summaries)
@@ -341,7 +341,7 @@
         nextLast: storyNextLastNorm(o.nextLast),
         events: Array.isArray(o.events) ? o.events.filter((x) => x && typeof x === 'object').map(storyEventNorm).filter((x) => x.id) : [],
         summaries: sums,
-        autoSum: o.autoSum === true,
+        autoSum: o.autoSum !== false,
         autoSumAt: Number(o.autoSumAt) || 0,
         sumCfg: storySumCfgNorm(o.sumCfg),
         sceneWake: o.sceneWake !== false,
@@ -349,7 +349,7 @@
     },
     (v) => {
       if (!v) return true;
-      if (v.autoSum === true) return false;      // 自动大总结开关是配置，开着的聊天不能把槽删掉
+      if (v.autoSum === false) return false;     // 关闭自动大总结时必须保留配置
       if (v.sceneWake === false) return false;   // 关闭场景自动唤醒时必须保留配置
       if (!storySumCfgIsDefault(v.sumCfg)) return false;
       if (String((v.next && v.next.text) || '').trim() || ((v.next && v.next.beats) || []).length) return false;

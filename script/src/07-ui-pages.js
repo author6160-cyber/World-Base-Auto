@@ -586,7 +586,7 @@
     const batch = rootsL1.slice(0, cfg.l2Batch).map((s) => s.id);
     return await storyMergeL2({ ids: batch, auto: true });
   }
-  /* 自动大总结：默认关；开启后距上次封卷满 30 轮或未归卷满 20+3 条触发（留尾 3 条不压），同一 aiN 幂等防重。 */
+  /* 自动大总结：默认开；开启后距上次封卷满 30 轮或未归卷满 20+3 条触发（留尾 3 条不压），同一 aiN 幂等防重。 */
   let autoSumInFlightKey = '';
   async function storyMaybeAutoSummary() {
     const st = readStory();

@@ -1945,10 +1945,10 @@ console.log('\n=== 5u. 剧情页 · 当前场景 / 事件流水 / 大总结（�
     const cards = Array.from(P().querySelectorAll('[data-sjda-story] > .sjda-pfcard')).map((c) => c.getAttribute('data-sjda-nextcard') ? 'next' : (c.getAttribute('data-sjda-scenecard') ? 'scene' : (c.getAttribute('data-sjda-sumcard') ? 'sum' : (c.getAttribute('data-sjda-evcard') ? 'ev' : '?'))));
     return cards.join('|') === 'next|scene|sum|ev';
   })());
-  check('空态：场景四栏「未填写」+ 大总结「还没有大总结分卷」+ 事件空提示 + 自动大总结默认未勾选（每 30 轮）',
+  check('空态：场景四栏「未填写」+ 大总结「还没有大总结分卷」+ 事件空提示 + 自动大总结默认勾选（每 30 轮）',
     Array.from(P().querySelectorAll('[data-sjda-scenecard] .sjda-pfempty')).length === 4
     && !!P().querySelector('[data-sjda-sumempty]') && !!P().querySelector('[data-sjda-evempty]')
-    && P().querySelector('[data-sjda-sumauto]') && P().querySelector('[data-sjda-sumauto]').checked === false
+    && P().querySelector('[data-sjda-sumauto]') && P().querySelector('[data-sjda-sumauto]').checked === true
     && /每 30 轮/.test(P().querySelector('[data-sjda-sumcard]').textContent));
   /* 场景浮层：只列 角色·人物（不含玩家 / 动物） */
   click(P().querySelector('[data-sjda-sceneedit]'));
@@ -2655,13 +2655,20 @@ console.log('\n=== v6.10.0：自然因果小开关 UI 与轻量 data-sig ===');
     await sleep(10);
     const bar = P().querySelector('[data-sjda-playmodebar]');
     const causalChk = P().querySelector('[data-sjda-playcausal="1"]');
-    check('v6.10.0 玩家模式渲染 3 颗模式按钮且显示自然因果复选框',
-      !!bar && P().querySelectorAll('[data-sjda-playmode]').length === 3 && !!causalChk);
+    check('v6.10.0 玩家模式渲染 3 颗模式按钮且自然因果复选框默认勾选',
+      !!bar && P().querySelectorAll('[data-sjda-playmode]').length === 3 && !!causalChk && causalChk.checked === true);
     if (causalChk) {
-      causalChk.checked = true;
+      causalChk.checked = false;
       causalChk.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
       await sleep(10);
-      check('v6.10.0 勾选自然因果后写入 meta.sjda_playcausal = true', meta.sjda_playcausal === true || meta.sjda_playcausal === 'true');
+      check('v6.10.0 取消勾选自然因果后写入 meta.sjda_playcausal = false', meta.sjda_playcausal === false || meta.sjda_playcausal === 'false');
+      const causalChk2 = P().querySelector('[data-sjda-playcausal="1"]');
+      if (causalChk2) {
+        causalChk2.checked = true;
+        causalChk2.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+        await sleep(10);
+      }
+      check('v6.10.0 重新勾选自然因果恢复默认开启', meta.sjda_playcausal === undefined || meta.sjda_playcausal === true || meta.sjda_playcausal === 'true');
     }
     click(P().querySelector('[data-sjda-playmode="god"]'));
     await sleep(10);

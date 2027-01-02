@@ -354,7 +354,7 @@
         }
         return;
       }
-      /* v6.0.0 P4 / v6.12.0：自动分卷总结开关（按聊天存 sjda_story.autoSum；默认关） */
+      /* v6.0.0 P4 / v6.12.0：自动分卷总结开关（按聊天存 sjda_story.autoSum；默认开） */
       if (t.getAttribute('data-sjda-sumauto') != null) {
         const stS = readStory();
         const cfgS = storySumCfgNorm(stS.sumCfg);

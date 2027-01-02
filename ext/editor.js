@@ -2391,14 +2391,23 @@ export function bootEditor() {
   function readPlayMode() { try { return playModeSlot.read(); } catch (e) { return 'player'; } }
   function writePlayMode(m) { playModeSlot.write(PLAY_MODES.indexOf(String(m)) >= 0 ? String(m) : 'player'); }
   function isGodMode() { return readPlayMode() === 'god'; }
-  /* v6.10.0 自然因果（允许行动受阻）小开关：按聊天存（sjda_playcausal，默认关），仅玩家/观察模式生效 */
+  /* v6.10.0 自然因果（允许行动受阻）小开关：按聊天存（sjda_playcausal，默认开），仅玩家/观察模式生效 */
   const PLAY_CAUSAL_KEY = 'sjda_playcausal';
-  const playCausalSlot = kvSlot(PLAY_CAUSAL_KEY,
-    () => false,
-    (o) => o === true || o === 'true' || o === 1,
-    (v) => !v);
-  function readPlayCausal() { try { return playCausalSlot.read() === true; } catch (e) { return false; } }
-  function writePlayCausal(on) { playCausalSlot.write(!!on); }
+  function readPlayCausal() {
+    try {
+      const raw = meta()[PLAY_CAUSAL_KEY];
+      if (raw === undefined || raw === null || raw === '') return true;
+      const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (o === false || o === 'false' || o === 0) return false;
+      return true;
+    } catch (e) { return true; }
+  }
+  function writePlayCausal(on) {
+    const m = meta();
+    if (on) delete m[PLAY_CAUSAL_KEY];
+    else m[PLAY_CAUSAL_KEY] = JSON.stringify(false);
+    schedulePersist();
+  }
 
   function isPlayerItem(it) { return !!(it && it.player === true); }
   function isUserMacroName(s) {
@@ -3170,7 +3179,7 @@ export function bootEditor() {
     return max + 1;
   }
   const storySlot = kvSlot(STORY_KEY,
-    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: false, autoSumAt: 0, sumCfg: storySumCfgNorm(null), sceneWake: true }),
+    () => ({ scene: storySceneNorm(null), sceneLog: [], next: storyNextNorm(null), nextLast: storyNextLastNorm(null), events: [], summaries: [], autoSum: true, autoSumAt: 0, sumCfg: storySumCfgNorm(null), sceneWake: true }),
     (o) => {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
       const sums = Array.isArray(o.summaries)
@@ -3183,7 +3192,7 @@ export function bootEditor() {
         nextLast: storyNextLastNorm(o.nextLast),
         events: Array.isArray(o.events) ? o.events.filter((x) => x && typeof x === 'object').map(storyEventNorm).filter((x) => x.id) : [],
         summaries: sums,
-        autoSum: o.autoSum === true,
+        autoSum: o.autoSum !== false,
         autoSumAt: Number(o.autoSumAt) || 0,
         sumCfg: storySumCfgNorm(o.sumCfg),
         sceneWake: o.sceneWake !== false,
@@ -3191,7 +3200,7 @@ export function bootEditor() {
     },
     (v) => {
       if (!v) return true;
-      if (v.autoSum === true) return false;      // 自动大总结开关是配置，开着的聊天不能把槽删掉
+      if (v.autoSum === false) return false;     // 关闭自动大总结时必须保留配置
       if (v.sceneWake === false) return false;   // 关闭场景自动唤醒时必须保留配置
       if (!storySumCfgIsDefault(v.sumCfg)) return false;
       if (String((v.next && v.next.text) || '').trim() || ((v.next && v.next.beats) || []).length) return false;
@@ -7578,7 +7587,7 @@ export function bootEditor() {
     const batch = rootsL1.slice(0, cfg.l2Batch).map((s) => s.id);
     return await storyMergeL2({ ids: batch, auto: true });
   }
-  /* 自动大总结：默认关；开启后距上次封卷满 30 轮或未归卷满 20+3 条触发（留尾 3 条不压），同一 aiN 幂等防重。 */
+  /* 自动大总结：默认开；开启后距上次封卷满 30 轮或未归卷满 20+3 条触发（留尾 3 条不压），同一 aiN 幂等防重。 */
   let autoSumInFlightKey = '';
   async function storyMaybeAutoSummary() {
     const st = readStory();
@@ -17816,7 +17825,7 @@ export function bootEditor() {
         }
         return;
       }
-      /* v6.0.0 P4 / v6.12.0：自动分卷总结开关（按聊天存 sjda_story.autoSum；默认关） */
+      /* v6.0.0 P4 / v6.12.0：自动分卷总结开关（按聊天存 sjda_story.autoSum；默认开） */
       if (t.getAttribute('data-sjda-sumauto') != null) {
         const stS = readStory();
         const cfgS = storySumCfgNorm(stS.sumCfg);

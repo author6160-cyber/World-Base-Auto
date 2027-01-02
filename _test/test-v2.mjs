@@ -2653,12 +2653,12 @@ console.log('\n=== 24. 剧情页（v6.0.0 P4）：@ 场景 / @ 事件 / 注入 /
       const msgs = [{ is_user: true, mes: '开始。' }];
       for (let i = 0; i < 30; i++) msgs.push({ is_user: false, mes: '第' + (i + 1) + '轮正文。' });
       const h = mkP4(msgs);
-      if (autoOn) h.meta.sjda_story = JSON.stringify({
+      h.meta.sjda_story = JSON.stringify({
         scene: { time: '', place: '', present: [], note: '', at: 0 },
         next: { text: '', at: 0 },
         events: [{ id: 'ev_seed', floor: '1', mkey: '', time: '第1天', place: '茶馆', text: '开端事件', at: 1 }],
         summaries: [],
-        autoSum: true,
+        autoSum: autoOn,
         autoSumAt: 0,
         sumCfg: { rounds: 30, events: 20, keepRecent: 0, autoL2: true, l2Batch: 4, l2KeepRecent: 2 },
       });
@@ -2669,9 +2669,9 @@ console.log('\n=== 24. 剧情页（v6.0.0 P4）：@ 场景 / @ 事件 / 注入 /
     hOff.ctx.ChatCompletionService = ccOff.svc;
     await hOff.win.__sjdaMgrNow();
     await sleep(80);
-    check('自动大总结默认关：第 30 轮管理员记了事件，也不会自动生成总结（只调用 1 次模型）',
-      (storyOf(hOff).summaries || []).length === 0 && (storyOf(hOff).events || []).length === 1 && ccOff.calls.length === 1,
-      JSON.stringify({ sums: (storyOf(hOff).summaries || []).length, calls: ccOff.calls.length }));
+    check('关闭自动大总结（autoSum=false）：第 30 轮管理员记了事件，不会自动生成总结（只调用 1 次模型）',
+      (storyOf(hOff).summaries || []).length === 0 && (storyOf(hOff).events || []).length === 2 && ccOff.calls.length === 1,
+      JSON.stringify({ sums: (storyOf(hOff).summaries || []).length, events: (storyOf(hOff).events || []).length, calls: ccOff.calls.length }));
 
     const hOn = mkAuto(true);
     const ccOn = mkCC(['<world_edit>\n@ 事件｜第30轮｜钟楼｜拿到地图\n</world_edit>', '自动总结：第 30 轮拿到地图。']);
@@ -2679,7 +2679,7 @@ console.log('\n=== 24. 剧情页（v6.0.0 P4）：@ 场景 / @ 事件 / 注入 /
     await hOn.win.__sjdaMgrNow();
     await sleep(120);
     const stOn = storyOf(hOn);
-    check('开启自动大总结：第 30 轮管理员完成后自动调用模型封卷（第 2 次调用），autoSumAt 记 30',
+    check('默认开启自动大总结：第 30 轮管理员完成后自动调用模型封卷（第 2 次调用），autoSumAt 记 30',
       (stOn.summaries || []).length === 1 && stOn.summaries[0].text === '自动总结：第 30 轮拿到地图。'
       && Number(stOn.autoSumAt) === 30 && ccOn.calls.length === 2,
       JSON.stringify({ sums: (stOn.summaries || []).map((x) => x.text), calls: ccOn.calls.length, at: stOn.autoSumAt }));
@@ -4604,14 +4604,16 @@ console.log('\n=== 39. v6.10.0：剧情标记 / 自然因果 / P0 缺陷全量�
   };
 
   const h = mkH610('player');
-  // 39.1 【剧情：…】注入 & 自然因果开关
+  // 39.1 【剧情：…】注入 & 自然因果开关（默认开）
   const pDefault = h.api.playPerspectiveText();
-  check('39.1 默认玩家模式含【剧情：…】与【设定：…】规则且不含自然因果',
-    /【输入标记 · 【剧情：…】与【设定：…】/.test(pDefault) && /必/.test(pDefault) && /最高优先级既定事实/.test(pDefault) && !/【行动结果 · 自然因果】/.test(pDefault));
+  check('39.1 默认玩家模式含【剧情：…】与【设定：…】规则且默认开启自然因果',
+    /【输入标记 · 【剧情：…】与【设定：…】/.test(pDefault) && /必/.test(pDefault) && /最高优先级既定事实/.test(pDefault)
+    && /【行动结果 · 自然因果】/.test(pDefault) && /把 <user> 发起的言行与试探自然展开/.test(pDefault) && /充分展开/.test(pDefault));
+  h.api.writePlayCausal(false);
+  const pCausalOff = h.api.playPerspectiveText();
+  check('39.2 关闭自然因果后不再注入双向护栏',
+    !/【行动结果 · 自然因果】/.test(pCausalOff));
   h.api.writePlayCausal(true);
-  const pCausal = h.api.playPerspectiveText();
-  check('39.2 开启自然因果后注入双向护栏并替换讨好句',
-    /【行动结果 · 自然因果】/.test(pCausal) && /把 <user> 发起的言行与试探自然展开/.test(pCausal) && /充分展开/.test(pCausal));
   const hGod = mkH610('god');
   hGod.api.writePlayCausal(true);
   const pGod = hGod.api.playPerspectiveText();
